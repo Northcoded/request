@@ -9,6 +9,7 @@ COPY src/ src/
 COPY migrations/ migrations/
 RUN cargo build --locked --release
 FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home request && mkdir /data && chown request:request /data
 WORKDIR /app
 COPY --from=backend /build/target/release/request /usr/local/bin/request

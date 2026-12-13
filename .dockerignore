@@ -5,3 +5,5 @@ web/build
 .git
 .env
 data
+
+sources.json

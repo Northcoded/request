@@ -1,0 +1,150 @@
+"""All upstream services are loopback fixtures. Requires ffmpeg and ffprobe."""
+import hashlib
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+submitted = set()
+polls = {"qbittorrent": 0, "slskd": 0}
+scans = []
+torrent = "a" * 40
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, data, cookie=False):
+        self.send_response(200)
+        if cookie:
+            self.send_header("Set-Cookie", "SID=fixture; HttpOnly")
+        self.end_headers()
+        self.wfile.write(data if isinstance(data, bytes) else json.dumps(data).encode())
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path == "/api/v2/auth/login":
+            assert b"username=test" in body
+            return self.reply(b"Ok.", True)
+        if self.path == "/api/v2/torrents/add":
+            assert self.headers["Cookie"] == "SID=fixture"
+            assert ("magnet:?xt=urn:btih:" + torrent).encode() in body
+            assert "qbittorrent" not in submitted
+            submitted.add("qbittorrent")
+            return self.reply(b"Ok.")
+        if self.path == "/api/v0/transfers/downloads/owner":
+            assert self.headers["X-API-Key"] == "test"
+            assert json.loads(body) == [{"filename": "test.mp3", "size": size}]
+            assert "slskd" not in submitted
+            submitted.add("slskd")
+            return self.reply(True)
+        assert self.path == "/api/libraries/books/scan"
+        assert self.headers["Authorization"] == "Bearer test"
+        scans.append(True)
+        self.reply({})
+
+    def do_GET(self):
+        if self.path.startswith("/api/v2/torrents/info?hashes=" + torrent):
+            if "qbittorrent" not in submitted:
+                return self.reply([])
+            polls["qbittorrent"] += 1
+            partial = polls["qbittorrent"] < 3
+            return self.reply([dict(hash=torrent, size=size, state="downloading" if partial else "uploading",
+                                    progress=.5 if partial else 1, amount_left=size//2 if partial else 0, dlspeed=42)])
+        if self.path == "/api/v0/transfers/downloads/owner":
+            if "slskd" not in submitted:
+                return self.reply({"directories": []})
+            polls["slskd"] += 1
+            partial = polls["slskd"] < 3
+            return self.reply({"directories": [{"files": [dict(filename="test.mp3", size=size,
+                bytesTransferred=size//2 if partial else size, averageSpeed=33,
+                state="InProgress" if partial else "Completed, Succeeded")]}]})
+        assert self.path.startswith("/api/libraries/books/items?")
+        self.reply({"results": [dict(id="item-"+str(i), path=str(p), mediaType="book")
+                                for i,p in enumerate(library.iterdir())]})
+
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp).resolve()
+    inbox, library, stage = (root / x for x in ("inbox", "library", "stage"))
+    for folder in (inbox, library, stage):
+        folder.mkdir()
+    audio = inbox / "test.mp3"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=500:duration=1", str(audio)], check=True)
+    size = audio.stat().st_size
+    (inbox / "bad.mp3").write_bytes(b"not audio")
+    (inbox / "link.mp3").symlink_to(audio)
+    (library / "Book 6 [librivox:6]").mkdir()
+    catalog = []
+    for i, engine in enumerate(["local", "qbittorrent", "slskd", "local", "local", "local", "local"], 1):
+        file = {4: inbox / "bad.mp3", 5: inbox / "link.mp3"}.get(i, audio)
+        track = dict(path=file.name, bytes=file.stat().st_size, remote="test.mp3",
+                     sha256="0"*64 if i == 7 else hashlib.sha256(file.read_bytes()).hexdigest())
+        catalog.append(dict(engine=engine, key=f"librivox:{i}", title=f"Book {i}",
+                            tracks=[track], rights="self-generated", hash=torrent, peer="owner"))
+    catalog.insert(0, dict(catalog[0], engine="slskd"))
+    manifest = root / "sources.json"
+    manifest.write_text(json.dumps(catalog))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    upstream = f"http://127.0.0.1:{server.server_port}"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        address = "127.0.0.1:%d" % sock.getsockname()[1]
+    settings = dict(BIND=address, DATA_DIR=root/"db", ENABLE_LAN_QUEUE="true", ENABLE_ACQUISITION="true",
+                    SOURCES=manifest, IMPORT_DIR=library, INBOX=inbox, STAGING_DIR=stage, ABS_URL=upstream,
+                    ABS_TOKEN="test", ABS_LIBRARY_ID="books", QBIT_URL=upstream, QBIT_USERNAME="test",
+                    QBIT_PASSWORD="test", SLSKD_URL=upstream, SLSKD_API_KEY="test")
+    def start():
+        return subprocess.Popen(["target/debug/request"], env=dict(os.environ, **{
+            "REQUEST_"+k: str(v) for k,v in settings.items()}))
+    def call(path, data=None):
+        request = urllib.request.Request("http://"+address+"/api/v1/"+path,
+            data=json.dumps(data).encode() if data else None, headers={"Content-Type":"application/json"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return json.load(response)
+    proc = start()
+    try:
+        time.sleep(.6)
+        assert call("sources?key=librivox:1")["results"][0]["engine"] == "local"
+        for i in range(1,9):
+            call("requests", dict(title="untrusted display label", key=f"librivox:{i}"))
+        restarted = False
+        for _ in range(80):
+            rows = {int(j["external_id"]):j for j in call("activity")}
+            if not restarted and all(rows[i]["speed"] for i in (2,3)):
+                assert rows[2]["bytes_done"] == size-size//2
+                proc.terminate()
+                proc.wait()
+                # Simulate an interrupted copy before restart.
+                with sqlite3.connect(root/"db"/"request.db") as db:
+                    job_id, fingerprint = db.execute("SELECT id, fingerprint FROM acquisition_jobs WHERE source='qbittorrent'").fetchone()
+                partial = stage / f"request-{job_id}-{fingerprint}"
+                partial.mkdir()
+                (partial/"0001.mp3").write_bytes(b"interrupted")
+                proc = start()
+                restarted = True
+            if all(rows[i]["state"]=="completed" for i in (1,2,3)):
+                break
+            time.sleep(.5)
+        assert restarted and len(scans)==3, rows
+        for i in (1,2,3):
+            assert rows[i]["item_id"] and rows[i]["state"]=="completed", rows
+            assert (library/f"Book {i} [librivox:{i}]"/"0001.mp3").read_bytes()==audio.read_bytes()
+        assert all(rows[i]["state"]=="failed" for i in range(4,8)), rows
+        assert rows[8]["state"]=="requested" and not list(stage.iterdir())
+        assert not list((library/"Book 6 [librivox:6]").iterdir())
+        print("Pipeline smoke test passed")
+    finally:
+        proc.terminate()
+        proc.wait()
+        server.shutdown()

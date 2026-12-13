@@ -213,14 +213,420 @@ function navigate(name:string){selected=name;query='';if(name==='Settings'){void
 {:else}<section class="hero"><div class="eyebrow">COMING IN A FUTURE MILESTONE</div><h1>{selected}</h1><p>Live catalog and requests are not connected yet.</p><button class="primary" onclick={()=>navigate('Discover')}>Back to discover</button></section>{/if}
 <footer>Request · Open Library, LibriVox and optional AudiobookBay discovery · Acquisition disabled.</footer></main></div>
 
-<dialog bind:this={dialog} class="preview-dialog" onclose={()=>preview=null}>
-{#if preview}
-<div class="preview-body">
-<button class="close-preview" aria-label="Close preview" onclick={()=>dialog.close()}>×</button>
-{#if preview.cover_i}<img src={'https://covers.openlibrary.org/b/id/'+preview.cover_i+'-M.jpg'} alt="" referrerpolicy="no-referrer"/>{/if}
-<div><span class="eyebrow">BOOK PREVIEW</span><h2>{preview.title}</h2><p>{preview.author_name.join(', ')} {preview.first_publish_year || ''}</p>
-<div class="library-match" aria-live="polite"><strong>Audiobookshelf</strong><p>{ownership[preview.key]?.state==='found'?'Already in your library · '+ownership[preview.key].count+' matching item(s)':ownership[preview.key]?.state==='checking'?'Checking library…':ownership[preview.key]?.state || 'Not checked'}</p>{#each ownership[preview.key]?.links || [] as match}<a href={match.url} target="_blank" rel="noreferrer">Open in Audiobookshelf ↗</a>{/each}<button class="preview-link" disabled={ownership[preview.key]?.state==='checking'} onclick={()=>preview && checkOwnership(preview)}>Check library</button></div><button class="primary" disabled={requestBusy || ownership[preview.key]?.state==='found'} onclick={()=>preview && requestBook(preview)}>Request audiobook</button>{#if requestMessages[preview.key]}<p aria-live="polite">{requestMessages[preview.key]}</p>{/if}<h3>Synopsis</h3>
-<div class="synopsis" aria-live="polite">{#if summaries[preview.key]?.error}<p>{summaries[preview.key].error}</p><button class="primary" onclick={()=>preview && loadSummary(preview)}>Retry</button>{:else if summaries[preview.key]}<p>{summaries[preview.key].text || 'No synopsis is available from Open Library.'}</p>{:else}<p>Loading synopsis…</p>{/if}</div>
-<small>Source: Open Library · Audiobook edition not verified</small></div></div>
-{/if}
+<svelte:head><title>Request · {selected}</title></svelte:head>
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === "/" && !dialog.open && document.activeElement !== field) {
+      e.preventDefault();
+      field.focus();
+    }
+  }}
+/>
+<header>
+  <button class="brand" onclick={() => navigate("Discover")}>
+    <Aperture size={31} />Request
+  </button>
+  <nav>
+    {#each nav as [name, Icon]}<button
+        aria-current={selected === name ? "page" : undefined}
+        onclick={() => navigate(name)}
+      >
+        <Icon size={18} />{name}{#if name === "Activity" && active}<b>
+            {active}
+          </b>{/if}
+      </button>{/each}
+  </nav>
+  <form
+    onsubmit={(e) => {
+      e.preventDefault();
+      void searchBooks();
+    }}
+  >
+    <Search size={18} /><input
+      bind:this={field}
+      required
+      minlength="2"
+      maxlength="120"
+      bind:value={bookQuery}
+      placeholder="Search…"
+      aria-label="Search catalog"
+    /><button aria-label="Search"><ArrowRight size={18} /></button>
+  </form>
+</header>
+<main>
+  {#if queueError}<p role="alert">
+      {queueError} <button onclick={refresh}>Retry</button>
+    </p>{/if}
+  {#if selected === "Discover"}
+    <section class="hero">
+      <div class="eyebrow"><Moon size={16} /> Classic spotlight</div>
+      <h1>Dracula</h1>
+      <strong>
+        Bram Stoker <span>•</span> 1897 <span>•</span> Gothic horror
+      </strong>
+      <p>{picks[5][2]}</p>
+      <div class="actions">
+        <button class="primary" onclick={() => find("Dracula", "audio")}>
+          <Headphones size={18} />Find recordings
+        </button><button
+          class="soft"
+          onclick={() => openPreview(pick(picks[5]))}
+        >
+          Preview
+        </button>
+      </div>
+    </section>
+    <div class="line">
+      <h2>Classics to explore</h2>
+      <button onclick={() => navigate("Catalog")}>
+        Browse catalog <ChevronRight size={17} />
+      </button>
+    </div>
+    <div class="shelf">
+      {#each picks as p}{@const Icon = p[3]}
+        <button
+          class="card"
+          onclick={() => openPreview(pick(p))}
+          onpointerenter={(e) => startHover(pick(p), e)}
+          onpointerleave={endHover}
+        >
+          <div class="jacket" style:background-color={p[4]} style:color={p[5]}>
+            <small>{p[1]}</small><Icon size={66} strokeWidth={1.15} /><em>
+              {p[0]}
+            </em>
+          </div>
+          <strong>{p[0]}</strong><small>{p[1]}</small>
+          {#if hovered === "pick:" + p[0]}<span class="brief">{p[2]}</span>{/if}
+        </button>{/each}
+    </div>
+  {:else if selected === "Catalog"}
+    <div class="eyebrow">Discovery</div>
+    <h1>Catalog</h1>
+    <div class="actions">
+      {#each [["books", "Open Library"], ["audio", "LibriVox"]] as [key, label]}<button
+          aria-pressed={mode === key}
+          onclick={() => {
+            changeMode(key);
+            if (bookQuery.trim().length >= 2) void searchBooks();
+            else field.focus();
+          }}
+        >
+          {label}
+        </button>{/each}
+    </div>
+    <p>
+      {mode === "books"
+        ? "Search works by title or author. Book matches don’t guarantee an audio edition."
+        : "Search public-domain recordings by title."}
+    </p>
+    {#if loading}<p role="status">Searching…</p>{:else if error}<p role="alert">
+        {error} <button onclick={searchBooks}>Retry</button>
+      </p>
+    {:else if !books.length}{#if searched}<p>
+          No matches. Try a shorter title.
+        </p>{/if}
+      <h2>Try a title</h2>
+      <div class="actions">
+        {#each picks as p}<button onclick={() => find(p[0], mode)}>
+            {p[0]}
+          </button>{/each}
+      </div>
+    {:else}
+      <div class="results">
+        {#each books as book}
+          <button
+            class="card"
+            onclick={() => openPreview(book)}
+            onpointerenter={(e) => startHover(book, e)}
+            onpointerleave={endHover}
+          >
+            <div class="cover">
+              {#if book.recording}<Headphones size={45} />{:else}<BookOpen
+                  size={42}
+                />{/if}<em>{book.title}</em>{#if book.cover_i}<img
+                  alt=""
+                  loading="lazy"
+                  src={"https://covers.openlibrary.org/b/id/" +
+                    book.cover_i +
+                    "-M.jpg?default=false"}
+                  onerror={(e) => e.currentTarget.setAttribute("hidden", "")}
+                />{/if}
+            </div>
+            <strong>{book.title}</strong><small>
+              {book.author_name.join(", ")}
+            </small><small>
+              {book.recording ?? book.first_publish_year ?? ""}
+            </small>
+            {#if current(book)}<small>{current(book)?.state}</small>{/if}
+            {#if hovered === book.key}<span class="brief">
+                {summaries[book.key]?.text ??
+                  summaries[book.key]?.error ??
+                  (summaries[book.key]
+                    ? "No description available."
+                    : "Loading…")}
+              </span>{/if}
+          </button>{/each}
+      </div>{/if}
+  {:else if selected === "Activity"}
+    <div class="line">
+      <h1>Activity</h1>
+      <button onclick={refresh}>
+        <RefreshCw size={16} />{live ? "Live" : "Refresh"}
+      </button>
+    </div>
+    {#if !queue}<p>Checking queue…</p>{:else if !queue.enabled}<p>
+        The household queue is off. Set <code>
+          REQUEST_ENABLE_LAN_QUEUE=true
+        </code> on your trusted LAN to enable requests.
+      </p>{:else}
+      <p>
+        {active} active · Transfers start only for approved sources.
+      </p>
+      <div class="actions">
+        {#each ["All", "Active", "Transfers", "History"] as f}<button
+            aria-pressed={filter === f}
+            onclick={() => (filter = f)}
+          >
+            {f}
+          </button>{/each}
+      </div>
+      <p role="status">{notice}</p>
+      {#each visible as job (job.job_id)}
+        <article>
+          <div class="line">
+            <div>
+              <strong>{job.title}</strong><small>
+                {job.provider === "librivox" ? "LibriVox" : "Open Library"} · Attempt
+                {job.attempt + 1} · {new Date(
+                  job.updated_at * 1000,
+                ).toLocaleString()}
+              </small>
+            </div>
+            <b>{job.state.replaceAll("_", " ")}</b>
+          </div>
+          {#if job.source}<small>Source · {job.source}</small>{/if}
+          {#if job.state === "transferring" && job.bytes_total && job.bytes_done !== null}
+            <progress
+              aria-label="Transferred bytes"
+              value={job.bytes_done}
+              max={job.bytes_total}
+            ></progress>
+            <small>
+              {size(job.bytes_done)} of {size(job.bytes_total)}
+              {#if job.speed !== null}
+                · {size(job.speed)}/s{/if}
+              {#if job.speed && job.speed > 0}
+                · about {Math.ceil(
+                  (job.bytes_total - job.bytes_done) / job.speed,
+                )} s left{/if}
+            </small>
+          {/if}
+          {#if job.error}<small role="status">{job.error}</small>{/if}
+          {#if job.item_id}<a
+              href={"/api/v1/activity/" + job.job_id + "/open"}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open in Audiobookshelf ↗
+            </a>{/if}
+          <div class="actions">
+            <button
+              aria-expanded={!!history[job.job_id]}
+              onclick={() => showHistory(job.job_id)}
+            >
+              Timeline
+            </button>
+            {#if job.state === "requested"}<button
+                disabled={busy}
+                onclick={() => mutate("activity/" + job.job_id + "/cancel")}
+              >
+                Cancel
+              </button>
+            {:else if ["cancelled", "failed"].includes(job.state) && !activity.some((other) => other.provider === job.provider && other.external_id === job.external_id && other.job_id > job.job_id)}
+              <button
+                disabled={busy}
+                onclick={() => mutate("activity/" + job.job_id + "/retry")}
+              >
+                Retry
+              </button>{/if}
+          </div>
+          {#each history[job.job_id] ?? [] as event}<p>
+              {event.state} · {new Date(
+                event.created_at * 1000,
+              ).toLocaleString()}
+            </p>{/each}
+        </article>
+      {:else}<p>No matching activity.</p>{/each}
+      {#if more}<button
+          class="soft"
+          onclick={() => {
+            limit += 100;
+            void refresh();
+          }}
+        >
+          Load older activity
+        </button>{/if}{/if}
+  {:else if selected === "Settings"}
+    <section class="settings-head">
+      <div class="eyebrow">YOUR SERVER</div>
+      <h1>Integrations</h1>
+      <p>
+        Manage your media ecosystem. Configuration status is not a connectivity
+        test.
+      </p>
+      <button class="primary" onclick={loadSettings} disabled={settingsLoading}>
+        Refresh status
+      </button>
+    </section>
+    {#if settingsError}<p role="alert">
+        {settingsError}
+      </p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
+      <h2>Catalog providers</h2>
+      <div class="integration-grid">
+        {#each providers as provider}<article class="integration-card">
+            <strong>{provider.name}</strong><small>
+              {provider.discovery ? "Discovery available" : "Discovery pending"}
+            </small><small>
+              {provider.acquisition
+                ? "Approved sources configured"
+                : "Acquisition disabled"}
+            </small>
+          </article>{/each}
+      </div>
+      <h2>Acquisition engines</h2>
+      <button class="primary" onclick={loadEngines}>
+        Check engines
+      </button>{#if enginesError}<p role="alert">{enginesError}</p>{/if}
+      <div class="integration-grid">
+        {#each engines as engine}<article class="integration-card">
+            <strong>{engine.name}</strong><small>{engine.message}</small>
+          </article>{/each}
+      </div>
+      <h2>Server connections</h2>
+      <div class="integration-grid">
+        {#each integrations as integration}<article class="integration-card">
+            <strong>{integration.name}</strong><small>
+              {integration.configured
+                ? "Configured · untested"
+                : "Not configured"}
+            </small><code>
+              {integration.setting}
+            </code>{#if integration.setting === "REQUEST_ABS_URL"}<button
+                class="primary"
+                disabled={libraryTesting || !integration.configured}
+                onclick={checkLibrary}
+              >
+                {libraryTesting ? "Checking…" : "Verify library access"}
+              </button>{#if libraryStatus}<small aria-live="polite">
+                  {libraryStatus}
+                </small>{/if}{/if}{#if testable.includes(integration.setting)}<button
+                class="primary"
+                disabled={!integration.configured ||
+                  testing[integration.setting]}
+                onclick={() => testConnection(integration.setting)}
+              >
+                {testing[integration.setting] ? "Testing…" : "Test connection"}
+              </button>{#if testResults[integration.setting]}<small
+                  aria-live="polite"
+                >
+                  {testResults[integration.setting]}
+                </small>{/if}{:else}<small>
+                Connection adapter pending
+              </small>{/if}
+          </article>{/each}
+      </div>{/if}
+  {/if}
+</main>
+<dialog
+  bind:this={dialog}
+  aria-labelledby="title"
+  onclose={() => (preview = null)}
+>
+  {#if preview}
+    {@const book = preview}
+    {@const job = current(book)}
+    <button
+      class="close"
+      aria-label="Close preview"
+      onclick={() => dialog.close()}
+    >
+      <X />
+    </button>
+    <div class="eyebrow">
+      {book.brief
+        ? "Classic selection"
+        : book.recording
+          ? "LibriVox recording"
+          : "Open Library work"}
+    </div>
+    <h2 id="title">{book.title}</h2>
+    <strong>{book.author_name.join(", ")}</strong>
+    <p class="summary">
+      {summaries[book.key]?.text ??
+        summaries[book.key]?.error ??
+        (summaries[book.key]
+          ? "No description available."
+          : "Loading description…")}
+    </p>
+    {#if summaries[book.key]?.error}<button onclick={() => loadSummary(book)}>
+        Retry description
+      </button>{/if}
+    <small>Audiobookshelf · {ownership[book.key]?.state ?? "Checking…"}</small>
+    {#each ownership[book.key]?.links ?? [] as link}{#if link.url}<a
+          href={link.url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open in Audiobookshelf ↗
+        </a>{/if}{/each}
+    <div class="actions">
+      {#if book.brief}
+        <button class="primary" onclick={() => find(book.title, "audio")}>
+          Find recordings
+        </button><button class="soft" onclick={() => find(book.title, "books")}>
+          Find book
+        </button>
+      {:else}
+        {#if job && !["cancelled", "failed"].includes(job.state)}<button
+            class="primary"
+            onclick={() => {
+              dialog.close();
+              navigate("Activity");
+            }}
+          >
+            {job.state} · View activity
+          </button>
+        {:else}<button
+            class="primary"
+            disabled={busy || !queue?.enabled}
+            onclick={() =>
+              mutate("requests", { key: book.key, title: book.title })}
+          >
+            {busy
+              ? "Saving…"
+              : queue?.enabled
+                ? "Request " + (book.recording ? "recording" : "book")
+                : "Queue unavailable"}
+          </button>{/if}
+        {#if !book.recording}<button
+            class="soft"
+            onclick={() => find(book.title, "audio")}
+          >
+            Find recordings
+          </button>{/if}
+      {/if}
+    </div>
+    {#if !book.brief}<small>
+        {#if sources?.enabled}
+          {#each sources.results as candidate, i}
+            <span>
+              {i === 0 ? "First choice" : "Alternative"} · {candidate.engine} · {candidate.tracks}
+              tracks · {size(candidate.bytes)}
+            </span><br />
+          {:else}No approved source yet. Your request will stay pending.{/each}
+        {:else if sources}Automatic acquisition is off.{:else}Source status
+          unavailable.{/if}
+      </small>{/if}
+    <div role="status">{notice}</div>
+  {/if}
 </dialog>
