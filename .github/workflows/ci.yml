@@ -55,8 +55,16 @@ jobs:
       - name: Smoke test exact image
         run: |
           docker run -d --name request -p 127.0.0.1:8787:8787 request:ci
-          curl --retry 15 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8787/readyz
-          curl --fail http://127.0.0.1:8787/
+          # Docker can reset forwarded connections before Request binds its socket.
+          curl --fail --silent --show-error --output /dev/null \
+            --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 30 \
+            --max-time 5 http://127.0.0.1:8787/readyz
+          curl --fail --silent --show-error --max-time 5 --output /dev/null http://127.0.0.1:8787/
+      - name: Show container diagnostics
+        if: failure()
+        run: |
+          docker ps -a --filter name=request
+          docker logs --tail 100 request
       - uses: docker/login-action@v3
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
