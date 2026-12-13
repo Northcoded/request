@@ -3,6 +3,25 @@ import { Aperture, Compass, Film, Tv, Headphones, Music2, ArrowUpRight, Search }
 import { onMount } from 'svelte';
 import '../app.css';
 const sections = [{name:'Movies',icon:Film,desc:'Stories worth watching'},{name:'Series',icon:Tv,desc:'Your next obsession'},{name:'Audiobooks',icon:Headphones,desc:'Get lost in a story'},{name:'Music',icon:Music2,desc:'Find your next favourite'}];
+type Book = {key:string;title:string;author_name:string[];first_publish_year:number|null;cover_i:number|null};
+let books = $state<Book[]>([]);
+let loading = $state(false);
+let searched = $state(false);
+let error = $state('');
+let bookQuery = $state('');
+let generation = 0;
+async function searchBooks(event: SubmitEvent) {
+  event.preventDefault();
+  const id = ++generation;
+  loading = true; searched = true; error = ''; books = [];
+  try {
+    const response = await fetch('/api/v1/books/search?q='+encodeURIComponent(bookQuery.trim()), {signal:AbortSignal.timeout(15000)});
+    if (!response.ok) throw new Error(await response.text());
+    const results: Book[] = await response.json();
+    if(id===generation) books=results;
+  } catch(e) { if(id===generation) error=e instanceof Error ? e.message : 'Search failed'; }
+  finally { if(id===generation) loading=false; }
+}
 let selected = $state('Discover');
 let query = $state('');
 let status = $state('Checking API');
@@ -16,5 +35,9 @@ function navigate(name:string){selected=name;query=''}
 {#if selected==='Discover'}
 {#if !query}<section class="hero"><div class="eyebrow">YOUR MEDIA. REIMAGINED.</div><h1>Your next<br/><em>obsession.</em></h1><p>Movies, series, audiobooks and music.<br/>One beautifully connected place.</p><button class="primary" onclick={()=>navigate('Audiobooks')}>Explore audiobooks <ArrowUpRight size={18}/></button></section>{/if}
 <h2>{query?'Matching sections':'Explore your world'}</h2><div class="grid">{#each filtered as s}<button class="card" onclick={()=>navigate(s.name)}><div class="art"><s.icon size={52} strokeWidth={1.2}/></div><strong>{s.name}</strong><small>{s.desc}</small></button>{:else}<p>No matching sections.</p>{/each}</div>
+{:else if selected==='Audiobooks'}
+<section class="hero book-hero"><div class="eyebrow">THE LISTENING ROOM</div><h1>Find your next<br/><em>great story.</em></h1><p>Explore real book titles and authors from Open Library. Audiobook editions and availability are not verified yet.</p>
+<form class="book-search" onsubmit={searchBooks}><label><Search size={18}/><input aria-label="Book title or author" placeholder="Search title or author" bind:value={bookQuery} required minlength={2} maxlength={120}/></label><button class="primary" disabled={loading || bookQuery.trim().length<2}>Search</button></form></section>
+<div aria-live="polite">{#if loading}<p>Searching Open Library…</p>{:else if error}<p role="alert">{error}</p>{:else if searched && !books.length}<p>No matching books. Try another title or author.</p>{:else if books.length}<h2>Book discovery · {books.length} results</h2><div class="book-grid">{#each books as book (book.key)}<article class="book-card">{#if book.cover_i}<img src={'https://covers.openlibrary.org/b/id/'+book.cover_i+'-M.jpg'} alt="" loading="lazy" referrerpolicy="no-referrer"/>{:else}<div class="book-fallback"><Headphones size={38}/></div>{/if}<strong>{book.title}</strong><small>{book.author_name.join(', ') || 'Unknown author'}{book.first_publish_year ? ' · '+book.first_publish_year : ''}</small>{#if /^\/works\/OL[0-9]+W$/.test(book.key)}<a href={'https://openlibrary.org'+book.key} target="_blank" rel="noreferrer">Book details ↗</a>{/if}</article>{/each}</div><p class="credit">Metadata and covers from <a href="https://openlibrary.org" target="_blank" rel="noreferrer">Open Library</a>. Book results are not confirmed audiobook editions.</p>{/if}</div>
 {:else}<section class="hero"><div class="eyebrow">COMING IN A FUTURE MILESTONE</div><h1>{selected}</h1><p>Live catalog and requests are not connected yet.</p><button class="primary" onclick={()=>navigate('Discover')}>Back to discover</button></section>{/if}
-<footer>Request · Foundation preview. No live media integrations enabled.</footer></main></div>
+<footer>Request · Foundation preview. Open Library discovery · Acquisition disabled.</footer></main></div>
