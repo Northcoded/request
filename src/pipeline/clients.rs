@@ -1,0 +1,256 @@
+use super::*;
+use reqwest::{Client, RequestBuilder, Url};
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+
+const NETWORK: &str = "Client connection failed";
+const INVALID: &str = "Unexpected client response";
+pub(super) struct Clients {
+    http: Client,
+    sid: Mutex<Option<String>>,
+}
+fn endpoint(service: &str, path: &str) -> Result<Url> {
+    let base = env(&format!("{service}_URL"));
+    let url = Url::parse(base.trim_end_matches('/')).map_err(|_| "Missing service URL")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Invalid service URL");
+    }
+    Url::parse(&format!("{}{path}", base.trim_end_matches('/'))).map_err(|_| INVALID)
+}
+async fn send(req: RequestBuilder) -> Result<reqwest::Response> {
+    let r = req.send().await.map_err(|_| NETWORK)?;
+    if !r.status().is_success() {
+        return Err("Service rejected request");
+    }
+    Ok(r)
+}
+async fn read(req: RequestBuilder) -> Result<Value> {
+    let r = send(req).await?;
+    decode(r).await
+}
+async fn decode(mut r: reqwest::Response) -> Result<Value> {
+    let mut data = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|_| NETWORK)? {
+        if data.len() + chunk.len() > 8_000_000 {
+            return Err(INVALID);
+        }
+        data.extend_from_slice(&chunk)
+    }
+    serde_json::from_slice(&data).map_err(|_| INVALID)
+}
+impl Clients {
+    pub(super) fn new() -> Result<Self> {
+        endpoint("ABS", "")?;
+        if env("ABS_TOKEN").is_empty() || !safe(&env("ABS_LIBRARY_ID")) {
+            return Err("Missing Audiobookshelf settings");
+        }
+        Ok(Self {
+            http: Client::builder()
+                .timeout(Duration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| NETWORK)?,
+            sid: Mutex::new(None),
+        })
+    }
+    async fn qb(&self, post: bool) -> Result<RequestBuilder> {
+        let mut sid = self.sid.lock().await;
+        let origin = endpoint("QBIT", "")?.origin().ascii_serialization();
+        if sid.is_none() {
+            let r = send(
+                self.http
+                    .post(endpoint("QBIT", "/api/v2/auth/login")?)
+                    .header("Origin", &origin)
+                    .form(&[
+                        ("username", env("QBIT_USERNAME")),
+                        ("password", env("QBIT_PASSWORD")),
+                    ]),
+            )
+            .await?;
+            *sid = Some(
+                r.headers()
+                    .get_all("set-cookie")
+                    .iter()
+                    .filter_map(|v| v.to_str().ok()?.split(';').next())
+                    .find(|s| s.starts_with("SID="))
+                    .ok_or("qBittorrent login failed")?
+                    .to_string(),
+            );
+        }
+        let req = if post {
+            self.http.post(endpoint("QBIT", "/api/v2/torrents/add")?)
+        } else {
+            self.http.get(endpoint("QBIT", "/api/v2/torrents/info")?)
+        };
+        Ok(req
+            .header("Origin", origin)
+            .header("Cookie", sid.as_ref().unwrap()))
+    }
+    fn soul(&self, s: &Source, post: bool) -> Result<RequestBuilder> {
+        let mut u = endpoint("SLSKD", "/api/v0/transfers/downloads")?;
+        u.path_segments_mut().map_err(|_| INVALID)?.push(&s.peer);
+        Ok(if post {
+            self.http.post(u)
+        } else {
+            self.http.get(u)
+        }
+        .header("X-API-Key", env("SLSKD_API_KEY")))
+    }
+    pub(super) async fn submit(&self, s: &Source) -> Result<()> {
+        match s.engine.as_str() {
+            "qbittorrent" => {
+                let form = reqwest::multipart::Form::new()
+                    .text("urls", format!("magnet:?xt=urn:btih:{}", s.hash));
+                let r = send(self.qb(true).await?.multipart(form)).await?;
+                if r.text().await.map_err(|_| NETWORK)?.trim() != "Ok." {
+                    return Err("Torrent submission rejected");
+                }
+            }
+            "slskd" => {
+                let files: Vec<_> = s
+                    .tracks
+                    .iter()
+                    .map(|t| json!({"filename":t.remote,"size":t.bytes}))
+                    .collect();
+                send(self.soul(s, true)?.json(&files)).await?;
+            }
+            _ => return Err(INVALID),
+        }
+        Ok(())
+    }
+    pub(super) async fn poll(&self, s: &Source) -> Result<Option<(i64, Option<i64>, bool)>> {
+        match s.engine.as_str() {
+            "local" => Ok(Some((s.size(), None, true))),
+            "qbittorrent" => {
+                let result = read(self.qb(false).await?.query(&[("hashes", &s.hash)])).await;
+                if result.is_err() {
+                    *self.sid.lock().await = None
+                }
+                let data = result?;
+                let Some(t) = data.as_array().ok_or(INVALID)?.iter().find(|v| {
+                    v["hash"]
+                        .as_str()
+                        .is_some_and(|h| h.eq_ignore_ascii_case(&s.hash))
+                }) else {
+                    return Ok(None);
+                };
+                let state = t["state"].as_str().ok_or(INVALID)?;
+                if matches!(state, "error" | "missingFiles") {
+                    return Err("Transfer failed");
+                }
+                let size = t["size"].as_i64().ok_or(INVALID)?;
+                if size == 0 && state == "metaDL" {
+                    return Ok(Some((0, None, false)));
+                }
+                if size != s.size() {
+                    return Err("Torrent size differs from approved files");
+                }
+                let left = t["amount_left"]
+                    .as_i64()
+                    .filter(|v| (0..=size).contains(v))
+                    .ok_or(INVALID)?;
+                let complete = left == 0
+                    && t["progress"].as_f64() == Some(1.)
+                    && !state.starts_with("checking")
+                    && state != "moving";
+                Ok(Some((size - left, t["dlspeed"].as_i64(), complete)))
+            }
+            "slskd" => {
+                let response = self.soul(s, false)?.send().await.map_err(|_| NETWORK)?;
+                if response.status() == reqwest::StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
+                if !response.status().is_success() {
+                    return Err("slskd rejected transfer lookup");
+                }
+                let data = decode(response).await?;
+                let dirs = data["directories"]
+                    .as_array()
+                    .or_else(|| data.as_array())
+                    .ok_or(INVALID)?;
+                let files: Vec<_> = dirs
+                    .iter()
+                    .flat_map(|d| {
+                        d["files"]
+                            .as_array()
+                            .map(Vec::as_slice)
+                            .unwrap_or_else(|| std::slice::from_ref(d))
+                    })
+                    .collect();
+                let (mut done, mut speed, mut complete, mut found) = (0, Some(0i64), true, false);
+                for track in &s.tracks {
+                    let Some(f) = files
+                        .iter()
+                        .rev()
+                        .find(|f| f["filename"] == track.remote && f["size"] == track.bytes)
+                    else {
+                        complete = false;
+                        continue;
+                    };
+                    found = true;
+                    let state = f["state"].as_str().ok_or(INVALID)?;
+                    if ["Errored", "Cancelled", "Rejected", "TimedOut", "Aborted"]
+                        .iter()
+                        .any(|x| state.contains(x))
+                    {
+                        return Err("Transfer failed");
+                    }
+                    let n = f["bytesTransferred"]
+                        .as_i64()
+                        .filter(|v| (0..=track.bytes).contains(v))
+                        .ok_or(INVALID)?;
+                    done += n;
+                    complete &= state.contains("Succeeded") && n == track.bytes;
+                    speed = speed.and_then(|v| v.checked_add(f["averageSpeed"].as_f64()? as i64));
+                }
+                Ok(found.then_some((done, speed, complete)))
+            }
+            _ => Err(INVALID),
+        }
+    }
+    pub(super) async fn scan(&self, dest: &str, trigger: bool) -> Result<String> {
+        let mut url = endpoint("ABS", "/api/libraries")?;
+        url.path_segments_mut()
+            .map_err(|_| INVALID)?
+            .push(&env("ABS_LIBRARY_ID"));
+        let token = env("ABS_TOKEN");
+        if trigger {
+            send(self.http.post(format!("{url}/scan")).bearer_auth(&token)).await?;
+        }
+        for page in 0..100 {
+            let body = read(
+                self.http
+                    .get(format!("{url}/items"))
+                    .bearer_auth(&token)
+                    .query(&[("limit", 100), ("page", page)]),
+            )
+            .await?;
+            let items = body["results"].as_array().ok_or(INVALID)?;
+            for item in items {
+                if item["path"]
+                    .as_str()
+                    .and_then(|p| Path::new(p).file_name())
+                    .is_some_and(|n| n == dest)
+                    && item["isMissing"] != true
+                    && item["isInvalid"] != true
+                    && item["mediaType"] == "book"
+                {
+                    return item["id"]
+                        .as_str()
+                        .filter(|id| safe(id))
+                        .map(str::to_owned)
+                        .ok_or(INVALID);
+                }
+            }
+            if items.len() < 100 {
+                break;
+            }
+        }
+        Err("Awaiting Audiobookshelf indexing")
+    }
+}

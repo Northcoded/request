@@ -457,3 +457,8 @@ dialog [role="status"] {
     transition: none !important;
   }
 }
+progress {
+  width: 100%;
+  accent-color: var(--accent);
+  margin-top: 12px;
+}

@@ -103,6 +103,12 @@
     authors: { first_name: string; last_name: string }[];
   };
   type Job = {
+    source: string | null;
+    bytes_done: number | null;
+    bytes_total: number | null;
+    speed: number | null;
+    error: string | null;
+    item_id: string | null;
     job_id: number;
     external_id: string;
     provider: string;
@@ -241,8 +247,9 @@
   onMount(() => {
     void refresh();
     const poll = setInterval(() => {
-      if (!live || queueError) void refresh();
-    }, 20000);
+      if (!live || queueError || (selected === "Activity" && active))
+        void refresh();
+    }, 4000);
     return () => {
       disposed = true;
       source?.close();
@@ -441,7 +448,31 @@
     clearTimeout(hoverTimer);
     hovered = "";
   }
+  type SourceList = {
+    enabled: boolean;
+    results: {
+      engine: string;
+      tracks: number;
+      bytes: number;
+      priority: number;
+    }[];
+  };
+  let sources = $state<SourceList>();
+  function size(bytes: number) {
+    return bytes < 1024
+      ? bytes + " B"
+      : bytes < 1048576
+        ? (bytes / 1024).toFixed(1) + " KiB"
+        : (bytes / 1048576).toFixed(1) + " MiB";
+  }
   function openPreview(book: Book) {
+    sources = undefined;
+    if (!book.brief && queue?.enabled)
+      void api("sources?key=" + encodeURIComponent(book.key))
+        .then((data) => {
+          if (preview?.key === book.key) sources = data;
+        })
+        .catch(() => {});
     endHover();
     notice = "";
     preview = book;
@@ -710,7 +741,7 @@
         </code> on your trusted LAN to enable requests.
       </p>{:else}
       <p>
-        {active} active · Requests are saved here. Automatic downloads are disabled.
+        {active} active · Transfers start only for approved sources.
       </p>
       <div class="actions">
         {#each ["All", "Active", "Transfers", "History"] as f}<button
@@ -734,6 +765,31 @@
             </div>
             <b>{job.state.replaceAll("_", " ")}</b>
           </div>
+          {#if job.source}<small>Source · {job.source}</small>{/if}
+          {#if job.state === "transferring" && job.bytes_total && job.bytes_done !== null}
+            <progress
+              aria-label="Transferred bytes"
+              value={job.bytes_done}
+              max={job.bytes_total}
+            ></progress>
+            <small>
+              {size(job.bytes_done)} of {size(job.bytes_total)}
+              {#if job.speed !== null}
+                · {size(job.speed)}/s{/if}
+              {#if job.speed && job.speed > 0}
+                · about {Math.ceil(
+                  (job.bytes_total - job.bytes_done) / job.speed,
+                )} s left{/if}
+            </small>
+          {/if}
+          {#if job.error}<small role="status">{job.error}</small>{/if}
+          {#if job.item_id}<a
+              href={"/api/v1/activity/" + job.job_id + "/open"}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open in Audiobookshelf ↗
+            </a>{/if}
           <div class="actions">
             <button
               aria-expanded={!!history[job.job_id]}
@@ -793,7 +849,7 @@
               {provider.discovery ? "Discovery available" : "Discovery pending"}
             </small><small>
               {provider.acquisition
-                ? "Acquisition available"
+                ? "Approved sources configured"
                 : "Acquisition disabled"}
             </small>
           </article>{/each}
@@ -922,7 +978,15 @@
       {/if}
     </div>
     {#if !book.brief}<small>
-        Requests are saved locally. Downloads are disabled.
+        {#if sources?.enabled}
+          {#each sources.results as candidate, i}
+            <span>
+              {i === 0 ? "First choice" : "Alternative"} · {candidate.engine} · {candidate.tracks}
+              tracks · {size(candidate.bytes)}
+            </span><br />
+          {:else}No approved source yet. Your request will stay pending.{/each}
+        {:else if sources}Automatic acquisition is off.{:else}Source status
+          unavailable.{/if}
       </small>{/if}
     <div role="status">{notice}</div>
   {/if}

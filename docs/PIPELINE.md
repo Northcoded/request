@@ -1,0 +1,56 @@
+# Audiobook acquisition on a trusted LAN
+
+This opt-in worker handles recordings you own or have permission to download and share. Every device with queue access can trigger approved transfers, including seeding by qBittorrent. Review pending requests before enabling it. Do not publish the unauthenticated queue. Run one Request instance per database.
+
+## Try a personal recording first
+
+1. Back up the stopped instance's data volume, including the SQLite files. Use a test library first. Keep existing services and Jellyseerr running. Build from the feature branch. The stable image may predate this work.
+2. Create a private output directory with empty sibling subdirectories named `staging` and `books`. Mount the parent once so Linux can rename across those directories. Give the rootless container's mapped UID 10001 read/write access to that dedicated output only. Mount only `books` into Audiobookshelf as a book library folder. Record the library ID. Keep the staging directory private and outside its scans.
+3. Choose a separate inbox directory containing only authorized files. Request reads this mount. Use the host path of the download clients' completed output, or a parent with separate subfolders. Keep original files in place. Avoid hardlinks, symlinks and untrusted writers. On Bazzite check SELinux sharing and user namespace permissions before enabling. Never recursively relabel an existing library for this app.
+4. Obtain the exact request key from the catalog or GET /api/v1/requests. For LibriVox prepend `librivox:` to external_id. Open Library work keys already include `/works/`. Mapping a work to a recording is an explicit operator decision. Generate a JSON array using Python 3 on the host, replacing the example key and paths. Use a new destination file.
+
+```sh
+python3 tools/approve_audio.py /srv/request-inbox librivox:42 "Example Book" \
+  "Example/01.mp3" "Example/02.mp3" --rights "My own recording" > sources.json
+```
+
+5. Set the following in the stack's private environment. Leave the worker off until the paths, permissions and source records are correct. Both switches default to false. The overlay maps HOST_AUDIO_INBOX to REQUEST_INBOX (/inbox), HOST_SOURCE_CATALOG to REQUEST_SOURCES (/config/sources.json), and HOST_AUDIO_OUTPUT to /output. REQUEST_STAGING_DIR and REQUEST_IMPORT_DIR point to /output/staging and /output/books. These four container variables are required when running the worker without the overlay.
+
+```dotenv
+REQUEST_ENABLE_LAN_QUEUE=true
+REQUEST_ENABLE_ACQUISITION=true
+HOST_AUDIO_INBOX=/srv/request-inbox
+HOST_AUDIO_OUTPUT=/srv/request-output
+HOST_SOURCE_CATALOG=/srv/request-config/sources.json
+REQUEST_ABS_URL=https://your-audiobookshelf-host
+REQUEST_ABS_LIBRARY_ID=your-book-library-id
+REQUEST_ABS_TOKEN=your-private-token
+```
+
+Use a URL reachable by both Request and your browser. The token needs library list-items and scan access. Store secrets outside source control. In Arcane merge the overlay with the base service and preserve your existing volume name and LAN port mapping. From the same Compose project the equivalent command is
+
+```sh
+podman compose -f compose.yaml -f deploy/acquisition.compose.yaml up -d --build
+```
+
+Base Compose binds loopback only. The overlay adds no new ports. A catalog is read at startup. Recreate the container after replacing a bind-mounted file. A matching pending request can start immediately. To pause future work set REQUEST_ENABLE_ACQUISITION=false and recreate. Transfers already accepted by clients continue there.
+
+## Source catalog and clients
+
+The catalog is a JSON array. Combine entries into a single array, in playback order within each entry. The helper calculates byte counts and SHA-256 hashes. For remote files use trusted publisher or owner manifests supplied ahead of time. Never guess checksums. Each entry has key, title, rights (private permission note), engine, optional priority (0–255) and tracks. Every track needs path relative to the inbox, bytes and sha256. Use lowercase m4b, mp3, m4a, flac, opus or ogg extensions. Maximum 500 tracks, 10 GB per track and 20 GB per recording.
+
+- local reads the listed files directly.
+- qbittorrent requires REQUEST_QBIT_URL, REQUEST_QBIT_USERNAME, REQUEST_QBIT_PASSWORD and a source hash containing the approved 40-digit hexadecimal v1 infohash. Use a dedicated client with its default save location mapped into the inbox. The worker submits a hash-only magnet and monitors the hash. Use torrents whose selected size equals the sum of approved tracks. No extra artwork or archives. Check client seeding policy and redistribution rights first. The external client controls download size and location.
+- slskd requires REQUEST_SLSKD_URL, REQUEST_SLSKD_API_KEY, a source peer and a remote filename on each track. Use an authorized share. The remote filename is the exact path as reported by the peer, with JSON backslashes escaped. The local path must follow your completed-folder layout.
+
+GET /api/v1/sources?q=title searches approved titles. Use ?key=librivox:42 for an exact recording. Results exclude peer details, filenames, hashes and secrets. Preview shows the highest priority match first. Ties prefer local, then all-M4B, then manifest order. No arbitrary indexer or peer searches. An unmatched request stays pending. A selected source is pinned to that attempt. If it fails, repair the configuration or adjust ranking, restart and retry. No automatic fallback to a different edition.
+
+## What to check
+
+Activity shows state events plus periodically refreshed byte counts, speed and estimated seconds remaining when reported. slskd speed is an average. The worker handles up to eight due jobs per pass, serially. A slow probe or service can delay other updates. Cancel pending requests in Request. Manage an accepted transfer in its client. Jobs persist through restart. For uncertain submissions the worker polls before allowing a manual retry. A failed client job may require clearing the failed entry there first.
+
+After completion the worker copies into private staging, verifies ordered files against their byte counts and SHA-256, checks for an audio stream and positive duration with FFprobe, then atomically publishes a numbered folder without replacement. This checks structure and provenance, not full audio decoding. An identical existing folder is verified again. A conflicting folder is preserved. The worker requests a scan and checks up to 10,000 items for the exact destination folder name and book ID. Keep destination folder names unique across the target library. If indexing takes longer than the retry window, check the scan and retry. Published files remain intact. Completion exposes an Audiobookshelf link.
+
+## Reproducible checks
+
+On Linux with Rust stable, Python 3, FFmpeg and FFprobe run `cargo build --locked`, `cargo test --locked`, `cargo clippy --locked -- -D warnings`, `python3 tests/queue_smoke.py` and `python3 tests/pipeline_smoke.py`. The pipeline test uses temporary folders, a generated MP3 and loopback client fixtures. It exercises both submissions, progress, restart, ranking, malformed input, conflicts, checksums and scan reconciliation. Real service compatibility needs a controlled test on your versions. For the frontend run `npm ci && npm run check && npm run build` in web, then `python3 tests/ui_smoke.py` from the repository root with Playwright Chromium installed.
