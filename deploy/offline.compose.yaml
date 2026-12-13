@@ -1,0 +1,9 @@
+services:
+  request:
+    environment:
+      REQUEST_ENABLE_OFFLINE: "true"
+      REQUEST_OFFLINE_INBOX: /offline-input
+      REQUEST_OFFLINE_INDEX: /offline-approvals
+    volumes:
+      - ${HOST_OFFLINE_INBOX:?Set HOST_OFFLINE_INBOX}:/offline-input:ro
+      - ${HOST_OFFLINE_INDEX:?Set HOST_OFFLINE_INDEX}:/offline-approvals:ro

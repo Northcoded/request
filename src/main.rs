@@ -49,9 +49,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
     sqlx::migrate!().run(&db).await?;
+    pipeline::offline::start(db.clone(), &data).await?;
     let pipeline = pipeline::start(db.clone()).await?;
     let app = Router::new()
         .route("/healthz", get(health))
+        .route("/api/v1/offline",get(pipeline::offline::status))
         .route("/api/v1/sources", get(pipeline::search))
         .route("/readyz", get(ready))
         .route("/api/v1/health", get(health))

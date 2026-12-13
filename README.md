@@ -29,3 +29,5 @@ This development branch supports catalog discovery, a shared request queue and o
 Rust (Axum/Tokio/SQLx/SQLite) backend, Svelte 5 + SvelteKit + TypeScript frontend, typed OpenAPI contracts, SQLite WAL, server-sent events and a single production web/API container. Avoid separate Redis, PostgreSQL, Kubernetes or external AI dependencies in v0.1.
 
 **Important:** Existing applications must not be modified or replaced during early development. Keep Jellyseerr operational until full feature parity is proven. Integrations and provider access/terms require verification before implementation.
+
+[Offline backup setup and loan expiry](docs/OFFLINE.md)

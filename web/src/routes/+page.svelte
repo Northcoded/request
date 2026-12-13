@@ -381,6 +381,7 @@
       .catch(() => {});
     void refresh();
     const poll = setInterval(() => {
+      if (selected === "Settings" && queue?.enabled) void loadOffline();
       if (!live || queueError || (selected === "Activity" && active))
         void refresh();
     }, 4000);
@@ -423,6 +424,38 @@
       notice = "History unavailable.";
     }
   }
+  type OfflineRecord = {
+    id: number;
+    title: string;
+    state: string;
+    token: string;
+    bytes: number;
+    checked: number | null;
+    expires: number | null;
+    error: string | null;
+  };
+  let offline = $state<{ enabled: boolean; records: OfflineRecord[] }>(),
+    offlineError = $state(""),
+    offlineBusy = $state(false);
+  async function loadOffline() {
+    if (offlineBusy) return;
+    offlineBusy = true;
+    try {
+      offline = await api("offline");
+      offlineError = "";
+    } catch {
+      offlineError =
+        "Backup status is unavailable. Check the LAN queue setting.";
+    } finally {
+      offlineBusy = false;
+    }
+  }
+  let storedBytes = $derived(
+    offline?.records.reduce(
+      (sum, r) => sum + (r.state === "verified" ? r.bytes : 0),
+      0,
+    ) ?? 0,
+  );
   function navigate(name: string) {
     selected = name;
     notice = "";
@@ -435,6 +468,7 @@
     if (name === "Settings") {
       draft = { ...prefs };
       saved = "";
+      void loadOffline();
       void loadSettings();
       void loadEngines();
     }
@@ -1087,6 +1121,50 @@
       <button class="primary" onclick={loadSettings} disabled={settingsLoading}>
         Refresh status
       </button>
+    </section>
+    <section class="prefs">
+      <div class="line">
+        <h2>Offline backups</h2>
+        <button onclick={loadOffline} disabled={offlineBusy}>
+          <RefreshCw size={16} />Refresh
+        </button>
+      </div>
+      {#if offlineError}<p role="alert">{offlineError}</p>
+      {:else if offline}
+        <p>
+          {offline.enabled
+            ? "Monitoring approved files"
+            : "New backups disabled"} · {size(storedBytes)} verified
+        </p>
+        <small>
+          Loan deadlines apply only to the server’s offline copies. Originals
+          are untouched.
+        </small>
+        {#each offline.records as record (record.id)}
+          <article>
+            <div class="line">
+              <strong>{record.title}</strong><b>{record.state}</b>
+            </div>
+            <small>
+              {record.expires
+                ? (record.state === "expired" ? "Expired " : "Due ") +
+                  new Date(record.expires * 1000).toLocaleString()
+                : "Owned"} · {size(record.bytes)}
+            </small>
+            {#if record.checked}<small>
+                Last checked {new Date(record.checked * 1000).toLocaleString()}
+              </small>{/if}
+            {#if record.error}<p role="alert">{record.error}</p>{/if}
+            {#if record.state === "verified"}<details>
+                <summary>Locate on server</summary><code>
+                  offline/{record.token}-*
+                </code><small>
+                  Relative to the Request data directory, in playback order.
+                </small>
+              </details>{/if}
+          </article>
+        {:else}<p>No backup records yet.</p>{/each}
+      {:else}<p>Checking backup status…</p>{/if}
     </section>
     <section class="prefs">
       <h2>Search preferences</h2>

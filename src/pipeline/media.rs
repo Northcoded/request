@@ -6,7 +6,7 @@ use std::{
     os::unix::fs::{MetadataExt, OpenOptionsExt},
 };
 const IO: &str = "Check approved paths, free space and permissions";
-fn copy_file(src: &Path, out: Option<&Path>, track: &Track) -> Result<()> {
+pub(super) fn copy_file(src: &Path, out: Option<&Path>, track: &Track) -> Result<()> {
     // Resolve each component against an already-open directory descriptor.
     let mut input = File::open("/").map_err(|_| IO)?;
     for component in src.components().skip(1) {
@@ -47,7 +47,7 @@ fn copy_file(src: &Path, out: Option<&Path>, track: &Track) -> Result<()> {
     }
     Ok(())
 }
-async fn probe(path: &Path) -> Result<()> {
+pub(super) async fn probe(path: &Path) -> Result<()> {
     let bad = "Audio verification failed";
     let output = tokio::time::timeout(
         Duration::from_secs(45),
@@ -87,7 +87,7 @@ async fn probe(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn publish_dir(stage: &Path, dest: &Path) -> Result<()> {
+pub(super) fn publish_dir(stage: &Path, dest: &Path) -> Result<()> {
     let a = CString::new(stage.as_os_str().as_encoded_bytes()).map_err(|_| IO)?;
     let b = CString::new(dest.as_os_str().as_encoded_bytes()).map_err(|_| IO)?;
     // Both paths are NUL-terminated and live until the syscall returns.

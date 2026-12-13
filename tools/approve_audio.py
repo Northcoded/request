@@ -1,5 +1,6 @@
 """Print a catalog entry for a personal recording. Input files are never changed."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -17,7 +18,25 @@ parser.add_argument("--export-index", type=Path, help="Publish a completed audio
 parser.add_argument("--asin", help="Exact ten-character audiobook edition ASIN")
 parser.add_argument("--parts", help="Inbox-relative directory of numbered, authorized MP3 files")
 parser.add_argument("--expected-parts", type=int, help="Known complete part count, including the last part")
+parser.add_argument("--offline-index", type=Path, help="Publish only to the private offline backup index")
+kind = parser.add_mutually_exclusive_group()
+kind.add_argument("--owned", action="store_true", help="Permanent local backup")
+kind.add_argument("--expires", help="Loan deadline, ISO 8601 with UTC offset")
 args = parser.parse_args()
+deadline = None
+if args.offline_index:
+    if args.export_index or not (args.owned or args.expires):
+        parser.error("Offline backups require --owned or --expires and cannot use --export-index")
+    if args.expires:
+        try:
+            due = datetime.fromisoformat(args.expires.replace("Z", "+00:00"))
+            if due.tzinfo is None or due <= datetime.now(timezone.utc):
+                raise ValueError
+            deadline = int(due.timestamp())
+        except ValueError:
+            parser.error("Use a future deadline including timezone, e.g. 2030-01-15T14:00:00-05:00")
+elif args.owned or args.expires:
+    parser.error("Ownership and deadlines require --offline-index")
 root = args.root.resolve(strict=True)
 if args.parts:
     if args.tracks:
@@ -62,10 +81,10 @@ if args.asin:
     if not re.fullmatch(r"[a-zA-Z0-9]{10}", args.asin):
         parser.error("Expected a ten-character audiobook ASIN")
     record["asin"] = args.asin.upper()
-if args.export_index is None:
+if not (args.export_index or args.offline_index):
     print(json.dumps([record], indent=2))
 else:
-    index = args.export_index.resolve(strict=True)
+    index = (args.offline_index or args.export_index).resolve(strict=True)
     if index.is_relative_to(root) or root.is_relative_to(index):
         parser.error("Separate the private index and media inbox")
     if not re.fullmatch(r"(?:librivox:[1-9][0-9]{0,15}|/works/OL[1-9][0-9]{0,15}W)", args.key):
@@ -79,7 +98,10 @@ else:
                    not all(map(safe, Path(t["path"]).parts)) for t in tracks)
             or sum(t["bytes"] for t in tracks)>20_000_000_000):
         parser.error("Invalid title, rights, path, size or track list")
-    record["engine"] = "audiobook-dl"
+    if args.offline_index:
+        record = dict(kind="owned" if args.owned else "loan", expires=deadline, source=record)
+    else:
+        record["engine"] = "audiobook-dl"
     payload = json.dumps(record, indent=2).encode()
     if len(payload)>1_000_000:
         parser.error("Export record too large")

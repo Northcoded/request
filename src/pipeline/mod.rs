@@ -1,3 +1,4 @@
+pub mod offline;
 mod clients;
 mod fallback;
 mod media;

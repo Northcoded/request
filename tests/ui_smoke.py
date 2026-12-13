@@ -63,6 +63,15 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert "Bram Stoker" in p.locator(".card").filter(has_text="Dracula").inner_text()
         p.get_by_text("Listing fixture", exact=False).wait_for()
         p.get_by_role("button", name="Settings", exact=True).click()
+        p.get_by_text("No backup records yet.", exact=True).wait_for()
+        ctx.route("**/api/v1/offline", lambda route: route.fulfill(json=dict(enabled=True, records=[
+            dict(id=1, title="Backup fixture", token="abc", state="verified", bytes=1024,
+                 checked=1780010100, expires=1899999999, error=None)])))
+        p.get_by_role("button", name="Refresh", exact=True).click()
+        p.get_by_text("Backup fixture", exact=True).wait_for()
+        p.get_by_text("Locate on server", exact=True).click()
+        p.get_by_text("offline/abc-*", exact=True).wait_for()
+        assert p.evaluate("document.documentElement.scrollWidth") <= 360
         p.get_by_label("Libby library").fill("https://libbyapp.com/library/livebrary")
         p.get_by_label("Preferred narrator").fill("Jo")
         p.get_by_role("checkbox", name="Open Library").uncheck()
@@ -72,6 +81,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("button", name="Catalog", exact=True).click()
         p.get_by_label("Search catalog").fill("Dracula")
         p.get_by_label("Search catalog").press("Enter")
+        p.locator(".card").filter(has_text="Bram Stoker").wait_for()
+        p.get_by_text("Searching…", exact=True).wait_for(state="hidden")
         p.locator(".card").filter(has_text="Bram Stoker").click()
         p.get_by_text("Read by Jo", exact=True).wait_for()
         assert p.locator("dialog .libby").get_attribute("href")=="https://libbyapp.com/search/livebrary/search/query-Dracula/page-1"
