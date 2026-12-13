@@ -1,0 +1,21 @@
+use axum::{Router, Json, routing::get, extract::State, http::StatusCode};
+use serde::Serialize;
+use sqlx::{SqlitePool, sqlite::{SqliteConnectOptions, SqliteJournalMode}};
+use tower_http::services::ServeDir;
+#[derive(Serialize)]
+struct Health { status: &'static str, mode: &'static str }
+async fn health() -> Json<Health> { Json(Health { status: "ok", mode: "foundation" }) }
+async fn ready(State(db): State<SqlitePool>) -> StatusCode {
+    if sqlx::query_scalar::<_, i64>("SELECT 1").fetch_one(&db).await.is_ok() { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE }
+}
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let data = std::path::PathBuf::from(std::env::var("REQUEST_DATA_DIR").unwrap_or_else(|_| "data".into()));
+    tokio::fs::create_dir_all(&data).await?;
+    let db = SqlitePool::connect_with(SqliteConnectOptions::new().filename(data.join("request.db")).create_if_missing(true).journal_mode(SqliteJournalMode::Wal).foreign_keys(true)).await?;
+    sqlx::migrate!().run(&db).await?;
+    let app = Router::new().route("/healthz", get(health)).route("/readyz", get(ready)).route("/api/v1/health", get(health)).nest("/api", Router::new().fallback(|| async { StatusCode::NOT_FOUND })).fallback_service(ServeDir::new("web/build")).with_state(db);
+    let listener = tokio::net::TcpListener::bind(std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into())).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}

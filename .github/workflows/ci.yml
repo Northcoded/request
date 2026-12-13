@@ -1,0 +1,34 @@
+name: Foundation CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: cargo test
+      - run: cargo clippy -- -D warnings
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm run check
+      - run: npm run build
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f Containerfile -t request:ci .
+      - run: |
+          docker run -d --name request -p 127.0.0.1:8787:8787 request:ci
+          curl --retry 15 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8787/readyz
+          curl --fail http://127.0.0.1:8787/
