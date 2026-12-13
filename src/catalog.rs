@@ -96,3 +96,41 @@ pub async fn public_domain(Extension(client): Extension<Client>, Query(query): Q
     };
     Ok(Json(books.into_iter().take(24).collect()))
 }
+
+#[derive(Serialize)]
+pub struct BookDetail { description: Option<String> }
+
+fn description(value: &serde_json::Value) -> Option<String> {
+    let field = value.get("description")?;
+    let text = field.as_str().or_else(|| field.get("value").and_then(|v| v.as_str()))?;
+    let text: String = text.trim().chars().take(6000).collect();
+    if text.is_empty() { None } else { Some(text) }
+}
+
+pub async fn detail(Extension(client): Extension<Client>, axum::extract::Path(id): axum::extract::Path<String>) -> Result<Json<BookDetail>, (StatusCode, &'static str)> {
+    if !id.strip_prefix("OL").and_then(|s| s.strip_suffix('W')).is_some_and(|s| !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_digit())) {
+        return Err((StatusCode::BAD_REQUEST, "Invalid book identifier"));
+    }
+    {
+        let mut last = client.last.lock().await;
+        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "Please wait a moment and retry"));
+        }
+        *last = Some(Instant::now());
+    }
+    let failure = |_| (StatusCode::BAD_GATEWAY, "Book description temporarily unavailable");
+    let response = client.http.get(format!("https://openlibrary.org/works/{id}.json")).send().await.map_err(failure)?.error_for_status().map_err(failure)?;
+    let value: serde_json::Value = response.json().await.map_err(failure)?;
+    Ok(Json(BookDetail { description: description(&value) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parses_description_variants() {
+        assert_eq!(description(&serde_json::json!({"description":" A story "})).as_deref(), Some("A story"));
+        assert_eq!(description(&serde_json::json!({"description":{"value":"Another story"}})).as_deref(), Some("Another story"));
+        assert_eq!(description(&serde_json::json!({})), None);
+    }
+}
