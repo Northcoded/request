@@ -45,7 +45,7 @@ fn enabled() -> bool { std::env::var("REQUEST_ENABLE_LAN_QUEUE").as_deref() == O
 pub async fn list(axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>) -> Result<Json<Vec<RequestRow>>, axum::http::StatusCode> {
     use axum::http::StatusCode;
     if !enabled() { return Err(StatusCode::FORBIDDEN); }
-    let rows = sqlx::query_as::<_, RequestRow>("SELECT r.id,r.title,r.external_id,j.state FROM media_requests r JOIN acquisition_jobs j ON j.request_id=r.id ORDER BY j.id DESC LIMIT 100").fetch_all(&db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let rows = sqlx::query_as::<_, RequestRow>("SELECT r.id,r.title,r.external_id,j.state FROM media_requests r JOIN acquisition_jobs j ON j.id=(SELECT max(id) FROM acquisition_jobs WHERE request_id=r.id) ORDER BY j.id DESC LIMIT 100").fetch_all(&db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(rows))
 }
 
@@ -58,8 +58,18 @@ pub async fn create(axum::extract::State(db): axum::extract::State<sqlx::SqliteP
     let mut tx=db.begin().await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     sqlx::query("INSERT INTO media_requests(provider,external_id,title) VALUES ('openlibrary',?,?) ON CONFLICT(provider,external_id) DO NOTHING").bind(&input.key).bind(title).execute(&mut *tx).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let id:i64=sqlx::query_scalar("SELECT id FROM media_requests WHERE provider='openlibrary' AND external_id=?").bind(&input.key).fetch_one(&mut *tx).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    sqlx::query("INSERT INTO acquisition_jobs(request_id) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM acquisition_jobs WHERE request_id=?)").bind(id).bind(id).execute(&mut *tx).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    sqlx::query("INSERT INTO acquisition_jobs(request_id) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM acquisition_jobs WHERE request_id=? AND state NOT IN ('cancelled','failed'))").bind(id).bind(id).execute(&mut *tx).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     let row=sqlx::query_as::<_,RequestRow>("SELECT r.id,r.title,r.external_id,j.state FROM media_requests r JOIN acquisition_jobs j ON j.request_id=r.id WHERE r.id=? ORDER BY j.id DESC LIMIT 1").bind(id).fetch_one(&mut *tx).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     tx.commit().await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(row))
+}
+
+pub async fn cancel(axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>, axum::extract::Path(id): axum::extract::Path<i64>) -> axum::http::StatusCode {
+    use axum::http::StatusCode;
+    if !enabled() { return StatusCode::FORBIDDEN; }
+    match sqlx::query("UPDATE acquisition_jobs SET state='cancelled',updated_at=unixepoch() WHERE request_id=? AND state='requested'").bind(id).execute(&db).await {
+        Ok(r) if r.rows_affected()>0 => StatusCode::NO_CONTENT,
+        Ok(_) => StatusCode::CONFLICT,
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
 }
