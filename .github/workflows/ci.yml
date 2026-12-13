@@ -32,3 +32,35 @@ jobs:
           docker run -d --name request -p 127.0.0.1:8787:8787 request:ci
           curl --retry 15 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8787/readyz
           curl --fail http://127.0.0.1:8787/
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend, frontend, container]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: request-ghcr-stable
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Containerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/nickmackenzie1/request:stable
+            ghcr.io/nickmackenzie1/request:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/nickmackenzie1/request
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
