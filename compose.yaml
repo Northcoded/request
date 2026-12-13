@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Containerfile
+    environment:
+      REQUEST_ENABLE_LAN_QUEUE: ${REQUEST_ENABLE_LAN_QUEUE:-false}
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
