@@ -9,6 +9,33 @@ let audio = $state<AudioBook[]>([]);
 let mode = $state<'books'|'audio'>('books');
 function changeMode(next:'books'|'audio') { generation++; mode=next; loading=false; searched=false; error=''; books=[]; audio=[]; }
 let books = $state<Book[]>([]);
+let preview = $state<Book|null>(null);
+let dialog: HTMLDialogElement;
+let summaries = $state<Record<string,{text:string|null,error?:string}>>({});
+const pending = new Set<string>();
+let hoverTimer: ReturnType<typeof setTimeout>;
+let hovered = $state('');
+async function loadSummary(book:Book) {
+  if(summaries[book.key] && !summaries[book.key].error || pending.has(book.key)) return;
+  const id = book.key.match(/^\/works\/(OL[0-9]+W)$/)?.[1];
+  if(!id) { summaries[book.key]={text:null}; return; }
+  pending.add(book.key); delete summaries[book.key];
+  try {
+    const response = await fetch('/api/v1/books/'+id,{signal:AbortSignal.timeout(15000)});
+    if(!response.ok) throw new Error(await response.text());
+    const data = await response.json();
+    summaries[book.key]={text:data.description};
+  } catch(e) { summaries[book.key]={text:null,error:e instanceof Error?e.message:'Description unavailable'}; }
+  finally { pending.delete(book.key); }
+}
+function startHover(book:Book,event:PointerEvent) {
+  if(event.pointerType!=='mouse') return;
+  clearTimeout(hoverTimer);
+  hoverTimer=setTimeout(()=>{hovered=book.key;void loadSummary(book)},600);
+}
+function endHover(){clearTimeout(hoverTimer);hovered=''}
+function openPreview(book:Book){endHover();preview=book;dialog.showModal();void loadSummary(book)}
+
 let loading = $state(false);
 let searched = $state(false);
 let error = $state('');
@@ -43,6 +70,18 @@ function navigate(name:string){selected=name;query=''}
 <section class="hero book-hero"><div class="eyebrow">THE LISTENING ROOM</div><h1>Find your next<br/><em>great story.</em></h1><p>Discover books and public-domain audiobook recordings. Choose a catalog below.</p>
 <div class="book-search" aria-label="Catalog"><button class="primary" aria-pressed={mode==='books'} onclick={()=>changeMode('books')}>Books · Open Library</button><button class="primary" aria-pressed={mode==='audio'} onclick={()=>changeMode('audio')}>Audiobooks · LibriVox</button></div>
 <form class="book-search" onsubmit={searchBooks}><label><Search size={18}/><input aria-label="Book title or author" placeholder={mode==='audio'?'Search audiobook title':'Search title or author'} bind:value={bookQuery} required minlength={2} maxlength={120}/></label><button class="primary" disabled={loading || bookQuery.trim().length<2}>Search</button></form></section>
-<div aria-live="polite">{#if loading}<p>Searching catalog…</p>{:else if error}<p role="alert">{error}</p>{:else if mode==='audio' && audio.length}<h2>Public-domain recordings · {audio.length} results</h2><div class="book-grid">{#each audio as item (item.id)}<article class="book-card"><div class="book-fallback"><Headphones size={38}/></div><strong>{item.title}</strong><small>{item.authors.map(a=>[a.first_name,a.last_name].filter(Boolean).join(' ')).join(', ') || 'Unknown author'}</small><small>{item.language} · {item.totaltime || 'Duration unknown'}</small><a href={'https://librivox.org/search?title='+encodeURIComponent(item.title)} target="_blank" rel="noreferrer">Find recording on LibriVox ↗</a></article>{/each}</div><p class="credit">Recordings listed by LibriVox. Verify public-domain status in your country before downloading.</p>{:else if searched && !books.length}<p>No matching books. Try another title or author.</p>{:else if books.length}<h2>Book discovery · {books.length} results</h2><div class="book-grid">{#each books as book (book.key)}<article class="book-card">{#if book.cover_i}<img src={'https://covers.openlibrary.org/b/id/'+book.cover_i+'-M.jpg'} alt="" loading="lazy" referrerpolicy="no-referrer"/>{:else}<div class="book-fallback"><Headphones size={38}/></div>{/if}<strong>{book.title}</strong><small>{book.author_name.join(', ') || 'Unknown author'}{book.first_publish_year ? ' · '+book.first_publish_year : ''}</small>{#if /^\/works\/OL[0-9]+W$/.test(book.key)}<a href={'https://openlibrary.org'+book.key} target="_blank" rel="noreferrer">Book details ↗</a>{/if}</article>{/each}</div><p class="credit">Metadata and covers from <a href="https://openlibrary.org" target="_blank" rel="noreferrer">Open Library</a>. Book results are not confirmed audiobook editions.</p>{/if}</div>
+<div aria-live="polite">{#if loading}<p>Searching catalog…</p>{:else if error}<p role="alert">{error}</p>{:else if mode==='audio' && audio.length}<h2>Public-domain recordings · {audio.length} results</h2><div class="book-grid">{#each audio as item (item.id)}<article class="book-card"><div class="book-fallback"><Headphones size={38}/></div><strong>{item.title}</strong><small>{item.authors.map(a=>[a.first_name,a.last_name].filter(Boolean).join(' ')).join(', ') || 'Unknown author'}</small><small>{item.language} · {item.totaltime || 'Duration unknown'}</small><a href={'https://librivox.org/search?title='+encodeURIComponent(item.title)} target="_blank" rel="noreferrer">Find recording on LibriVox ↗</a></article>{/each}</div><p class="credit">Recordings listed by LibriVox. Verify public-domain status in your country before downloading.</p>{:else if searched && !books.length}<p>No matching books. Try another title or author.</p>{:else if books.length}<h2>Book discovery · {books.length} results</h2><div class="book-grid">{#each books as book (book.key)}<article class="book-card"><button class="cover-button" aria-label={"Preview "+book.title} onpointerenter={(event)=>startHover(book,event)} onpointerleave={endHover} onclick={()=>openPreview(book)}>{#if book.cover_i}<img src={'https://covers.openlibrary.org/b/id/'+book.cover_i+'-M.jpg'} alt="" loading="lazy" referrerpolicy="no-referrer"/>{:else}<div class="book-fallback"><Headphones size={38}/></div>{/if}{#if hovered===book.key}<span class="hover-summary">{summaries[book.key]?.error || summaries[book.key]?.text || (summaries[book.key] ? "No synopsis available" : "Loading synopsis…")}</span>{/if}</button><strong>{book.title}</strong><small>{book.author_name.join(', ') || 'Unknown author'}{book.first_publish_year ? ' · '+book.first_publish_year : ''}</small><button class="preview-link" onclick={()=>openPreview(book)}>Quick preview ↗</button></article>{/each}</div><p class="credit">Metadata and covers from <a href="https://openlibrary.org" target="_blank" rel="noreferrer">Open Library</a>. Book results are not confirmed audiobook editions.</p>{/if}</div>
 {:else}<section class="hero"><div class="eyebrow">COMING IN A FUTURE MILESTONE</div><h1>{selected}</h1><p>Live catalog and requests are not connected yet.</p><button class="primary" onclick={()=>navigate('Discover')}>Back to discover</button></section>{/if}
 <footer>Request · Foundation preview. Open Library and LibriVox discovery · Acquisition disabled.</footer></main></div>
+
+<dialog bind:this={dialog} class="preview-dialog" onclose={()=>preview=null}>
+{#if preview}
+<div class="preview-body">
+<button class="close-preview" aria-label="Close preview" onclick={()=>dialog.close()}>×</button>
+{#if preview.cover_i}<img src={'https://covers.openlibrary.org/b/id/'+preview.cover_i+'-M.jpg'} alt="" referrerpolicy="no-referrer"/>{/if}
+<div><span class="eyebrow">BOOK PREVIEW</span><h2>{preview.title}</h2><p>{preview.author_name.join(', ')} {preview.first_publish_year || ''}</p>
+<h3>Synopsis</h3>
+<div class="synopsis" aria-live="polite">{#if summaries[preview.key]?.error}<p>{summaries[preview.key].error}</p><button class="primary" onclick={()=>preview && loadSummary(preview)}>Retry</button>{:else if summaries[preview.key]}<p>{summaries[preview.key].text || 'No synopsis is available from Open Library.'}</p>{:else}<p>Loading synopsis…</p>{/if}</div>
+<small>Source: Open Library · Audiobook edition not verified</small></div></div>
+{/if}
+</dialog>
