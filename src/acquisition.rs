@@ -11,80 +11,362 @@ pub struct Provider {
 
 pub async fn providers() -> Json<Vec<Provider>> {
     Json(vec![
-        Provider { id: "openlibrary", name: "Open Library", discovery: true, acquisition: false },
-        Provider { id: "librivox", name: "LibriVox", discovery: true, acquisition: false },
-        Provider { id: "internet_archive", name: "Internet Archive", discovery: false, acquisition: false },
-        Provider { id: "local", name: "Personal library", discovery: false, acquisition: false },
-        Provider { id: "audiobookshelf", name: "Audiobookshelf", discovery: false, acquisition: false },
+        Provider {
+            id: "openlibrary",
+            name: "Open Library",
+            discovery: true,
+            acquisition: false,
+        },
+        Provider {
+            id: "librivox",
+            name: "LibriVox",
+            discovery: true,
+            acquisition: false,
+        },
+        Provider {
+            id: "internet_archive",
+            name: "Internet Archive",
+            discovery: false,
+            acquisition: false,
+        },
+        Provider {
+            id: "local",
+            name: "Personal library",
+            discovery: false,
+            acquisition: false,
+        },
+        Provider {
+            id: "audiobookshelf",
+            name: "Audiobookshelf",
+            discovery: false,
+            acquisition: false,
+        },
     ])
+}
+
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::sse::{Event, KeepAlive, Sse},
+};
+use serde::Deserialize;
+use sqlx::SqlitePool;
+
+type Api<T> = Result<Json<T>, StatusCode>;
+fn internal(_: sqlx::Error) -> StatusCode {
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+fn enabled() -> bool {
+    std::env::var("REQUEST_ENABLE_LAN_QUEUE").as_deref() == Ok("true")
+}
+fn guard() -> Result<(), StatusCode> {
+    if enabled() {
+        Ok(())
+    } else {
+        Err(StatusCode::FORBIDDEN)
+    }
+}
+#[derive(Deserialize)]
+pub struct NewRequest {
+    key: String,
+    title: String,
+}
+
+fn identity(key: &str) -> Option<(&'static str, &str)> {
+    let (provider, id) = if let Some(work) = key.strip_prefix("/works/OL") {
+        ("openlibrary", work.strip_suffix('W')?)
+    } else {
+        ("librivox", key.strip_prefix("librivox:")?)
+    };
+    if id.is_empty()
+        || id.len() > 16
+        || id.starts_with('0')
+        || !id.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((provider, if provider == "openlibrary" { key } else { id }))
+}
+
+#[derive(Serialize, sqlx::FromRow, Debug)]
+pub struct Row {
+    id: i64,
+    request_id: i64,
+    job_id: i64,
+    title: String,
+    provider: String,
+    external_id: String,
+    state: String,
+    attempt: i64,
+    updated_at: i64,
+}
+const ROWS: &str = "SELECT r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
+
+pub async fn create(State(db): State<SqlitePool>, Json(input): Json<NewRequest>) -> Api<Row> {
+    guard()?;
+    enqueue(&db, input).await
+}
+async fn enqueue(db: &SqlitePool, input: NewRequest) -> Api<Row> {
+    let (provider, key) = identity(&input.key).ok_or(StatusCode::BAD_REQUEST)?;
+    let title = input.title.trim();
+    if title.is_empty() || title.len() > 500 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut tx = db.begin().await.map_err(internal)?;
+    sqlx::query("INSERT INTO media_requests(provider,external_id,title) VALUES (?,?,?) ON CONFLICT(provider,external_id) DO NOTHING")
+ .bind(provider).bind(key).bind(title).execute(&mut *tx).await.map_err(internal)?;
+    let id: i64 =
+        sqlx::query_scalar("SELECT id FROM media_requests WHERE provider=? AND external_id=?")
+            .bind(provider)
+            .bind(key)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+    sqlx::query("INSERT INTO acquisition_jobs(request_id,attempt)
+ SELECT ?,(SELECT count(*) FROM acquisition_jobs WHERE request_id=?)
+ WHERE NOT EXISTS (SELECT 1 FROM acquisition_jobs WHERE request_id=? AND state NOT IN ('cancelled','failed'))")
+ .bind(id).bind(id).bind(id).execute(&mut *tx).await.map_err(internal)?;
+    let row = sqlx::query_as::<_, Row>(&format!("{ROWS} WHERE r.id=? ORDER BY j.id DESC LIMIT 1"))
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(Json(row))
+}
+
+const RETRY:&str="INSERT INTO acquisition_jobs(request_id,attempt)
+ SELECT request_id,(SELECT count(*) FROM acquisition_jobs WHERE request_id=j.request_id)
+ FROM acquisition_jobs j WHERE id=? AND state IN ('cancelled','failed')
+ AND id=(SELECT max(id) FROM acquisition_jobs WHERE request_id=j.request_id)
+ AND NOT EXISTS(SELECT 1 FROM acquisition_jobs WHERE request_id=j.request_id AND state='completed')";
+const CANCEL: &str = "UPDATE acquisition_jobs SET state='cancelled',updated_at=unixepoch() WHERE id=? AND state='requested'";
+async fn change(db: &SqlitePool, sql: &str, id: i64) -> StatusCode {
+    match sqlx::query(sql).bind(id).execute(db).await {
+        Ok(result) if result.rows_affected() == 1 => StatusCode::NO_CONTENT,
+        Ok(_) => StatusCode::CONFLICT,
+        Err(e) => internal(e),
+    }
+}
+pub async fn retry(
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, StatusCode> {
+    guard()?;
+    Ok(change(&db, RETRY, id).await)
+}
+pub async fn cancel_job(
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, StatusCode> {
+    guard()?;
+    Ok(change(&db, CANCEL, id).await)
+}
+pub async fn cancel(
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, StatusCode> {
+    guard()?;
+    Ok(change(&db,"UPDATE acquisition_jobs SET state='cancelled',updated_at=unixepoch() WHERE request_id=? AND state='requested'",id).await)
+}
+
+#[derive(Deserialize, Default)]
+pub struct Page {
+    before: Option<i64>,
+    after: Option<i64>,
+}
+async fn rows(
+    conn: &mut sqlx::SqliteConnection,
+    page: Page,
+    latest: bool,
+) -> Result<Vec<Row>, StatusCode> {
+    let filter = if latest {
+        "AND j.id=(SELECT max(id) FROM acquisition_jobs WHERE request_id=r.id)"
+    } else {
+        ""
+    };
+    sqlx::query_as(&format!(
+        "{ROWS} WHERE j.id<? {filter} ORDER BY j.id DESC LIMIT 100"
+    ))
+    .bind(page.before.unwrap_or(i64::MAX))
+    .fetch_all(conn)
+    .await
+    .map_err(internal)
+}
+pub async fn list(State(db): State<SqlitePool>, Query(page): Query<Page>) -> Api<Vec<Row>> {
+    guard()?;
+    let mut conn = db.acquire().await.map_err(internal)?;
+    Ok(Json(rows(&mut conn, page, true).await?))
+}
+pub async fn activity(State(db): State<SqlitePool>, Query(page): Query<Page>) -> Api<Vec<Row>> {
+    guard()?;
+    let mut conn = db.acquire().await.map_err(internal)?;
+    Ok(Json(rows(&mut conn, page, false).await?))
+}
+
+#[derive(Serialize)]
+pub struct Snapshot {
+    enabled: bool,
+    cursor: i64,
+    counts: std::collections::BTreeMap<String, i64>,
+    requests: Vec<Row>,
+}
+pub async fn snapshot(State(db): State<SqlitePool>) -> Api<Snapshot> {
+    if !enabled() {
+        return Ok(Json(Snapshot {
+            enabled: false,
+            cursor: 0,
+            counts: Default::default(),
+            requests: vec![],
+        }));
+    }
+    let mut tx = db.begin().await.map_err(internal)?;
+    let cursor = sqlx::query_scalar("SELECT coalesce(max(id),0) FROM acquisition_events")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let counts=sqlx::query_as::<_,(String,i64)>("SELECT state,count(*) FROM acquisition_jobs j WHERE id=(SELECT max(id) FROM acquisition_jobs WHERE request_id=j.request_id) GROUP BY state").fetch_all(&mut *tx).await.map_err(internal)?.into_iter().collect();
+    let requests = rows(&mut tx, Page::default(), true).await?;
+    tx.commit().await.map_err(internal)?;
+    Ok(Json(Snapshot {
+        enabled: true,
+        cursor,
+        counts,
+        requests,
+    }))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Change {
+    id: i64,
+    job_id: i64,
+    request_id: i64,
+    state: String,
+    created_at: i64,
+}
+const EVENTS: &str = "SELECT e.id,e.job_id,j.request_id,e.state,e.created_at FROM acquisition_events e JOIN acquisition_jobs j ON j.id=e.job_id";
+pub async fn history(
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
+    Query(page): Query<Page>,
+) -> Api<Vec<Change>> {
+    guard()?;
+    Ok(Json(
+        sqlx::query_as(&format!(
+            "{EVENTS} WHERE e.job_id=? AND e.id<? ORDER BY e.id DESC LIMIT 100"
+        ))
+        .bind(id)
+        .bind(page.before.unwrap_or(i64::MAX))
+        .fetch_all(&db)
+        .await
+        .map_err(internal)?,
+    ))
+}
+async fn replay(db: &SqlitePool, cursor: i64) -> Result<Vec<Change>, sqlx::Error> {
+    sqlx::query_as(&format!("{EVENTS} WHERE e.id>? ORDER BY e.id LIMIT 100"))
+        .bind(cursor)
+        .fetch_all(db)
+        .await
+}
+pub async fn events(
+    State(db): State<SqlitePool>,
+    Query(page): Query<Page>,
+    headers: HeaderMap,
+) -> Result<
+    Sse<impl futures_core::Stream<Item = Result<Event, std::convert::Infallible>>>,
+    StatusCode,
+> {
+    guard()?;
+    let mut cursor = match headers.get("last-event-id") {
+        Some(value) => value
+            .to_str()
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .ok_or(StatusCode::BAD_REQUEST)?,
+        None => page.after.unwrap_or(0),
+    };
+    if cursor < 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let stream = async_stream::stream! {
+    while let Ok(batch)=replay(&db,cursor).await{
+    let wait=batch.len()<100;
+    for change in batch{
+    cursor=change.id;
+    let Ok(event)=Event::default().event("queue").id(cursor.to_string()).json_data(change) else{return};
+    yield Ok(event);
+    }
+    if wait{tokio::time::sleep(std::time::Duration::from_secs(1)).await;}
+    }
+    };
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    fn book() -> NewRequest {
+        NewRequest {
+            key: "librivox:42".into(),
+            title: "Example".into(),
+        }
+    }
+    #[test]
+    fn recording_and_work_ids() {
+        assert_eq!(
+            identity("/works/OL42W"),
+            Some(("openlibrary", "/works/OL42W"))
+        );
+        assert_eq!(identity("librivox:42"), Some(("librivox", "42")));
+        for key in [
+            "librivox:",
+            "librivox:042",
+            "librivox:../42",
+            "/works/OL42M",
+            "https://example.org",
+        ] {
+            assert!(identity(key).is_none())
+        }
+    }
     #[tokio::test]
-    async fn acquisition_schema_is_durable_and_deduplicates() {
-        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    async fn preserves_attempts_and_replays_only_missed_events() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::migrate!().run(&db).await.unwrap();
-        sqlx::query("INSERT INTO media_requests(provider,external_id,title) VALUES ('librivox','1','Example')").execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO acquisition_jobs(request_id) VALUES (1)").execute(&db).await.unwrap();
-        assert!(sqlx::query("INSERT INTO acquisition_jobs(request_id) VALUES (1)").execute(&db).await.is_err());
-        sqlx::query("UPDATE acquisition_jobs SET state='cancelled' WHERE id=1").execute(&db).await.unwrap();
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM acquisition_events").fetch_one(&db).await.unwrap();
-        assert_eq!(count, 2);
-        sqlx::query("INSERT INTO acquisition_jobs(request_id) VALUES (1)").execute(&db).await.unwrap();
+        let first = enqueue(&db, book()).await.unwrap().0;
+        let duplicate = enqueue(&db, book()).await.unwrap().0;
+        assert_eq!(first.job_id, duplicate.job_id);
+        assert!(
+            sqlx::query("INSERT INTO acquisition_jobs(request_id) VALUES (?)")
+                .bind(first.id)
+                .execute(&db)
+                .await
+                .is_err()
+        );
+        let initial = replay(&db, 0).await.unwrap();
+        assert_eq!(initial.len(), 1);
+        assert_eq!(change(&db, RETRY, first.job_id).await, StatusCode::CONFLICT);
+        assert_eq!(
+            change(&db, CANCEL, first.job_id).await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            change(&db, RETRY, first.job_id).await,
+            StatusCode::NO_CONTENT
+        );
+        for action in [RETRY, CANCEL] {
+            assert_eq!(
+                change(&db, action, first.job_id).await,
+                StatusCode::CONFLICT
+            )
+        }
+        let missed = replay(&db, initial[0].id).await.unwrap();
+        assert_eq!(missed.len(), 2);
+        assert_eq!(missed[0].state, "cancelled");
+        assert_eq!(missed[1].state, "requested");
+        let next = enqueue(&db, book()).await.unwrap().0;
+        assert_eq!(next.job_id, missed[1].job_id);
+        assert_eq!(next.attempt, 1);
+        assert_eq!(next.id, first.id);
+        assert!(replay(&db, missed[1].id).await.unwrap().is_empty());
     }
-}
-
-#[derive(serde::Deserialize)]
-pub struct NewRequest { key: String, title: String }
-#[derive(Serialize, sqlx::FromRow)]
-pub struct RequestRow { id: i64, title: String, external_id: String, state: String }
-
-fn enabled() -> bool { std::env::var("REQUEST_ENABLE_LAN_QUEUE").as_deref() == Ok("true") }
-
-pub async fn list(axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>) -> Result<Json<Vec<RequestRow>>, axum::http::StatusCode> {
-    use axum::http::StatusCode;
-    if !enabled() { return Err(StatusCode::FORBIDDEN); }
-    let rows = sqlx::query_as::<_, RequestRow>("SELECT r.id,r.title,r.external_id,j.state FROM media_requests r JOIN acquisition_jobs j ON j.id=(SELECT max(id) FROM acquisition_jobs WHERE request_id=r.id) ORDER BY j.id DESC LIMIT 100").fetch_all(&db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(rows))
-}
-
-pub async fn create(axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>, Json(input): Json<NewRequest>) -> Result<Json<RequestRow>, axum::http::StatusCode> {
-    use axum::http::StatusCode;
-    if !enabled() { return Err(StatusCode::FORBIDDEN); }
-    let valid = input.key.strip_prefix("/works/OL").and_then(|s|s.strip_suffix('W')).is_some_and(|s| !s.is_empty() && s.len()<=16 && s.bytes().all(|b|b.is_ascii_digit()));
-    let title = input.title.trim();
-    if !valid || title.is_empty() || title.len()>500 { return Err(StatusCode::BAD_REQUEST); }
-    let mut tx=db.begin().await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    sqlx::query("INSERT INTO media_requests(provider,external_id,title) VALUES ('openlibrary',?,?) ON CONFLICT(provider,external_id) DO NOTHING").bind(&input.key).bind(title).execute(&mut *tx).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    let id:i64=sqlx::query_scalar("SELECT id FROM media_requests WHERE provider='openlibrary' AND external_id=?").bind(&input.key).fetch_one(&mut *tx).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    sqlx::query("INSERT INTO acquisition_jobs(request_id) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM acquisition_jobs WHERE request_id=? AND state NOT IN ('cancelled','failed'))").bind(id).bind(id).execute(&mut *tx).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    let row=sqlx::query_as::<_,RequestRow>("SELECT r.id,r.title,r.external_id,j.state FROM media_requests r JOIN acquisition_jobs j ON j.request_id=r.id WHERE r.id=? ORDER BY j.id DESC LIMIT 1").bind(id).fetch_one(&mut *tx).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    tx.commit().await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(row))
-}
-
-pub async fn cancel(axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>, axum::extract::Path(id): axum::extract::Path<i64>) -> axum::http::StatusCode {
-    use axum::http::StatusCode;
-    if !enabled() { return StatusCode::FORBIDDEN; }
-    match sqlx::query("UPDATE acquisition_jobs SET state='cancelled',updated_at=unixepoch() WHERE request_id=? AND state='requested'").bind(id).execute(&db).await {
-        Ok(r) if r.rows_affected()>0 => StatusCode::NO_CONTENT,
-        Ok(_) => StatusCode::CONFLICT,
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
-    }
-}
-
-#[derive(Serialize, sqlx::FromRow)]
-pub struct ActivityRow { job_id:i64, request_id:i64, title:String, provider:String, state:String, updated_at:i64, attempt:i64 }
-#[derive(Serialize, sqlx::FromRow)]
-pub struct ActivityEvent { state:String, created_at:i64 }
-pub async fn activity(axum::extract::State(db):axum::extract::State<sqlx::SqlitePool>) -> Result<Json<Vec<ActivityRow>>,axum::http::StatusCode> {
-    use axum::http::StatusCode;
-    if !enabled(){return Err(StatusCode::FORBIDDEN)}
-    Ok(Json(sqlx::query_as::<_,ActivityRow>("SELECT j.id AS job_id,r.id AS request_id,r.title,r.provider,j.state,j.updated_at,j.attempt FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id ORDER BY j.id DESC LIMIT 100").fetch_all(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?))
-}
-pub async fn history(axum::extract::State(db):axum::extract::State<sqlx::SqlitePool>,axum::extract::Path(id):axum::extract::Path<i64>) -> Result<Json<Vec<ActivityEvent>>,axum::http::StatusCode>{
-    use axum::http::StatusCode;
-    if !enabled(){return Err(StatusCode::FORBIDDEN)}
-    Ok(Json(sqlx::query_as::<_,ActivityEvent>("SELECT state,created_at FROM acquisition_events WHERE job_id=? ORDER BY id DESC LIMIT 100").bind(id).fetch_all(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?))
 }
