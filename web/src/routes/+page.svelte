@@ -58,6 +58,18 @@ type Provider = {name:string;discovery:boolean;acquisition:boolean};
 let integrations = $state<Integration[]>([]);
 let providers = $state<Provider[]>([]);
 let settingsError = $state('');
+let libraryStatus = $state('');
+let libraryTesting = $state(false);
+async function checkLibrary(){
+ libraryTesting=true;libraryStatus='';
+ try {
+ const response=await fetch('/api/v1/library/status',{signal:AbortSignal.timeout(8000)});
+ if(!response.ok)throw new Error('Library check unavailable');
+ const result=await response.json();
+ libraryStatus=result.authenticated ? result.message+' · '+result.library_count+' accessible libraries' : result.message;
+ }catch(e){libraryStatus=e instanceof Error?e.message:'Library check failed'}
+ finally{libraryTesting=false}
+}
 let testResults = $state<Record<string,string>>({});
 let testing = $state<Record<string,boolean>>({});
 const testable = ['REQUEST_ABS_URL','REQUEST_OLLAMA_URL','REQUEST_OIDC_ISSUER'];
@@ -98,7 +110,7 @@ function navigate(name:string){selected=name;query='';if(name==='Settings')void 
 <section class="settings-head"><div class="eyebrow">YOUR SERVER</div><h1>Integrations</h1><p>Manage your media ecosystem. Configuration status is not a connectivity test.</p><button class="primary" onclick={loadSettings} disabled={settingsLoading}>Refresh status</button></section>
 {#if settingsError}<p role="alert">{settingsError}</p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
 <h2>Catalog providers</h2><div class="integration-grid">{#each providers as provider}<article class="integration-card"><strong>{provider.name}</strong><small>{provider.discovery?'Discovery available':'Discovery pending'}</small><small>{provider.acquisition?'Acquisition available':'Acquisition disabled'}</small></article>{/each}</div>
-<h2>Server connections</h2><div class="integration-grid">{#each integrations as integration}<article class="integration-card"><strong>{integration.name}</strong><small>{integration.configured?'Configured · untested':'Not configured'}</small><code>{integration.setting}</code>{#if testable.includes(integration.setting)}<button class="primary" disabled={!integration.configured || testing[integration.setting]} onclick={()=>testConnection(integration.setting)}>{testing[integration.setting]?'Testing…':'Test connection'}</button>{#if testResults[integration.setting]}<small aria-live="polite">{testResults[integration.setting]}</small>{/if}{:else}<small>Connection adapter pending</small>{/if}</article>{/each}</div>{/if}
+<h2>Server connections</h2><div class="integration-grid">{#each integrations as integration}<article class="integration-card"><strong>{integration.name}</strong><small>{integration.configured?'Configured · untested':'Not configured'}</small><code>{integration.setting}</code>{#if integration.setting==='REQUEST_ABS_URL'}<button class="primary" disabled={libraryTesting || !integration.configured} onclick={checkLibrary}>{libraryTesting?'Checking…':'Verify library access'}</button>{#if libraryStatus}<small aria-live="polite">{libraryStatus}</small>{/if}{/if}{#if testable.includes(integration.setting)}<button class="primary" disabled={!integration.configured || testing[integration.setting]} onclick={()=>testConnection(integration.setting)}>{testing[integration.setting]?'Testing…':'Test connection'}</button>{#if testResults[integration.setting]}<small aria-live="polite">{testResults[integration.setting]}</small>{/if}{:else}<small>Connection adapter pending</small>{/if}</article>{/each}</div>{/if}
 {:else if selected==='Audiobooks'}
 <section class="hero book-hero"><div class="eyebrow">THE LISTENING ROOM</div><h1>Find your next<br/><em>great story.</em></h1><p>Discover books and public-domain audiobook recordings. Choose a catalog below.</p>
 <div class="book-search" aria-label="Catalog"><button class="primary" aria-pressed={mode==='books'} onclick={()=>changeMode('books')}>Books · Open Library</button><button class="primary" aria-pressed={mode==='audio'} onclick={()=>changeMode('audio')}>Audiobooks · LibriVox</button></div>
