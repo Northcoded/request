@@ -73,3 +73,18 @@ pub async fn cancel(axum::extract::State(db): axum::extract::State<sqlx::SqliteP
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ActivityRow { job_id:i64, request_id:i64, title:String, provider:String, state:String, updated_at:i64, attempt:i64 }
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ActivityEvent { state:String, created_at:i64 }
+pub async fn activity(axum::extract::State(db):axum::extract::State<sqlx::SqlitePool>) -> Result<Json<Vec<ActivityRow>>,axum::http::StatusCode> {
+    use axum::http::StatusCode;
+    if !enabled(){return Err(StatusCode::FORBIDDEN)}
+    Ok(Json(sqlx::query_as::<_,ActivityRow>("SELECT j.id AS job_id,r.id AS request_id,r.title,r.provider,j.state,j.updated_at,j.attempt FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id ORDER BY j.id DESC LIMIT 100").fetch_all(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?))
+}
+pub async fn history(axum::extract::State(db):axum::extract::State<sqlx::SqlitePool>,axum::extract::Path(id):axum::extract::Path<i64>) -> Result<Json<Vec<ActivityEvent>>,axum::http::StatusCode>{
+    use axum::http::StatusCode;
+    if !enabled(){return Err(StatusCode::FORBIDDEN)}
+    Ok(Json(sqlx::query_as::<_,ActivityEvent>("SELECT state,created_at FROM acquisition_events WHERE job_id=? ORDER BY id DESC LIMIT 100").bind(id).fetch_all(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?))
+}
