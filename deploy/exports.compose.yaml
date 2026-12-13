@@ -1,0 +1,7 @@
+# Apply after acquisition.compose.yaml. Keep this directory private to the operator.
+services:
+  request:
+    environment:
+      REQUEST_EXPORT_INDEX: /export-index
+    volumes:
+      - ${HOST_EXPORT_INDEX:?Set HOST_EXPORT_INDEX}:/export-index:ro

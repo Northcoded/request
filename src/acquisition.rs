@@ -14,6 +14,12 @@ pub async fn providers(
 ) -> Json<Vec<Provider>> {
     Json(vec![
         Provider {
+            id: "audiobook-dl",
+            name: "audiobook-dl exports",
+            discovery: c.has("audiobook-dl"),
+            acquisition: c.has("audiobook-dl"),
+        },
+        Provider {
             id: "openlibrary",
             name: "Open Library",
             discovery: true,
