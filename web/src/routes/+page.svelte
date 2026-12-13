@@ -16,6 +16,7 @@
     RefreshCw,
   } from "lucide-svelte";
   import Soulseek, { type Folder } from "./Soulseek.svelte";
+  import { friendlyTitle, recordings } from "./recordings";
   import Discovery from "./Discovery.svelte";
   import { onMount } from "svelte";
   import "../app.css";
@@ -425,6 +426,7 @@
       localStorage.setItem(storageKey, JSON.stringify(next));
       prefs = next;
       draft = { ...next };
+      advanced = false;
       changeMode("all");
       saved = "Saved on this device.";
     } catch {
@@ -488,6 +490,7 @@
       return;
     if (busy) return;
     busy = true;
+    soulNotice = "";
     bayNotice = "";
     try {
       const row: Job = direct
@@ -500,7 +503,7 @@
         row.state === "completed"
           ? "Already available in Audiobookshelf."
           : "Saved to the household queue. Follow progress in Activity.";
-      if (direct) navigate("Activity");
+      if (direct || simple) navigate("Activity");
       else await refresh();
     } catch (e) {
       bayNotice = message(e);
@@ -517,21 +520,58 @@
     soulDone = $state(false),
     searchedAll = $state(false);
   const focused = $derived(soulEnabled && !prefs.extras);
+  let advanced = $state(false),
+    shown = $state(5);
+  const simple = $derived(focused && !advanced);
+  let submitted = $state("");
+  let listings = $state<Listing[]>([]);
+  const choices = $derived(
+    recordings(
+      submitted,
+      directSoul ? folders : [],
+      listings.filter(
+        (item) =>
+          directBay || approvals.some((a) => a.url === listingId(item.url)),
+      ),
+    ),
+  );
+  function choose(item: (typeof choices)[number]) {
+    if (item.folder) return downloadFolder(item.folder);
+    const listing = item.listing;
+    if (!listing) return;
+    const approved = approvals.find((a) => a.url === listingId(listing.url));
+    return getListing(approved ?? listing, !approved);
+  }
+  function toggleOptions() {
+    advanced = !advanced;
+    if (!advanced && mode !== "all") {
+      mode = "all";
+      if (!searchedAll && submitted) {
+        if (selected === "Catalog") void searchBooks();
+        else changeMode("all");
+      }
+    }
+  }
   async function downloadFolder(f: Folder) {
     if (
       busy ||
       !window.confirm(
-        "Download " +
-          f.files.length +
-          " matching audio file(s) for “" +
-          f.title +
-          "” from " +
-          f.peer +
-          "? Confirm you have permission to download this recording.",
+        simple
+          ? "Request “" +
+              friendlyTitle(f.title) +
+              "”? Confirm you have permission to download this recording."
+          : "Download " +
+              f.files.length +
+              " matching audio file(s) for “" +
+              f.title +
+              "” from " +
+              f.peer +
+              "? Confirm you have permission to download this recording.",
       )
     )
       return;
     busy = true;
+    bayNotice = "";
     soulNotice = "";
     try {
       await api("soulseek", { id: f.id, authorized: true });
@@ -544,7 +584,6 @@
   }
   let providerLoad: Promise<void> | undefined;
   let bayEnabled = $state(false);
-  let listings = $state<Listing[]>([]);
   onMount(() => {
     try {
       const stored = JSON.parse(localStorage.getItem(storageKey) ?? "null");
@@ -696,7 +735,6 @@
       void loadEngines();
     }
   }
-  let submitted = $state("");
   function changeMode(next: string) {
     submitted = "";
     generation++;
@@ -718,6 +756,7 @@
     navigate("Catalog");
     submitted = bookQuery.trim();
     const id = ++generation;
+    shown = 5;
     searched = true;
     loading = true;
     error = "";
@@ -732,7 +771,8 @@
     books = [];
     await providerLoad;
     if (id !== generation) return;
-    if (focused && !["all", "bay", "soul"].includes(mode)) mode = "all";
+    if (simple || (focused && !["all", "bay", "soul"].includes(mode)))
+      mode = "all";
     searchedAll = mode === "all";
     const term = normalize(submitted);
     const query = encodeURIComponent(submitted);
@@ -762,7 +802,27 @@
     if (prefs.soul && soulEnabled && (mode === "all" || mode === "soul")) {
       soulLoading = true;
       searches.push(
-        api("soulseek?q=" + query)
+        (async () => {
+          const term = submitted;
+          if (
+            simple &&
+            term.length <= 110 &&
+            !/\baudio\s*books?\b/i.test(term)
+          ) {
+            const matches: Folder[] = await api(
+              "soulseek?q=" + encodeURIComponent(term + " audiobook"),
+            );
+            if (id !== generation || matches.some((f) => f.likely))
+              return matches;
+            const broad: Folder[] = await api("soulseek?q=" + query).catch(
+              () => [],
+            );
+            return [
+              ...new Map([...broad, ...matches].map((f) => [f.id, f])).values(),
+            ];
+          }
+          return api("soulseek?q=" + query);
+        })()
           .then((items: Folder[]) => {
             if (id === generation) {
               folders = items;
@@ -1135,7 +1195,7 @@
       maxlength="120"
       bind:value={bookQuery}
       oninput={() => (suggesting = true)}
-      placeholder="Search…"
+      placeholder="Search by title or author"
       aria-label="Search catalog"
     /><button aria-label="Search"><ArrowRight size={18} /></button>
     {#if suggesting && suggestions.length}
@@ -1254,163 +1314,247 @@
       />{/if}
   {:else if selected === "Catalog"}
     <div class="line">
-      <h1>Catalog</h1>
-      {#if submitted}<small>Results for “{submitted}”</small>{/if}
-    </div>
-    <div class="actions">
-      {#each [["all", "All sources"], ...(prefs.soul && soulEnabled ? [["soul", "Soulseek"]] : []), ...(!focused && prefs.books ? [["books", "Open Library"]] : []), ...(!focused && prefs.audio ? [["audio", "LibriVox"]] : []), ...(!focused && prefs.approved && queue?.enabled ? [["approved", "Approved"]] : []), ...(prefs.bay && bayEnabled ? [["bay", "AudiobookBay"]] : [])] as [key, label]}<button
-          aria-pressed={mode === key}
-          onclick={() => {
-            if (focused && searchedAll && submitted === bookQuery.trim()) {
-              mode = key;
-              return;
-            }
-            changeMode(key);
-            if (bookQuery.trim().length >= 2) void searchBooks();
-            else field.focus();
-          }}
+      <h1>{simple ? "Audiobooks" : "Catalog"}</h1>
+      {#if focused}<button
+          class="soft"
+          aria-pressed={advanced}
+          onclick={toggleOptions}
         >
-          {label}
-        </button>{/each}
+          {advanced ? "Simple view" : "More options"}
+        </button>
+      {:else if submitted}<small>Results for “{submitted}”</small>{/if}
     </div>
-    <p>
-      {mode === "all"
-        ? focused
-          ? "Search your audiobook sources by title and author."
-          : "Search books, recordings and approved sources together."
-        : mode === "soul"
-          ? "Search Soulseek for audio folders."
-          : mode === "bay"
-            ? "Choose a recording or open its original listing."
-            : mode === "approved"
-              ? "Search approved recordings by title."
-              : mode === "books"
-                ? "Search works by title or author. Book matches don’t guarantee an audio edition."
-                : "Search public-domain recordings by title."}
-    </p>
-    {#if !focused && queue?.enabled && mode === "all" && submitted.length >= 2}{#key submitted}<Discovery
-          query={submitted}
-          reader={prefs.reader}
-          language={prefs.language}
-          find={(q) => find(q, "all")}
-          {refresh}
-        />{/key}{/if}
-    {#if !focused && prefs.libby && submitted}<a
-        class="libby"
-        rel="noreferrer"
-        target="_blank"
-        href={libby(submitted)}
-      >
-        {prefs.library ? "Search in Libby" : "Open Libby"} ↗
-      </a>{/if}
-    {#if loading}<p role="status">
-        {soulLoading ? "Searching Soulseek…" : "Searching…"}
-      </p>{/if}{#if error}<p role="alert">
-        {error} <button onclick={searchBooks}>Retry</button>
-      </p>
-    {/if}{#if soulDone && (mode === "all" || mode === "soul")}{#key submitted}<Soulseek
-          {folders}
-          direct={directSoul}
-          {busy}
-          save={downloadFolder}
-          {size}
-          notice={soulNotice}
-        />{/key}{/if}
-    {#if mode === "bay" && !loading && searched && !listings.length && !error && soulDone}<p>
-        No AudiobookBay matches.
-      </p>{/if}
-    {#if !books.length && !listings.length && !soulDone}{#if searched && !loading && !error}<p>
-          No matches. Try a shorter title.
-        </p>{/if}
-      {#if !loading}<h2>Try a title</h2>
+    {#if simple}
+      {#if !submitted}
+        <p>Search for a title or author, or pick a book below.</p>
         <div class="shelf">
           {#each picks as p}<button
               class="card"
-              onclick={() => find(p[0], mode)}
+              onclick={() => find(p[0], "all")}
             >
               <div class="jacket">{@render jacket(p[0], p[5])}</div>
               <strong>{p[0]}</strong><small>{p[1]}</small>
             </button>{/each}
         </div>
-      {/if}{:else if books.length}
-      <div class="results">
-        {#each books as book}
-          <button
-            class="card"
-            onclick={() => openPreview(book)}
-            onpointerenter={(e) => startHover(book, e)}
-            onpointerleave={endHover}
+      {:else}
+        {#if loading}<p role="status">Finding audiobooks for “{submitted}”…</p>
+        {:else if !choices.length}
+          <p role="status">
+            {folders.length || listings.length
+              ? "No clear match. Try adding the author or check More options."
+              : error
+                ? "We couldn’t finish the search. Please try again."
+                : "No matches for “" +
+                  submitted +
+                  "”. Try a shorter title or add the author."}
+          </p>
+          <button class="soft" onclick={searchBooks}>Try again</button>
+        {:else}
+          <p>Results for “{submitted}”</p>
+          {#if soulNotice || bayNotice}<p role="alert">
+              {soulNotice || bayNotice}
+            </p>{/if}
+          {#each choices.slice(0, shown) as item (item.key)}
+            {@const match = picks.find((p) => normalize(p[0]) === item.key)}
+            {@const existing = queue?.requests.find(
+              (j) =>
+                !["failed", "cancelled"].includes(j.state) &&
+                ((item.folder && item.folder.id === j.external_id) ||
+                  (item.listing &&
+                    j.listing &&
+                    listingId(item.listing.url) === listingId(j.listing))),
+            )}
+            <article class="recording">
+              <div class="spine">
+                {#if match}<img src={match[5]} alt="" />{:else}<Headphones
+                    size={25}
+                  />{/if}
+              </div>
+              <div>
+                <h2>{item.title}</h2>
+                {#if match}<small>{match[1]}</small>{/if}
+              </div>
+              {#if existing}<button
+                  class="soft"
+                  onclick={() => navigate("Activity")}
+                >
+                  {existing.state === "completed"
+                    ? "View in Activity"
+                    : "Already requested"}
+                </button>
+              {:else}<button
+                  class="primary"
+                  disabled={busy || !queue?.enabled}
+                  onclick={() => choose(item)}
+                >
+                  Request book
+                </button>{/if}
+            </article>
+          {/each}
+          {#if choices.length > shown}<button
+              class="soft"
+              onclick={() => (shown += 5)}
+            >
+              Show more books
+            </button>{/if}
+        {/if}
+      {/if}
+    {:else}
+      <div class="actions">
+        {#each [["all", "All sources"], ...(prefs.soul && soulEnabled ? [["soul", "Soulseek"]] : []), ...(!focused && prefs.books ? [["books", "Open Library"]] : []), ...(!focused && prefs.audio ? [["audio", "LibriVox"]] : []), ...(!focused && prefs.approved && queue?.enabled ? [["approved", "Approved"]] : []), ...(prefs.bay && bayEnabled ? [["bay", "AudiobookBay"]] : [])] as [key, label]}<button
+            aria-pressed={mode === key}
+            onclick={() => {
+              if (focused && searchedAll && submitted === bookQuery.trim()) {
+                mode = key;
+                return;
+              }
+              changeMode(key);
+              if (bookQuery.trim().length >= 2) void searchBooks();
+              else field.focus();
+            }}
           >
-            <div class="jacket">
-              {@render jacket(book.title, bookCover(book))}
-            </div>
-            <strong>{book.title}</strong><small>
-              {book.author_name.join(", ")}
-            </small><small>
-              {book.recording ?? book.first_publish_year ?? ""}
-            </small>
-            <small>
-              {providerLabel(book)}{book.engines
-                ? " · " + book.engines.join(", ")
-                : ""}
-            </small>
-            {#if current(book)}<small>{current(book)?.state}</small>{/if}
-            {#if hovered === book.key}<span class="brief">
-                {summaries[book.key]?.text ??
-                  summaries[book.key]?.error ??
-                  (summaries[book.key]
-                    ? "No description available."
-                    : "Loading…")}
-              </span>{/if}
+            {label}
           </button>{/each}
-      </div>{/if}
-    {#if listings.length && mode !== "soul"}
-      <h2>AudiobookBay listings</h2>
+      </div>
       <p>
-        {directBay
-          ? "Choose a recording you have permission to download and share."
-          : "Only recordings approved in the server catalog can be downloaded."}
+        {mode === "all"
+          ? focused
+            ? "Search your audiobook sources by title and author."
+            : "Search books, recordings and approved sources together."
+          : mode === "soul"
+            ? "Search Soulseek for audio folders."
+            : mode === "bay"
+              ? "Choose a recording or open its original listing."
+              : mode === "approved"
+                ? "Search approved recordings by title."
+                : mode === "books"
+                  ? "Search works by title or author. Book matches don’t guarantee an audio edition."
+                  : "Search public-domain recordings by title."}
       </p>
-      <p role="status">{bayNotice}</p>
-      {#each listings as listing}
-        <article>
-          <a href={listing.url} target="_blank" rel="noreferrer">
-            {listing.title} ↗
-          </a>
-          {#if listing.details}<small>{listing.details}</small>{/if}
-          {#each approvals.filter((s) => s.url === listingId(listing.url)) as approved}
-            <small>
-              {approved.title} · {approved.tracks} audio files · {size(
-                approved.bytes,
-              )}
-            </small>
-            <div class="actions">
-              <button
-                class="primary"
-                disabled={busy}
-                onclick={() => getListing(approved)}
+      {#if !focused && queue?.enabled && mode === "all" && submitted.length >= 2}{#key submitted}<Discovery
+            query={submitted}
+            reader={prefs.reader}
+            language={prefs.language}
+            find={(q) => find(q, "all")}
+            {refresh}
+          />{/key}{/if}
+      {#if !focused && prefs.libby && submitted}<a
+          class="libby"
+          rel="noreferrer"
+          target="_blank"
+          href={libby(submitted)}
+        >
+          {prefs.library ? "Search in Libby" : "Open Libby"} ↗
+        </a>{/if}
+      {#if loading}<p role="status">
+          {soulLoading ? "Searching Soulseek…" : "Searching…"}
+        </p>{/if}{#if error}<p role="alert">
+          {error} <button onclick={searchBooks}>Retry</button>
+        </p>
+      {/if}{#if soulDone && (mode === "all" || mode === "soul")}{#key submitted}<Soulseek
+            {folders}
+            direct={directSoul}
+            {busy}
+            save={downloadFolder}
+            {size}
+            notice={soulNotice}
+          />{/key}{/if}
+      {#if mode === "bay" && !loading && searched && !listings.length && !error && soulDone}<p>
+          No AudiobookBay matches.
+        </p>{/if}
+      {#if !books.length && !listings.length && !soulDone}{#if searched && !loading && !error}<p>
+            No matches. Try a shorter title.
+          </p>{/if}
+        {#if !loading}<h2>Try a title</h2>
+          <div class="shelf">
+            {#each picks as p}<button
+                class="card"
+                onclick={() => find(p[0], mode)}
               >
-                Download via qBittorrent
-              </button>
-              <button onclick={() => navigate("Activity")}>Activity</button>
-            </div>
-          {:else}{#if directBay && queue?.enabled}
+                <div class="jacket">{@render jacket(p[0], p[5])}</div>
+                <strong>{p[0]}</strong><small>{p[1]}</small>
+              </button>{/each}
+          </div>
+        {/if}{:else if books.length}
+        <div class="results">
+          {#each books as book}
+            <button
+              class="card"
+              onclick={() => openPreview(book)}
+              onpointerenter={(e) => startHover(book, e)}
+              onpointerleave={endHover}
+            >
+              <div class="jacket">
+                {@render jacket(book.title, bookCover(book))}
+              </div>
+              <strong>{book.title}</strong><small>
+                {book.author_name.join(", ")}
+              </small><small>
+                {book.recording ?? book.first_publish_year ?? ""}
+              </small>
+              <small>
+                {providerLabel(book)}{book.engines
+                  ? " · " + book.engines.join(", ")
+                  : ""}
+              </small>
+              {#if current(book)}<small>{current(book)?.state}</small>{/if}
+              {#if hovered === book.key}<span class="brief">
+                  {summaries[book.key]?.text ??
+                    summaries[book.key]?.error ??
+                    (summaries[book.key]
+                      ? "No description available."
+                      : "Loading…")}
+                </span>{/if}
+            </button>{/each}
+        </div>{/if}
+      {#if listings.length && mode !== "soul"}
+        <h2>AudiobookBay listings</h2>
+        <p>
+          {directBay
+            ? "Choose a recording you have permission to download and share."
+            : "Only recordings approved in the server catalog can be downloaded."}
+        </p>
+        <p role="status">{bayNotice}</p>
+        {#each listings as listing}
+          <article>
+            <a href={listing.url} target="_blank" rel="noreferrer">
+              {listing.title} ↗
+            </a>
+            {#if listing.details}<small>{listing.details}</small>{/if}
+            {#each approvals.filter((s) => s.url === listingId(listing.url)) as approved}
+              <small>
+                {approved.title} · {approved.tracks} audio files · {size(
+                  approved.bytes,
+                )}
+              </small>
               <div class="actions">
                 <button
                   class="primary"
                   disabled={busy}
-                  onclick={() => getListing(listing, true)}
+                  onclick={() => getListing(approved)}
                 >
-                  {busy ? "Checking listing…" : "Download via qBittorrent"}
+                  Download via qBittorrent
                 </button>
+                <button onclick={() => navigate("Activity")}>Activity</button>
               </div>
-            {:else}<small>
-                {queue?.enabled
-                  ? "No approved download for this listing"
-                  : "Household queue disabled"}
-              </small>{/if}{/each}
-        </article>
-      {/each}
+            {:else}{#if directBay && queue?.enabled}
+                <div class="actions">
+                  <button
+                    class="primary"
+                    disabled={busy}
+                    onclick={() => getListing(listing, true)}
+                  >
+                    {busy ? "Checking listing…" : "Download via qBittorrent"}
+                  </button>
+                </div>
+              {:else}<small>
+                  {queue?.enabled
+                    ? "No approved download for this listing"
+                    : "Household queue disabled"}
+                </small>{/if}{/each}
+          </article>
+        {/each}
+      {/if}
     {/if}
   {:else if selected === "Activity"}
     <div class="line">
@@ -1450,46 +1594,61 @@
           <div class="info">
             <div class="line">
               <div>
-                <strong>{job.title}</strong><small>
-                  {(
-                    {
-                      librivox: "LibriVox",
-                      slskd: "Soulseek",
-                      audiobookbay: "AudiobookBay",
-                      openlibrary: "Open Library",
-                      audible: "Audible",
-                      google: "Google Books",
-                      hardcover: "Hardcover",
-                    } as Record<string, string>
-                  )[job.provider] || job.provider} · Attempt
-                  {job.attempt + 1} · {new Date(
-                    job.updated_at * 1000,
-                  ).toLocaleString()}
-                </small>
+                <strong>
+                  {focused ? friendlyTitle(job.title) : job.title}
+                </strong>
+                {#if !focused || history[job.job_id]}<small>
+                    {(
+                      {
+                        librivox: "LibriVox",
+                        slskd: "Soulseek",
+                        audiobookbay: "AudiobookBay",
+                        openlibrary: "Open Library",
+                        audible: "Audible",
+                        google: "Google Books",
+                        hardcover: "Hardcover",
+                      } as Record<string, string>
+                    )[job.provider] || job.provider} · Attempt
+                    {job.attempt + 1} · {new Date(
+                      job.updated_at * 1000,
+                    ).toLocaleString()}
+                  </small>{/if}
               </div>
               <b
                 class:failed={job.state === "failed"}
                 class:done={job.state === "completed"}
               >
-                {job.state.replaceAll("_", " ")}
+                {focused
+                  ? ((
+                      {
+                        transferring: "Downloading",
+                        verifying: "Checking audio",
+                        importing: "Adding to library",
+                        completed: "Ready",
+                        requested: "Requested",
+                      } as Record<string, string>
+                    )[job.state] ?? job.state.replaceAll("_", " "))
+                  : job.state.replaceAll("_", " ")}
               </b>
             </div>
-            {#if job.listing}<a
-                href={job.listing}
-                target="_blank"
-                rel="noreferrer"
-              >
-                AudiobookBay listing ↗
-              </a>{/if}
-            {#if job.fallback_from}<small>
-                Automatically retried after job #{job.fallback_from}
-              </small>{/if}
-            {#if job.source === "Audiobookshelf"}<small>
-                Already in Audiobookshelf · No transfer needed
-              </small>
-            {:else if job.source}<small>Source · {job.source}</small>{/if}
+            {#if !focused || history[job.job_id]}{#if job.listing}<a
+                  href={job.listing}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  AudiobookBay listing ↗
+                </a>{/if}
+              {#if job.fallback_from}<small>
+                  Automatically retried after job #{job.fallback_from}
+                </small>{/if}
+              {#if job.source === "Audiobookshelf"}<small>
+                  Already in Audiobookshelf · No transfer needed
+                </small>
+              {:else if job.source}<small>
+                  Source · {job.source}
+                </small>{/if}{/if}
             {#if job.state === "transferring" && job.bytes_total && job.bytes_done !== null}
-              {#if job.peer_position != null}<small>
+              {#if (!focused || history[job.job_id]) && job.peer_position != null}<small>
                   Next file · peer queue position {job.peer_position}
                 </small>{/if}
               <progress
@@ -1498,11 +1657,12 @@
                 max={job.bytes_total}
               ></progress>
               <small>
-                {Math.floor((job.bytes_done * 100) / job.bytes_total)}% · {size(
-                  job.bytes_done,
-                )} of {size(job.bytes_total)}
-                {#if job.speed !== null}
-                  · {size(job.speed)}/s{/if}
+                {Math.floor(
+                  (job.bytes_done * 100) / job.bytes_total,
+                )}%{#if !focused || history[job.job_id]}
+                  · {size(job.bytes_done)} of {size(job.bytes_total)}
+                  {#if job.speed !== null}
+                    · {size(job.speed)}/s{/if}{/if}
                 {#if job.speed && job.speed > 0}
                   · about {Math.ceil(
                     (job.bytes_total - job.bytes_done) / job.speed,
@@ -1527,7 +1687,7 @@
               {#if ["requested", "awaiting_selection"].includes(job.state)}<button
                   onclick={() => find(job.title, "all")}
                 >
-                  Review releases
+                  {focused ? "Find a recording" : "Review releases"}
                 </button>{/if}
               {#if job.state === "requested"}<button
                   disabled={busy}
@@ -1589,234 +1749,258 @@
       <div>
         <h1>Settings</h1>
         <small>
-          Search preferences apply to this browser. Server credentials stay in
-          your stack.
+          {#if focused}Search preferences apply to this browser.{:else}Search
+            preferences apply to this browser. Server credentials stay in your
+            stack.{/if}
         </small>
       </div>
       <button class="primary" onclick={loadSettings} disabled={settingsLoading}>
         Refresh status
       </button>
     </section>
-    <div class="settings-links">
-      <a href="#preferences">Search</a><a href="#backups">Backups</a><a
-        href="#providers"
-      >
-        Providers
-      </a><a href="#engines">Engines</a><a href="#connections">Connections</a>
-    </div>
-    <section id="backups" class="prefs">
-      <div class="line">
-        <h2>Offline backups</h2>
-        <button onclick={loadOffline} disabled={offlineBusy}>
-          <RefreshCw size={16} />Refresh
+    {#if focused}
+      <article class="recording">
+        <div class="spine"><Headphones size={25} /></div>
+        <div>
+          <h2>Audiobook search</h2>
+          <small>
+            {advanced
+              ? "Source details are visible."
+              : "Request picks a recording for each title."}
+          </small>
+        </div>
+        <button class="soft" onclick={toggleOptions}>
+          {advanced ? "Use simple view" : "Show source details"}
         </button>
+      </article>
+    {/if}
+    <details class="advanced-settings" open={!focused}>
+      <summary>Advanced settings</summary>
+      <div class="settings-links">
+        <a href="#preferences">Search</a><a href="#backups">Backups</a><a
+          href="#providers"
+        >
+          Providers
+        </a><a href="#engines">Engines</a><a href="#connections">Connections</a>
       </div>
-      {#if offlineError}<p role="alert">{offlineError}</p>
-      {:else if offline}
-        <p>
-          {offline.enabled
-            ? "Monitoring approved files"
-            : "New backups disabled"} · {size(storedBytes)} verified
-        </p>
-        <small>
-          Loan deadlines apply only to the server’s offline copies. Originals
-          are untouched.
-        </small>
-        {#each offline.records as record (record.id)}
-          <article>
-            <div class="line">
-              <strong>{record.title}</strong><b>{record.state}</b>
-            </div>
-            <small>
-              {record.expires
-                ? (record.state === "expired" ? "Expired " : "Due ") +
-                  new Date(record.expires * 1000).toLocaleString()
-                : "Owned"} · {size(record.bytes)}
-            </small>
-            {#if record.checked}<small>
-                Last checked {new Date(record.checked * 1000).toLocaleString()}
-              </small>{/if}
-            {#if record.error}<p role="alert">{record.error}</p>{/if}
-            {#if record.state === "verified"}<details>
-                <summary>Locate on server</summary><code>
-                  offline/{record.token}-*
-                </code><small>
-                  Relative to the Request data directory, in playback order.
-                </small>
-              </details>{/if}
-          </article>
-        {:else}<p>No backup records yet.</p>{/each}
-      {:else}<p>Checking backup status…</p>{/if}
-    </section>
-    <section id="preferences" class="prefs">
-      <h2>Search preferences</h2>
-      <p>Saved in this browser. These choices affect search results only.</p>
-      <div class="choices">
-        {#if soulEnabled}<label>
-            <input type="checkbox" bind:checked={draft.soul} />Soulseek
-          </label>{/if}
-        <label>
-          <input
-            type="checkbox"
-            bind:checked={draft.bay}
-            disabled={!bayEnabled}
-          />AudiobookBay {bayEnabled ? "" : "(server disabled)"}
-        </label>
-        {#if soulEnabled}<label>
-            <input type="checkbox" bind:checked={draft.extras} />Show other
-            sources
-          </label>{/if}
-        {#if !soulEnabled || draft.extras}
-          <label>
-            <input type="checkbox" bind:checked={draft.books} />Open Library
-          </label>
-          <label>
-            <input type="checkbox" bind:checked={draft.audio} />LibriVox
-          </label>
+      <section id="backups" class="prefs">
+        <div class="line">
+          <h2>Offline backups</h2>
+          <button onclick={loadOffline} disabled={offlineBusy}>
+            <RefreshCw size={16} />Refresh
+          </button>
+        </div>
+        {#if offlineError}<p role="alert">{offlineError}</p>
+        {:else if offline}
+          <p>
+            {offline.enabled
+              ? "Monitoring approved files"
+              : "New backups disabled"} · {size(storedBytes)} verified
+          </p>
+          <small>
+            Loan deadlines apply only to the server’s offline copies. Originals
+            are untouched.
+          </small>
+          {#each offline.records as record (record.id)}
+            <article>
+              <div class="line">
+                <strong>{record.title}</strong><b>{record.state}</b>
+              </div>
+              <small>
+                {record.expires
+                  ? (record.state === "expired" ? "Expired " : "Due ") +
+                    new Date(record.expires * 1000).toLocaleString()
+                  : "Owned"} · {size(record.bytes)}
+              </small>
+              {#if record.checked}<small>
+                  Last checked {new Date(
+                    record.checked * 1000,
+                  ).toLocaleString()}
+                </small>{/if}
+              {#if record.error}<p role="alert">{record.error}</p>{/if}
+              {#if record.state === "verified"}<details>
+                  <summary>Locate on server</summary><code>
+                    offline/{record.token}-*
+                  </code><small>
+                    Relative to the Request data directory, in playback order.
+                  </small>
+                </details>{/if}
+            </article>
+          {:else}<p>No backup records yet.</p>{/each}
+        {:else}<p>Checking backup status…</p>{/if}
+      </section>
+      <section id="preferences" class="prefs">
+        <h2>Search preferences</h2>
+        <p>Saved in this browser. These choices affect search results only.</p>
+        <div class="choices">
+          {#if soulEnabled}<label>
+              <input type="checkbox" bind:checked={draft.soul} />Soulseek
+            </label>{/if}
           <label>
             <input
               type="checkbox"
-              bind:checked={draft.approved}
-              disabled={!queue?.enabled}
-            />Approved sources {queue?.enabled ? "" : "(queue off)"}
+              bind:checked={draft.bay}
+              disabled={!bayEnabled}
+            />AudiobookBay {bayEnabled ? "" : "(server disabled)"}
           </label>
-          <label>
-            <input type="checkbox" bind:checked={draft.preferLocal} />Prefer
-            approved matches
-          </label>
-          <label>
-            <input type="checkbox" bind:checked={draft.libby} />Libby links
-          </label>
-        {/if}
-      </div>
-      {#if !soulEnabled || draft.extras}<div class="fields">
-          <label>
-            Preferred language<input
-              placeholder="English"
-              maxlength="60"
-              bind:value={draft.language}
-            />
-          </label>
-          <label>
-            Preferred narrator<input
-              placeholder="Reader name"
-              maxlength="100"
-              bind:value={draft.reader}
-            />
-          </label>
-          <label>
-            Libby library<input
-              placeholder="Library short name or link"
-              disabled={!draft.libby}
-              bind:value={draft.library}
-            />
-          </label>
+          {#if soulEnabled}<label>
+              <input type="checkbox" bind:checked={draft.extras} />Show other
+              sources
+            </label>{/if}
+          {#if !soulEnabled || draft.extras}
+            <label>
+              <input type="checkbox" bind:checked={draft.books} />Open Library
+            </label>
+            <label>
+              <input type="checkbox" bind:checked={draft.audio} />LibriVox
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                bind:checked={draft.approved}
+                disabled={!queue?.enabled}
+              />Approved sources {queue?.enabled ? "" : "(queue off)"}
+            </label>
+            <label>
+              <input type="checkbox" bind:checked={draft.preferLocal} />Prefer
+              approved matches
+            </label>
+            <label>
+              <input type="checkbox" bind:checked={draft.libby} />Libby links
+            </label>
+          {/if}
         </div>
-        <small>
-          Paste your Libby library page link to search by title. Leave blank to
-          open Libby’s home page. Borrowing and holds stay in Libby.
-        </small>{/if}
-      <div class="actions">
-        <button class="primary" onclick={savePrefs}>
-          Save preferences
-        </button><button
-          onclick={() => {
-            draft = { ...defaults };
-            saved = "Save to apply defaults.";
-          }}
-        >
-          Restore defaults
-        </button>
-      </div>
-      <div role="status">{saved}</div>
-    </section>
-    {#if settingsError}<p role="alert">
-        {settingsError}
-      </p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
-      <h2 id="providers">Catalog providers</h2>
-      <div class="integration-grid">
-        {#if focused}
-          <article class="integration-card">
-            <strong>Soulseek</strong><small>
-              {engines.find((e) => e.name === "slskd")?.message ??
-                "Checking connection…"}
-            </small><small>
-              {directSoul
-                ? "Downloads enabled"
-                : "Search only · check the slskd volume and download setting"}
-            </small>
-          </article>
-          <article class="integration-card">
-            <strong>AudiobookBay</strong><small>
-              {bayEnabled ? "Search enabled" : "Search disabled"}
-            </small><small>
-              {directBay
-                ? "qBittorrent downloads enabled"
-                : "Direct downloads disabled"}
-            </small>
-          </article>
-        {:else}{#each providers as provider}<article class="integration-card">
-              <strong class:configured={provider.discovery}>
-                {provider.name}
-              </strong><small>
-                {provider.discovery
-                  ? "Discovery available"
-                  : "Discovery pending"}
+        {#if !soulEnabled || draft.extras}<div class="fields">
+            <label>
+              Preferred language<input
+                placeholder="English"
+                maxlength="60"
+                bind:value={draft.language}
+              />
+            </label>
+            <label>
+              Preferred narrator<input
+                placeholder="Reader name"
+                maxlength="100"
+                bind:value={draft.reader}
+              />
+            </label>
+            <label>
+              Libby library<input
+                placeholder="Library short name or link"
+                disabled={!draft.libby}
+                bind:value={draft.library}
+              />
+            </label>
+          </div>
+          <small>
+            Paste your Libby library page link to search by title. Leave blank
+            to open Libby’s home page. Borrowing and holds stay in Libby.
+          </small>{/if}
+        <div class="actions">
+          <button class="primary" onclick={savePrefs}>
+            Save preferences
+          </button><button
+            onclick={() => {
+              draft = { ...defaults };
+              saved = "Save to apply defaults.";
+            }}
+          >
+            Restore defaults
+          </button>
+        </div>
+        <div role="status">{saved}</div>
+      </section>
+      {#if settingsError}<p role="alert">
+          {settingsError}
+        </p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
+        <h2 id="providers">Catalog providers</h2>
+        <div class="integration-grid">
+          {#if focused}
+            <article class="integration-card">
+              <strong>Soulseek</strong><small>
+                {engines.find((e) => e.name === "slskd")?.message ??
+                  "Checking connection…"}
               </small><small>
-                {provider.acquisition
-                  ? "Approved sources configured"
-                  : "Acquisition disabled"}
+                {directSoul
+                  ? "Downloads enabled"
+                  : "Search only · check the slskd volume and download setting"}
               </small>
-            </article>{/each}{/if}
-      </div>
-      <h2 id="engines">Acquisition engines</h2>
-      <button class="primary" onclick={loadEngines}>
-        Check engines
-      </button>{#if enginesError}<p role="alert">{enginesError}</p>{/if}
-      <div class="integration-grid">
-        {#each engines.filter((e) => !focused || e.name === "slskd") as engine}<article
-            class="integration-card"
-          >
-            <strong>{engine.name}</strong><small>{engine.message}</small>
-          </article>{/each}
-      </div>
-      <h2 id="connections">Server connections</h2>
-      <div class="integration-grid">
-        {#each integrations.filter((i) => !focused || ["Audiobookshelf", "qBittorrent", "Soulseek"].includes(i.name)) as integration}<article
-            class="integration-card"
-          >
-            <strong class:configured={integration.configured}>
-              {integration.name}
-            </strong><small>
-              {integration.configured
-                ? "Configured · untested"
-                : "Not configured"}
-            </small><code>
-              {integration.setting}
-            </code>{#if integration.setting === "REQUEST_ABS_URL"}<button
-                class="primary"
-                disabled={libraryTesting || !integration.configured}
-                onclick={checkLibrary}
-              >
-                {libraryTesting ? "Checking…" : "Verify library access"}
-              </button>{#if libraryStatus}<small aria-live="polite">
-                  {libraryStatus}
-                </small>{/if}{/if}{#if testable.includes(integration.setting)}<button
-                class="primary"
-                disabled={!integration.configured ||
-                  testing[integration.setting]}
-                onclick={() => testConnection(integration.setting)}
-              >
-                {testing[integration.setting] ? "Testing…" : "Test connection"}
-              </button>{#if testResults[integration.setting]}<small
-                  aria-live="polite"
+            </article>
+            <article class="integration-card">
+              <strong>AudiobookBay</strong><small>
+                {bayEnabled ? "Search enabled" : "Search disabled"}
+              </small><small>
+                {directBay
+                  ? "qBittorrent downloads enabled"
+                  : "Direct downloads disabled"}
+              </small>
+            </article>
+          {:else}{#each providers as provider}<article class="integration-card">
+                <strong class:configured={provider.discovery}>
+                  {provider.name}
+                </strong><small>
+                  {provider.discovery
+                    ? "Discovery available"
+                    : "Discovery pending"}
+                </small><small>
+                  {provider.acquisition
+                    ? "Approved sources configured"
+                    : "Acquisition disabled"}
+                </small>
+              </article>{/each}{/if}
+        </div>
+        <h2 id="engines">Acquisition engines</h2>
+        <button class="primary" onclick={loadEngines}>
+          Check engines
+        </button>{#if enginesError}<p role="alert">{enginesError}</p>{/if}
+        <div class="integration-grid">
+          {#each engines.filter((e) => !focused || e.name === "slskd") as engine}<article
+              class="integration-card"
+            >
+              <strong>{engine.name}</strong><small>{engine.message}</small>
+            </article>{/each}
+        </div>
+        <h2 id="connections">Server connections</h2>
+        <div class="integration-grid">
+          {#each integrations.filter((i) => !focused || ["Audiobookshelf", "qBittorrent", "Soulseek"].includes(i.name)) as integration}<article
+              class="integration-card"
+            >
+              <strong class:configured={integration.configured}>
+                {integration.name}
+              </strong><small>
+                {integration.configured
+                  ? "Configured · untested"
+                  : "Not configured"}
+              </small><code>
+                {integration.setting}
+              </code>{#if integration.setting === "REQUEST_ABS_URL"}<button
+                  class="primary"
+                  disabled={libraryTesting || !integration.configured}
+                  onclick={checkLibrary}
                 >
-                  {testResults[integration.setting]}
-                </small>{/if}{:else}<small>
-                Connection adapter pending
-              </small>{/if}
-          </article>{/each}
-      </div>{/if}
+                  {libraryTesting ? "Checking…" : "Verify library access"}
+                </button>{#if libraryStatus}<small aria-live="polite">
+                    {libraryStatus}
+                  </small>{/if}{/if}{#if testable.includes(integration.setting)}<button
+                  class="primary"
+                  disabled={!integration.configured ||
+                    testing[integration.setting]}
+                  onclick={() => testConnection(integration.setting)}
+                >
+                  {testing[integration.setting]
+                    ? "Testing…"
+                    : "Test connection"}
+                </button>{#if testResults[integration.setting]}<small
+                    aria-live="polite"
+                  >
+                    {testResults[integration.setting]}
+                  </small>{/if}{:else}<small>
+                  Connection adapter pending
+                </small>{/if}
+            </article>{/each}
+        </div>{/if}
+    </details>
   {/if}
 </main>
 <dialog
