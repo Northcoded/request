@@ -12,7 +12,7 @@ pub struct Provider {
 pub async fn providers(
     axum::Extension(c): axum::Extension<std::sync::Arc<crate::pipeline::Catalog>>,
 ) -> Json<Vec<Provider>> {
-    Json(vec![
+    let mut providers = vec![
         Provider {
             id: "audiobook-dl",
             name: "audiobook-dl exports",
@@ -67,7 +67,34 @@ pub async fn providers(
             discovery: false,
             acquisition: false,
         },
-    ])
+    ];
+    if enabled() {
+        for name in crate::discovery::configured() {
+            if name == "Soulseek" {
+                if let Some(item) = providers.iter_mut().find(|p| p.id == "slskd") {
+                    item.discovery = true
+                }
+                continue;
+            }
+            let id = match name {
+                "Audible CA" => "audible",
+                "Google Books" => "google",
+                "Hardcover" => "hardcover",
+                "Audnexus" => "audnexus",
+                "Torznab" => "torznab",
+                "Newznab" => "newznab",
+                "Prowlarr" => "prowlarr",
+                _ => continue,
+            };
+            providers.push(Provider {
+                id,
+                name,
+                discovery: true,
+                acquisition: false,
+            });
+        }
+    }
+    Json(providers)
 }
 
 use axum::{
@@ -94,11 +121,36 @@ fn guard() -> Result<(), StatusCode> {
 }
 #[derive(Deserialize)]
 pub struct NewRequest {
-    key: String,
-    title: String,
+    pub(crate) key: String,
+    pub(crate) title: String,
 }
 
-fn identity(key: &str) -> Option<(&'static str, &str)> {
+pub(crate) fn identity(key: &str) -> Option<(&'static str, &str)> {
+    for prefix in ["asin:", "google:", "hardcover:"] {
+        if let Some(id) = key.strip_prefix(prefix) {
+            if id.is_empty()
+                || id.len() > 80
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return None;
+            }
+            if prefix == "asin:"
+                && (id.len() != 10 || !id.bytes().all(|b| b.is_ascii_alphanumeric()))
+            {
+                return None;
+            }
+            return Some((
+                match prefix {
+                    "asin:" => "audible",
+                    "google:" => "google",
+                    _ => "hardcover",
+                },
+                key,
+            ));
+        }
+    }
     let (provider, id) = if let Some(work) = key.strip_prefix("/works/OL") {
         ("openlibrary", work.strip_suffix('W')?)
     } else {
@@ -170,7 +222,7 @@ pub async fn download_listing(
     )
     .await
 }
-async fn insert_request(
+pub(crate) async fn insert_request(
     db: &SqlitePool,
     input: NewRequest,
     pin: Option<(String, String)>,
@@ -190,17 +242,25 @@ async fn insert_request(
             .fetch_one(&mut *tx)
             .await
             .map_err(internal)?;
-    sqlx::query("INSERT INTO acquisition_jobs(request_id,attempt,fingerprint,listing)
- SELECT ?,(SELECT count(*) FROM acquisition_jobs WHERE request_id=?),?,?
+    sqlx::query("INSERT INTO acquisition_jobs(request_id,attempt,fingerprint,listing,manual_selection)
+ SELECT ?,(SELECT count(*) FROM acquisition_jobs WHERE request_id=?),?,?,?
  WHERE NOT EXISTS (SELECT 1 FROM acquisition_jobs WHERE request_id=? AND state NOT IN ('cancelled','failed'))")
- .bind(id).bind(id).bind(pin.as_ref().map(|p|&p.0)).bind(pin.as_ref().map(|p|&p.1)).bind(id).execute(&mut *tx).await.map_err(internal)?;
+ .bind(id).bind(id).bind(pin.as_ref().map(|p|&p.0)).bind(pin.as_ref().map(|p|&p.1).filter(|u|!u.is_empty())).bind(pin.is_some()).bind(id).execute(&mut *tx).await.map_err(internal)?;
     let row = sqlx::query_as::<_, Row>(&format!("{ROWS} WHERE r.id=? ORDER BY j.id DESC LIMIT 1"))
         .bind(id)
         .fetch_one(&mut *tx)
         .await
         .map_err(internal)?;
-    if let Some((_, url)) = pin
-        && row.listing.as_deref() != Some(&url)
+    if let Some((fingerprint, _)) = pin
+        && sqlx::query_scalar::<_, Option<String>>(
+            "SELECT fingerprint FROM acquisition_jobs WHERE id=?",
+        )
+        .bind(row.job_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?
+        .as_ref()
+            != Some(&fingerprint)
         && row.state != "completed"
     {
         return Err(StatusCode::CONFLICT);
@@ -209,8 +269,8 @@ async fn insert_request(
     Ok(Json(row))
 }
 
-const RETRY:&str="INSERT INTO acquisition_jobs(request_id,attempt,fingerprint,listing)
- SELECT request_id,(SELECT count(*) FROM acquisition_jobs WHERE request_id=j.request_id),CASE WHEN listing IS NOT NULL THEN fingerprint END,listing
+const RETRY:&str="INSERT INTO acquisition_jobs(request_id,attempt,fingerprint,listing,manual_selection)
+ SELECT request_id,(SELECT count(*) FROM acquisition_jobs WHERE request_id=j.request_id),CASE WHEN manual_selection THEN fingerprint END,listing,manual_selection
  FROM acquisition_jobs j WHERE id=? AND state IN ('cancelled','failed')
  AND id=(SELECT max(id) FROM acquisition_jobs WHERE request_id=j.request_id)
  AND NOT EXISTS(SELECT 1 FROM acquisition_jobs WHERE request_id=j.request_id AND state='completed')";
@@ -401,6 +461,24 @@ mod tests {
         ] {
             assert!(identity(key).is_none())
         }
+    }
+    #[tokio::test]
+    async fn retry_preserves_release_selection() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!().run(&db).await.unwrap();
+        let id = insert_request(&db, book(), Some(("chosen".into(), String::new())))
+            .await
+            .unwrap()
+            .0
+            .job_id;
+        assert_eq!(change(&db, CANCEL, id).await, StatusCode::NO_CONTENT);
+        assert_eq!(change(&db, RETRY, id).await, StatusCode::NO_CONTENT);
+        let pinned: String =
+            sqlx::query_scalar("SELECT fingerprint FROM acquisition_jobs ORDER BY id DESC LIMIT 1")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(pinned, "chosen");
     }
     #[tokio::test]
     async fn preserves_attempts_and_replays_only_missed_events() {

@@ -2,7 +2,7 @@
 
 **Request** is a self-hosted, family-friendly media discovery and request platform with an artwork-first cinematic interface.
 
-This development branch supports catalog discovery, a shared request queue and opt-in audiobook acquisition. See [setup and limitations](docs/PIPELINE.md) before enabling transfers.
+This development branch supports catalog discovery, a shared request queue and opt-in audiobook acquisition. See [setup and limitations](docs/PIPELINE.md) before enabling transfers. See [Discovery setup](docs/DISCOVERY.md) for release comparison, author and series watches, M4B conversion and Ollama suggestions.
 
 ## Product direction
 

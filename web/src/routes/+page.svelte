@@ -19,6 +19,7 @@
     Bird,
     RefreshCw,
   } from "lucide-svelte";
+  import Discovery from "./Discovery.svelte";
   import { onMount } from "svelte";
   import "../app.css";
   const nav = [
@@ -503,7 +504,9 @@
       void loadEngines();
     }
   }
+  let submitted = $state("");
   function changeMode(next: string) {
+    submitted = "";
     generation++;
     mode = next;
     searched = false;
@@ -516,6 +519,7 @@
   }
   async function searchBooks() {
     navigate("Catalog");
+    submitted = bookQuery.trim();
     const id = ++generation;
     searched = true;
     loading = true;
@@ -925,6 +929,10 @@
         </button>
       </div>
     </section>
+    {#if queue?.enabled}<Discovery
+        find={(q) => find(q, "all")}
+        {refresh}
+      />{/if}
     <div class="line">
       <h2>Classics to explore</h2>
       <button onclick={() => navigate("Catalog")}>
@@ -974,6 +982,13 @@
               ? "Search works by title or author. Book matches don’t guarantee an audio edition."
               : "Search public-domain recordings by title."}
     </p>
+    {#if queue?.enabled && mode === "all" && submitted.length >= 2}{#key submitted}<Discovery
+          query={submitted}
+          reader={prefs.reader}
+          language={prefs.language}
+          find={(q) => find(q, "all")}
+          {refresh}
+        />{/key}{/if}
     {#if prefs.libby && bookQuery.trim()}<a
         class="libby"
         rel="noreferrer"
@@ -1101,7 +1116,15 @@
           <div class="line">
             <div>
               <strong>{job.title}</strong><small>
-                {job.provider === "librivox" ? "LibriVox" : "Open Library"} · Attempt
+                {(
+                  {
+                    librivox: "LibriVox",
+                    openlibrary: "Open Library",
+                    audible: "Audible",
+                    google: "Google Books",
+                    hardcover: "Hardcover",
+                  } as Record<string, string>
+                )[job.provider] || job.provider} · Attempt
                 {job.attempt + 1} · {new Date(
                   job.updated_at * 1000,
                 ).toLocaleString()}

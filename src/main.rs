@@ -1,6 +1,7 @@
 mod acquisition;
 mod audiobookbay;
 mod catalog;
+mod discovery;
 mod engines;
 mod integrations;
 mod library;
@@ -51,7 +52,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::migrate!().run(&db).await?;
     pipeline::offline::start(db.clone(), &data).await?;
     let pipeline = pipeline::start(db.clone()).await?;
+    let discovery = discovery::start(db.clone(), pipeline.clone())?;
     let app = Router::new()
+        .route("/api/v1/explore", get(discovery::search))
+        .route("/api/v1/explore/home", get(discovery::home))
+        .route(
+            "/api/v1/explore/select",
+            axum::routing::post(discovery::select),
+        )
+        .route(
+            "/api/v1/explore/recommend",
+            axum::routing::post(discovery::recommend),
+        )
+        .route("/api/v1/watches", axum::routing::post(discovery::follow))
+        .route(
+            "/api/v1/watches/{id}",
+            axum::routing::delete(discovery::unfollow),
+        )
         .route("/healthz", get(health))
         .route("/api/v1/offline", get(pipeline::offline::status))
         .route("/api/v1/sources", get(pipeline::search))
@@ -98,6 +115,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/audiobooks/public-domain",
             get(catalog::public_domain),
         )
+        .layer(axum::Extension(discovery))
         .layer(axum::Extension(pipeline))
         .layer(axum::Extension(catalog::Client::new()?))
         .nest(

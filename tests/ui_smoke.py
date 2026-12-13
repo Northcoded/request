@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         sock.bind(("127.0.0.1", 0))
         address = "127.0.0.1:%d" % sock.getsockname()[1]
     env = dict(os.environ, REQUEST_BIND=address, REQUEST_DATA_DIR=directory,
-               REQUEST_ENABLE_LAN_QUEUE="true")
+               REQUEST_ENABLE_LAN_QUEUE="true", REQUEST_ENABLE_WATCHES="true", REQUEST_ENABLE_AUDIBLE="true", REQUEST_AUDIBLE_URL="http://127.0.0.1:1")
     for key in list(env):
         if key.startswith("REQUEST_ABS_"):
             del env[key]
@@ -43,6 +43,10 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         for width in (1366, 768, 360):
             p.set_viewport_size(dict(width=width, height=880))
             assert p.evaluate("document.documentElement.scrollWidth") <= width
+        p.get_by_label("Watch term").fill("Jo Snow")
+        p.get_by_role("button", name="Follow", exact=True).click()
+        p.get_by_role("button", name="Unfollow Jo Snow").click()
+        p.get_by_role("button", name="Unfollow Jo Snow").wait_for(state="hidden")
         q.get_by_role("button", name="Activity").click()
         q.get_by_text("Live", exact=True).wait_for()
         p.get_by_text('Preview',exact=True).click()
@@ -68,6 +72,14 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.locator(".card").filter(has_text="Another reading").wait_for()
         assert p.locator(".card").count() == 2
         assert "Bram Stoker" in p.locator(".card").filter(has_text="Dracula").inner_text()
+        ctx.route("**/api/v1/explore?*", lambda route: route.fulfill(json=dict(issues=[],hits=[
+            dict(title="North",provider="Audible CA",key="asin:B123456789",score=60,reasons=["Exact title"],
+                 reader="Rae",author="Jo Snow",series="Ice",position="2",minutes=127,seeds=None)])))
+        p.get_by_role("button",name="Compare releases").click()
+        p.get_by_text("Read by Rae",exact=False).wait_for()
+        p.get_by_role("button",name="Request title",exact=True).click()
+        p.get_by_text("Saved to the household queue.",exact=False).first.wait_for()
+        assert p.evaluate("document.documentElement.scrollWidth") <= 360
         p.get_by_text("Listing fixture", exact=False).wait_for()
         p.get_by_text("Download via qBittorrent", exact=True).click()
         p.get_by_text("Follow progress in Activity.", exact=False).wait_for()

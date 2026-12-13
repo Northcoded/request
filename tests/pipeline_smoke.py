@@ -52,6 +52,8 @@ class Fixture(BaseHTTPRequestHandler):
         self.reply({})
 
     def do_GET(self):
+        if self.path.startswith("/api/v1/search?"):
+            return self.reply([dict(title="Book 2",infoHash=torrent,seeders=3)])
         if self.path.startswith("/api/v2/torrents/info?hashes=" + torrent):
             if "qbittorrent" not in submitted:
                 return self.reply([])
@@ -68,7 +70,7 @@ class Fixture(BaseHTTPRequestHandler):
                 bytesTransferred=size//2 if partial else size, averageSpeed=33,
                 state="InProgress" if partial else "Completed, Succeeded")]}]})
         assert self.path.startswith("/api/libraries/books/items?")
-        self.reply({"results": [dict(id="item-"+str(i), path=str(p), mediaType="book", media=dict(numAudioFiles=len(list(p.glob("*.mp3")))))
+        self.reply({"results": [dict(id="item-"+str(i), path=str(p), mediaType="book", media=dict(numAudioFiles=len(list(p.glob("*.mp3")))+len(list(p.glob("*.m4b")))))
                                 for i,p in enumerate(library.iterdir())] + [
                 dict(id="owned", mediaType="book", path="/other/Owned",
                      media=dict(numAudioFiles=1, metadata=dict(asin="B012345678"))),
@@ -99,12 +101,22 @@ with tempfile.TemporaryDirectory() as temp:
                             tracks=[track], rights="self-generated", hash=torrent, peer="owner"))
     catalog.insert(0, dict(catalog[0], engine="slskd"))
     catalog.extend([
-        dict(catalog[2], key="librivox:9", asin="B012345678", title="Already owned"),
+        dict(catalog[2], key="librivox:9", hash="f"*40, asin="B012345678", title="Already owned"),
         dict(catalog[7], key="librivox:10", title="Fallback", priority=5),
         dict(catalog[1], key="librivox:10", title="Fallback")])
     listing="https://audiobookbay.lu/fixture/"
     catalog[2]["audiobookbay"]=listing
     catalog.append(dict(catalog[1],key="librivox:2",priority=80,title="Higher-ranked alternate"))
+    meta=root/"chapter.txt"
+    meta.write_text(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=Arrival\n"
+                    "[CHAPTER]\nTIMEBASE=1/1000\nSTART=500\nEND=1000\ntitle=Home\n")
+    second=inbox/"second.mp3"
+    subprocess.run(["ffmpeg","-loglevel","error","-i",str(audio),"-i",str(meta),
+                    "-map_chapters","1","-c","copy",str(second)],check=True)
+    second_hash=hashlib.sha256(second.read_bytes()).hexdigest()
+    first=catalog[1]["tracks"][0]
+    catalog.append(dict(catalog[1],key="librivox:11",title="Merged",author="Fixture Author",
+                        narrator="Reader",merge_m4b=True,tracks=[first,dict(first,path="second.mp3",bytes=second.stat().st_size,sha256=second_hash)]))
     manifest = root / "sources.json"
     manifest.write_text(json.dumps(catalog))
     server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
@@ -114,7 +126,7 @@ with tempfile.TemporaryDirectory() as temp:
         sock.bind(("127.0.0.1", 0))
         address = "127.0.0.1:%d" % sock.getsockname()[1]
     settings = dict(BIND=address, DATA_DIR=root/"db", ENABLE_LAN_QUEUE="true", ENABLE_AUDIOBOOKBAY_SEARCH="true", ENABLE_SOURCE_FALLBACK="true", ENABLE_ACQUISITION="true",
-                    SOURCES=manifest, EXPORT_INDEX=index, IMPORT_DIR=library, INBOX=inbox, STAGING_DIR=stage, ABS_URL=upstream,
+                    PROWLARR_URL=upstream, PROWLARR_API_KEY="test", SOURCES=manifest, EXPORT_INDEX=index, IMPORT_DIR=library, INBOX=inbox, STAGING_DIR=stage, ABS_URL=upstream,
                     ABS_TOKEN="test", ABS_LIBRARY_ID="books", QBIT_URL=upstream, QBIT_USERNAME="test",
                     QBIT_PASSWORD="test", SLSKD_URL=upstream, SLSKD_API_KEY="test")
     def start():
@@ -139,7 +151,10 @@ with tempfile.TemporaryDirectory() as temp:
                 raise AssertionError(body)
             except urllib.error.HTTPError as e:
                 assert e.code==status, e
+        hit=call("explore?q=Book%202")["hits"][0]
+        assert hit["release"] and "Approved" in hit["reasons"]
         pinned=call(route,{"url":listing})
+        assert call("explore/select",{"id":hit["release"]})["job_id"]==pinned["job_id"]
         assert call(route,{"url":listing})["job_id"]==pinned["job_id"]
         assert pinned["listing"]==listing.rstrip("/")
         for i in range(1,9):
@@ -193,6 +208,19 @@ with tempfile.TemporaryDirectory() as temp:
         assert chain[0]["fallback_from"]==chain[1]["job_id"]
         assert chain[1]["error"]=="Checksum mismatch"
         assert len(scans)==5
+        call("requests",dict(title="Merged",key="librivox:11"))
+        for _ in range(50):
+            merged=next(j for j in call("activity") if j["external_id"]=="11")
+            if merged["state"] in ("failed","completed"):
+                break
+            time.sleep(.5)
+        assert merged["state"]=="completed",merged
+        output=library/"Merged [librivox:11]"/"recording.m4b"
+        probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_chapters",
+                         "-show_format","-of","json",str(output)]))
+        tags=probe["format"]["tags"]
+        assert [c["tags"]["title"] for c in probe["chapters"]]==["Chapter 1","Arrival","Home"] and tags["artist"]=="Fixture Author" and tags["composer"]=="Reader"
+        assert hashlib.sha256(second.read_bytes()).hexdigest()==second_hash and audio.exists()
         print("Pipeline smoke test passed")
     finally:
         proc.terminate()

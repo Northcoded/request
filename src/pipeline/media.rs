@@ -113,7 +113,7 @@ impl Worker {
             if !meta.is_dir() {
                 return Err("Unsafe staging directory");
             }
-            let allowed: std::collections::HashSet<_> = s
+            let mut allowed: std::collections::HashSet<_> = s
                 .tracks
                 .iter()
                 .enumerate()
@@ -125,6 +125,9 @@ impl Worker {
                     ))
                 })
                 .collect();
+            if s.merge_m4b {
+                allowed.extend(convert::AUX.map(|n| stage.join(n)))
+            }
             let mut partial = Vec::new();
             for entry in stage.read_dir().map_err(|_| IO)? {
                 let entry = entry.map_err(|_| IO)?;
@@ -140,6 +143,14 @@ impl Worker {
             fs::remove_dir(&stage).map_err(|_| IO)?;
         }
         let existing = dest.symlink_metadata().is_ok();
+        if existing && s.merge_m4b {
+            if !dest.symlink_metadata().map_err(|_| IO)?.is_dir()
+                || dest.read_dir().map_err(|_| IO)?.count() != 1
+            {
+                return Err("Destination conflict");
+            }
+            return convert::check(&self.db, s, &dest.join(convert::OUTPUT)).await;
+        }
         if existing {
             if !dest.symlink_metadata().map_err(|_| IO)?.is_dir()
                 || dest.read_dir().map_err(|_| IO)?.count() != s.tracks.len()
@@ -167,6 +178,9 @@ impl Worker {
                 probe(&path).await?;
             }
             if !existing {
+                if s.merge_m4b {
+                    convert::merge(&self.db, s, id, &stage).await?;
+                }
                 File::open(&stage)
                     .and_then(|f| f.sync_all())
                     .map_err(|_| IO)?;
@@ -185,6 +199,11 @@ impl Worker {
                     i + 1,
                     t.path.rsplit('.').next().unwrap()
                 )));
+            }
+            if s.merge_m4b {
+                for f in convert::AUX {
+                    let _ = fs::remove_file(stage.join(f));
+                }
             }
             let _ = fs::remove_dir(&stage);
         }

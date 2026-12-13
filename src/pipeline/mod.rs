@@ -1,4 +1,5 @@
 mod clients;
+mod convert;
 mod fallback;
 mod media;
 pub mod offline;
@@ -45,6 +46,15 @@ struct Source {
     asin: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     audiobookbay: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    author: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    narrator: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    merge_m4b: bool,
+}
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 fn safe(s: &str) -> bool {
     !s.is_empty()
@@ -61,16 +71,21 @@ impl Source {
         format!("{} [{}]", self.title, self.key.replace('/', "-"))
     }
     fn valid(&self) -> bool {
-        let id = self
-            .key
-            .strip_prefix("librivox:")
-            .or_else(|| self.key.strip_prefix("/works/OL")?.strip_suffix('W'));
-        id.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        crate::acquisition::identity(&self.key).is_some()
+            && self
+                .key
+                .strip_prefix("asin:")
+                .is_none_or(|a| a.eq_ignore_ascii_case(&self.asin))
             && (self.asin.is_empty()
                 || self.asin.len() == 10 && self.asin.bytes().all(|c| c.is_ascii_alphanumeric()))
             && (self.audiobookbay.is_empty()
                 || (self.engine == "qbittorrent"
                     && crate::audiobookbay::canonical(&self.audiobookbay).is_some()))
+            && (!self.merge_m4b
+                || (self.tracks.len() > 1 && self.tracks.iter().all(|t| t.path.ends_with(".mp3"))))
+            && [&self.author, &self.narrator]
+                .iter()
+                .all(|t| t.len() <= 300 && !t.chars().any(char::is_control))
             && safe(&self.title)
             && !self.rights.trim().is_empty()
             && match self.engine.as_str() {
@@ -167,6 +182,47 @@ fn load_sources() -> Result<Vec<Source>> {
 }
 
 impl Catalog {
+    pub(crate) fn match_release(
+        &self,
+        hit: &crate::discovery::Hit,
+    ) -> Option<(String, String, String)> {
+        let snapshot = self.snapshot();
+        let mut candidates = snapshot.iter().filter(|s| {
+            if !s.audiobookbay.is_empty() && !crate::audiobookbay::enabled() {
+                return false;
+            }
+            if !hit.key.is_empty() {
+                return hit.key == s.key
+                    || (!s.asin.is_empty()
+                        && hit.key == format!("asin:{}", s.asin.to_uppercase()));
+            }
+            match s.engine.as_str() {
+                "qbittorrent" => !hit.hash.is_empty() && s.hash.eq_ignore_ascii_case(&hit.hash),
+                "slskd" => {
+                    !hit.peer.is_empty()
+                        && s.peer == hit.peer
+                        && s.tracks
+                            .iter()
+                            .any(|t| t.remote == hit.remote && Some(t.bytes as u64) == hit.bytes)
+                }
+                _ => false,
+            }
+        });
+        let s = candidates.next()?;
+        if candidates.any(|other| other.key != s.key) {
+            return None;
+        }
+        Some((s.key.clone(), s.title.clone(), s.fingerprint()))
+    }
+    pub(crate) fn select_release(&self, id: &str) -> Option<(String, String, String)> {
+        self.snapshot()
+            .iter()
+            .find(|s| {
+                (s.audiobookbay.is_empty() || crate::audiobookbay::enabled())
+                    && s.fingerprint() == id
+            })
+            .map(|s| (s.key.clone(), s.title.clone(), s.fingerprint()))
+    }
     pub fn bay_entries(&self) -> Vec<crate::audiobookbay::Approved> {
         if !crate::audiobookbay::enabled() || !crate::acquisition::enabled() {
             return vec![];
