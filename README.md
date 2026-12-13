@@ -1,0 +1,31 @@
+# Request
+
+**Request** is a self-hosted, family-friendly media discovery and request platform with an artwork-first cinematic interface.
+
+This repository is at the **specification / foundation** stage. No live functionality or integrations are claimed yet.
+
+## Product direction
+
+- Discover and request films, television, audiobooks and music in one place.
+- Integrate existing Sonarr, Radarr, Prowlarr, qBittorrent, Jellyfin, Audiobookshelf, Navidrome and Cratedigger where their APIs support it.
+- Offer native audiobook edition matching, acquisition orchestration and verified Audiobookshelf import.
+- Use Pocket ID for family authentication, local Ollama for optional AI, and Caddy for TLS.
+- Ship as a rootless-friendly OCI container for Arcane/Podman on Bazzite.
+
+## Read first
+
+- [AGENTS.md](AGENTS.md) — mandatory instructions for Codex
+- [docs/PRODUCT.md](docs/PRODUCT.md) — scope and acceptance criteria
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — boundaries and integration design
+- [docs/DESIGN.md](docs/DESIGN.md) — premium hybrid visual direction
+- [docs/PROVIDERS.md](docs/PROVIDERS.md) — providers and metadata strategy
+- [docs/SECURITY.md](docs/SECURITY.md) — trust boundaries and safe acquisition
+- [docs/DATABASE.md](docs/DATABASE.md) — proposed entities and job semantics
+- [docs/ROADMAP.md](docs/ROADMAP.md) — milestones and definition of done
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — intended Arcane/Podman deployment
+
+## Architecture proposal
+
+Rust (Axum/Tokio/SQLx/SQLite) backend, Svelte 5 + SvelteKit + TypeScript frontend, typed OpenAPI contracts, SQLite WAL, server-sent events and a single production web/API container. Avoid separate Redis, PostgreSQL, Kubernetes or external AI dependencies in v0.1.
+
+**Important:** Existing applications must not be modified or replaced during early development. Keep Jellyseerr operational until full feature parity is proven. Integrations and provider access/terms require verification before implementation.
