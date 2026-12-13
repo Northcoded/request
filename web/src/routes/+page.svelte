@@ -1,216 +1,929 @@
 <script lang="ts">
-import { Aperture, Compass, Film, Tv, Headphones, Music2, ArrowUpRight, Search, Settings } from 'lucide-svelte';
-import { onMount } from 'svelte';
-import '../app.css';
-const sections = [{name:'Movies',icon:Film,desc:'Stories worth watching'},{name:'Series',icon:Tv,desc:'Your next obsession'},{name:'Audiobooks',icon:Headphones,desc:'Get lost in a story'},{name:'Music',icon:Music2,desc:'Find your next favourite'}];
-type Book = {key:string;title:string;author_name:string[];first_publish_year:number|null;cover_i:number|null};
-type AudioBook = {id:string;title:string;language:string;totaltime:string;authors:{first_name:string;last_name:string}[]};
-let audio = $state<AudioBook[]>([]);
-let mode = $state<'books'|'audio'>('books');
-function changeMode(next:'books'|'audio') { generation++; mode=next; loading=false; searched=false; error=''; books=[]; audio=[]; }
-let books = $state<Book[]>([]);
-let preview = $state<Book|null>(null);
-let requestMessages = $state<Record<string,string>>({});
-let requestBusy = $state(false);
-let requests = $state<{id:number;title:string;external_id:string;state:string}[]>([]);
-let queueError = $state('');
-type Activity = {job_id:number;request_id:number;title:string;provider:string;state:string;updated_at:number;attempt:number};
-let activity = $state<Activity[]>([]);
-let activityFilter = $state('all');
-let activityBusy = $state(false);
-let history = $state<Record<number,{state:string;created_at:number}[]>>({});
-let historyError = $state('');
-const terminal = ['completed','failed','cancelled'];
-let visibleActivity = $derived(activity.filter(a=>activityFilter==='all'||(activityFilter==='active'?!terminal.includes(a.state):activityFilter==='history'?terminal.includes(a.state):a.state==='transferring')));
-async function loadActivity(){
- if(activityBusy)return;
- activityBusy=true;
- try{
- const r=await fetch('/api/v1/activity',{signal:AbortSignal.timeout(5000)});
- if(!r.ok)throw new Error(r.status===403?'LAN queue disabled by administrator':'Activity unavailable');
- activity=await r.json();queueError='';
- }catch(e){queueError=e instanceof Error?e.message:'Activity unavailable'}
- finally{activityBusy=false}
-}
-async function loadHistory(id:number){
- historyError='';
- try{
- const r=await fetch('/api/v1/activity/'+id+'/history',{signal:AbortSignal.timeout(5000)});
- if(!r.ok)throw new Error('History unavailable');
- history[id]=await r.json();
- }catch(e){historyError=e instanceof Error?e.message:'History unavailable'}
-}
-$effect(()=>{
- if(selected!=='Requests')return;
- void loadActivity();
- const timer=setInterval(()=>void loadActivity(),3000);
- return ()=>clearInterval(timer);
-});
-async function cancelRequest(id:number){
- try{
- const r=await fetch('/api/v1/requests/'+id+'/cancel',{method:'POST',signal:AbortSignal.timeout(5000)});
- if(!r.ok)throw new Error('Unable to cancel request');
- await loadActivity();
- }catch(e){queueError=e instanceof Error?e.message:'Cancellation failed'}
-}
-async function loadQueue(){
- queueError='';
- try{
- const r=await fetch('/api/v1/requests',{signal:AbortSignal.timeout(5000)});
- if(!r.ok)throw new Error(r.status===403?'LAN queue disabled by administrator':'Queue unavailable');
- requests=await r.json();
- }catch(e){queueError=e instanceof Error?e.message:'Queue unavailable'}
-}
-async function requestBook(book:Book){
- requestBusy=true;
- try{
- const r=await fetch('/api/v1/requests',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:book.key,title:book.title}),signal:AbortSignal.timeout(5000)});
- if(!r.ok)throw new Error(r.status===403?'LAN queue disabled by administrator':'Request failed');
- requestMessages[book.key]='Saved to request queue · Downloads disabled';
- }catch(e){requestMessages[book.key]=e instanceof Error?e.message:'Request failed'}
- finally{requestBusy=false}
-}
-let ownership = $state<Record<string,{state:string;count?:number;links?:{item_id:string;url:string}[]}>>({});
-async function checkOwnership(book:Book){
- if(ownership[book.key]?.state==='checking' || ownership[book.key]?.state==='found')return;
- if(!book.author_name.length){ownership[book.key]={state:'Author unavailable'};return}
- ownership[book.key]={state:'checking'};
- try{
- const params=new URLSearchParams({title:book.title,author:book.author_name.join(', ')});
- const response=await fetch('/api/v1/library/matches?'+params,{signal:AbortSignal.timeout(20000)});
- if(!response.ok)throw new Error('Library check unavailable');
- const matches=await response.json();
- if(!Array.isArray(matches))throw new Error('Unexpected library response');
- ownership[book.key]={state:matches.length?'found':'No exact match found',count:matches.length,links:matches};
- }catch{ownership[book.key]={state:'Library check unavailable'}}
-}
-let dialog: HTMLDialogElement;
-let summaries = $state<Record<string,{text:string|null,error?:string}>>({});
-const pending = new Set<string>();
-let hoverTimer: ReturnType<typeof setTimeout>;
-let hovered = $state('');
-async function loadSummary(book:Book) {
-  if(summaries[book.key] && !summaries[book.key].error || pending.has(book.key)) return;
-  const id = book.key.match(/^\/works\/(OL[0-9]+W)$/)?.[1];
-  if(!id) { summaries[book.key]={text:null}; return; }
-  pending.add(book.key); delete summaries[book.key];
-  try {
-    const response = await fetch('/api/v1/books/'+id,{signal:AbortSignal.timeout(15000)});
-    if(!response.ok) throw new Error(await response.text());
-    const data = await response.json();
-    summaries[book.key]={text:data.description};
-  } catch(e) { summaries[book.key]={text:null,error:e instanceof Error?e.message:'Description unavailable'}; }
-  finally { pending.delete(book.key); }
-}
-function startHover(book:Book,event:PointerEvent) {
-  if(event.pointerType!=='mouse') return;
-  clearTimeout(hoverTimer);
-  hoverTimer=setTimeout(()=>{hovered=book.key;void loadSummary(book)},600);
-}
-function endHover(){clearTimeout(hoverTimer);hovered=''}
-function openPreview(book:Book){endHover();preview=book;dialog.showModal();void loadSummary(book);void checkOwnership(book)}
+  import {
+    Aperture,
+    Compass,
+    Headphones,
+    Activity,
+    Settings,
+    Search,
+    X,
+    ArrowRight,
+    BookOpen,
+    ChevronRight,
+    Waves,
+    Flower2,
+    Zap,
+    Rabbit,
+    Sailboat,
+    Moon,
+    Bird,
+    RefreshCw,
+  } from "lucide-svelte";
+  import { onMount } from "svelte";
+  import "../app.css";
+  const nav = [
+    ["Discover", Compass],
+    ["Catalog", Headphones],
+    ["Activity", Activity],
+    ["Settings", Settings],
+  ] as const;
+  const picks = [
+    [
+      "Moby-Dick",
+      "Herman Melville",
+      "A sailor joins a whaling voyage and slowly discovers the price of Captain Ahab’s obsession.",
+      Waves,
+      "#18506a",
+      "#a5eeea",
+    ],
+    [
+      "Pride and Prejudice",
+      "Jane Austen",
+      "Elizabeth Bennet has made up her mind about Mr Darcy. A letter forces her to reconsider.",
+      Flower2,
+      "#e9b9a2",
+      "#64233b",
+    ],
+    [
+      "Frankenstein",
+      "Mary Shelley",
+      "A scientist gives life to a creature, abandons it and faces the consequences of its loneliness.",
+      Zap,
+      "#173b32",
+      "#bee394",
+    ],
+    [
+      "Alice’s Adventures in Wonderland",
+      "Lewis Carroll",
+      "Alice follows a hurried rabbit into a world where even the rules of language keep changing.",
+      Rabbit,
+      "#813229",
+      "#ffcb82",
+    ],
+    [
+      "Treasure Island",
+      "Robert Louis Stevenson",
+      "A map in a dead sailor’s chest draws Jim Hawkins into a deadly race for buried gold.",
+      Sailboat,
+      "#d39a46",
+      "#322333",
+    ],
+    [
+      "Dracula",
+      "Bram Stoker",
+      "A young solicitor travels to a remote castle in Transylvania. His host has plans that reach far beyond its walls.",
+      Moon,
+      "#551e36",
+      "#ffc0a3",
+    ],
+    [
+      "The Raven",
+      "Edgar Allan Poe",
+      "A midnight visitor brings a grieving reader a single, devastating word.",
+      Bird,
+      "#323057",
+      "#d3c9fb",
+    ],
+  ] as const;
+  type PickItem = (typeof picks)[number];
+  type Book = {
+    key: string;
+    title: string;
+    author_name: string[];
+    first_publish_year?: number | null;
+    cover_i?: number | null;
+    recording?: string;
+    brief?: string;
+  };
+  type AudioBook = {
+    id: string;
+    title: string;
+    language: string;
+    totaltime: string;
+    authors: { first_name: string; last_name: string }[];
+  };
+  type Job = {
+    job_id: number;
+    external_id: string;
+    provider: string;
+    state: string;
+    attempt: number;
+    title: string;
+    updated_at: number;
+  };
+  type Snapshot = {
+    enabled: boolean;
+    cursor: number;
+    counts: Record<string, number>;
+    requests: Job[];
+  };
+  let selected = $state("Discover"),
+    mode = $state("books"),
+    bookQuery = $state(""),
+    loading = $state(false),
+    searched = $state(false),
+    error = $state(""),
+    books = $state<Book[]>([]),
+    preview = $state<Book | null>(null);
+  let queue = $state<Snapshot>(),
+    activity = $state<Job[]>([]),
+    filter = $state("All"),
+    queueError = $state(""),
+    notice = $state(""),
+    busy = $state(false),
+    live = $state(false),
+    more = $state(false),
+    history = $state<Record<number, { state: string; created_at: number }[]>>(
+      {},
+    );
+  let field: HTMLInputElement;
+  let source: EventSource | undefined,
+    timer: ReturnType<typeof setTimeout>,
+    disposed = false,
+    version = 0,
+    generation = 0,
+    limit = 100;
+  const terminal = ["completed", "failed", "cancelled"];
+  let active = $derived(
+    Object.entries(queue?.counts ?? {}).reduce(
+      (n, [s, c]) => n + (terminal.includes(s) ? 0 : c),
+      0,
+    ),
+  );
+  let visible = $derived(
+    activity.filter(
+      (j) =>
+        filter === "All" ||
+        (filter === "Active"
+          ? !terminal.includes(j.state)
+          : filter === "Transfers"
+            ? j.state === "transferring"
+            : terminal.includes(j.state)),
+    ),
+  );
+  function current(book: Book) {
+    return queue?.requests.find(
+      (j) =>
+        book.key ===
+        (j.provider === "librivox"
+          ? "librivox:" + j.external_id
+          : j.external_id),
+    );
+  }
+  async function api(path: string, body?: object) {
+    const res = await fetch("/api/v1/" + path, {
+      signal: AbortSignal.timeout(16000),
+      ...(body
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }
+        : {}),
+    });
+    if (!res.ok)
+      throw Error(
+        res.status === 409
+          ? "This request has changed. Check its latest status."
+          : res.status === 429
+            ? "Please wait a second and try again."
+            : "Service unavailable. Please try again.",
+      );
+    return res.status === 204 ? null : res.json();
+  }
+  function message(e: unknown) {
+    return e instanceof Error ? e.message : "Unable to reach server";
+  }
+  async function refresh() {
+    const v = ++version;
+    try {
+      const data: Snapshot = await api("queue");
+      if (disposed || v !== version) return;
+      queue = data;
+      queueError = "";
+      if (!data.enabled) {
+        source?.close();
+        source = undefined;
+        live = false;
+        activity = [];
+        return;
+      }
+      if (!source) {
+        source = new EventSource("/api/v1/events?after=" + data.cursor);
+        source.onopen = () => (live = true);
+        source.onerror = () => (live = false);
+        source.addEventListener("queue", () => {
+          clearTimeout(timer);
+          timer = setTimeout(refresh, 200);
+        });
+      }
+      if (selected === "Activity") {
+        const rows: Job[] = [];
+        let page: Job[];
+        do {
+          page = await api(
+            "activity" +
+              (rows.length ? "?before=" + rows[rows.length - 1].job_id : ""),
+          );
+          rows.push(...page);
+        } while (page.length === 100 && rows.length < limit);
+        if (v === version) {
+          activity = rows;
+          more = page.length === 100;
+        }
+      }
+    } catch {
+      if (v === version)
+        queueError =
+          "Unable to refresh the queue. Displayed activity may be outdated.";
+    }
+  }
+  onMount(() => {
+    void refresh();
+    const poll = setInterval(() => {
+      if (!live || queueError) void refresh();
+    }, 20000);
+    return () => {
+      disposed = true;
+      source?.close();
+      clearTimeout(timer);
+      clearInterval(poll);
+      endHover();
+    };
+  });
+  async function mutate(path: string, body: object = {}) {
+    if (busy) return;
+    busy = true;
+    notice = "";
+    try {
+      await api(path, body);
+      history = {};
+      notice =
+        path === "requests"
+          ? "Saved to the household queue."
+          : path.endsWith("retry")
+            ? "Requested again."
+            : "Request cancelled.";
+    } catch (e) {
+      notice = message(e);
+    } finally {
+      await refresh();
+      busy = false;
+    }
+  }
+  async function showHistory(id: number) {
+    if (history[id]) {
+      delete history[id];
+      return;
+    }
+    try {
+      history[id] = await api("activity/" + id + "/history");
+    } catch {
+      notice = "History unavailable.";
+    }
+  }
+  function navigate(name: string) {
+    selected = name;
+    notice = "";
+    endHover();
+    window.scrollTo(0, 0);
+    if (name === "Activity") {
+      limit = 100;
+      void refresh();
+    }
+    if (name === "Settings") {
+      void loadSettings();
+      void loadEngines();
+    }
+  }
+  function changeMode(next: string) {
+    generation++;
+    mode = next;
+    searched = false;
+    loading = false;
+    books = [];
+    error = "";
+  }
+  async function searchBooks() {
+    navigate("Catalog");
+    const id = ++generation;
+    searched = true;
+    loading = true;
+    error = "";
+    books = [];
+    try {
+      const results = await api(
+        (mode === "audio" ? "audiobooks/public-domain" : "books/search") +
+          "?q=" +
+          encodeURIComponent(bookQuery.trim()),
+      );
+      if (id === generation)
+        books =
+          mode === "audio"
+            ? results.map((b: AudioBook) => ({
+                key: "librivox:" + b.id,
+                title: b.title,
+                author_name: b.authors.map((a) =>
+                  (a.first_name + " " + a.last_name).trim(),
+                ),
+                recording:
+                  [b.language, b.totaltime].filter(Boolean).join(" · ") ||
+                  "LibriVox",
+              }))
+            : results;
+    } catch (e) {
+      if (id === generation) error = message(e);
+    } finally {
+      if (id === generation) loading = false;
+    }
+  }
+  function find(title: string, next: string) {
+    dialog.close();
+    bookQuery = title.replace("’", "'");
+    changeMode(next);
+    void searchBooks();
+  }
+  function pick(p: PickItem): Book {
+    return {
+      key: "pick:" + p[0],
+      title: p[0],
+      author_name: [p[1]],
+      brief: p[2],
+    };
+  }
+  let ownership = $state<
+    Record<
+      string,
+      {
+        state: string;
+        count?: number;
+        links?: { item_id: string; url: string }[];
+      }
+    >
+  >({});
+  async function checkOwnership(book: Book) {
+    if (
+      ownership[book.key]?.state === "checking" ||
+      ownership[book.key]?.state === "found"
+    )
+      return;
+    if (!book.author_name.length) {
+      ownership[book.key] = { state: "Author unavailable" };
+      return;
+    }
+    ownership[book.key] = { state: "checking" };
+    try {
+      const params = new URLSearchParams({
+        title: book.title,
+        author: book.author_name.join(", "),
+      });
+      const response = await fetch("/api/v1/library/matches?" + params, {
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!response.ok) throw new Error("Library check unavailable");
+      const matches = await response.json();
+      if (!Array.isArray(matches))
+        throw new Error("Unexpected library response");
+      ownership[book.key] = {
+        state: matches.length ? "found" : "No exact match found",
+        count: matches.length,
+        links: matches,
+      };
+    } catch {
+      ownership[book.key] = { state: "Library check unavailable" };
+    }
+  }
+  let dialog: HTMLDialogElement;
+  let summaries = $state<
+    Record<string, { text: string | null; error?: string }>
+  >({});
+  const pending = new Set<string>();
+  let hoverTimer: ReturnType<typeof setTimeout>;
+  let hovered = $state("");
+  async function loadSummary(book: Book) {
+    if (
+      (summaries[book.key] && !summaries[book.key].error) ||
+      pending.has(book.key)
+    )
+      return;
+    const id = book.key.match(/^\/works\/(OL[0-9]+W)$/)?.[1];
+    if (!id) {
+      summaries[book.key] = { text: book.brief ?? book.recording ?? null };
+      return;
+    }
+    pending.add(book.key);
+    delete summaries[book.key];
+    try {
+      const response = await fetch("/api/v1/books/" + id, {
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      const data = await response.json();
+      summaries[book.key] = { text: data.description };
+    } catch (e) {
+      summaries[book.key] = {
+        text: null,
+        error: e instanceof Error ? e.message : "Description unavailable",
+      };
+    } finally {
+      pending.delete(book.key);
+    }
+  }
+  function startHover(book: Book, event: PointerEvent) {
+    if (event.pointerType !== "mouse") return;
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => {
+      hovered = book.key;
+      void loadSummary(book);
+    }, 600);
+  }
+  function endHover() {
+    clearTimeout(hoverTimer);
+    hovered = "";
+  }
+  function openPreview(book: Book) {
+    endHover();
+    notice = "";
+    preview = book;
+    dialog.showModal();
+    void loadSummary(book);
+    void checkOwnership(book);
+  }
 
-let loading = $state(false);
-let searched = $state(false);
-let error = $state('');
-let bookQuery = $state('');
-let generation = 0;
-async function searchBooks(event: SubmitEvent) {
-  event.preventDefault();
-  const id = ++generation;
-  loading = true; searched = true; error = ''; books = []; audio = [];
-  try {
-    const response = await fetch((mode==='audio'?'/api/v1/audiobooks/public-domain?q=':'/api/v1/books/search?q=')+encodeURIComponent(bookQuery.trim()), {signal:AbortSignal.timeout(15000)});
-    if (!response.ok) throw new Error(await response.text());
-    const results = await response.json();
-    if(id===generation) { if(mode==='audio') audio=results as AudioBook[]; else books=results as Book[]; }
-  } catch(e) { if(id===generation) error=e instanceof Error ? e.message : 'Search failed'; }
-  finally { if(id===generation) loading=false; }
-}
-type Integration = {name:string;setting:string;configured:boolean};
-type Provider = {name:string;discovery:boolean;acquisition:boolean};
-let integrations = $state<Integration[]>([]);
-let providers = $state<Provider[]>([]);
-let settingsError = $state('');
-let libraryStatus = $state('');
-let libraryTesting = $state(false);
-async function checkLibrary(){
- libraryTesting=true;libraryStatus='';
- try {
- const response=await fetch('/api/v1/library/status',{signal:AbortSignal.timeout(8000)});
- if(!response.ok)throw new Error('Library check unavailable');
- const result=await response.json();
- libraryStatus=result.authenticated ? result.message+' · '+result.library_count+' accessible libraries' : result.message;
- }catch(e){libraryStatus=e instanceof Error?e.message:'Library check failed'}
- finally{libraryTesting=false}
-}
-let testResults = $state<Record<string,string>>({});
-let testing = $state<Record<string,boolean>>({});
-const testable = ['REQUEST_ABS_URL','REQUEST_OLLAMA_URL','REQUEST_OIDC_ISSUER'];
-async function testConnection(setting:string){
- testing[setting]=true;
- try{
- const response=await fetch('/api/v1/integrations/'+setting+'/test',{method:'POST',signal:AbortSignal.timeout(8000)});
- if(!response.ok)throw new Error('Test unavailable or invalid configuration');
- const result=await response.json();
- testResults[setting]=result.message;
- }catch(e){testResults[setting]=e instanceof Error?e.message:'Connection failed'}
- finally{testing[setting]=false}
-}
-let engines = $state<{name:string;configured:boolean;reachable:boolean;message:string}[]>([]);
-let enginesError = $state('');
-async function loadEngines(){
- try{const r=await fetch('/api/v1/engines',{signal:AbortSignal.timeout(8000)});if(!r.ok)throw new Error('Engine check failed');engines=await r.json();enginesError=''}catch{enginesError='Engine check unavailable'}
-}
-let settingsLoading = $state(false);
-async function loadSettings(){
- settingsLoading=true;settingsError='';
- try {
- const responses=await Promise.all(['/api/v1/integrations','/api/v1/providers'].map(url=>fetch(url,{signal:AbortSignal.timeout(5000)})));
- if(responses.some(r=>!r.ok))throw new Error('Unable to load integrations');
- [integrations,providers]=await Promise.all(responses.map(r=>r.json()));
- }catch(e){settingsError=e instanceof Error?e.message:'Unable to load integrations'}
- finally{settingsLoading=false}
-}
-let selected = $state('Discover');
-let query = $state('');
-let status = $state('Checking API');
-let filtered = $derived(sections.filter(s=>s.name.toLowerCase().includes(query.toLowerCase())));
-onMount(async()=>{try{const r=await fetch('/api/v1/health',{signal:AbortSignal.timeout(5000)});status=r.ok?'API online':'API unavailable'}catch{status='API unavailable'}});
-function navigate(name:string){selected=name;query='';if(name==='Settings'){void loadSettings();void loadEngines();}}
+  type Integration = { name: string; setting: string; configured: boolean };
+  type Provider = { name: string; discovery: boolean; acquisition: boolean };
+  let integrations = $state<Integration[]>([]);
+  let providers = $state<Provider[]>([]);
+  let settingsError = $state("");
+  let libraryStatus = $state("");
+  let libraryTesting = $state(false);
+  async function checkLibrary() {
+    libraryTesting = true;
+    libraryStatus = "";
+    try {
+      const response = await fetch("/api/v1/library/status", {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error("Library check unavailable");
+      const result = await response.json();
+      libraryStatus = result.authenticated
+        ? result.message +
+          " · " +
+          result.library_count +
+          " accessible libraries"
+        : result.message;
+    } catch (e) {
+      libraryStatus = e instanceof Error ? e.message : "Library check failed";
+    } finally {
+      libraryTesting = false;
+    }
+  }
+  let testResults = $state<Record<string, string>>({});
+  let testing = $state<Record<string, boolean>>({});
+  const testable = [
+    "REQUEST_ABS_URL",
+    "REQUEST_OLLAMA_URL",
+    "REQUEST_OIDC_ISSUER",
+  ];
+  async function testConnection(setting: string) {
+    testing[setting] = true;
+    try {
+      const response = await fetch(
+        "/api/v1/integrations/" + setting + "/test",
+        { method: "POST", signal: AbortSignal.timeout(8000) },
+      );
+      if (!response.ok)
+        throw new Error("Test unavailable or invalid configuration");
+      const result = await response.json();
+      testResults[setting] = result.message;
+    } catch (e) {
+      testResults[setting] =
+        e instanceof Error ? e.message : "Connection failed";
+    } finally {
+      testing[setting] = false;
+    }
+  }
+  let engines = $state<
+    { name: string; configured: boolean; reachable: boolean; message: string }[]
+  >([]);
+  let enginesError = $state("");
+  async function loadEngines() {
+    try {
+      const r = await fetch("/api/v1/engines", {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!r.ok) throw new Error("Engine check failed");
+      engines = await r.json();
+      enginesError = "";
+    } catch {
+      enginesError = "Engine check unavailable";
+    }
+  }
+  let settingsLoading = $state(false);
+  async function loadSettings() {
+    settingsLoading = true;
+    settingsError = "";
+    try {
+      const responses = await Promise.all(
+        ["/api/v1/integrations", "/api/v1/providers"].map((url) =>
+          fetch(url, { signal: AbortSignal.timeout(5000) }),
+        ),
+      );
+      if (responses.some((r) => !r.ok))
+        throw new Error("Unable to load integrations");
+      [integrations, providers] = await Promise.all(
+        responses.map((r) => r.json()),
+      );
+    } catch (e) {
+      settingsError =
+        e instanceof Error ? e.message : "Unable to load integrations";
+    } finally {
+      settingsLoading = false;
+    }
+  }
 </script>
-<svelte:head><title>Request — Discover something great</title></svelte:head>
-<div class="shell"><aside><button class="brand" onclick={()=>navigate('Discover')}><Aperture/> request<span>.</span></button><nav aria-label="Media"><button class:active={selected==='Discover'} onclick={()=>navigate('Discover')}><Compass size={19}/> Discover</button>{#each sections as s}<button class:active={selected===s.name} onclick={()=>navigate(s.name)}><s.icon size={19}/>{s.name}</button>{/each}<button class:active={selected==='Settings'} onclick={()=>navigate('Settings')}><Settings size={19}/> Integrations</button><button class:active={selected==='Requests'} onclick={()=>navigate('Requests')}>Activity</button></nav><small>{status} · Foundation preview</small></aside>
-<main><header><label><Search size={18}/><input aria-label="Filter media sections" placeholder="Find a media section" bind:value={query} oninput={()=>selected='Discover'}/></label><span class="tag">PREVIEW</span></header>
-{#if selected==='Discover'}
-{#if !query}<section class="hero"><div class="eyebrow">YOUR MEDIA. REIMAGINED.</div><h1>Your next<br/><em>obsession.</em></h1><p>Movies, series, audiobooks and music.<br/>One beautifully connected place.</p><button class="primary" onclick={()=>navigate('Audiobooks')}>Explore audiobooks <ArrowUpRight size={18}/></button></section>{/if}
-<h2>{query?'Matching sections':'Explore your world'}</h2><div class="grid">{#each filtered as s}<button class="card" onclick={()=>navigate(s.name)}><div class="art"><s.icon size={52} strokeWidth={1.2}/></div><strong>{s.name}</strong><small>{s.desc}</small></button>{:else}<p>No matching sections.</p>{/each}</div>
-{:else if selected==='Requests'}
-<section class="settings-head"><div class="eyebrow">YOUR MEDIA PIPELINE</div><h1>Activity</h1><p>Live request and acquisition history. Download workers are not connected yet.</p><button class="primary" onclick={loadActivity} disabled={activityBusy}>Refresh</button></section>
-<div class="integration-grid"><article class="integration-card"><strong>{activity.filter(a=>!terminal.includes(a.state)).length}</strong><small>Active jobs</small></article><article class="integration-card"><strong>{activity.filter(a=>a.state==='transferring').length}</strong><small>Downloading</small></article><article class="integration-card"><strong>{activity.filter(a=>a.state==='completed').length}</strong><small>Completed</small></article></div>
-<div class="book-search">{#each ['all','active','downloading','history'] as filter}<button class="primary" aria-pressed={activityFilter===filter} onclick={()=>activityFilter=filter}>{filter}</button>{/each}</div>
-{#if queueError}<p role="alert">{queueError}</p>{:else if !visibleActivity.length}<p>No matching activity.</p>{:else}<div class="integration-grid">{#each visibleActivity as item (item.job_id)}<article class="integration-card"><strong>{item.title}</strong><small>{item.provider} · {item.state.replaceAll('_',' ')}</small><small>{new Date(item.updated_at*1000).toLocaleString()}</small>{#if item.state==='requested'}<small>Awaiting acquisition worker</small><button class="preview-link" onclick={()=>cancelRequest(item.request_id)}>Cancel request</button>{/if}<button class="preview-link" onclick={()=>loadHistory(item.job_id)}>View history</button>{#each history[item.job_id] || [] as event}<small>{event.state} · {new Date(event.created_at*1000).toLocaleString()}</small>{/each}</article>{/each}</div>{/if}{#if historyError}<p role="alert">{historyError}</p>{/if}
-{:else if selected==='Settings'}
-<section class="settings-head"><div class="eyebrow">YOUR SERVER</div><h1>Integrations</h1><p>Manage your media ecosystem. Configuration status is not a connectivity test.</p><button class="primary" onclick={loadSettings} disabled={settingsLoading}>Refresh status</button></section>
-{#if settingsError}<p role="alert">{settingsError}</p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
-<h2>Catalog providers</h2><div class="integration-grid">{#each providers as provider}<article class="integration-card"><strong>{provider.name}</strong><small>{provider.discovery?'Discovery available':'Discovery pending'}</small><small>{provider.acquisition?'Acquisition available':'Acquisition disabled'}</small></article>{/each}</div>
-<h2>Acquisition engines</h2><button class="primary" onclick={loadEngines}>Check engines</button>{#if enginesError}<p role="alert">{enginesError}</p>{/if}<div class="integration-grid">{#each engines as engine}<article class="integration-card"><strong>{engine.name}</strong><small>{engine.message}</small></article>{/each}</div><h2>Server connections</h2><div class="integration-grid">{#each integrations as integration}<article class="integration-card"><strong>{integration.name}</strong><small>{integration.configured?'Configured · untested':'Not configured'}</small><code>{integration.setting}</code>{#if integration.setting==='REQUEST_ABS_URL'}<button class="primary" disabled={libraryTesting || !integration.configured} onclick={checkLibrary}>{libraryTesting?'Checking…':'Verify library access'}</button>{#if libraryStatus}<small aria-live="polite">{libraryStatus}</small>{/if}{/if}{#if testable.includes(integration.setting)}<button class="primary" disabled={!integration.configured || testing[integration.setting]} onclick={()=>testConnection(integration.setting)}>{testing[integration.setting]?'Testing…':'Test connection'}</button>{#if testResults[integration.setting]}<small aria-live="polite">{testResults[integration.setting]}</small>{/if}{:else}<small>Connection adapter pending</small>{/if}</article>{/each}</div>{/if}
-{:else if selected==='Audiobooks'}
-<section class="hero book-hero"><div class="eyebrow">THE LISTENING ROOM</div><h1>Find your next<br/><em>great story.</em></h1><p>Discover books and public-domain audiobook recordings. Choose a catalog below.</p>
-<div class="book-search" aria-label="Catalog"><button class="primary" aria-pressed={mode==='books'} onclick={()=>changeMode('books')}>Books · Open Library</button><button class="primary" aria-pressed={mode==='audio'} onclick={()=>changeMode('audio')}>Audiobooks · LibriVox</button></div>
-<form class="book-search" onsubmit={searchBooks}><label><Search size={18}/><input aria-label="Book title or author" placeholder={mode==='audio'?'Search audiobook title':'Search title or author'} bind:value={bookQuery} required minlength={2} maxlength={120}/></label><button class="primary" disabled={loading || bookQuery.trim().length<2}>Search</button></form></section>
-<div aria-live="polite">{#if loading}<p>Searching catalog…</p>{:else if error}<p role="alert">{error}</p>{:else if mode==='audio' && audio.length}<h2>Public-domain recordings · {audio.length} results</h2><div class="book-grid">{#each audio as item (item.id)}<article class="book-card"><div class="book-fallback"><Headphones size={38}/></div><strong>{item.title}</strong><small>{item.authors.map(a=>[a.first_name,a.last_name].filter(Boolean).join(' ')).join(', ') || 'Unknown author'}</small><small>{item.language} · {item.totaltime || 'Duration unknown'}</small><a href={'https://librivox.org/search?title='+encodeURIComponent(item.title)} target="_blank" rel="noreferrer">Find recording on LibriVox ↗</a></article>{/each}</div><p class="credit">Recordings listed by LibriVox. Verify public-domain status in your country before downloading.</p>{:else if searched && !books.length}<p>No matching books. Try another title or author.</p>{:else if books.length}<h2>Book discovery · {books.length} results</h2><div class="book-grid">{#each books as book (book.key)}<article class="book-card"><button class="cover-button" aria-label={"Preview "+book.title} onpointerenter={(event)=>startHover(book,event)} onpointerleave={endHover} onclick={()=>openPreview(book)}>{#if book.cover_i}<img src={'https://covers.openlibrary.org/b/id/'+book.cover_i+'-M.jpg'} alt="" loading="lazy" referrerpolicy="no-referrer"/>{:else}<div class="book-fallback"><Headphones size={38}/></div>{/if}{#if hovered===book.key}<span class="hover-summary">{summaries[book.key]?.error || summaries[book.key]?.text || (summaries[book.key] ? "No synopsis available" : "Loading synopsis…")}</span>{/if}</button><strong>{book.title}</strong><small>{book.author_name.join(', ') || 'Unknown author'}{book.first_publish_year ? ' · '+book.first_publish_year : ''}</small>{#if ownership[book.key]?.state==='found'}<small>✓ In your library</small>{/if}<button class="preview-link" onclick={()=>openPreview(book)}>Quick preview ↗</button></article>{/each}</div><p class="credit">Metadata and covers from <a href="https://openlibrary.org" target="_blank" rel="noreferrer">Open Library</a>. Book results are not confirmed audiobook editions.</p>{/if}</div>
-{:else}<section class="hero"><div class="eyebrow">COMING IN A FUTURE MILESTONE</div><h1>{selected}</h1><p>Live catalog and requests are not connected yet.</p><button class="primary" onclick={()=>navigate('Discover')}>Back to discover</button></section>{/if}
-<footer>Request · Foundation preview. Open Library and LibriVox discovery · Acquisition disabled.</footer></main></div>
 
-<dialog bind:this={dialog} class="preview-dialog" onclose={()=>preview=null}>
-{#if preview}
-<div class="preview-body">
-<button class="close-preview" aria-label="Close preview" onclick={()=>dialog.close()}>×</button>
-{#if preview.cover_i}<img src={'https://covers.openlibrary.org/b/id/'+preview.cover_i+'-M.jpg'} alt="" referrerpolicy="no-referrer"/>{/if}
-<div><span class="eyebrow">BOOK PREVIEW</span><h2>{preview.title}</h2><p>{preview.author_name.join(', ')} {preview.first_publish_year || ''}</p>
-<div class="library-match" aria-live="polite"><strong>Audiobookshelf</strong><p>{ownership[preview.key]?.state==='found'?'Already in your library · '+ownership[preview.key].count+' matching item(s)':ownership[preview.key]?.state==='checking'?'Checking library…':ownership[preview.key]?.state || 'Not checked'}</p>{#each ownership[preview.key]?.links || [] as match}<a href={match.url} target="_blank" rel="noreferrer">Open in Audiobookshelf ↗</a>{/each}<button class="preview-link" disabled={ownership[preview.key]?.state==='checking'} onclick={()=>preview && checkOwnership(preview)}>Check library</button></div><button class="primary" disabled={requestBusy || ownership[preview.key]?.state==='found'} onclick={()=>preview && requestBook(preview)}>Request audiobook</button>{#if requestMessages[preview.key]}<p aria-live="polite">{requestMessages[preview.key]}</p>{/if}<h3>Synopsis</h3>
-<div class="synopsis" aria-live="polite">{#if summaries[preview.key]?.error}<p>{summaries[preview.key].error}</p><button class="primary" onclick={()=>preview && loadSummary(preview)}>Retry</button>{:else if summaries[preview.key]}<p>{summaries[preview.key].text || 'No synopsis is available from Open Library.'}</p>{:else}<p>Loading synopsis…</p>{/if}</div>
-<small>Source: Open Library · Audiobook edition not verified</small></div></div>
-{/if}
+<svelte:head><title>Request · {selected}</title></svelte:head>
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === "/" && !dialog.open && document.activeElement !== field) {
+      e.preventDefault();
+      field.focus();
+    }
+  }}
+/>
+<header>
+  <button class="brand" onclick={() => navigate("Discover")}>
+    <Aperture size={31} />Request
+  </button>
+  <nav>
+    {#each nav as [name, Icon]}<button
+        aria-current={selected === name ? "page" : undefined}
+        onclick={() => navigate(name)}
+      >
+        <Icon size={18} />{name}{#if name === "Activity" && active}<b>
+            {active}
+          </b>{/if}
+      </button>{/each}
+  </nav>
+  <form
+    onsubmit={(e) => {
+      e.preventDefault();
+      void searchBooks();
+    }}
+  >
+    <Search size={18} /><input
+      bind:this={field}
+      required
+      minlength="2"
+      maxlength="120"
+      bind:value={bookQuery}
+      placeholder="Search…"
+      aria-label="Search catalog"
+    /><button aria-label="Search"><ArrowRight size={18} /></button>
+  </form>
+</header>
+<main>
+  {#if queueError}<p role="alert">
+      {queueError} <button onclick={refresh}>Retry</button>
+    </p>{/if}
+  {#if selected === "Discover"}
+    <section class="hero">
+      <div class="eyebrow"><Moon size={16} /> Classic spotlight</div>
+      <h1>Dracula</h1>
+      <strong>
+        Bram Stoker <span>•</span> 1897 <span>•</span> Gothic horror
+      </strong>
+      <p>{picks[5][2]}</p>
+      <div class="actions">
+        <button class="primary" onclick={() => find("Dracula", "audio")}>
+          <Headphones size={18} />Find recordings
+        </button><button
+          class="soft"
+          onclick={() => openPreview(pick(picks[5]))}
+        >
+          Preview
+        </button>
+      </div>
+    </section>
+    <div class="line">
+      <h2>Classics to explore</h2>
+      <button onclick={() => navigate("Catalog")}>
+        Browse catalog <ChevronRight size={17} />
+      </button>
+    </div>
+    <div class="shelf">
+      {#each picks as p}{@const Icon = p[3]}
+        <button
+          class="card"
+          onclick={() => openPreview(pick(p))}
+          onpointerenter={(e) => startHover(pick(p), e)}
+          onpointerleave={endHover}
+        >
+          <div class="jacket" style:background-color={p[4]} style:color={p[5]}>
+            <small>{p[1]}</small><Icon size={66} strokeWidth={1.15} /><em>
+              {p[0]}
+            </em>
+          </div>
+          <strong>{p[0]}</strong><small>{p[1]}</small>
+          {#if hovered === "pick:" + p[0]}<span class="brief">{p[2]}</span>{/if}
+        </button>{/each}
+    </div>
+  {:else if selected === "Catalog"}
+    <div class="eyebrow">Discovery</div>
+    <h1>Catalog</h1>
+    <div class="actions">
+      {#each [["books", "Open Library"], ["audio", "LibriVox"]] as [key, label]}<button
+          aria-pressed={mode === key}
+          onclick={() => {
+            changeMode(key);
+            if (bookQuery.trim().length >= 2) void searchBooks();
+            else field.focus();
+          }}
+        >
+          {label}
+        </button>{/each}
+    </div>
+    <p>
+      {mode === "books"
+        ? "Search works by title or author. Book matches don’t guarantee an audio edition."
+        : "Search public-domain recordings by title."}
+    </p>
+    {#if loading}<p role="status">Searching…</p>{:else if error}<p role="alert">
+        {error} <button onclick={searchBooks}>Retry</button>
+      </p>
+    {:else if !books.length}{#if searched}<p>
+          No matches. Try a shorter title.
+        </p>{/if}
+      <h2>Try a title</h2>
+      <div class="actions">
+        {#each picks as p}<button onclick={() => find(p[0], mode)}>
+            {p[0]}
+          </button>{/each}
+      </div>
+    {:else}
+      <div class="results">
+        {#each books as book}
+          <button
+            class="card"
+            onclick={() => openPreview(book)}
+            onpointerenter={(e) => startHover(book, e)}
+            onpointerleave={endHover}
+          >
+            <div class="cover">
+              {#if book.recording}<Headphones size={45} />{:else}<BookOpen
+                  size={42}
+                />{/if}<em>{book.title}</em>{#if book.cover_i}<img
+                  alt=""
+                  loading="lazy"
+                  src={"https://covers.openlibrary.org/b/id/" +
+                    book.cover_i +
+                    "-M.jpg?default=false"}
+                  onerror={(e) => e.currentTarget.setAttribute("hidden", "")}
+                />{/if}
+            </div>
+            <strong>{book.title}</strong><small>
+              {book.author_name.join(", ")}
+            </small><small>
+              {book.recording ?? book.first_publish_year ?? ""}
+            </small>
+            {#if current(book)}<small>{current(book)?.state}</small>{/if}
+            {#if hovered === book.key}<span class="brief">
+                {summaries[book.key]?.text ??
+                  summaries[book.key]?.error ??
+                  (summaries[book.key]
+                    ? "No description available."
+                    : "Loading…")}
+              </span>{/if}
+          </button>{/each}
+      </div>{/if}
+  {:else if selected === "Activity"}
+    <div class="line">
+      <h1>Activity</h1>
+      <button onclick={refresh}>
+        <RefreshCw size={16} />{live ? "Live" : "Refresh"}
+      </button>
+    </div>
+    {#if !queue}<p>Checking queue…</p>{:else if !queue.enabled}<p>
+        The household queue is off. Set <code>
+          REQUEST_ENABLE_LAN_QUEUE=true
+        </code> on your trusted LAN to enable requests.
+      </p>{:else}
+      <p>
+        {active} active · Requests are saved here. Automatic downloads are disabled.
+      </p>
+      <div class="actions">
+        {#each ["All", "Active", "Transfers", "History"] as f}<button
+            aria-pressed={filter === f}
+            onclick={() => (filter = f)}
+          >
+            {f}
+          </button>{/each}
+      </div>
+      <p role="status">{notice}</p>
+      {#each visible as job (job.job_id)}
+        <article>
+          <div class="line">
+            <div>
+              <strong>{job.title}</strong><small>
+                {job.provider === "librivox" ? "LibriVox" : "Open Library"} · Attempt
+                {job.attempt + 1} · {new Date(
+                  job.updated_at * 1000,
+                ).toLocaleString()}
+              </small>
+            </div>
+            <b>{job.state.replaceAll("_", " ")}</b>
+          </div>
+          <div class="actions">
+            <button
+              aria-expanded={!!history[job.job_id]}
+              onclick={() => showHistory(job.job_id)}
+            >
+              Timeline
+            </button>
+            {#if job.state === "requested"}<button
+                disabled={busy}
+                onclick={() => mutate("activity/" + job.job_id + "/cancel")}
+              >
+                Cancel
+              </button>
+            {:else if ["cancelled", "failed"].includes(job.state) && !activity.some((other) => other.provider === job.provider && other.external_id === job.external_id && other.job_id > job.job_id)}
+              <button
+                disabled={busy}
+                onclick={() => mutate("activity/" + job.job_id + "/retry")}
+              >
+                Retry
+              </button>{/if}
+          </div>
+          {#each history[job.job_id] ?? [] as event}<p>
+              {event.state} · {new Date(
+                event.created_at * 1000,
+              ).toLocaleString()}
+            </p>{/each}
+        </article>
+      {:else}<p>No matching activity.</p>{/each}
+      {#if more}<button
+          class="soft"
+          onclick={() => {
+            limit += 100;
+            void refresh();
+          }}
+        >
+          Load older activity
+        </button>{/if}{/if}
+  {:else if selected === "Settings"}
+    <section class="settings-head">
+      <div class="eyebrow">YOUR SERVER</div>
+      <h1>Integrations</h1>
+      <p>
+        Manage your media ecosystem. Configuration status is not a connectivity
+        test.
+      </p>
+      <button class="primary" onclick={loadSettings} disabled={settingsLoading}>
+        Refresh status
+      </button>
+    </section>
+    {#if settingsError}<p role="alert">
+        {settingsError}
+      </p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
+      <h2>Catalog providers</h2>
+      <div class="integration-grid">
+        {#each providers as provider}<article class="integration-card">
+            <strong>{provider.name}</strong><small>
+              {provider.discovery ? "Discovery available" : "Discovery pending"}
+            </small><small>
+              {provider.acquisition
+                ? "Acquisition available"
+                : "Acquisition disabled"}
+            </small>
+          </article>{/each}
+      </div>
+      <h2>Acquisition engines</h2>
+      <button class="primary" onclick={loadEngines}>
+        Check engines
+      </button>{#if enginesError}<p role="alert">{enginesError}</p>{/if}
+      <div class="integration-grid">
+        {#each engines as engine}<article class="integration-card">
+            <strong>{engine.name}</strong><small>{engine.message}</small>
+          </article>{/each}
+      </div>
+      <h2>Server connections</h2>
+      <div class="integration-grid">
+        {#each integrations as integration}<article class="integration-card">
+            <strong>{integration.name}</strong><small>
+              {integration.configured
+                ? "Configured · untested"
+                : "Not configured"}
+            </small><code>
+              {integration.setting}
+            </code>{#if integration.setting === "REQUEST_ABS_URL"}<button
+                class="primary"
+                disabled={libraryTesting || !integration.configured}
+                onclick={checkLibrary}
+              >
+                {libraryTesting ? "Checking…" : "Verify library access"}
+              </button>{#if libraryStatus}<small aria-live="polite">
+                  {libraryStatus}
+                </small>{/if}{/if}{#if testable.includes(integration.setting)}<button
+                class="primary"
+                disabled={!integration.configured ||
+                  testing[integration.setting]}
+                onclick={() => testConnection(integration.setting)}
+              >
+                {testing[integration.setting] ? "Testing…" : "Test connection"}
+              </button>{#if testResults[integration.setting]}<small
+                  aria-live="polite"
+                >
+                  {testResults[integration.setting]}
+                </small>{/if}{:else}<small>
+                Connection adapter pending
+              </small>{/if}
+          </article>{/each}
+      </div>{/if}
+  {/if}
+</main>
+<dialog
+  bind:this={dialog}
+  aria-labelledby="title"
+  onclose={() => (preview = null)}
+>
+  {#if preview}
+    {@const book = preview}
+    {@const job = current(book)}
+    <button
+      class="close"
+      aria-label="Close preview"
+      onclick={() => dialog.close()}
+    >
+      <X />
+    </button>
+    <div class="eyebrow">
+      {book.brief
+        ? "Classic selection"
+        : book.recording
+          ? "LibriVox recording"
+          : "Open Library work"}
+    </div>
+    <h2 id="title">{book.title}</h2>
+    <strong>{book.author_name.join(", ")}</strong>
+    <p class="summary">
+      {summaries[book.key]?.text ??
+        summaries[book.key]?.error ??
+        (summaries[book.key]
+          ? "No description available."
+          : "Loading description…")}
+    </p>
+    {#if summaries[book.key]?.error}<button onclick={() => loadSummary(book)}>
+        Retry description
+      </button>{/if}
+    <small>Audiobookshelf · {ownership[book.key]?.state ?? "Checking…"}</small>
+    {#each ownership[book.key]?.links ?? [] as link}{#if link.url}<a
+          href={link.url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open in Audiobookshelf ↗
+        </a>{/if}{/each}
+    <div class="actions">
+      {#if book.brief}
+        <button class="primary" onclick={() => find(book.title, "audio")}>
+          Find recordings
+        </button><button class="soft" onclick={() => find(book.title, "books")}>
+          Find book
+        </button>
+      {:else}
+        {#if job && !["cancelled", "failed"].includes(job.state)}<button
+            class="primary"
+            onclick={() => {
+              dialog.close();
+              navigate("Activity");
+            }}
+          >
+            {job.state} · View activity
+          </button>
+        {:else}<button
+            class="primary"
+            disabled={busy || !queue?.enabled}
+            onclick={() =>
+              mutate("requests", { key: book.key, title: book.title })}
+          >
+            {busy
+              ? "Saving…"
+              : queue?.enabled
+                ? "Request " + (book.recording ? "recording" : "book")
+                : "Queue unavailable"}
+          </button>{/if}
+        {#if !book.recording}<button
+            class="soft"
+            onclick={() => find(book.title, "audio")}
+          >
+            Find recordings
+          </button>{/if}
+      {/if}
+    </div>
+    {#if !book.brief}<small>
+        Requests are saved locally. Downloads are disabled.
+      </small>{/if}
+    <div role="status">{notice}</div>
+  {/if}
 </dialog>
