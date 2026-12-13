@@ -7,6 +7,13 @@ use std::{
 };
 const IO: &str = "Check approved paths, free space and permissions";
 pub(super) fn copy_file(src: &Path, out: Option<&Path>, track: &Track) -> Result<()> {
+    let actual = hash_file(src, out, track.bytes)?;
+    if !actual.eq_ignore_ascii_case(&track.sha256) {
+        return Err("Checksum mismatch");
+    }
+    Ok(())
+}
+pub(super) fn hash_file(src: &Path, out: Option<&Path>, bytes: i64) -> Result<String> {
     // Resolve each component against an already-open directory descriptor.
     let mut input = File::open("/").map_err(|_| IO)?;
     for component in src.components().skip(1) {
@@ -21,13 +28,13 @@ pub(super) fn copy_file(src: &Path, out: Option<&Path>, track: &Track) -> Result
             .map_err(|_| IO)?;
     }
     let meta = input.metadata().map_err(|_| IO)?;
-    if !meta.is_file() || meta.len() != track.bytes as u64 || meta.nlink() != 1 {
+    if !meta.is_file() || meta.len() != bytes as u64 || meta.nlink() != 1 {
         return Err("Unexpected file type or size");
     }
     let mut output = out.map(File::create_new).transpose().map_err(|_| IO)?;
     let mut hash = Sha256::new();
     let mut buf = [0; 65536];
-    let mut remaining = track.bytes;
+    let mut remaining = bytes;
     while remaining > 0 {
         let n = input.read(&mut buf).map_err(|_| IO)?;
         if n == 0 || n as i64 > remaining {
@@ -39,13 +46,11 @@ pub(super) fn copy_file(src: &Path, out: Option<&Path>, track: &Track) -> Result
         }
         remaining -= n as i64;
     }
-    if !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(&track.sha256) {
-        return Err("Checksum mismatch");
-    }
+
     if let Some(f) = output {
         f.sync_all().map_err(|_| IO)?
     }
-    Ok(())
+    Ok(format!("{:x}", hash.finalize()))
 }
 pub(super) async fn probe(path: &Path) -> Result<()> {
     let bad = "Audio verification failed";

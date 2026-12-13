@@ -59,6 +59,9 @@ impl Clients {
         })
     }
     async fn qb(&self, post: bool) -> Result<RequestBuilder> {
+        self.qb_api(if post { "add" } else { "info" }).await
+    }
+    pub(super) async fn qb_api(&self, action: &str) -> Result<RequestBuilder> {
         let mut sid = self.sid.lock().await;
         let origin = endpoint("QBIT", "")?.origin().ascii_serialization();
         if sid.is_none() {
@@ -82,14 +85,23 @@ impl Clients {
                     .to_string(),
             );
         }
-        let req = if post {
-            self.http.post(endpoint("QBIT", "/api/v2/torrents/add")?)
+        let url = endpoint("QBIT", &format!("/api/v2/torrents/{action}"))?;
+        let req = if action == "add" {
+            self.http.post(url)
         } else {
-            self.http.get(endpoint("QBIT", "/api/v2/torrents/info")?)
+            self.http.get(url)
         };
         Ok(req
             .header("Origin", origin)
             .header("Cookie", sid.as_ref().unwrap()))
+    }
+    pub(super) async fn qb_data(&self, action: &str, hash: &str) -> Result<Value> {
+        let key = if action == "files" { "hash" } else { "hashes" };
+        let result = read(self.qb_api(action).await?.query(&[(key, hash)])).await;
+        if result.is_err() {
+            *self.sid.lock().await = None
+        }
+        result
     }
     fn soul(&self, s: &Source, post: bool) -> Result<RequestBuilder> {
         let mut u = endpoint("SLSKD", "/api/v0/transfers/downloads")?;

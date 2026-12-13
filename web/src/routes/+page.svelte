@@ -8,7 +8,6 @@
     Search,
     X,
     ArrowRight,
-    BookOpen,
     ChevronRight,
     ChevronLeft,
     Pause,
@@ -32,6 +31,7 @@
       "A sailor joins a whaling voyage and slowly discovers the price of Captain Ahab’s obsession.",
       1851,
       "Adventure",
+      "/covers/moby-dick.webp",
     ],
     [
       "Pride and Prejudice",
@@ -39,6 +39,7 @@
       "Elizabeth Bennet has made up her mind about Mr Darcy. A letter forces her to reconsider.",
       1813,
       "Romance",
+      "/covers/pride-and-prejudice.webp",
     ],
     [
       "Frankenstein",
@@ -46,6 +47,7 @@
       "A scientist gives life to a creature, abandons it and faces the consequences of its loneliness.",
       1818,
       "Gothic fiction",
+      "/covers/frankenstein.webp",
     ],
     [
       "Alice’s Adventures in Wonderland",
@@ -53,6 +55,7 @@
       "Alice follows a hurried rabbit into a world where even the rules of language keep changing.",
       1865,
       "Fantasy",
+      "/covers/alice.webp",
     ],
     [
       "Treasure Island",
@@ -60,6 +63,7 @@
       "A map in a dead sailor’s chest draws Jim Hawkins into a deadly race for buried gold.",
       1883,
       "Adventure",
+      "/covers/treasure-island.webp",
     ],
     [
       "Dracula",
@@ -67,22 +71,43 @@
       "A young solicitor travels to a remote castle in Transylvania. His host has plans that reach far beyond its walls.",
       1897,
       "Gothic horror",
+      "/covers/dracula.webp",
     ],
     [
-      "The Raven",
-      "Edgar Allan Poe",
-      "A midnight visitor brings a grieving reader a single, devastating word.",
-      1845,
-      "Poetry",
+      "The Time Machine",
+      "H. G. Wells",
+      "A Victorian inventor travels to the distant future and finds humanity divided into two strange societies.",
+      1895,
+      "Science fiction",
+      "/covers/time-machine.webp",
     ],
   ] as const;
   type PickItem = (typeof picks)[number];
   let feature = $state(0),
     paused = $state(true),
     spotlight = $derived(picks[(feature + 5) % picks.length]);
-  function art(title: string) {
-    const i = picks.findIndex((p) => normalize(p[0]) === normalize(title));
-    return i < 0 ? 7 : i;
+  function bookCover(book: Book) {
+    if (book.cover_i && book.cover_i > 0)
+      return (
+        "https://covers.openlibrary.org/b/id/" +
+        book.cover_i +
+        "-L.jpg?default=false"
+      );
+    if (book.brief) return picks.find((p) => book.key === "pick:" + p[0])?.[5];
+    return undefined;
+  }
+  let requestedCovers = $state<Record<string, string>>({});
+  function jobCover(job: Job) {
+    return requestedCovers[
+      job.provider === "librivox"
+        ? "librivox:" + job.external_id
+        : job.external_id
+    ];
+  }
+  function requestBook(book: Book) {
+    const url = bookCover(book);
+    if (url) requestedCovers[book.key] = url;
+    return mutate("requests", { key: book.key, title: book.title });
   }
   function slide(step: number) {
     feature = (feature + step + picks.length) % picks.length;
@@ -225,11 +250,19 @@
           }
         : {}),
     });
-    if (
-      !res.ok &&
-      (path === "queue" || path.startsWith("activity?") || path === "activity")
-    )
+    if (!res.ok && (path === "queue" || path.startsWith("queue/jobs")))
       throw Error("HTTP " + res.status + ".");
+    if (!res.ok && path === "audiobooks/audiobookbay/select") {
+      throw Error(
+        res.status === 422
+          ? "No unique torrent hash on this listing. Choose another recording."
+          : res.status === 409
+            ? "Listing expired. Search again."
+            : res.status === 403
+              ? "Downloads are disabled. Check server configuration."
+              : "Unable to read this listing. Try again.",
+      );
+    }
     if (!res.ok)
       throw Error(
         res.status === 409
@@ -277,7 +310,7 @@
         let page: Job[];
         do {
           page = await api(
-            "activity" +
+            "queue/jobs" +
               (rows.length ? "?before=" + rows[rows.length - 1].job_id : ""),
           );
           rows.push(...page);
@@ -420,19 +453,33 @@
   let approvals = $state<BaySource[]>([]);
   let bayNotice = $state("");
   const listingId = (url: string) => url.split("#")[0].replace(/\/+$/, "");
-  async function getListing(source: BaySource) {
+  let directBay = $state(false);
+  async function getListing(source: Listing, direct = false) {
+    if (
+      direct &&
+      !window.confirm(
+        "Download “" +
+          source.title +
+          "” with qBittorrent? Confirm you have permission to download and seed this recording. The client may share it while downloading.",
+      )
+    )
+      return;
     if (busy) return;
     busy = true;
     bayNotice = "";
     try {
-      const row: Job = await api("audiobooks/audiobookbay/approved", {
-        url: source.url,
-      });
+      const row: Job = direct
+        ? await api("audiobooks/audiobookbay/select", {
+            url: source.url,
+            authorized: true,
+          })
+        : await api("audiobooks/audiobookbay/approved", { url: source.url });
       bayNotice =
         row.state === "completed"
           ? "Already available in Audiobookshelf."
           : "Saved to the household queue. Follow progress in Activity.";
-      await refresh();
+      if (direct) navigate("Activity");
+      else await refresh();
     } catch (e) {
       bayNotice = message(e);
     } finally {
@@ -458,12 +505,10 @@
       saved = "Using default providers.";
     }
     void api("providers")
-      .then(
-        (items: { id: string; discovery: boolean }[]) =>
-          (bayEnabled = items.some(
-            (i) => i.id === "audiobookbay" && i.discovery,
-          )),
-      )
+      .then((items: { id: string; discovery: boolean }[]) => {
+        bayEnabled = items.some((i) => i.id === "audiobookbay" && i.discovery);
+        directBay = items.some((i) => i.id === "bay-download" && i.discovery);
+      })
       .catch(() => {});
     void refresh();
     paused = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1022,19 +1067,25 @@
       </span><button disabled={refreshing} onclick={refresh}>Retry</button>
     </div>{/if}
 {/snippet}
-{#snippet artwork(index: number)}
-  <span
-    aria-hidden="true"
-    class="art"
-    style:--column={index % 2}
-    style:--row={Math.floor(index / 2)}
-  ></span>
+{#snippet jacket(title: string, src?: string, eager = false)}
+  <span class="binding" aria-hidden="true">
+    <span>{title}</span>
+    {#if src}{#key src}<img
+          {src}
+          alt=""
+          referrerpolicy="no-referrer"
+          loading={eager ? "eager" : "lazy"}
+          onerror={(e) => e.currentTarget.setAttribute("hidden", "")}
+        />{/key}{/if}
+  </span>
 {/snippet}
 <main>
   {#if selected !== "Activity"}{@render warning()}{/if}
   {#if selected === "Discover"}
     <section class="hero" aria-label="Featured classics">
-      {#key feature}{@render artwork((feature + 5) % picks.length)}{/key}
+      <div class="display-book">
+        {@render jacket(spotlight[0], spotlight[5], true)}
+      </div>
       <div class="story">
         <div class="eyebrow"><Headphones size={16} /> Classic spotlight</div>
         <h1 class:long={spotlight[0].length > 12}>{spotlight[0]}</h1>
@@ -1078,7 +1129,7 @@
       </button>
     </div>
     <div class="shelf">
-      {#each picks as p, i}
+      {#each picks as p}
         <button
           class="card"
           onclick={() => openPreview(pick(p))}
@@ -1086,8 +1137,7 @@
           onpointerleave={endHover}
         >
           <div class="jacket">
-            {@render artwork(i)}
-            <em>{p[0]}</em>
+            {@render jacket(p[0], p[5])}
           </div>
           <strong>{p[0]}</strong><small>{p[1]}</small>
           {#if hovered === "pick:" + p[0]}<span class="brief">{p[2]}</span>{/if}
@@ -1129,7 +1179,7 @@
       {mode === "all"
         ? "Search books, recordings and approved sources together."
         : mode === "bay"
-          ? "Choose a listing approved for qBittorrent or open the original page."
+          ? "Choose a recording or open its original listing."
           : mode === "approved"
             ? "Search approved recordings by title."
             : mode === "books"
@@ -1159,11 +1209,11 @@
         </p>{/if}
       {#if !loading}<h2>Try a title</h2>
         <div class="shelf">
-          {#each picks as p, i}<button
+          {#each picks as p}<button
               class="card"
               onclick={() => find(p[0], mode)}
             >
-              <div class="jacket">{@render artwork(i)}<em>{p[0]}</em></div>
+              <div class="jacket">{@render jacket(p[0], p[5])}</div>
               <strong>{p[0]}</strong><small>{p[1]}</small>
             </button>{/each}
         </div>
@@ -1176,26 +1226,8 @@
             onpointerenter={(e) => startHover(book, e)}
             onpointerleave={endHover}
           >
-            <div
-              class="cover"
-              style:--hue={(book.title.charCodeAt(0) * 37 +
-                book.title.length * 17) %
-                360}
-            >
-              {#if art(book.title) !== 7}{@render artwork(
-                  art(book.title),
-                )}{:else if book.recording}<Headphones
-                  size={36}
-                />{:else}<BookOpen size={36} />{/if}<em>
-                {book.title}
-              </em>{#if book.cover_i}<img
-                  alt=""
-                  loading="lazy"
-                  src={"https://covers.openlibrary.org/b/id/" +
-                    book.cover_i +
-                    "-M.jpg?default=false"}
-                  onerror={(e) => e.currentTarget.setAttribute("hidden", "")}
-                />{/if}
+            <div class="jacket">
+              {@render jacket(book.title, bookCover(book))}
             </div>
             <strong>{book.title}</strong><small>
               {book.author_name.join(", ")}
@@ -1220,8 +1252,9 @@
     {#if listings.length}
       <h2>AudiobookBay listings</h2>
       <p>
-        Downloads require an approved recording. Existing library items are
-        checked first.
+        {directBay
+          ? "Choose a recording you have permission to download and share."
+          : "Only recordings approved in the server catalog can be downloaded."}
       </p>
       <p role="status">{bayNotice}</p>
       {#each listings as listing}
@@ -1246,11 +1279,21 @@
               </button>
               <button onclick={() => navigate("Activity")}>Activity</button>
             </div>
-          {:else}<small>
-              {queue?.enabled
-                ? "No approved download for this listing"
-                : "Household queue disabled"}
-            </small>{/each}
+          {:else}{#if directBay && queue?.enabled}
+              <div class="actions">
+                <button
+                  class="primary"
+                  disabled={busy}
+                  onclick={() => getListing(listing, true)}
+                >
+                  {busy ? "Checking listing…" : "Download via qBittorrent"}
+                </button>
+              </div>
+            {:else}<small>
+                {queue?.enabled
+                  ? "No approved download for this listing"
+                  : "Household queue disabled"}
+              </small>{/if}{/each}
         </article>
       {/each}
     {/if}
@@ -1288,7 +1331,7 @@
       <p role="status">{notice}</p>
       {#each visible as job (job.job_id)}
         <article class="job">
-          <div class="thumb">{@render artwork(art(job.title))}</div>
+          <div class="thumb">{@render jacket(job.title, jobCover(job))}</div>
           <div class="info">
             <div class="line">
               <div>
@@ -1296,6 +1339,7 @@
                   {(
                     {
                       librivox: "LibriVox",
+                      audiobookbay: "AudiobookBay",
                       openlibrary: "Open Library",
                       audible: "Audible",
                       google: "Google Books",
@@ -1637,14 +1681,7 @@
       <X />
     </button>
     <div class="preview-art">
-      {@render artwork(art(book.title))}
-      {#if book.cover_i}<img
-          alt=""
-          src={"https://covers.openlibrary.org/b/id/" +
-            book.cover_i +
-            "-M.jpg?default=false"}
-          onerror={(e) => e.currentTarget.setAttribute("hidden", "")}
-        />{/if}
+      {@render jacket(book.title, bookCover(book), true)}
     </div>
     <div class="eyebrow">
       {book.brief
@@ -1725,8 +1762,7 @@
         {:else}<button
             class="primary"
             disabled={busy || !queue?.enabled}
-            onclick={() =>
-              mutate("requests", { key: book.key, title: book.title })}
+            onclick={() => requestBook(book)}
           >
             {busy
               ? "Saving…"

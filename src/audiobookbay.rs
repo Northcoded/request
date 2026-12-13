@@ -150,7 +150,9 @@ pub async fn search(
         ));
     }
     let html = String::from_utf8_lossy(&bytes);
-    Ok(Json(parse_results(&html)))
+    let items = parse_results(&html);
+    remember(&items);
+    Ok(Json(items))
 }
 #[cfg(test)]
 mod tests {
@@ -210,4 +212,149 @@ pub async fn approved(
     axum::Extension(c): axum::Extension<std::sync::Arc<crate::pipeline::Catalog>>,
 ) -> Json<Vec<Approved>> {
     Json(c.bay_entries())
+}
+
+// Only recent, server-observed search results can be selected for an ad hoc transfer.
+static SEEN: OnceLock<Mutex<std::collections::HashMap<String, (String, Instant)>>> =
+    OnceLock::new();
+pub fn direct_enabled() -> bool {
+    enabled()
+        && crate::acquisition::enabled()
+        && ["REQUEST_ENABLE_ACQUISITION", "REQUEST_ENABLE_BAY_DOWNLOADS"]
+            .iter()
+            .all(|k| std::env::var(k).as_deref() == Ok("true"))
+        && [
+            "REQUEST_QBIT_URL",
+            "REQUEST_QBIT_USERNAME",
+            "REQUEST_QBIT_PASSWORD",
+            "REQUEST_QBIT_SAVE_PATH",
+        ]
+        .iter()
+        .all(|k| std::env::var(k).is_ok_and(|s| !s.trim().is_empty()))
+}
+fn remember(items: &[ResultItem]) {
+    if !direct_enabled() {
+        return;
+    }
+    if let Ok(mut map) = SEEN.get_or_init(Default::default).lock() {
+        map.retain(|_, (_, time)| time.elapsed() < Duration::from_secs(1800));
+        if map.len() > 2000 {
+            map.clear()
+        }
+        for item in items {
+            if let Some(url) = canonical(&item.url) {
+                map.insert(url, (item.title.clone(), Instant::now()));
+            }
+        }
+    }
+}
+fn listing_hash(html: &str) -> Option<String> {
+    let doc = Html::parse_document(html);
+    let mut hashes = std::collections::HashSet::new();
+    let mut add = |v: &str| {
+        let v = v.trim();
+        if v.len() == 40 && v.bytes().all(|b| b.is_ascii_hexdigit()) {
+            hashes.insert(v.to_ascii_lowercase());
+        }
+    };
+    for row in doc.select(&Selector::parse("tr").ok()?) {
+        let text = row.text().collect::<Vec<_>>().join(" ");
+        let lower = text.trim().to_lowercase();
+        if lower.starts_with("info hash") || lower.starts_with("infohash") {
+            for token in lower.split(|c: char| !c.is_ascii_hexdigit()) {
+                add(token)
+            }
+        }
+    }
+    for a in doc.select(&Selector::parse("a[href]").ok()?) {
+        let Ok(url) = reqwest::Url::parse(a.value().attr("href")?) else {
+            continue;
+        };
+        if url.scheme() == "magnet" {
+            for (k, v) in url.query_pairs() {
+                if k == "xt"
+                    && let Some(hash) = v.to_ascii_lowercase().strip_prefix("urn:btih:")
+                {
+                    add(hash)
+                }
+            }
+        }
+    }
+    (hashes.len() == 1).then(|| hashes.into_iter().next().unwrap())
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Select {
+    url: String,
+    authorized: bool,
+}
+pub async fn select(
+    axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>,
+    Json(input): Json<Select>,
+) -> Result<Json<crate::acquisition::Row>, StatusCode> {
+    if !direct_enabled() || !input.authorized {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let url = canonical(&input.url).ok_or(StatusCode::BAD_REQUEST)?;
+    let title = SEEN
+        .get()
+        .and_then(|m| m.lock().ok()?.get(&url).cloned())
+        .filter(|(_, t)| t.elapsed() < Duration::from_secs(1800))
+        .ok_or(StatusCode::CONFLICT)?
+        .0;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("Request/0.1 (+https://github.com/nickmackenzie1/request)")
+        .build()
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let mut res = client
+        .get(format!("{url}/"))
+        .send()
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if !res.status().is_success() {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    let mut bytes = vec![];
+    while let Some(chunk) = res.chunk().await.map_err(|_| StatusCode::BAD_GATEWAY)? {
+        if bytes.len() + chunk.len() > 1_500_000 {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let hash =
+        listing_hash(&String::from_utf8_lossy(&bytes)).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    use sha2::{Digest, Sha256};
+    let key = format!("bay:{:x}", Sha256::digest(hash.as_bytes()));
+    let title = title
+        .replace(['/', '\\'], " - ")
+        .replace(char::is_control, " ");
+    let mut title = title.trim_start_matches(['.', ' ']).to_owned();
+    while title.len() > 135 {
+        title.pop();
+    }
+    crate::acquisition::insert_request(
+        &db,
+        crate::acquisition::NewRequest { key, title },
+        Some((format!("bt:{hash}"), url)),
+    )
+    .await
+}
+#[cfg(test)]
+mod listing_tests {
+    use super::*;
+    #[test]
+    fn accepts_only_unambiguous_labeled_hashes() {
+        let hash = "a".repeat(40);
+        let row = format!("<table><tr><td>Info Hash:</td><td>{hash}</td></tr></table>");
+        assert_eq!(listing_hash(&row), Some(hash.clone()));
+        assert!(listing_hash(&hash).is_none());
+        let link = format!(
+            "<a href='magnet:?xt=urn:btih:{}'>Download</a>",
+            "b".repeat(40)
+        );
+        assert!(listing_hash(&link).is_some());
+        assert!(listing_hash(&(row + &link)).is_none());
+    }
 }

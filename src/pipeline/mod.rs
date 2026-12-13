@@ -1,3 +1,4 @@
+mod bay;
 mod clients;
 mod convert;
 mod fallback;
@@ -163,7 +164,7 @@ fn load_sources() -> Result<Vec<Source>> {
             }
             sources.push(s);
         }
-    } else if sources.is_empty() {
+    } else if sources.is_empty() && !crate::audiobookbay::direct_enabled() {
         return Err("Missing source configuration");
     }
     if !sources.iter().all(Source::valid) {
@@ -370,7 +371,7 @@ impl Worker {
                 if reason == DB {
                     return Err(DB);
                 }
-                if self.fallback(&j, reason).await? {
+                if !j.key.starts_with("bay:") && self.fallback(&j, reason).await? {
                     continue;
                 }
                 sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=?")
@@ -384,6 +385,9 @@ impl Worker {
         Ok(())
     }
     async fn step(&self, j: &Job, shelf: &mut Option<Result<clients::Shelf>>) -> Result<()> {
+        if j.key.starts_with("bay:") {
+            return self.bay_step(j).await;
+        }
         let id = j.id;
         let entries = self.catalog.snapshot();
         let source = entries.iter().find(|s| {

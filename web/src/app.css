@@ -128,55 +128,57 @@ main {
   display: flex;
   align-items: center;
 }
-.art {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  container-type: size;
-  pointer-events: none;
-}
-.art:before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: max(204cqw, 409cqh);
-  aspect-ratio: 1;
-  background: url(/editions.webp) center/100% 100%;
-  transform: translate(
-    calc(-25% - 50% * var(--column)),
-    calc(-12.5% - 25% * var(--row))
-  );
-}
-.hero .art {
-  left: 24%;
-  z-index: -2;
-  animation: reveal 0.55s ease-out;
-}
-@keyframes reveal {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-.hero:after,
-.jacket:after,
-.cover:after {
-  content: "";
-  position: absolute;
-  inset: 0;
+.hero {
   background:
-    linear-gradient(
-      90deg,
-      #101321 24%,
-      #101321ed 31%,
-      #10132177 52%,
-      transparent 72%
-    ),
-    linear-gradient(0deg, #080a1480, transparent 55%);
-  z-index: -1;
+    radial-gradient(ellipse 52% 140% at 76% 32%, #543b32, transparent 85%),
+    #161621;
+  justify-content: space-between;
+}
+.display-book {
+  order: 2;
+  display: flex;
+  justify-content: center;
+  width: 43%;
+  padding: 0 0 16px;
+}
+.binding {
+  display: grid;
+  position: relative;
+  align-items: center;
+  justify-items: center;
+  width: 100%;
+  height: 100%;
+  background: #242432;
+  border-radius: 4px;
+  color: #f3ddc8;
+  overflow: hidden;
+  container-type: inline-size;
+  text-align: center;
+}
+.binding span {
+  font:
+    normal 13cqw/1.2 Georgia,
+    serif;
+  padding: 9%;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.binding img {
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+  position: absolute;
+  inset: 0;
+}
+.binding:has(img:not([hidden])) span {
+  visibility: hidden;
+}
+.display-book .binding,
+.preview-art .binding {
+  width: clamp(160px, 18vw, 252px);
+  aspect-ratio: 2/3;
+  height: auto;
+  box-shadow: 0 15px 30px #0009;
 }
 .story {
   width: 55%;
@@ -336,65 +338,14 @@ small {
   margin-top: 4px;
   font-size: 13px;
 }
-.jacket,
-.cover {
+.jacket {
   width: 100%;
-  aspect-ratio: 1;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-evenly;
-  text-align: center;
-  position: relative;
-  overflow: hidden;
-  border-radius: 12px;
+  aspect-ratio: 2/3;
   margin-bottom: 13px;
-  padding: 7%;
-  background:
-    linear-gradient(95deg, #0005, #fff1 4%, #0003 6%, transparent 12%, #fff1),
-    #333049;
   transition: transform 0.22s;
-  container-type: inline-size;
 }
-.jacket,
-.cover {
-  background: linear-gradient(155deg, hsl(var(--hue, 240) 37% 36%), #181827);
-  justify-content: flex-end;
-  gap: 10px;
-}
-.jacket:after,
-.cover:after {
-  background: linear-gradient(0deg, #080812ea, transparent 65%);
-  z-index: 0;
-}
-.jacket em,
-.cover em {
-  z-index: 1;
-  font:
-    normal 12cqw/1.05 Georgia,
-    serif;
-  letter-spacing: -0.025em;
-  text-shadow: 0 1px 5px #000;
-  text-wrap: balance;
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.cover img {
-  z-index: 2;
-}
-.card:hover .jacket,
-.card:hover .cover {
+.card:hover .jacket {
   transform: translateY(-5px);
-}
-.cover img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 .brief {
   position: absolute;
@@ -527,9 +478,7 @@ dialog [role="status"] {
   .brand {
     font-size: 21px;
   }
-  .hero .art {
-    left: 15%;
-  }
+
   .slider {
     right: 14px;
     bottom: 14px;
@@ -537,18 +486,21 @@ dialog [role="status"] {
 }
 @media (max-width: 640px) {
   .hero {
-    padding: 185px 19px 22px;
+    padding: 22px 19px;
+    flex-direction: column;
+    gap: 14px;
   }
-  .hero .art {
-    inset: 0 0 auto;
-    height: 245px;
+  .display-book {
+    order: 0;
+    width: 100%;
+    padding: 0;
   }
-  .hero:after {
-    background: linear-gradient(
-      0deg,
-      #101321 calc(100% - 245px),
-      transparent calc(100% - 95px)
-    );
+  .display-book .binding {
+    width: 128px;
+  }
+  .hero .slider {
+    position: static;
+    order: 3;
   }
   .story {
     width: 100%;
@@ -689,14 +641,13 @@ body:has(dialog[open]) {
   display: grid;
   place-items: center;
 }
-.preview-art img {
-  position: relative;
-  height: 100%;
-  max-height: clamp(165px, 28vh, 280px);
-  box-shadow: 0 2px 16px #0009;
+.preview-art .binding {
+  width: auto;
+  height: 90%;
+  max-height: clamp(148px, 25vh, 250px);
 }
-.preview-art:has(img:not([hidden])) .art {
-  filter: brightness(0.42);
+.preview-art {
+  background: #1f1c24;
 }
 dialog h2 {
   font:
@@ -758,8 +709,9 @@ dialog h2 {
 }
 .thumb {
   position: relative;
-  border-radius: 10px;
-  aspect-ratio: 1;
+  border-radius: 5px;
+  aspect-ratio: 2/3;
+  align-self: start;
   overflow: hidden;
 }
 .info,

@@ -341,9 +341,7 @@
     text-align: left;
     flex: 0 0 min(80%, 245px);
     min-height: 139px;
-    background:
-      linear-gradient(100deg, #12121bf7, #201927b8),
-      url(/editions.webp) 99% 99%/208% auto;
+    background: #1b1b25;
     border: 1px solid #ffffff16;
     padding: 1rem;
     border-radius: 14px;

@@ -94,6 +94,14 @@ pub async fn providers(
             });
         }
     }
+    if crate::audiobookbay::direct_enabled() {
+        providers.push(Provider {
+            id: "bay-download",
+            name: "AudiobookBay selection",
+            discovery: true,
+            acquisition: true,
+        });
+    }
     Json(providers)
 }
 
@@ -227,7 +235,13 @@ pub(crate) async fn insert_request(
     input: NewRequest,
     pin: Option<(String, String)>,
 ) -> Api<Row> {
-    let (provider, key) = identity(&input.key).ok_or(StatusCode::BAD_REQUEST)?;
+    let (provider, key) = if input.key.starts_with("bay:")
+        && pin.as_ref().is_some_and(|(fp, _)| fp.starts_with("bt:"))
+    {
+        ("audiobookbay", input.key.as_str())
+    } else {
+        identity(&input.key).ok_or(StatusCode::BAD_REQUEST)?
+    };
     let title = input.title.trim();
     if title.is_empty() || title.len() > 500 {
         return Err(StatusCode::BAD_REQUEST);

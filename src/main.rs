@@ -85,6 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             axum::routing::post(acquisition::cancel_job),
         )
         .route("/api/v1/activity", get(acquisition::activity))
+        .route("/api/v1/queue/jobs", get(acquisition::activity))
         .route("/api/v1/activity/{id}/open", get(pipeline::open))
         .route("/api/v1/activity/{id}/history", get(acquisition::history))
         .route("/api/v1/engines", get(engines::status))
@@ -92,6 +93,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/audiobooks/audiobookbay/approved",
             get(audiobookbay::approved).post(acquisition::download_listing),
+        )
+        .route(
+            "/api/v1/audiobooks/audiobookbay/select",
+            axum::routing::post(audiobookbay::select),
         )
         .route("/api/v1/audiobooks/audiobookbay", get(audiobookbay::search))
         .route(

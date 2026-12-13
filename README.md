@@ -4,7 +4,9 @@
 
 This development branch supports catalog discovery, a shared request queue and opt-in audiobook acquisition. See [setup and limitations](docs/PIPELINE.md) before enabling transfers. See [Discovery setup](docs/DISCOVERY.md) for release comparison, author and series watches, M4B conversion and Ollama suggestions.
 
-![Request Discover with the Dracula spotlight and illustrated classics](docs/discover.jpg)
+![Request Discover with the Dracula spotlight and Standard Ebooks covers](docs/discover.jpg)
+
+[Arcane download setup](docs/AUDIOBOOKBAY.md) · [Cover credits](docs/COVERS.md)
 
 ## Product direction
 

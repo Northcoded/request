@@ -1,0 +1,124 @@
+"""Run after cargo build. Synthetic listing, real MP3s, loopback clients only."""
+import hashlib
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+torrent = "e" * 40
+other = "b" * 40
+save = "/data/request-audio"
+sent = []
+scans = []
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def answer(self, value, cookie=False):
+        self.send_response(200)
+        if cookie:
+            self.send_header("Set-Cookie", "SID=test; HttpOnly")
+        self.end_headers()
+        self.wfile.write(value if isinstance(value, bytes) else json.dumps(value).encode())
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path == "/api/v2/auth/login":
+            return self.answer(b"Ok.", True)
+        if self.path == "/api/v2/torrents/add":
+            assert self.headers["Cookie"] == "SID=test"
+            assert ("magnet:?xt=urn:btih:" + torrent).encode() in body
+            assert save.encode() in body and b'autoTMM' in body
+            sent.append(True)
+            return self.answer(b"Ok.")
+        assert self.path == "/api/libraries/books/scan"
+        scans.append(True)
+        self.answer({})
+
+    def do_GET(self):
+        if self.path.startswith("/api/libraries/books/items?"):
+            assert self.headers["Authorization"] == "Bearer test"
+            return self.answer({"results": [
+                dict(id="added", path=str(p), mediaType="book", media=dict(numAudioFiles=2))
+                for p in output.iterdir() if scans]})
+        if self.path.startswith("/api/v2/torrents/info?hashes="):
+            h = self.path.split("=")[1]
+            if h == torrent and not sent:
+                return self.answer([])
+            return self.answer([dict(hash=h, size=total, state="uploading", progress=1,
+                amount_left=0, save_path=save if h == torrent else "/data/unrelated")])
+        assert self.path == "/api/v2/torrents/files?hash=" + torrent
+        self.answer([dict(name=p.name, size=p.stat().st_size, progress=1, priority=1)
+                     for p in inbox.iterdir()])
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory).resolve()
+    inbox, output, staging = [root / n for n in ["inbox", "books", "stage"]]
+    for entry in (inbox, output, staging):
+        entry.mkdir()
+    for n in (10, 2):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        f"sine=frequency={n*100}:duration=1", str(inbox / f"{n}.mp3")], check=True)
+    (inbox / "cover.jpg").write_bytes(b"Not audio")
+    total = sum(p.stat().st_size for p in inbox.iterdir())
+    fixture = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+    threading.Thread(target=fixture.serve_forever, daemon=True).start()
+    upstream = f"http://127.0.0.1:{fixture.server_port}"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        addr = f"127.0.0.1:{sock.getsockname()[1]}"
+    opts = dict(BIND=addr, DATA_DIR=root, ENABLE_LAN_QUEUE="true", ENABLE_ACQUISITION="true",
+                ENABLE_AUDIOBOOKBAY_SEARCH="true", ENABLE_BAY_DOWNLOADS="true", INBOX=inbox,
+                IMPORT_DIR=output, STAGING_DIR=staging, QBIT_URL=upstream, QBIT_SAVE_PATH=save,
+                QBIT_USERNAME="test", QBIT_PASSWORD="test", ABS_URL=upstream, ABS_TOKEN="test",
+                ABS_LIBRARY_ID="books")
+    env = {k:v for k,v in os.environ.items() if not k.startswith("REQUEST_")}
+    env.update({"REQUEST_"+k:str(v) for k,v in opts.items()})
+    process = subprocess.Popen(["target/debug/request"], env=env)
+    base = f"http://{addr}/api/v1/"
+    try:
+        time.sleep(.6)
+        with urllib.request.urlopen(base+"providers") as r:
+            assert any(v["id"] == "bay-download" for v in json.load(r))
+        for url in ("https://example.com/abc", "https://audiobookbay.lu/not-seen/"):
+            req = urllib.request.Request(base+"audiobooks/audiobookbay/select",
+                data=json.dumps(dict(url=url, authorized=True)).encode(),
+                headers={"Content-Type":"application/json"})
+            try:
+                urllib.request.urlopen(req)
+                raise AssertionError("Unseen listing accepted")
+            except urllib.error.HTTPError as exc:
+                assert exc.code in (400,409)
+        # Insert the selection after provider resolution, without using a live site.
+        with sqlite3.connect(root/"request.db") as db:
+            for h in [torrent, other]:
+                key = "bay:"+hashlib.sha256(h.encode()).hexdigest()
+                rid = db.execute("INSERT INTO media_requests(provider,external_id,title) VALUES('audiobookbay',?,'Fixture')",(key,)).lastrowid
+                db.execute("INSERT INTO acquisition_jobs(request_id,fingerprint,manual_selection) VALUES(?,?,1)",(rid,"bt:"+h))
+        for _ in range(50):
+            with urllib.request.urlopen(base+"queue/jobs") as r:
+                wrong, right = json.load(r)
+            if right["state"]=="completed":
+                break
+            time.sleep(.5)
+        assert right["item_id"]=="added" and right["bytes_done"]==total, right
+        assert "save path" in wrong["error"], wrong
+        assert len(sent)==len(scans)==len(list(output.iterdir()))==1
+        dest = next(output.iterdir())
+        assert [p.read_bytes() for p in sorted(dest.iterdir())] == [(inbox/f"{n}.mp3").read_bytes() for n in (2,10)]
+        print("Bay transfer and verified import passed")
+    finally:
+        process.terminate()
+        process.wait()
+        fixture.shutdown()
