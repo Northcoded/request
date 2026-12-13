@@ -1,4 +1,5 @@
 mod acquisition;
+mod audiobookbay;
 mod catalog;
 mod engines;
 mod integrations;
@@ -65,6 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/activity/{id}/history", get(acquisition::history))
         .route("/api/v1/engines", get(engines::status))
         .route("/api/v1/providers", get(acquisition::providers))
+        .route("/api/v1/audiobooks/audiobookbay", get(audiobookbay::search))
         .route(
             "/api/v1/requests",
             get(acquisition::list).post(acquisition::create),
