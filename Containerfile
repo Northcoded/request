@@ -4,10 +4,10 @@ COPY web/ .
 RUN npm install --no-audit --no-fund && npm run build
 FROM rust:1-bookworm AS backend
 WORKDIR /build
-COPY Cargo.toml .
+COPY Cargo.toml Cargo.lock .
 COPY src/ src/
 COPY migrations/ migrations/
-RUN cargo build --release
+RUN cargo build --locked --release
 FROM debian:bookworm-slim
 RUN useradd --uid 10001 --create-home request && mkdir /data && chown request:request /data
 WORKDIR /app
