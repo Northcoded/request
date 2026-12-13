@@ -1,0 +1,17 @@
+# Separate Audiobookshelf project. Keep its existing config and metadata directories.
+services:
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    container_name: audiobookshelf
+    restart: unless-stopped
+    dns:
+      - 1.1.1.1
+      - 9.9.9.9
+    ports:
+      - "13378:80/tcp"
+    environment:
+      TZ: America/Toronto
+    volumes:
+      - /home/admin/stacks/audiobookshelf/config:/config
+      - /home/admin/stacks/audiobookshelf/metadata:/metadata
+      - /home/admin/audiobooks:/audiobooks:z

@@ -112,6 +112,15 @@ pub(super) fn publish_dir(stage: &Path, dest: &Path) -> Result<()> {
 }
 impl Worker {
     pub(super) async fn publish(&self, s: &Source, id: i64, dest: &Path) -> Result<()> {
+        self.publish_from(s, id, dest, &self.inbox).await
+    }
+    pub(super) async fn publish_from(
+        &self,
+        s: &Source,
+        id: i64,
+        dest: &Path,
+        inbox: &Path,
+    ) -> Result<()> {
         // Single writer, private staging root. Only discard known partial track names.
         let stage = self.stage.join(format!("request-{id}-{}", s.fingerprint()));
         if let Ok(meta) = stage.symlink_metadata() {
@@ -172,7 +181,7 @@ impl Worker {
                 let src = if existing {
                     path.clone()
                 } else {
-                    self.inbox.join(&t.path)
+                    inbox.join(&t.path)
                 };
                 if src.canonicalize().map_err(|_| IO)? != src {
                     return Err("Symlink refused");

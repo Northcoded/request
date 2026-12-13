@@ -1,6 +1,19 @@
 # Audiobook discovery on Podman and Arcane
 
-Back up the stopped data volume before upgrading to SQLite schema 8. Run one instance on a trusted LAN. Anyone with queue access can search, manage shared watches and request approved transfers. Keep the unauthenticated service private.
+Back up the stopped data volume before upgrading to SQLite schema 9. Run one instance on a trusted LAN. Anyone with queue access can search, manage shared watches and request approved transfers. Keep the unauthenticated service private.
+
+## Soulseek and AudiobookBay
+
+Use the [two-source Request stack](../deploy/arcane-soulseek.compose.yaml) in the existing Request project. Follow the [qBittorrent and library setup](AUDIOBOOKBAY.md) first. Keep the same project and request-data volume. The separate [Audiobookshelf example](../deploy/audiobookshelf.compose.yaml) uses public DNS forwarders and a shared library label. Use a working LAN resolver instead when you need local DNS. Confirm paths and back up existing data before recreating either service.
+
+- Set SLSKD_URL to the slskd base URL reachable from Request and SLSKD_API_KEY to the raw key with search and transfer access. These map to REQUEST_SLSKD_URL and REQUEST_SLSKD_API_KEY. Prefer HTTPS. Keep keys private.
+- The example enables REQUEST_ENABLE_SLSKD_DOWNLOADS (default false) and sets REQUEST_SLSKD_INBOX (default unset) to /soulseek. The external SLSKD_VOLUME defaults to stereo_stereo-slskd and must be slskd's completed downloads volume. Mount it read-only. Check UID 10001 can read completed folders. Keep the default slskd layout of containing folder followed by file name. Custom subdirectories and renamed files can prevent import.
+- Configuring slskd sends submitted catalog searches to Soulseek by default. Disable it in Search preferences to opt out. Choose **Show other sources** and save to restore other providers. Hidden providers retain their settings and existing scheduled watches continue.
+- Open **Settings** to check slskd login. Search by title and author. Inspect the matched files for missing chapters, other works or split discs. Each result represents one peer and directory. Ranking uses folder names, file types, sizes and peer availability. **Include other audio** reveals lower-confidence matches. Up to 100 folders are displayed. Search responses cannot prove a book is complete.
+- Only confirm a selection you have permission to download. Anyone with LAN queue access can start transfers. GET /api/v1/soulseek?q=title returns grouped matches. POST /api/v1/soulseek accepts only a recent result id and authorized=true. Results expire within 30 minutes or on restart. Confirmed peer and file manifests persist in SQLite for retries. Protect backups accordingly.
+- **Activity** shows bytes, speed and the next queued file's position when reported (checked at most once per minute per job). Keep slskd transfer history until import finishes. Completed files are size checked, hashed, copied with digest verification and probed before publication. This checks local copy integrity. It does not authenticate peer content. Originals stay in slskd. Inspect duplicate filenames from different peers before retrying.
+
+Run python3 tests/soul_smoke.py after cargo build. The loopback test covers ranking beyond 60 songs, unsafe paths, authorization, deduplication, restart, queue position, audio validation, chapter order and shelf confirmation. The browser test in tests/ui_smoke.py checks mobile layout, tab reuse and restoring providers.
 
 ## Start with metadata
 

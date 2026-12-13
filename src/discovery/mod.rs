@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
 };
-pub(crate) use providers::configured;
+pub(crate) use providers::{configured, soul_search};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -112,9 +112,9 @@ pub struct Results {
 }
 pub struct Engine {
     db: SqlitePool,
-    client: Client,
+    pub(crate) client: Client,
     catalog: Arc<Catalog>,
-    slots: tokio::sync::Semaphore,
+    pub(crate) slots: tokio::sync::Semaphore,
     ai: tokio::sync::Semaphore,
 }
 pub fn start(db: SqlitePool, catalog: Arc<Catalog>) -> Result<Arc<Engine>> {

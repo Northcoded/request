@@ -1,0 +1,79 @@
+# Single Request instance on a trusted LAN. Keep the existing project and data volume.
+services:
+  request:
+    image: ghcr.io/nickmackenzie1/request:stable
+    container_name: request
+    restart: unless-stopped
+    dns:
+      - 1.1.1.1
+      - 9.9.9.9
+    ports:
+      - "${REQUEST_PORT:-8787}:8787"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      TZ: America/Toronto
+      REQUEST_BIND: "0.0.0.0:8787"
+      REQUEST_DATA_DIR: /data
+      REQUEST_ENABLE_LAN_QUEUE: "true"
+      REQUEST_ENABLE_ACQUISITION: "true"
+      REQUEST_ENABLE_AUDIOBOOKBAY_SEARCH: "true"
+      REQUEST_ENABLE_BAY_DOWNLOADS: "true"
+      REQUEST_ENABLE_SOURCE_FALLBACK: "true"
+      REQUEST_INBOX: /inbox
+      REQUEST_STAGING_DIR: /output/.staging
+      REQUEST_IMPORT_DIR: /output/books
+      REQUEST_QBIT_SAVE_PATH: /data/request-audio
+      REQUEST_QBIT_URL: "${QBIT_URL:-http://host.docker.internal:8080}"
+      REQUEST_QBITTORRENT_URL: "${QBIT_URL:-http://host.docker.internal:8080}"
+      REQUEST_QBIT_USERNAME: "${QBIT_USERNAME:?Set QBIT_USERNAME in Arcane}"
+      REQUEST_QBIT_PASSWORD: "${QBIT_PASSWORD:?Set QBIT_PASSWORD in Arcane}"
+      REQUEST_ABS_URL: "${ABS_URL:?Set ABS_URL in Arcane}"
+      REQUEST_ABS_TOKEN: "${ABS_TOKEN:?Set ABS_TOKEN in Arcane}"
+      REQUEST_ABS_LIBRARY_ID: "${ABS_LIBRARY_ID:?Set ABS_LIBRARY_ID in Arcane}"
+      REQUEST_ENABLE_AUDIBLE: "true"
+      REQUEST_ENABLE_WATCHES: "true"
+      REQUEST_ENABLE_DISCOVERY_AI: "true"
+      REQUEST_OLLAMA_URL: "${OLLAMA_URL:-http://host.docker.internal:11434}"
+      REQUEST_OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen3:8b}"
+      REQUEST_GOOGLE_API_KEY: "${GOOGLE_API_KEY:-}"
+      REQUEST_HARDCOVER_TOKEN: "${HARDCOVER_TOKEN:-}"
+      REQUEST_PROWLARR_URL: "${PROWLARR_URL:-}"
+      REQUEST_PROWLARR_API_KEY: "${PROWLARR_API_KEY:-}"
+      REQUEST_TORZNAB_URL: "${TORZNAB_URL:-}"
+      REQUEST_TORZNAB_API_KEY: "${TORZNAB_API_KEY:-}"
+      REQUEST_NEWZNAB_URL: "${NEWZNAB_URL:-}"
+      REQUEST_NEWZNAB_API_KEY: "${NEWZNAB_API_KEY:-}"
+      REQUEST_ENABLE_SLSKD_DOWNLOADS: "true"
+      REQUEST_SLSKD_INBOX: /soulseek
+      REQUEST_SLSKD_URL: "${SLSKD_URL:?Set SLSKD_URL in Arcane}"
+      REQUEST_SLSKD_API_KEY: "${SLSKD_API_KEY:?Set SLSKD_API_KEY in Arcane}"
+      REQUEST_RADARR_URL: "${RADARR_URL:-}"
+      REQUEST_RADARR_API_KEY: "${RADARR_API_KEY:-}"
+      REQUEST_SONARR_URL: "${SONARR_URL:-}"
+      REQUEST_SONARR_API_KEY: "${SONARR_API_KEY:-}"
+      REQUEST_JELLYFIN_URL: "${JELLYFIN_URL:-}"
+      REQUEST_NAVIDROME_URL: "${NAVIDROME_URL:-}"
+      REQUEST_CRATEDIGGER_URL: "${CRATEDIGGER_URL:-}"
+      REQUEST_SABNZBD_URL: "${SABNZBD_URL:-}"
+      REQUEST_NZBGET_URL: "${NZBGET_URL:-}"
+    volumes:
+      - request-data:/data
+      - soulseek-completed:/soulseek:ro,z
+      - "${HOST_QBIT_AUDIO:-/home/admin/stacks/arr_data/request-audio}:/inbox:ro,z"
+      - "${HOST_REQUEST_OUTPUT:-/home/admin/audiobooks/Request}:/output:rw,z"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  request-data:
+  soulseek-completed:
+    external: true
+    name: "${SLSKD_VOLUME:-stereo_stereo-slskd}"

@@ -102,6 +102,14 @@ pub async fn providers(
             acquisition: true,
         });
     }
+    if crate::pipeline::soul::enabled() {
+        providers.push(Provider {
+            id: "soul-download",
+            name: "Soulseek selection",
+            discovery: true,
+            acquisition: true,
+        });
+    }
     Json(providers)
 }
 
@@ -180,6 +188,7 @@ pub struct Row {
     bytes_done: Option<i64>,
     bytes_total: Option<i64>,
     speed: Option<i64>,
+    peer_position: Option<i64>,
     error: Option<String>,
     item_id: Option<String>,
     fallback_from: Option<i64>,
@@ -194,7 +203,7 @@ pub struct Row {
     attempt: i64,
     updated_at: i64,
 }
-const ROWS: &str = "SELECT r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.error,j.item_id,j.fallback_from,j.listing FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
+const ROWS: &str = "SELECT r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.peer_position,j.error,j.item_id,j.fallback_from,j.listing FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
 
 pub async fn create(State(db): State<SqlitePool>, Json(input): Json<NewRequest>) -> Api<Row> {
     guard()?;
@@ -239,6 +248,9 @@ pub(crate) async fn insert_request(
         && pin.as_ref().is_some_and(|(fp, _)| fp.starts_with("bt:"))
     {
         ("audiobookbay", input.key.as_str())
+    } else if input.key.starts_with("soul:") && pin.as_ref().is_some_and(|(fp, _)| fp == &input.key)
+    {
+        ("slskd", input.key.as_str())
     } else {
         identity(&input.key).ok_or(StatusCode::BAD_REQUEST)?
     };

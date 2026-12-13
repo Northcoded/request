@@ -42,6 +42,10 @@ fn files(data: &Value) -> Result<Vec<Track>> {
     if tracks.is_empty() {
         return Err("No supported audio in torrent");
     }
+    sort_tracks(&mut tracks);
+    Ok(tracks)
+}
+pub(super) fn sort_tracks(tracks: &mut [Track]) {
     // Preserve disc and track order even with unpadded chapter numbers.
     tracks.sort_by_cached_key(|t| {
         let mut key = String::new();
@@ -59,7 +63,6 @@ fn files(data: &Value) -> Result<Vec<Track>> {
         }
         key
     });
-    Ok(tracks)
 }
 
 impl Worker {

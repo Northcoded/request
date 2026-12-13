@@ -54,6 +54,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pipeline = pipeline::start(db.clone()).await?;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
     let app = Router::new()
+        .route(
+            "/api/v1/soulseek",
+            get(pipeline::soul::search).post(pipeline::soul::select),
+        )
         .route("/api/v1/explore", get(discovery::search))
         .route("/api/v1/explore/home", get(discovery::home))
         .route(

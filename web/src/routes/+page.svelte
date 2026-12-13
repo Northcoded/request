@@ -15,6 +15,7 @@
     AlertCircle,
     RefreshCw,
   } from "lucide-svelte";
+  import Soulseek, { type Folder } from "./Soulseek.svelte";
   import Discovery from "./Discovery.svelte";
   import { onMount } from "svelte";
   import "../app.css";
@@ -148,6 +149,7 @@
     bytes_done: number | null;
     bytes_total: number | null;
     speed: number | null;
+    peer_position?: number | null;
     error: string | null;
     item_id: string | null;
     fallback_from: number | null;
@@ -252,6 +254,22 @@
     });
     if (!res.ok && (path === "queue" || path.startsWith("queue/jobs")))
       throw Error("HTTP " + res.status + ".");
+    if (!res.ok && path.startsWith("soulseek?"))
+      throw Error(
+        res.status === 429
+          ? "Search busy"
+          : res.status === 504
+            ? "Search timed out"
+            : res.status === 502
+              ? (await res.text()).slice(0, 90)
+              : "Check slskd settings",
+      );
+    if (!res.ok && path === "soulseek")
+      throw Error(
+        res.status === 409
+          ? "Selection expired. Search again."
+          : "Could not queue this folder. Check Soulseek settings.",
+      );
     if (!res.ok && path === "audiobooks/audiobookbay/select") {
       throw Error(
         res.status === 422
@@ -344,6 +362,8 @@
     }
   }
   const defaults = {
+    extras: false,
+    soul: true,
     books: true,
     audio: true,
     approved: true,
@@ -385,9 +405,11 @@
       return;
     }
     if (
-      !draft.books &&
-      !draft.audio &&
-      !(draft.approved && queue?.enabled) &&
+      !(draft.soul && soulEnabled) &&
+      !(
+        (!soulEnabled || draft.extras) &&
+        (draft.books || draft.audio || (draft.approved && queue?.enabled))
+      ) &&
       !(draft.bay && bayEnabled)
     ) {
       saved = "Select at least one available search provider.";
@@ -487,6 +509,40 @@
     }
   }
   type Listing = { title: string; url: string; details?: string };
+  let soulEnabled = $state(false),
+    directSoul = $state(false),
+    folders = $state<Folder[]>([]),
+    soulNotice = $state(""),
+    soulLoading = $state(false),
+    soulDone = $state(false),
+    searchedAll = $state(false);
+  const focused = $derived(soulEnabled && !prefs.extras);
+  async function downloadFolder(f: Folder) {
+    if (
+      busy ||
+      !window.confirm(
+        "Download " +
+          f.files.length +
+          " matching audio file(s) for “" +
+          f.title +
+          "” from " +
+          f.peer +
+          "? Confirm you have permission to download this recording.",
+      )
+    )
+      return;
+    busy = true;
+    soulNotice = "";
+    try {
+      await api("soulseek", { id: f.id, authorized: true });
+      navigate("Activity");
+    } catch (e) {
+      soulNotice = message(e);
+    } finally {
+      busy = false;
+    }
+  }
+  let providerLoad: Promise<void> | undefined;
   let bayEnabled = $state(false);
   let listings = $state<Listing[]>([]);
   onMount(() => {
@@ -495,7 +551,9 @@
       if (
         stored &&
         Object.keys(defaults).every(
-          (k) => typeof stored[k] === typeof defaults[k as keyof Prefs],
+          (k) =>
+            (stored[k] === undefined && ["extras", "soul"].includes(k)) ||
+            typeof stored[k] === typeof defaults[k as keyof Prefs],
         )
       ) {
         prefs = { ...defaults, ...stored };
@@ -504,8 +562,10 @@
     } catch {
       saved = "Using default providers.";
     }
-    void api("providers")
+    providerLoad = api("providers")
       .then((items: { id: string; discovery: boolean }[]) => {
+        soulEnabled = items.some((i) => i.id === "slskd" && i.discovery);
+        directSoul = items.some((i) => i.id === "soul-download" && i.discovery);
         bayEnabled = items.some((i) => i.id === "audiobookbay" && i.discovery);
         directBay = items.some((i) => i.id === "bay-download" && i.discovery);
       })
@@ -643,6 +703,11 @@
     mode = next;
     searched = false;
     loading = false;
+    folders = [];
+    soulLoading = false;
+    soulDone = false;
+    soulNotice = "";
+    searchedAll = false;
     listings = [];
     approvals = [];
     bayNotice = "";
@@ -656,12 +721,21 @@
     searched = true;
     loading = true;
     error = "";
+    folders = [];
+    soulLoading = false;
+    soulDone = false;
+    soulNotice = "";
+    searchedAll = false;
     listings = [];
     approvals = [];
     bayNotice = "";
     books = [];
-    const term = normalize(bookQuery);
-    const query = encodeURIComponent(bookQuery.trim());
+    await providerLoad;
+    if (id !== generation) return;
+    if (focused && !["all", "bay", "soul"].includes(mode)) mode = "all";
+    searchedAll = mode === "all";
+    const term = normalize(submitted);
+    const query = encodeURIComponent(submitted);
     const merged = new Map<string, Book>();
     const failed: string[] = [];
     const searches: Promise<void>[] = [];
@@ -685,6 +759,23 @@
           .then(update),
       );
     }
+    if (prefs.soul && soulEnabled && (mode === "all" || mode === "soul")) {
+      soulLoading = true;
+      searches.push(
+        api("soulseek?q=" + query)
+          .then((items: Folder[]) => {
+            if (id === generation) {
+              folders = items;
+              soulDone = true;
+            }
+          })
+          .catch((e) => void failed.push("Soulseek (" + message(e) + ")"))
+          .finally(() => {
+            if (id === generation) soulLoading = false;
+            update();
+          }),
+      );
+    }
     if (prefs.bay && bayEnabled && (mode === "all" || mode === "bay")) {
       searches.push(
         api("audiobooks/audiobookbay/approved")
@@ -701,7 +792,7 @@
           );
       });
     }
-    if (prefs.books && (mode === "all" || mode === "books"))
+    if (!focused && prefs.books && (mode === "all" || mode === "books"))
       search("Open Library", "books/search", (data: Book[]) => {
         for (const book of data)
           merged.set(book.key, {
@@ -709,7 +800,7 @@
             engines: merged.get(book.key)?.engines,
           });
       });
-    if (prefs.audio && (mode === "all" || mode === "audio"))
+    if (!focused && prefs.audio && (mode === "all" || mode === "audio"))
       search("LibriVox", "audiobooks/public-domain", (data: AudioBook[]) => {
         for (const b of data) {
           const key = "librivox:" + b.id;
@@ -728,6 +819,7 @@
         }
       });
     if (
+      !focused &&
       prefs.approved &&
       (mode === "all" || mode === "approved") &&
       queue?.enabled !== false
@@ -762,7 +854,9 @@
     dialog.close();
     bookQuery = title.replace("’", "'");
     changeMode(
-      (next === "audio" && !prefs.audio) || (next === "books" && !prefs.books)
+      (focused && ["audio", "books", "approved"].includes(next)) ||
+        (next === "audio" && !prefs.audio) ||
+        (next === "books" && !prefs.books)
         ? "all"
         : next,
     );
@@ -1154,7 +1248,7 @@
           </button>{/each}
       </div>
     {/if}
-    {#if queue?.enabled}<Discovery
+    {#if !focused && queue?.enabled}<Discovery
         find={(q) => find(q, "all")}
         {refresh}
       />{/if}
@@ -1164,9 +1258,13 @@
       {#if submitted}<small>Results for “{submitted}”</small>{/if}
     </div>
     <div class="actions">
-      {#each [["all", "All sources"], ...(prefs.books ? [["books", "Open Library"]] : []), ...(prefs.audio ? [["audio", "LibriVox"]] : []), ...(prefs.approved && queue?.enabled ? [["approved", "Approved"]] : []), ...(prefs.bay && bayEnabled ? [["bay", "AudiobookBay"]] : [])] as [key, label]}<button
+      {#each [["all", "All sources"], ...(prefs.soul && soulEnabled ? [["soul", "Soulseek"]] : []), ...(!focused && prefs.books ? [["books", "Open Library"]] : []), ...(!focused && prefs.audio ? [["audio", "LibriVox"]] : []), ...(!focused && prefs.approved && queue?.enabled ? [["approved", "Approved"]] : []), ...(prefs.bay && bayEnabled ? [["bay", "AudiobookBay"]] : [])] as [key, label]}<button
           aria-pressed={mode === key}
           onclick={() => {
+            if (focused && searchedAll && submitted === bookQuery.trim()) {
+              mode = key;
+              return;
+            }
             changeMode(key);
             if (bookQuery.trim().length >= 2) void searchBooks();
             else field.focus();
@@ -1177,23 +1275,27 @@
     </div>
     <p>
       {mode === "all"
-        ? "Search books, recordings and approved sources together."
-        : mode === "bay"
-          ? "Choose a recording or open its original listing."
-          : mode === "approved"
-            ? "Search approved recordings by title."
-            : mode === "books"
-              ? "Search works by title or author. Book matches don’t guarantee an audio edition."
-              : "Search public-domain recordings by title."}
+        ? focused
+          ? "Search your audiobook sources by title and author."
+          : "Search books, recordings and approved sources together."
+        : mode === "soul"
+          ? "Search Soulseek for audio folders."
+          : mode === "bay"
+            ? "Choose a recording or open its original listing."
+            : mode === "approved"
+              ? "Search approved recordings by title."
+              : mode === "books"
+                ? "Search works by title or author. Book matches don’t guarantee an audio edition."
+                : "Search public-domain recordings by title."}
     </p>
-    {#if queue?.enabled && mode === "all" && submitted.length >= 2}{#key submitted}<Discovery
+    {#if !focused && queue?.enabled && mode === "all" && submitted.length >= 2}{#key submitted}<Discovery
           query={submitted}
           reader={prefs.reader}
           language={prefs.language}
           find={(q) => find(q, "all")}
           {refresh}
         />{/key}{/if}
-    {#if prefs.libby && submitted}<a
+    {#if !focused && prefs.libby && submitted}<a
         class="libby"
         rel="noreferrer"
         target="_blank"
@@ -1201,10 +1303,23 @@
       >
         {prefs.library ? "Search in Libby" : "Open Libby"} ↗
       </a>{/if}
-    {#if loading}<p role="status">Searching…</p>{/if}{#if error}<p role="alert">
+    {#if loading}<p role="status">
+        {soulLoading ? "Searching Soulseek…" : "Searching…"}
+      </p>{/if}{#if error}<p role="alert">
         {error} <button onclick={searchBooks}>Retry</button>
       </p>
-    {/if}{#if !books.length && !listings.length}{#if searched && !loading && !error}<p>
+    {/if}{#if soulDone && (mode === "all" || mode === "soul")}{#key submitted}<Soulseek
+          {folders}
+          direct={directSoul}
+          {busy}
+          save={downloadFolder}
+          {size}
+          notice={soulNotice}
+        />{/key}{/if}
+    {#if mode === "bay" && !loading && searched && !listings.length && !error && soulDone}<p>
+        No AudiobookBay matches.
+      </p>{/if}
+    {#if !books.length && !listings.length && !soulDone}{#if searched && !loading && !error}<p>
           No matches. Try a shorter title.
         </p>{/if}
       {#if !loading}<h2>Try a title</h2>
@@ -1217,7 +1332,7 @@
               <strong>{p[0]}</strong><small>{p[1]}</small>
             </button>{/each}
         </div>
-      {/if}{:else}
+      {/if}{:else if books.length}
       <div class="results">
         {#each books as book}
           <button
@@ -1249,7 +1364,7 @@
               </span>{/if}
           </button>{/each}
       </div>{/if}
-    {#if listings.length}
+    {#if listings.length && mode !== "soul"}
       <h2>AudiobookBay listings</h2>
       <p>
         {directBay
@@ -1339,6 +1454,7 @@
                   {(
                     {
                       librivox: "LibriVox",
+                      slskd: "Soulseek",
                       audiobookbay: "AudiobookBay",
                       openlibrary: "Open Library",
                       audible: "Audible",
@@ -1373,6 +1489,9 @@
               </small>
             {:else if job.source}<small>Source · {job.source}</small>{/if}
             {#if job.state === "transferring" && job.bytes_total && job.bytes_done !== null}
+              {#if job.peer_position != null}<small>
+                  Next file · peer queue position {job.peer_position}
+                </small>{/if}
               <progress
                 aria-label="Transferred bytes"
                 value={job.bytes_done}
@@ -1533,19 +1652,9 @@
       <h2>Search preferences</h2>
       <p>Saved in this browser. These choices affect search results only.</p>
       <div class="choices">
-        <label>
-          <input type="checkbox" bind:checked={draft.books} />Open Library
-        </label>
-        <label>
-          <input type="checkbox" bind:checked={draft.audio} />LibriVox
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            bind:checked={draft.approved}
-            disabled={!queue?.enabled}
-          />Approved sources {queue?.enabled ? "" : "(queue off)"}
-        </label>
+        {#if soulEnabled}<label>
+            <input type="checkbox" bind:checked={draft.soul} />Soulseek
+          </label>{/if}
         <label>
           <input
             type="checkbox"
@@ -1553,41 +1662,60 @@
             disabled={!bayEnabled}
           />AudiobookBay {bayEnabled ? "" : "(server disabled)"}
         </label>
-        <label>
-          <input type="checkbox" bind:checked={draft.preferLocal} />Prefer
-          approved matches
-        </label>
-        <label>
-          <input type="checkbox" bind:checked={draft.libby} />Libby links
-        </label>
+        {#if soulEnabled}<label>
+            <input type="checkbox" bind:checked={draft.extras} />Show other
+            sources
+          </label>{/if}
+        {#if !soulEnabled || draft.extras}
+          <label>
+            <input type="checkbox" bind:checked={draft.books} />Open Library
+          </label>
+          <label>
+            <input type="checkbox" bind:checked={draft.audio} />LibriVox
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              bind:checked={draft.approved}
+              disabled={!queue?.enabled}
+            />Approved sources {queue?.enabled ? "" : "(queue off)"}
+          </label>
+          <label>
+            <input type="checkbox" bind:checked={draft.preferLocal} />Prefer
+            approved matches
+          </label>
+          <label>
+            <input type="checkbox" bind:checked={draft.libby} />Libby links
+          </label>
+        {/if}
       </div>
-      <div class="fields">
-        <label>
-          Preferred language<input
-            placeholder="English"
-            maxlength="60"
-            bind:value={draft.language}
-          />
-        </label>
-        <label>
-          Preferred narrator<input
-            placeholder="Reader name"
-            maxlength="100"
-            bind:value={draft.reader}
-          />
-        </label>
-        <label>
-          Libby library<input
-            placeholder="Library short name or link"
-            disabled={!draft.libby}
-            bind:value={draft.library}
-          />
-        </label>
-      </div>
-      <small>
-        Paste your Libby library page link to search by title. Leave blank to
-        open Libby’s home page. Borrowing and holds stay in Libby.
-      </small>
+      {#if !soulEnabled || draft.extras}<div class="fields">
+          <label>
+            Preferred language<input
+              placeholder="English"
+              maxlength="60"
+              bind:value={draft.language}
+            />
+          </label>
+          <label>
+            Preferred narrator<input
+              placeholder="Reader name"
+              maxlength="100"
+              bind:value={draft.reader}
+            />
+          </label>
+          <label>
+            Libby library<input
+              placeholder="Library short name or link"
+              disabled={!draft.libby}
+              bind:value={draft.library}
+            />
+          </label>
+        </div>
+        <small>
+          Paste your Libby library page link to search by title. Leave blank to
+          open Libby’s home page. Borrowing and holds stay in Libby.
+        </small>{/if}
       <div class="actions">
         <button class="primary" onclick={savePrefs}>
           Save preferences
@@ -1607,30 +1735,56 @@
       </p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
       <h2 id="providers">Catalog providers</h2>
       <div class="integration-grid">
-        {#each providers as provider}<article class="integration-card">
-            <strong class:configured={provider.discovery}>
-              {provider.name}
-            </strong><small>
-              {provider.discovery ? "Discovery available" : "Discovery pending"}
+        {#if focused}
+          <article class="integration-card">
+            <strong>Soulseek</strong><small>
+              {engines.find((e) => e.name === "slskd")?.message ??
+                "Checking connection…"}
             </small><small>
-              {provider.acquisition
-                ? "Approved sources configured"
-                : "Acquisition disabled"}
+              {directSoul
+                ? "Downloads enabled"
+                : "Search only · check the slskd volume and download setting"}
             </small>
-          </article>{/each}
+          </article>
+          <article class="integration-card">
+            <strong>AudiobookBay</strong><small>
+              {bayEnabled ? "Search enabled" : "Search disabled"}
+            </small><small>
+              {directBay
+                ? "qBittorrent downloads enabled"
+                : "Direct downloads disabled"}
+            </small>
+          </article>
+        {:else}{#each providers as provider}<article class="integration-card">
+              <strong class:configured={provider.discovery}>
+                {provider.name}
+              </strong><small>
+                {provider.discovery
+                  ? "Discovery available"
+                  : "Discovery pending"}
+              </small><small>
+                {provider.acquisition
+                  ? "Approved sources configured"
+                  : "Acquisition disabled"}
+              </small>
+            </article>{/each}{/if}
       </div>
       <h2 id="engines">Acquisition engines</h2>
       <button class="primary" onclick={loadEngines}>
         Check engines
       </button>{#if enginesError}<p role="alert">{enginesError}</p>{/if}
       <div class="integration-grid">
-        {#each engines as engine}<article class="integration-card">
+        {#each engines.filter((e) => !focused || e.name === "slskd") as engine}<article
+            class="integration-card"
+          >
             <strong>{engine.name}</strong><small>{engine.message}</small>
           </article>{/each}
       </div>
       <h2 id="connections">Server connections</h2>
       <div class="integration-grid">
-        {#each integrations as integration}<article class="integration-card">
+        {#each integrations.filter((i) => !focused || ["Audiobookshelf", "qBittorrent", "Soulseek"].includes(i.name)) as integration}<article
+            class="integration-card"
+          >
             <strong class:configured={integration.configured}>
               {integration.name}
             </strong><small>
@@ -1716,7 +1870,7 @@
     {:else if book.first_publish_year}<small>
         First published {book.first_publish_year}
       </small>{/if}
-    {#if prefs.libby}<a
+    {#if !focused && prefs.libby}<a
         class="libby"
         href={libby(book.title)}
         rel="noreferrer"
@@ -1746,9 +1900,12 @@
       {#if book.brief}
         <button class="primary" onclick={() => find(book.title, "audio")}>
           Find recordings
-        </button><button class="soft" onclick={() => find(book.title, "books")}>
-          Find book
-        </button>
+        </button>{#if !focused}<button
+            class="soft"
+            onclick={() => find(book.title, "books")}
+          >
+            Find book
+          </button>{/if}
       {:else}
         {#if job && !["cancelled", "failed"].includes(job.state)}<button
             class="primary"

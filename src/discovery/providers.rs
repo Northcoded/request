@@ -199,31 +199,7 @@ pub(super) async fn fetch(c: &Client, name: &str, q: &str) -> Result<Vec<Hit>> {
             );
         }
         "Soulseek" => {
-            let url = endpoint("SLSKD", "", "/api/v0/searches")?;
-            let key = env("SLSKD_API_KEY");
-            let search = read(
-                c.post(&url)
-                    .header("X-API-Key", &key)
-                    .json(&json!({"searchText":q,"searchTimeout":6000})),
-            )
-            .await?;
-            let id = search["id"]
-                .as_str()
-                .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
-                .ok_or(invalid)?;
-            for _ in 0..6 {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                if read(c.get(format!("{url}/{id}")).header("X-API-Key", &key)).await?["isComplete"]
-                    == true
-                {
-                    break;
-                }
-            }
-            let data = read(
-                c.get(format!("{url}/{id}/responses"))
-                    .header("X-API-Key", &key),
-            )
-            .await?;
+            let data = soul_search(c, q).await?;
             for peer in data.as_array().ok_or(invalid)? {
                 for file in peer["files"].as_array().into_iter().flatten() {
                     let remote = label(&file["filename"]);
@@ -329,4 +305,33 @@ pub(super) async fn fetch(c: &Client, name: &str, q: &str) -> Result<Vec<Hit>> {
         _ => return Err("Unknown provider"),
     }
     Ok(hits)
+}
+
+pub(crate) async fn soul_search(c: &Client, q: &str) -> Result<Value> {
+    let invalid = "Unexpected response";
+    let url = endpoint("SLSKD", "", "/api/v0/searches")?;
+    let key = env("SLSKD_API_KEY");
+    let search = read(
+        c.post(&url)
+            .header("X-API-Key", &key)
+            .json(&json!({"searchText":q,"searchTimeout":6000})),
+    )
+    .await?;
+    let id = search["id"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        .ok_or(invalid)?;
+    for _ in 0..6 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if read(c.get(format!("{url}/{id}")).header("X-API-Key", &key)).await?["isComplete"] == true
+        {
+            break;
+        }
+    }
+    let data = read(
+        c.get(format!("{url}/{id}/responses"))
+            .header("X-API-Key", &key),
+    )
+    .await?;
+    Ok(data)
 }

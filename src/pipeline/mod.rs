@@ -4,6 +4,7 @@ mod convert;
 mod fallback;
 mod media;
 pub mod offline;
+pub mod soul;
 use axum::{Extension, Json, extract::Query, http::StatusCode};
 use clients::Clients;
 use serde::{Deserialize, Serialize};
@@ -164,7 +165,7 @@ fn load_sources() -> Result<Vec<Source>> {
             }
             sources.push(s);
         }
-    } else if sources.is_empty() && !crate::audiobookbay::direct_enabled() {
+    } else if sources.is_empty() && !crate::audiobookbay::direct_enabled() && !soul::enabled() {
         return Err("Missing source configuration");
     }
     if !sources.iter().all(Source::valid) {
@@ -361,17 +362,21 @@ struct Job {
     fingerprint: Option<String>,
     sent: bool,
     failures: i64,
+    peer_position: Option<i64>,
 }
 impl Worker {
     async fn tick(&self) -> Result<()> {
-        let jobs=sqlx::query_as::<_,Job>("SELECT j.id, CASE WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.failures FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND j.next_poll<=unixepoch() ORDER BY j.next_poll,j.id LIMIT 8").fetch_all(&self.db).await.map_err(|_|DB)?;
+        let jobs=sqlx::query_as::<_,Job>("SELECT j.id, CASE WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.failures,j.peer_position FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND j.next_poll<=unixepoch() ORDER BY j.next_poll,j.id LIMIT 8").fetch_all(&self.db).await.map_err(|_|DB)?;
         let mut shelf = None;
         for j in jobs {
             if let Err(reason) = self.step(&j, &mut shelf).await {
                 if reason == DB {
                     return Err(DB);
                 }
-                if !j.key.starts_with("bay:") && self.fallback(&j, reason).await? {
+                if !j.key.starts_with("bay:")
+                    && !j.key.starts_with("soul:")
+                    && self.fallback(&j, reason).await?
+                {
                     continue;
                 }
                 sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=?")
@@ -390,8 +395,25 @@ impl Worker {
         }
         let id = j.id;
         let entries = self.catalog.snapshot();
-        let source = entries.iter().find(|s| {
-            s.key == j.key && j.fingerprint.as_ref().is_none_or(|f| *f == s.fingerprint())
+        let mut selection = if j.key.starts_with("soul:") {
+            Some(soul::load(&self.db, j).await?)
+        } else {
+            None
+        };
+        if j.state == "verifying"
+            && let Some(book) = selection.as_mut()
+        {
+            let inbox = PathBuf::from(env("SLSKD_INBOX"));
+            for t in &mut book.tracks {
+                t.sha256 = tokio::task::block_in_place(|| {
+                    media::hash_file(&inbox.join(&t.path), None, t.bytes)
+                })?;
+            }
+        }
+        let source = selection.as_ref().or_else(|| {
+            entries.iter().find(|s| {
+                s.key == j.key && j.fingerprint.as_ref().is_none_or(|f| *f == s.fingerprint())
+            })
         });
         if source.is_some_and(|s| !s.audiobookbay.is_empty() && !crate::audiobookbay::enabled())
             && !j.sent
@@ -410,7 +432,7 @@ impl Worker {
                       .bind(item).bind(id).execute(&self.db).await.map_err(|_|DB)?;
                     return Ok(());
                 }
-                sqlx::query("UPDATE acquisition_jobs SET source=?,fingerprint=?,state='queued',error=NULL,failures=0,bytes_total=?,updated_at=unixepoch(),next_poll=unixepoch() WHERE id=? AND state IN ('requested','searching')").bind(&s.engine).bind(s.fingerprint()).bind(s.size()).bind(id).execute(&self.db).await.map_err(|_|DB)?;
+                sqlx::query("UPDATE acquisition_jobs SET source=?,fingerprint=?,state='queued',error=NULL,failures=0,bytes_total=?,updated_at=unixepoch(),next_poll=unixepoch() WHERE id=? AND state IN ('requested','searching')").bind(&s.engine).bind(j.fingerprint.clone().unwrap_or_else(||s.fingerprint())).bind(s.size()).bind(id).execute(&self.db).await.map_err(|_|DB)?;
             } else if j.fingerprint.is_some() {
                 return Err("Source changed");
             } else {
@@ -431,7 +453,7 @@ impl Worker {
                     self.advance(id, "verifying").await?;
                     return Ok(());
                 }
-                let progress = self.clients.poll(s).await?;
+                let progress = self.clients.poll(s, &self.db, j).await?;
                 if progress.is_none() && !j.sent {
                     let changed=sqlx::query("UPDATE acquisition_jobs SET sent=1 WHERE id=? AND sent=0 AND state='queued'").bind(id).execute(&self.db).await.map_err(|_|DB)?;
                     if changed.rows_affected() == 1 {
@@ -444,7 +466,12 @@ impl Worker {
                 sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_done=?,speed=?,sent=1,error=NULL,failures=0,updated_at=unixepoch(),next_poll=unixepoch()+2 WHERE id=? AND state IN ('queued','transferring')").bind(if complete{"verifying"}else{"transferring"}).bind(done).bind(speed).bind(id).execute(&self.db).await.map_err(|_|DB)?;
             }
             "verifying" => {
-                self.publish(s, id, &final_dir).await?;
+                if j.key.starts_with("soul:") {
+                    self.publish_from(s, id, &final_dir, &PathBuf::from(env("SLSKD_INBOX")))
+                        .await?;
+                } else {
+                    self.publish(s, id, &final_dir).await?;
+                }
                 self.advance(id, "importing").await?;
             }
             "importing" => {

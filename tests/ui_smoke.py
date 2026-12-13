@@ -140,6 +140,41 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Download via qBittorrent",exact=True).click()
         p.locator("h1").filter(has_text="Activity").wait_for()
         assert selected==[dict(url="https://audiobookbay.lu/fixture",authorized=True)]
+        p.route("**/api/v1/providers",lambda r:r.fulfill(json=[
+            dict(id=i,discovery=True) for i in ["audiobookbay","bay-download","slskd","soul-download"]]))
+        calls=[]
+        def soul(r):
+            calls.append(r.request.method)
+            if r.request.method=="POST":
+                assert r.request.post_data_json==dict(id="folder",authorized=True)
+                return r.fulfill(json=dict(state="requested"))
+            row=dict(id="folder",title="Bram Stoker · Dracula",peer="reader",free=True,
+                     queue=3,speed=5000000,bytes=250000000,files=["02.mp3","10.mp3"],likely=True)
+            r.fulfill(json=[row,dict(row,id="song",title="DJ Edit",likely=False)])
+        p.route("**/api/v1/soulseek**",soul)
+        p.reload(wait_until="networkidle")
+        p.get_by_label("Search catalog").fill("Dracula")
+        p.get_by_label("Search catalog").press("Enter")
+        p.get_by_text("Slot available").wait_for()
+        assert not p.get_by_text("DJ Edit").count()
+        assert not p.get_by_role("button",name="LibriVox",exact=True).count()
+        assert p.evaluate("document.documentElement.scrollWidth") <= 360
+        p.get_by_text("2 audio files").click()
+        p.get_by_text("02.mp3").wait_for()
+        p.get_by_text("Include other audio",exact=False).click()
+        p.get_by_text("DJ Edit").wait_for()
+        p.get_by_role("button",name="AudiobookBay",exact=True).click()
+        p.get_by_text("Download via qBittorrent",exact=True).wait_for()
+        p.get_by_role("button",name="Soulseek",exact=True).click()
+        p.once("dialog",lambda d:d.accept())
+        p.get_by_text("Download via slskd",exact=True).click()
+        p.locator("h1").filter(has_text="Activity").wait_for()
+        assert calls==["GET","POST"],calls
+        p.get_by_role("button",name="Settings",exact=True).click()
+        p.get_by_label("Show other sources").check()
+        p.get_by_text("Save preferences",exact=True).click()
+        p.get_by_role("button",name="Catalog",exact=True).click()
+        p.get_by_role("button",name="LibriVox",exact=True).wait_for()
         assert not errors, errors
         browser.close()
     finally:

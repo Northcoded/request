@@ -135,7 +135,45 @@ impl Clients {
         }
         Ok(())
     }
-    pub(super) async fn poll(&self, s: &Source) -> Result<Option<(i64, Option<i64>, bool)>> {
+    async fn update_position(
+        &self,
+        db: &SqlitePool,
+        job: i64,
+        s: &Source,
+        transfer: &str,
+    ) -> Result<()> {
+        let claimed=sqlx::query("UPDATE acquisition_jobs SET position_checked=unixepoch() WHERE id=? AND position_checked<=unixepoch()-60").bind(job).execute(db).await.map_err(|_|DB)?;
+        if claimed.rows_affected() == 0 {
+            return Ok(());
+        }
+        let mut url = endpoint("SLSKD", "/api/v0/transfers/downloads")?;
+        url.path_segments_mut()
+            .map_err(|_| INVALID)?
+            .extend([&s.peer, transfer, "position"]);
+        let request = self
+            .http
+            .get(url)
+            .timeout(Duration::from_secs(2))
+            .header("X-API-Key", env("SLSKD_API_KEY"));
+        let place = read(request)
+            .await
+            .ok()
+            .and_then(|v| v.as_i64().or_else(|| v["placeInQueue"].as_i64()))
+            .filter(|n| *n >= 0);
+        sqlx::query("UPDATE acquisition_jobs SET peer_position=? WHERE id=?")
+            .bind(place)
+            .bind(job)
+            .execute(db)
+            .await
+            .map_err(|_| DB)?;
+        Ok(())
+    }
+    pub(super) async fn poll(
+        &self,
+        s: &Source,
+        db: &SqlitePool,
+        job: &Job,
+    ) -> Result<Option<(i64, Option<i64>, bool)>> {
         match s.engine.as_str() {
             "local" | "audiobook-dl" => Ok(Some((s.size(), None, true))),
             "qbittorrent" => {
@@ -195,12 +233,16 @@ impl Clients {
                     })
                     .collect();
                 let (mut done, mut speed, mut complete, mut found) = (0, Some(0i64), true, false);
+                let mut waiting = None;
+                let mut missing = false;
+                let mut active = false;
                 for track in &s.tracks {
                     let Some(f) = files
                         .iter()
                         .rev()
                         .find(|f| f["filename"] == track.remote && f["size"] == track.bytes)
                     else {
+                        missing = true;
                         complete = false;
                         continue;
                     };
@@ -212,13 +254,32 @@ impl Clients {
                     {
                         return Err("Transfer failed");
                     }
+                    if state.contains("Queued") && waiting.is_none() {
+                        waiting = f["id"].as_str().filter(|id| {
+                            id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+                        });
+                    }
+                    active |= state.contains("InProgress");
                     let n = f["bytesTransferred"]
                         .as_i64()
                         .filter(|v| (0..=track.bytes).contains(v))
                         .ok_or(INVALID)?;
                     done += n;
                     complete &= state.contains("Succeeded") && n == track.bytes;
-                    speed = speed.and_then(|v| v.checked_add(f["averageSpeed"].as_f64()? as i64));
+                    if state.contains("InProgress") {
+                        speed =
+                            speed.and_then(|v| v.checked_add(f["averageSpeed"].as_f64()? as i64));
+                    }
+                }
+                if found && missing && !job.sent {
+                    return Err(
+                        "Partial slskd history. Review this folder in slskd before retrying",
+                    );
+                }
+                if let Some(id) = waiting.filter(|_| !active && !complete) {
+                    self.update_position(db, job.id, s, id).await?;
+                } else if job.peer_position.is_some() {
+                    sqlx::query("UPDATE acquisition_jobs SET peer_position=NULL,position_checked=0 WHERE id=?").bind(job.id).execute(db).await.map_err(|_|DB)?;
                 }
                 Ok(found.then_some((done, speed, complete)))
             }
