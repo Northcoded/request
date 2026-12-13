@@ -1,0 +1,43 @@
+services:
+  request:
+    image: ghcr.io/nickmackenzie1/request:stable
+    restart: unless-stopped
+    environment:
+      REQUEST_BIND: "0.0.0.0:8787"
+      REQUEST_DATA_DIR: /data
+      REQUEST_ENABLE_LAN_QUEUE: "true"
+      REQUEST_ABS_URL: "${REQUEST_ABS_URL}"
+      REQUEST_ABS_TOKEN: "${REQUEST_ABS_TOKEN}"
+      REQUEST_OLLAMA_URL: "${REQUEST_OLLAMA_URL}"
+      REQUEST_OIDC_ISSUER: "${REQUEST_OIDC_ISSUER}"
+    dns: [1.1.1.1, 9.9.9.9]
+    volumes:
+      - request-data:/data
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+  request-auth:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.8.1
+    restart: unless-stopped
+    ports:
+      - "${REQUEST_PORT}:4180"
+    environment:
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_OIDC_ISSUER_URL: "${REQUEST_OIDC_ISSUER}"
+      OAUTH2_PROXY_CLIENT_ID: "${REQUEST_OIDC_CLIENT_ID}"
+      OAUTH2_PROXY_CLIENT_SECRET: "${REQUEST_OIDC_CLIENT_SECRET}"
+      OAUTH2_PROXY_COOKIE_SECRET: "${REQUEST_COOKIE_SECRET}"
+      OAUTH2_PROXY_REDIRECT_URL: "${REQUEST_PUBLIC_URL}/oauth2/callback"
+      OAUTH2_PROXY_HTTP_ADDRESS: "0.0.0.0:4180"
+      OAUTH2_PROXY_UPSTREAMS: "http://request:8787/"
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_SCOPE: "openid profile email"
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+    dns: [1.1.1.1, 9.9.9.9]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+volumes:
+  request-data:
