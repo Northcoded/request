@@ -14,11 +14,43 @@ let requestMessages = $state<Record<string,string>>({});
 let requestBusy = $state(false);
 let requests = $state<{id:number;title:string;external_id:string;state:string}[]>([]);
 let queueError = $state('');
+type Activity = {job_id:number;request_id:number;title:string;provider:string;state:string;updated_at:number;attempt:number};
+let activity = $state<Activity[]>([]);
+let activityFilter = $state('all');
+let activityBusy = $state(false);
+let history = $state<Record<number,{state:string;created_at:number}[]>>({});
+let historyError = $state('');
+const terminal = ['completed','failed','cancelled'];
+let visibleActivity = $derived(activity.filter(a=>activityFilter==='all'||(activityFilter==='active'?!terminal.includes(a.state):activityFilter==='history'?terminal.includes(a.state):a.state==='transferring')));
+async function loadActivity(){
+ if(activityBusy)return;
+ activityBusy=true;
+ try{
+ const r=await fetch('/api/v1/activity',{signal:AbortSignal.timeout(5000)});
+ if(!r.ok)throw new Error(r.status===403?'LAN queue disabled by administrator':'Activity unavailable');
+ activity=await r.json();queueError='';
+ }catch(e){queueError=e instanceof Error?e.message:'Activity unavailable'}
+ finally{activityBusy=false}
+}
+async function loadHistory(id:number){
+ historyError='';
+ try{
+ const r=await fetch('/api/v1/activity/'+id+'/history',{signal:AbortSignal.timeout(5000)});
+ if(!r.ok)throw new Error('History unavailable');
+ history[id]=await r.json();
+ }catch(e){historyError=e instanceof Error?e.message:'History unavailable'}
+}
+$effect(()=>{
+ if(selected!=='Requests')return;
+ void loadActivity();
+ const timer=setInterval(()=>void loadActivity(),3000);
+ return ()=>clearInterval(timer);
+});
 async function cancelRequest(id:number){
  try{
  const r=await fetch('/api/v1/requests/'+id+'/cancel',{method:'POST',signal:AbortSignal.timeout(5000)});
  if(!r.ok)throw new Error('Unable to cancel request');
- await loadQueue();
+ await loadActivity();
  }catch(e){queueError=e instanceof Error?e.message:'Cancellation failed'}
 }
 async function loadQueue(){
@@ -140,17 +172,19 @@ let query = $state('');
 let status = $state('Checking API');
 let filtered = $derived(sections.filter(s=>s.name.toLowerCase().includes(query.toLowerCase())));
 onMount(async()=>{try{const r=await fetch('/api/v1/health',{signal:AbortSignal.timeout(5000)});status=r.ok?'API online':'API unavailable'}catch{status='API unavailable'}});
-function navigate(name:string){selected=name;query='';if(name==='Settings')void loadSettings();if(name==='Requests')void loadQueue()}
+function navigate(name:string){selected=name;query='';if(name==='Settings')void loadSettings();}
 </script>
 <svelte:head><title>Request — Discover something great</title></svelte:head>
-<div class="shell"><aside><button class="brand" onclick={()=>navigate('Discover')}><Aperture/> request<span>.</span></button><nav aria-label="Media"><button class:active={selected==='Discover'} onclick={()=>navigate('Discover')}><Compass size={19}/> Discover</button>{#each sections as s}<button class:active={selected===s.name} onclick={()=>navigate(s.name)}><s.icon size={19}/>{s.name}</button>{/each}<button class:active={selected==='Settings'} onclick={()=>navigate('Settings')}><Settings size={19}/> Integrations</button><button class:active={selected==='Requests'} onclick={()=>navigate('Requests')}>Requests</button></nav><small>{status} · Foundation preview</small></aside>
+<div class="shell"><aside><button class="brand" onclick={()=>navigate('Discover')}><Aperture/> request<span>.</span></button><nav aria-label="Media"><button class:active={selected==='Discover'} onclick={()=>navigate('Discover')}><Compass size={19}/> Discover</button>{#each sections as s}<button class:active={selected===s.name} onclick={()=>navigate(s.name)}><s.icon size={19}/>{s.name}</button>{/each}<button class:active={selected==='Settings'} onclick={()=>navigate('Settings')}><Settings size={19}/> Integrations</button><button class:active={selected==='Requests'} onclick={()=>navigate('Requests')}>Activity</button></nav><small>{status} · Foundation preview</small></aside>
 <main><header><label><Search size={18}/><input aria-label="Filter media sections" placeholder="Find a media section" bind:value={query} oninput={()=>selected='Discover'}/></label><span class="tag">PREVIEW</span></header>
 {#if selected==='Discover'}
 {#if !query}<section class="hero"><div class="eyebrow">YOUR MEDIA. REIMAGINED.</div><h1>Your next<br/><em>obsession.</em></h1><p>Movies, series, audiobooks and music.<br/>One beautifully connected place.</p><button class="primary" onclick={()=>navigate('Audiobooks')}>Explore audiobooks <ArrowUpRight size={18}/></button></section>{/if}
 <h2>{query?'Matching sections':'Explore your world'}</h2><div class="grid">{#each filtered as s}<button class="card" onclick={()=>navigate(s.name)}><div class="art"><s.icon size={52} strokeWidth={1.2}/></div><strong>{s.name}</strong><small>{s.desc}</small></button>{:else}<p>No matching sections.</p>{/each}</div>
 {:else if selected==='Requests'}
-<section class="settings-head"><h1>Requests</h1><p>Saved requests. Automatic acquisition is not enabled.</p><button class="primary" onclick={loadQueue}>Refresh</button></section>
-{#if queueError}<p role="alert">{queueError}</p>{:else if !requests.length}<p>No saved requests.</p>{:else}<div class="integration-grid">{#each requests as item}<article class="integration-card"><strong>{item.title}</strong><small>{item.state}</small>{#if item.state==='requested'}<button class="preview-link" onclick={()=>cancelRequest(item.id)}>Cancel request</button>{/if}</article>{/each}</div>{/if}
+<section class="settings-head"><div class="eyebrow">YOUR MEDIA PIPELINE</div><h1>Activity</h1><p>Live request and acquisition history. Download workers are not connected yet.</p><button class="primary" onclick={loadActivity} disabled={activityBusy}>Refresh</button></section>
+<div class="integration-grid"><article class="integration-card"><strong>{activity.filter(a=>!terminal.includes(a.state)).length}</strong><small>Active jobs</small></article><article class="integration-card"><strong>{activity.filter(a=>a.state==='transferring').length}</strong><small>Downloading</small></article><article class="integration-card"><strong>{activity.filter(a=>a.state==='completed').length}</strong><small>Completed</small></article></div>
+<div class="book-search">{#each ['all','active','downloading','history'] as filter}<button class="primary" aria-pressed={activityFilter===filter} onclick={()=>activityFilter=filter}>{filter}</button>{/each}</div>
+{#if queueError}<p role="alert">{queueError}</p>{:else if !visibleActivity.length}<p>No matching activity.</p>{:else}<div class="integration-grid">{#each visibleActivity as item (item.job_id)}<article class="integration-card"><strong>{item.title}</strong><small>{item.provider} · {item.state.replaceAll('_',' ')}</small><small>{new Date(item.updated_at*1000).toLocaleString()}</small>{#if item.state==='requested'}<small>Awaiting acquisition worker</small><button class="preview-link" onclick={()=>cancelRequest(item.request_id)}>Cancel request</button>{/if}<button class="preview-link" onclick={()=>loadHistory(item.job_id)}>View history</button>{#each history[item.job_id] || [] as event}<small>{event.state} · {new Date(event.created_at*1000).toLocaleString()}</small>{/each}</article>{/each}</div>{/if}{#if historyError}<p role="alert">{historyError}</p>{/if}
 {:else if selected==='Settings'}
 <section class="settings-head"><div class="eyebrow">YOUR SERVER</div><h1>Integrations</h1><p>Manage your media ecosystem. Configuration status is not a connectivity test.</p><button class="primary" onclick={loadSettings} disabled={settingsLoading}>Refresh status</button></section>
 {#if settingsError}<p role="alert">{settingsError}</p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
