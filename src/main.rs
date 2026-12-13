@@ -53,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pipeline = pipeline::start(db.clone()).await?;
     let app = Router::new()
         .route("/healthz", get(health))
-        .route("/api/v1/offline",get(pipeline::offline::status))
+        .route("/api/v1/offline", get(pipeline::offline::status))
         .route("/api/v1/sources", get(pipeline::search))
         .route("/readyz", get(ready))
         .route("/api/v1/health", get(health))
@@ -72,6 +72,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/activity/{id}/history", get(acquisition::history))
         .route("/api/v1/engines", get(engines::status))
         .route("/api/v1/providers", get(acquisition::providers))
+        .route(
+            "/api/v1/audiobooks/audiobookbay/approved",
+            get(audiobookbay::approved).post(acquisition::download_listing),
+        )
         .route("/api/v1/audiobooks/audiobookbay", get(audiobookbay::search))
         .route(
             "/api/v1/requests",

@@ -27,6 +27,13 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         ctx.route("**/api/v1/providers", lambda route: route.fulfill(json=[dict(id="audiobookbay", discovery=True)]))
         ctx.route("**/api/v1/audiobooks/audiobookbay**", lambda route: route.fulfill(json=[
             dict(title="Listing fixture", url="https://audiobookbay.lu/fixture")]))
+        def approval(route):
+            if route.request.method=="POST":
+                assert route.request.post_data_json==dict(url="https://audiobookbay.lu/fixture")
+                return route.fulfill(json=dict(state="requested"))
+            route.fulfill(json=[dict(url="https://audiobookbay.lu/fixture",key="librivox:342",
+                                     title="Approved recording",tracks=2,bytes=8192)])
+        ctx.route("**/api/v1/audiobooks/audiobookbay/approved",approval)
         p, q = ctx.new_page(), ctx.new_page()
         for tab in [p, q]:
             tab.set_default_timeout(7000)
@@ -62,6 +69,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert p.locator(".card").count() == 2
         assert "Bram Stoker" in p.locator(".card").filter(has_text="Dracula").inner_text()
         p.get_by_text("Listing fixture", exact=False).wait_for()
+        p.get_by_text("Download via qBittorrent", exact=True).click()
+        p.get_by_text("Follow progress in Activity.", exact=False).wait_for()
         p.get_by_role("button", name="Settings", exact=True).click()
         p.get_by_text("No backup records yet.", exact=True).wait_for()
         ctx.route("**/api/v1/offline", lambda route: route.fulfill(json=dict(enabled=True, records=[

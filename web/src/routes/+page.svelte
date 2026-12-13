@@ -118,6 +118,7 @@
     error: string | null;
     item_id: string | null;
     fallback_from: number | null;
+    listing?: string;
     job_id: number;
     external_id: string;
     provider: string;
@@ -353,6 +354,35 @@
       rank += 30;
     return rank;
   }
+  type BaySource = {
+    key: string;
+    title: string;
+    url: string;
+    tracks: number;
+    bytes: number;
+  };
+  let approvals = $state<BaySource[]>([]);
+  let bayNotice = $state("");
+  const listingId = (url: string) => url.split("#")[0].replace(/\/+$/, "");
+  async function getListing(source: BaySource) {
+    if (busy) return;
+    busy = true;
+    bayNotice = "";
+    try {
+      const row: Job = await api("audiobooks/audiobookbay/approved", {
+        url: source.url,
+      });
+      bayNotice =
+        row.state === "completed"
+          ? "Already available in Audiobookshelf."
+          : "Saved to the household queue. Follow progress in Activity.";
+      await refresh();
+    } catch (e) {
+      bayNotice = message(e);
+    } finally {
+      busy = false;
+    }
+  }
   type Listing = { title: string; url: string; details?: string };
   let bayEnabled = $state(false);
   let listings = $state<Listing[]>([]);
@@ -479,6 +509,8 @@
     searched = false;
     loading = false;
     listings = [];
+    approvals = [];
+    bayNotice = "";
     books = [];
     error = "";
   }
@@ -489,6 +521,8 @@
     loading = true;
     error = "";
     listings = [];
+    approvals = [];
+    bayNotice = "";
     books = [];
     const term = normalize(bookQuery);
     const query = encodeURIComponent(bookQuery.trim());
@@ -516,6 +550,14 @@
       );
     }
     if (prefs.bay && bayEnabled && (mode === "all" || mode === "bay")) {
+      searches.push(
+        api("audiobooks/audiobookbay/approved")
+          .then((values: BaySource[]) => {
+            if (id === generation) approvals = values;
+          })
+          .catch(() => failed.push("Listing approvals"))
+          .then(update),
+      );
       search("AudiobookBay", "audiobooks/audiobookbay", (data: Listing[]) => {
         if (id === generation)
           listings = Array.from(
@@ -925,7 +967,7 @@
       {mode === "all"
         ? "Search books, recordings and approved sources together."
         : mode === "bay"
-          ? "Read-only listings. Availability and rights are unverified."
+          ? "Choose a listing approved for qBittorrent or open the original page."
           : mode === "approved"
             ? "Search approved recordings by title."
             : mode === "books"
@@ -995,13 +1037,38 @@
       </div>{/if}
     {#if listings.length}
       <h2>AudiobookBay listings</h2>
-      <p>External listings only. Availability and rights are unverified.</p>
+      <p>
+        Downloads require an approved recording. Existing library items are
+        checked first.
+      </p>
+      <p role="status">{bayNotice}</p>
       {#each listings as listing}
         <article>
           <a href={listing.url} target="_blank" rel="noreferrer">
             {listing.title} ↗
           </a>
           {#if listing.details}<small>{listing.details}</small>{/if}
+          {#each approvals.filter((s) => s.url === listingId(listing.url)) as approved}
+            <small>
+              {approved.title} · {approved.tracks} audio files · {size(
+                approved.bytes,
+              )}
+            </small>
+            <div class="actions">
+              <button
+                class="primary"
+                disabled={busy}
+                onclick={() => getListing(approved)}
+              >
+                Download via qBittorrent
+              </button>
+              <button onclick={() => navigate("Activity")}>Activity</button>
+            </div>
+          {:else}<small>
+              {queue?.enabled
+                ? "No approved download for this listing"
+                : "Household queue disabled"}
+            </small>{/each}
         </article>
       {/each}
     {/if}
@@ -1042,6 +1109,13 @@
             </div>
             <b>{job.state.replaceAll("_", " ")}</b>
           </div>
+          {#if job.listing}<a
+              href={job.listing}
+              target="_blank"
+              rel="noreferrer"
+            >
+              AudiobookBay listing ↗
+            </a>{/if}
           {#if job.fallback_from}<small>
               Automatically retried after job #{job.fallback_from}
             </small>{/if}

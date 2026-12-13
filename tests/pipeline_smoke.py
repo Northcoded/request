@@ -102,6 +102,9 @@ with tempfile.TemporaryDirectory() as temp:
         dict(catalog[2], key="librivox:9", asin="B012345678", title="Already owned"),
         dict(catalog[7], key="librivox:10", title="Fallback", priority=5),
         dict(catalog[1], key="librivox:10", title="Fallback")])
+    listing="https://audiobookbay.lu/fixture/"
+    catalog[2]["audiobookbay"]=listing
+    catalog.append(dict(catalog[1],key="librivox:2",priority=80,title="Higher-ranked alternate"))
     manifest = root / "sources.json"
     manifest.write_text(json.dumps(catalog))
     server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
@@ -110,7 +113,7 @@ with tempfile.TemporaryDirectory() as temp:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         address = "127.0.0.1:%d" % sock.getsockname()[1]
-    settings = dict(BIND=address, DATA_DIR=root/"db", ENABLE_LAN_QUEUE="true", ENABLE_SOURCE_FALLBACK="true", ENABLE_ACQUISITION="true",
+    settings = dict(BIND=address, DATA_DIR=root/"db", ENABLE_LAN_QUEUE="true", ENABLE_AUDIOBOOKBAY_SEARCH="true", ENABLE_SOURCE_FALLBACK="true", ENABLE_ACQUISITION="true",
                     SOURCES=manifest, EXPORT_INDEX=index, IMPORT_DIR=library, INBOX=inbox, STAGING_DIR=stage, ABS_URL=upstream,
                     ABS_TOKEN="test", ABS_LIBRARY_ID="books", QBIT_URL=upstream, QBIT_USERNAME="test",
                     QBIT_PASSWORD="test", SLSKD_URL=upstream, SLSKD_API_KEY="test")
@@ -126,6 +129,19 @@ with tempfile.TemporaryDirectory() as temp:
     try:
         time.sleep(.6)
         assert call("sources?key=librivox:1")["results"][0]["engine"] == "local"
+        route="audiobooks/audiobookbay/approved"
+        approved=call(route)
+        assert len(approved)==1 and "hash" not in approved[0] and "fingerprint" not in approved[0]
+        for body,status in [({"url":listing+"other"},403),({"url":"https://example.org/fixture"},400),
+                            ({"url":listing,"hash":torrent},422)]:
+            try:
+                call(route,body)
+                raise AssertionError(body)
+            except urllib.error.HTTPError as e:
+                assert e.code==status, e
+        pinned=call(route,{"url":listing})
+        assert call(route,{"url":listing})["job_id"]==pinned["job_id"]
+        assert pinned["listing"]==listing.rstrip("/")
         for i in range(1,9):
             call("requests", dict(title="untrusted display label", key=f"librivox:{i}"))
         restarted = False

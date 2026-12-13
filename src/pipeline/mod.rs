@@ -1,7 +1,7 @@
-pub mod offline;
 mod clients;
 mod fallback;
 mod media;
+pub mod offline;
 use axum::{Extension, Json, extract::Query, http::StatusCode};
 use clients::Clients;
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,8 @@ struct Source {
     peer: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     asin: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    audiobookbay: String,
 }
 fn safe(s: &str) -> bool {
     !s.is_empty()
@@ -66,6 +68,9 @@ impl Source {
         id.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
             && (self.asin.is_empty()
                 || self.asin.len() == 10 && self.asin.bytes().all(|c| c.is_ascii_alphanumeric()))
+            && (self.audiobookbay.is_empty()
+                || (self.engine == "qbittorrent"
+                    && crate::audiobookbay::canonical(&self.audiobookbay).is_some()))
             && safe(&self.title)
             && !self.rights.trim().is_empty()
             && match self.engine.as_str() {
@@ -149,11 +154,38 @@ fn load_sources() -> Result<Vec<Source>> {
     if !sources.iter().all(Source::valid) {
         return Err("Invalid approved source");
     }
+    let mut listings = std::collections::HashSet::new();
+    for source in &sources {
+        if let Some(url) = crate::audiobookbay::canonical(&source.audiobookbay)
+            && !listings.insert(url)
+        {
+            return Err("Duplicate AudiobookBay listing");
+        }
+    }
     sources.sort_by_key(|s| std::cmp::Reverse(s.rank()));
     Ok(sources)
 }
 
 impl Catalog {
+    pub fn bay_entries(&self) -> Vec<crate::audiobookbay::Approved> {
+        if !crate::audiobookbay::enabled() || !crate::acquisition::enabled() {
+            return vec![];
+        }
+        self.snapshot()
+            .iter()
+            .filter_map(|s| {
+                let url = crate::audiobookbay::canonical(&s.audiobookbay)?;
+                Some(crate::audiobookbay::Approved {
+                    url,
+                    key: s.key.clone(),
+                    title: s.title.clone(),
+                    bytes: s.size(),
+                    tracks: s.tracks.len(),
+                    fingerprint: s.fingerprint(),
+                })
+            })
+            .collect()
+    }
     fn snapshot(&self) -> Arc<Vec<Source>> {
         self.entries.read().unwrap().clone()
     }
@@ -166,9 +198,11 @@ pub struct Search {
     key: Option<String>,
     q: Option<String>,
 }
-fn matches_query(title:&str,q:&str)->bool{
-    let title=title.to_lowercase();
-    q.split(|c:char|!c.is_alphanumeric()).filter(|s|!s.is_empty()).all(|token|title.contains(token))
+fn matches_query(title: &str, q: &str) -> bool {
+    let title = title.to_lowercase();
+    q.split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .all(|token| title.contains(token))
 }
 pub async fn search(
     Extension(c): Extension<Arc<Catalog>>,
@@ -299,6 +333,12 @@ impl Worker {
         let source = entries.iter().find(|s| {
             s.key == j.key && j.fingerprint.as_ref().is_none_or(|f| *f == s.fingerprint())
         });
+        if source.is_some_and(|s| !s.audiobookbay.is_empty() && !crate::audiobookbay::enabled())
+            && !j.sent
+            && matches!(j.state.as_str(), "requested" | "queued" | "searching")
+        {
+            return Err("AudiobookBay disabled");
+        }
         if j.state == "requested" || j.state == "searching" {
             if let Some(s) = source {
                 if shelf.is_none() {

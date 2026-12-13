@@ -34,8 +34,8 @@ pub async fn providers(
         Provider {
             id: "audiobookbay",
             name: "AudiobookBay",
-            discovery: std::env::var("REQUEST_ENABLE_AUDIOBOOKBAY_SEARCH").as_deref() == Ok("true"),
-            acquisition: false,
+            discovery: crate::audiobookbay::enabled(),
+            acquisition: !c.bay_entries().is_empty(),
         },
         Provider {
             id: "internet_archive",
@@ -123,6 +123,7 @@ pub struct Row {
     error: Option<String>,
     item_id: Option<String>,
     fallback_from: Option<i64>,
+    listing: Option<String>,
     id: i64,
     request_id: i64,
     job_id: i64,
@@ -133,13 +134,47 @@ pub struct Row {
     attempt: i64,
     updated_at: i64,
 }
-const ROWS: &str = "SELECT r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.error,j.item_id,j.fallback_from FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
+const ROWS: &str = "SELECT r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.error,j.item_id,j.fallback_from,j.listing FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
 
 pub async fn create(State(db): State<SqlitePool>, Json(input): Json<NewRequest>) -> Api<Row> {
     guard()?;
     enqueue(&db, input).await
 }
 async fn enqueue(db: &SqlitePool, input: NewRequest) -> Api<Row> {
+    insert_request(db, input, None).await
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListingRequest {
+    url: String,
+}
+pub async fn download_listing(
+    State(db): State<SqlitePool>,
+    axum::Extension(c): axum::Extension<std::sync::Arc<crate::pipeline::Catalog>>,
+    Json(request): Json<ListingRequest>,
+) -> Api<Row> {
+    guard()?;
+    let url = crate::audiobookbay::canonical(&request.url).ok_or(StatusCode::BAD_REQUEST)?;
+    let entry = c
+        .bay_entries()
+        .into_iter()
+        .find(|s| s.url == url)
+        .ok_or(StatusCode::FORBIDDEN)?;
+    insert_request(
+        &db,
+        NewRequest {
+            key: entry.key,
+            title: entry.title,
+        },
+        Some((entry.fingerprint, url)),
+    )
+    .await
+}
+async fn insert_request(
+    db: &SqlitePool,
+    input: NewRequest,
+    pin: Option<(String, String)>,
+) -> Api<Row> {
     let (provider, key) = identity(&input.key).ok_or(StatusCode::BAD_REQUEST)?;
     let title = input.title.trim();
     if title.is_empty() || title.len() > 500 {
@@ -155,21 +190,27 @@ async fn enqueue(db: &SqlitePool, input: NewRequest) -> Api<Row> {
             .fetch_one(&mut *tx)
             .await
             .map_err(internal)?;
-    sqlx::query("INSERT INTO acquisition_jobs(request_id,attempt)
- SELECT ?,(SELECT count(*) FROM acquisition_jobs WHERE request_id=?)
+    sqlx::query("INSERT INTO acquisition_jobs(request_id,attempt,fingerprint,listing)
+ SELECT ?,(SELECT count(*) FROM acquisition_jobs WHERE request_id=?),?,?
  WHERE NOT EXISTS (SELECT 1 FROM acquisition_jobs WHERE request_id=? AND state NOT IN ('cancelled','failed'))")
- .bind(id).bind(id).bind(id).execute(&mut *tx).await.map_err(internal)?;
+ .bind(id).bind(id).bind(pin.as_ref().map(|p|&p.0)).bind(pin.as_ref().map(|p|&p.1)).bind(id).execute(&mut *tx).await.map_err(internal)?;
     let row = sqlx::query_as::<_, Row>(&format!("{ROWS} WHERE r.id=? ORDER BY j.id DESC LIMIT 1"))
         .bind(id)
         .fetch_one(&mut *tx)
         .await
         .map_err(internal)?;
+    if let Some((_, url)) = pin
+        && row.listing.as_deref() != Some(&url)
+        && row.state != "completed"
+    {
+        return Err(StatusCode::CONFLICT);
+    }
     tx.commit().await.map_err(internal)?;
     Ok(Json(row))
 }
 
-const RETRY:&str="INSERT INTO acquisition_jobs(request_id,attempt)
- SELECT request_id,(SELECT count(*) FROM acquisition_jobs WHERE request_id=j.request_id)
+const RETRY:&str="INSERT INTO acquisition_jobs(request_id,attempt,fingerprint,listing)
+ SELECT request_id,(SELECT count(*) FROM acquisition_jobs WHERE request_id=j.request_id),CASE WHEN listing IS NOT NULL THEN fingerprint END,listing
  FROM acquisition_jobs j WHERE id=? AND state IN ('cancelled','failed')
  AND id=(SELECT max(id) FROM acquisition_jobs WHERE request_id=j.request_id)
  AND NOT EXISTS(SELECT 1 FROM acquisition_jobs WHERE request_id=j.request_id AND state='completed')";

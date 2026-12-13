@@ -1,9 +1,15 @@
-# AudiobookBay optional search
+# AudiobookBay search and approved downloads
 
-Reference: JamesRy96/audiobookbay-automated (MIT licensed, archived November 23, 2026). Its scraper searches paged posts and offers torrent-client handoff. Request implements only search, independently in Rust.
+Set REQUEST_ENABLE_AUDIOBOOKBAY_SEARCH=true to include external listings in All sources and unlock the AudiobookBay filter. Search is off by default. Enable it under Settings → Search preferences as well. The adapter queries audiobookbay.lu over HTTPS, rejects off-host detail links and redirects, and allows one search every three seconds. An upstream layout or domain change can interrupt discovery.
 
-Enable by setting `REQUEST_ENABLE_AUDIOBOOKBAY_SEARCH=true` on the Request container. The default is disabled. All sources includes a separate read-only listing section and the Catalog adds an AudiobookBay filter. The endpoint is `GET /api/v1/audiobooks/audiobookbay?q=...` and responds with title, source URL, optional cover and basic details. No download, torrent-client transfer, infohash processing or automatic acquisition occurs.
+## Download an approved recording
 
-The adapter uses a fixed HTTPS source host (audiobookbay.lu), does not follow redirects, rejects off-host detail links and cover URLs, allows only one search every three seconds per process, limits HTML responses to 1.5 MB and search results to 30 cards. It does not accept a user-defined source URL. Scraped HTML is unstable; test from the deployed container because the host may be unreachable or may change structure. Rights and availability are not verified. Make no promises about copyright permissions.
+1. Follow [the acquisition setup](PIPELINE.md) with the LAN queue and acquisition switches enabled, read-only completed download inbox, separate import volume, Audiobookshelf library and qBittorrent connection. Check permissions for both downloading and seeding. Every device with access to the queue can start approved transfers.
+2. In the server source catalog, add the optional field `"audiobookbay": "https://audiobookbay.lu/example-listing/"` to an authorized qbittorrent entry. Replace the example with the exact listing link. Keep the approved recording key, rights, v1 hash, ordered file paths, byte counts and SHA-256 checksums. Use the publisher's or owner's trusted manifest. Only one entry may claim a URL. The URL must be HTTPS, on the configured host, with no query. Fragments and trailing slashes are ignored.
+3. Recreate Request with the updated catalog. Search for that listing and select **Download via qBittorrent**. Check Activity for progress, verification, import and the final library link. Existing library matches skip download. Identical repeated submissions share the job. A different active request for the same key produces a conflict. Manual retries retain the original selection. The separate opt-in same-recording fallback policy still applies.
 
-Future work: user authentication; rights-aware source selection; metadata and edition matching; dedicated qBittorrent integration only after security review. Avoid directly importing Python, magnet generation and filesystem layout assumptions from the archived project.
+The app matches listings to the approved catalog. It does not extract arbitrary magnets from listing pages. The approval endpoint accepts only a listing URL and never fetches it. The server supplies the complete source record. Without an approved entry the listing remains an external link.
+
+## Verification
+
+Run cargo build --locked, then python3 tests/pipeline_smoke.py and the browser smoke test documented in [Pipeline setup](PIPELINE.md). Fixtures verify rejection of unapproved URLs and extra fields, selection over a higher-ranked alternate, deduplication, progress across restart, verification and import. These checks use simulated services and do not establish availability of live listings.
