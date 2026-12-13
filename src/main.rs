@@ -3,6 +3,7 @@ mod catalog;
 mod engines;
 mod integrations;
 mod library;
+mod pipeline;
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde::Serialize;
 use sqlx::{
@@ -47,8 +48,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
     sqlx::migrate!().run(&db).await?;
+    let pipeline = pipeline::start(db.clone()).await?;
     let app = Router::new()
         .route("/healthz", get(health))
+        .route("/api/v1/sources", get(pipeline::search))
         .route("/readyz", get(ready))
         .route("/api/v1/health", get(health))
         .route("/api/v1/events", get(acquisition::events))
@@ -62,6 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             axum::routing::post(acquisition::cancel_job),
         )
         .route("/api/v1/activity", get(acquisition::activity))
+        .route("/api/v1/activity/{id}/open", get(pipeline::open))
         .route("/api/v1/activity/{id}/history", get(acquisition::history))
         .route("/api/v1/engines", get(engines::status))
         .route("/api/v1/providers", get(acquisition::providers))
@@ -86,6 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/audiobooks/public-domain",
             get(catalog::public_domain),
         )
+        .layer(axum::Extension(pipeline))
         .layer(axum::Extension(catalog::Client::new()?))
         .nest(
             "/api",

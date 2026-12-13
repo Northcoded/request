@@ -1,0 +1,11 @@
+ALTER TABLE acquisition_jobs ADD COLUMN source TEXT;
+ALTER TABLE acquisition_jobs ADD COLUMN fingerprint TEXT;
+ALTER TABLE acquisition_jobs ADD COLUMN sent INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE acquisition_jobs ADD COLUMN bytes_done INTEGER;
+ALTER TABLE acquisition_jobs ADD COLUMN bytes_total INTEGER;
+ALTER TABLE acquisition_jobs ADD COLUMN speed INTEGER;
+ALTER TABLE acquisition_jobs ADD COLUMN item_id TEXT;
+ALTER TABLE acquisition_jobs ADD COLUMN failures INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE acquisition_jobs ADD COLUMN next_poll INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX due_jobs ON acquisition_jobs(next_poll,id) WHERE state NOT IN ('failed','cancelled','completed');
+UPDATE app_metadata SET value='4' WHERE key='schema_generation';

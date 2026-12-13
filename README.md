@@ -2,7 +2,7 @@
 
 **Request** is a self-hosted, family-friendly media discovery and request platform with an artwork-first cinematic interface.
 
-This repository is at the **specification / foundation** stage. No live functionality or integrations are claimed yet.
+This development branch supports catalog discovery, a shared request queue and opt-in audiobook acquisition. See [setup and limitations](docs/PIPELINE.md) before enabling transfers.
 
 ## Product direction
 

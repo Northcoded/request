@@ -1,0 +1,298 @@
+mod clients;
+mod media;
+use axum::{Extension, Json, extract::Query, http::StatusCode};
+use clients::Clients;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::SqlitePool;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+type Result<T> = std::result::Result<T, &'static str>;
+const DB: &str = "Queue storage unavailable";
+fn env(k: &str) -> String {
+    std::env::var(format!("REQUEST_{k}")).unwrap_or_default()
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Track {
+    path: String,
+    bytes: i64,
+    sha256: String,
+    #[serde(default)]
+    remote: String,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Source {
+    key: String,
+    title: String,
+    engine: String,
+    rights: String,
+    tracks: Vec<Track>,
+    #[serde(default)]
+    priority: u8,
+    #[serde(default)]
+    hash: String,
+    #[serde(default)]
+    peer: String,
+}
+fn safe(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 150
+        && !s.starts_with('.')
+        && !s.contains(['/', '\\'])
+        && !s.chars().any(char::is_control)
+}
+fn hex(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
+impl Source {
+    fn valid(&self) -> bool {
+        let id = self
+            .key
+            .strip_prefix("librivox:")
+            .or_else(|| self.key.strip_prefix("/works/OL")?.strip_suffix('W'));
+        id.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            && safe(&self.title)
+            && !self.rights.trim().is_empty()
+            && match self.engine.as_str() {
+                "local" => true,
+                "qbittorrent" => hex(&self.hash, 40),
+                "slskd" => safe(&self.peer),
+                _ => false,
+            }
+            && (1..=500).contains(&self.tracks.len())
+            && self.tracks.iter().all(|t| {
+                (1..=10_000_000_000).contains(&t.bytes)
+                    && hex(&t.sha256, 64)
+                    && t.path.split('/').all(safe)
+                    && matches!(
+                        t.path.rsplit('.').next(),
+                        Some("m4b" | "mp3" | "flac" | "m4a" | "ogg" | "opus")
+                    )
+                    && (self.engine != "slskd" || t.remote.split(['/', '\\']).all(safe))
+            })
+            && self.size() <= 20_000_000_000
+            && self
+                .tracks
+                .iter()
+                .map(|t| &t.path)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == self.tracks.len()
+    }
+    fn size(&self) -> i64 {
+        self.tracks.iter().map(|t| t.bytes).sum()
+    }
+    fn rank(&self) -> (u8, bool, bool) {
+        (
+            self.priority,
+            self.engine == "local",
+            self.tracks.iter().all(|t| t.path.ends_with(".m4b")),
+        )
+    }
+    fn fingerprint(&self) -> String {
+        format!("{:x}", Sha256::digest(serde_json::to_vec(self).unwrap()))
+    }
+}
+#[derive(Default)]
+pub struct Catalog(Vec<Source>);
+impl Catalog {
+    pub fn has(&self, engine: &str) -> bool {
+        self.0.iter().any(|s| s.engine == engine)
+    }
+}
+#[derive(Deserialize)]
+pub struct Search {
+    key: Option<String>,
+    q: Option<String>,
+}
+pub async fn search(
+    Extension(c): Extension<Arc<Catalog>>,
+    Query(query): Query<Search>,
+) -> std::result::Result<Json<serde_json::Value>, StatusCode> {
+    if !crate::acquisition::enabled() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let q = query.q.unwrap_or_default().to_lowercase();
+    let hits:Vec<_>=c.0.iter().filter(|s|query.key.as_ref().is_none_or(|k|*k==s.key)&&s.title.to_lowercase().contains(&q)).take(100).map(|s|serde_json::json!({"key":s.key,"title":s.title,"engine":s.engine,"priority":s.priority,"tracks":s.tracks.len(),"bytes":s.size(),"m4b":s.rank().2})).collect();
+    Ok(Json(
+        serde_json::json!({"enabled":!c.0.is_empty(),"results":hits}),
+    ))
+}
+struct Worker {
+    _lock: std::fs::File,
+    db: SqlitePool,
+    catalog: Arc<Catalog>,
+    clients: Clients,
+    inbox: PathBuf,
+    stage: PathBuf,
+    library: PathBuf,
+}
+pub async fn start(db: SqlitePool) -> Result<Arc<Catalog>> {
+    if env("ENABLE_ACQUISITION") != "true" || !crate::acquisition::enabled() {
+        return Ok(Arc::default());
+    }
+    let bytes = std::fs::read(env("SOURCES")).map_err(|_| "Cannot read source catalog")?;
+    let mut sources: Vec<Source> =
+        serde_json::from_slice(&bytes).map_err(|_| "Invalid source JSON")?;
+    if sources.is_empty() || !sources.iter().all(Source::valid) {
+        return Err("Invalid approved source");
+    }
+    sources.sort_by_key(|s| std::cmp::Reverse(s.rank()));
+    let catalog = Arc::new(Catalog(sources));
+    let root = |name: &str| -> Result<PathBuf> {
+        let path = PathBuf::from(env(name));
+        if !path.is_absolute() || !path.is_dir() || path.canonicalize().ok().as_ref() != Some(&path)
+        {
+            return Err("Expected canonical mounted directories");
+        }
+        Ok(path)
+    };
+    let inbox = root("INBOX")?;
+    let stage = root("STAGING_DIR")?;
+    let library = root("IMPORT_DIR")?;
+    use std::os::unix::fs::MetadataExt;
+    for (a, b) in [(&inbox, &stage), (&inbox, &library), (&stage, &library)] {
+        if a.starts_with(b) || b.starts_with(a) {
+            return Err("Overlapping acquisition directories");
+        }
+    }
+    if stage.metadata().map_err(|_| "Invalid staging")?.dev()
+        != library.metadata().map_err(|_| "Invalid library")?.dev()
+    {
+        return Err("Import requires same filesystem");
+    }
+    let lock = std::fs::File::open(&stage).map_err(|_| "Cannot open staging root")?;
+    lock.try_lock()
+        .map_err(|_| "Acquisition staging already in use")?;
+    let worker = Worker {
+        _lock: lock,
+        db,
+        catalog: catalog.clone(),
+        clients: Clients::new()?,
+        inbox,
+        stage,
+        library,
+    };
+    tokio::spawn(async move {
+        loop {
+            if let Err(reason) = worker.tick().await {
+                eprintln!("Acquisition paused: {reason}")
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await
+        }
+    });
+    Ok(catalog)
+}
+#[derive(sqlx::FromRow)]
+struct Job {
+    id: i64,
+    key: String,
+    state: String,
+    fingerprint: Option<String>,
+    sent: bool,
+    failures: i64,
+}
+impl Worker {
+    async fn tick(&self) -> Result<()> {
+        let jobs=sqlx::query_as::<_,Job>("SELECT j.id, CASE WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.failures FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND j.next_poll<=unixepoch() ORDER BY j.next_poll,j.id LIMIT 8").fetch_all(&self.db).await.map_err(|_|DB)?;
+        for j in jobs {
+            if let Err(reason) = self.step(&j).await {
+                if reason == DB {
+                    return Err(DB);
+                }
+                sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=?")
+ .bind(reason).bind(j.state=="verifying"||reason=="Source changed"||reason=="Transfer failed").bind(j.id).bind(j.state).execute(&self.db).await.map_err(|_|DB)?;
+            }
+        }
+        Ok(())
+    }
+    async fn advance(&self, id: i64, state: &str) -> Result<()> {
+        sqlx::query("UPDATE acquisition_jobs SET state=?,updated_at=unixepoch(),next_poll=unixepoch(),speed=NULL,error=NULL,failures=0 WHERE id=? AND state!='cancelled'").bind(state).bind(id).execute(&self.db).await.map_err(|_|DB)?;
+        Ok(())
+    }
+    async fn step(&self, j: &Job) -> Result<()> {
+        let id = j.id;
+        let source = self.catalog.0.iter().find(|s| {
+            s.key == j.key && j.fingerprint.as_ref().is_none_or(|f| *f == s.fingerprint())
+        });
+        if j.state == "requested" || j.state == "searching" {
+            if let Some(s) = source {
+                sqlx::query("UPDATE acquisition_jobs SET source=?,fingerprint=?,state='queued',bytes_total=?,updated_at=unixepoch(),next_poll=unixepoch() WHERE id=? AND state IN ('requested','searching')").bind(&s.engine).bind(s.fingerprint()).bind(s.size()).bind(id).execute(&self.db).await.map_err(|_|DB)?;
+            } else {
+                sqlx::query("UPDATE acquisition_jobs SET next_poll=unixepoch()+60 WHERE id=?")
+                    .bind(id)
+                    .execute(&self.db)
+                    .await
+                    .map_err(|_| DB)?;
+            }
+            return Ok(());
+        }
+        let s = source.ok_or("Source changed")?;
+        let dest = format!("{} [{}]", s.title, j.key.replace('/', "-"));
+        let final_dir = self.library.join(&dest);
+        match j.state.as_str() {
+            "queued" | "transferring" => {
+                if final_dir.symlink_metadata().is_ok() {
+                    self.advance(id, "verifying").await?;
+                    return Ok(());
+                }
+                let progress = self.clients.poll(s).await?;
+                if progress.is_none() && !j.sent {
+                    let changed=sqlx::query("UPDATE acquisition_jobs SET sent=1 WHERE id=? AND sent=0 AND state='queued'").bind(id).execute(&self.db).await.map_err(|_|DB)?;
+                    if changed.rows_affected() == 1 {
+                        self.clients.submit(s).await?
+                    }
+                    return Ok(());
+                }
+                let (done, speed, complete) =
+                    progress.ok_or("Waiting for client acknowledgement")?;
+                sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_done=?,speed=?,sent=1,error=NULL,failures=0,updated_at=unixepoch(),next_poll=unixepoch()+2 WHERE id=? AND state IN ('queued','transferring')").bind(if complete{"verifying"}else{"transferring"}).bind(done).bind(speed).bind(id).execute(&self.db).await.map_err(|_|DB)?;
+            }
+            "verifying" => {
+                self.publish(s, id, &final_dir).await?;
+                self.advance(id, "importing").await?;
+            }
+            "importing" => {
+                let item = self
+                    .clients
+                    .scan(&dest, j.failures == 0 || j.failures == 2)
+                    .await?;
+                sqlx::query("UPDATE acquisition_jobs SET state='completed',item_id=?,error=NULL,updated_at=unixepoch() WHERE id=?").bind(item).bind(id).execute(&self.db).await.map_err(|_|DB)?;
+            }
+            _ => return Err("Unsupported job state"),
+        }
+        Ok(())
+    }
+}
+
+pub async fn open(
+    axum::extract::State(db): axum::extract::State<SqlitePool>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> std::result::Result<axum::response::Redirect, StatusCode> {
+    if !crate::acquisition::enabled() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let item:String=sqlx::query_scalar("SELECT item_id FROM acquisition_jobs WHERE id=? AND state='completed' AND item_id IS NOT NULL").bind(id).fetch_optional(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?.ok_or(StatusCode::NOT_FOUND)?;
+    let mut base =
+        reqwest::Url::parse(&env("ABS_URL")).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if !matches!(base.scheme(), "http" | "https")
+        || !base.username().is_empty()
+        || base.password().is_some()
+        || base.query().is_some()
+        || base.fragment().is_some()
+    {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    base.path_segments_mut()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .pop_if_empty()
+        .push("item")
+        .push(&item);
+    Ok(axum::response::Redirect::temporary(base.as_str()))
+}

@@ -1,4 +1,5 @@
 # Acquisition engine
+> For the current opt-in audiobook worker, see [Pipeline setup](PIPELINE.md). The broader provider roadmap below remains proposed.
 
 Approved roadmap; not implemented by this document.
 

@@ -1,0 +1,21 @@
+# Overlay for compose.yaml. Keep staging and published folders on ONE bind mount.
+services:
+  request:
+    environment:
+      REQUEST_ENABLE_ACQUISITION: ${REQUEST_ENABLE_ACQUISITION:-false}
+      REQUEST_INBOX: /inbox
+      REQUEST_STAGING_DIR: /output/staging
+      REQUEST_IMPORT_DIR: /output/books
+      REQUEST_SOURCES: /config/sources.json
+      REQUEST_ABS_URL: ${REQUEST_ABS_URL}
+      REQUEST_ABS_TOKEN: ${REQUEST_ABS_TOKEN}
+      REQUEST_ABS_LIBRARY_ID: ${REQUEST_ABS_LIBRARY_ID}
+      REQUEST_QBIT_URL: ${REQUEST_QBIT_URL:-}
+      REQUEST_QBIT_USERNAME: ${REQUEST_QBIT_USERNAME:-}
+      REQUEST_QBIT_PASSWORD: ${REQUEST_QBIT_PASSWORD:-}
+      REQUEST_SLSKD_URL: ${REQUEST_SLSKD_URL:-}
+      REQUEST_SLSKD_API_KEY: ${REQUEST_SLSKD_API_KEY:-}
+    volumes:
+      - ${HOST_AUDIO_INBOX:?Set HOST_AUDIO_INBOX}:/inbox:ro
+      - ${HOST_AUDIO_OUTPUT:?Set HOST_AUDIO_OUTPUT}:/output:rw
+      - ${HOST_SOURCE_CATALOG:?Set HOST_SOURCE_CATALOG}:/config/sources.json:ro
