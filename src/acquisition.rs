@@ -26,6 +26,12 @@ pub async fn providers(
             acquisition: false,
         },
         Provider {
+            id: "audiobookbay",
+            name: "AudiobookBay",
+            discovery: std::env::var("REQUEST_ENABLE_AUDIOBOOKBAY_SEARCH").as_deref() == Ok("true"),
+            acquisition: false,
+        },
+        Provider {
             id: "internet_archive",
             name: "Internet Archive",
             discovery: false,
