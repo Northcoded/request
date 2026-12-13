@@ -5,3 +5,28 @@ pub struct Integration { name: &'static str, setting: &'static str, configured: 
 pub async fn status() -> Json<Vec<Integration>> {
     Json([("Audiobookshelf","REQUEST_ABS_URL"),("Prowlarr","REQUEST_PROWLARR_URL"),("qBittorrent","REQUEST_QBITTORRENT_URL"),("Soulseek","REQUEST_SLSKD_URL"),("SABnzbd","REQUEST_SABNZBD_URL"),("NZBGet","REQUEST_NZBGET_URL"),("Cratedigger","REQUEST_CRATEDIGGER_URL"),("Ollama","REQUEST_OLLAMA_URL"),("Pocket ID","REQUEST_OIDC_ISSUER")].into_iter().map(|(name,setting)| Integration {name,setting,configured:std::env::var(setting).is_ok_and(|v| !v.trim().is_empty())}).collect())
 }
+
+#[derive(Serialize)]
+pub struct ConnectionTest { reachable: bool, message: &'static str }
+
+pub async fn test_connection(axum::extract::Path(id): axum::extract::Path<String>) -> Result<Json<ConnectionTest>, axum::http::StatusCode> {
+    use axum::http::StatusCode;
+    let (setting, suffix) = match id.as_str() {
+        "REQUEST_ABS_URL" => ("REQUEST_ABS_URL", "/healthcheck"),
+        "REQUEST_OLLAMA_URL" => ("REQUEST_OLLAMA_URL", "/api/tags"),
+        "REQUEST_OIDC_ISSUER" => ("REQUEST_OIDC_ISSUER", "/.well-known/openid-configuration"),
+        _ => return Err(StatusCode::NOT_IMPLEMENTED),
+    };
+    let base = std::env::var(setting).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let url = reqwest::Url::parse(&format!("{}{}",base.trim_end_matches('/'),suffix)).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if !matches!(url.scheme(),"http"|"https") || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let result = match client.get(url).send().await {
+        Ok(response) if response.status().is_success() => ConnectionTest { reachable:true,message:"Endpoint returned success; credentials not verified" },
+        Ok(_) => ConnectionTest { reachable:true,message:"Server responded, but endpoint did not return success" },
+        Err(_) => ConnectionTest { reachable:false,message:"Connection failed or timed out" },
+    };
+    Ok(Json(result))
+}
