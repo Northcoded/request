@@ -1,26 +1,102 @@
-mod engines;
-mod library;
-mod integrations;
 mod acquisition;
 mod catalog;
-use axum::{Router, Json, routing::get, extract::State, http::StatusCode};
+mod engines;
+mod integrations;
+mod library;
+use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde::Serialize;
-use sqlx::{SqlitePool, sqlite::{SqliteConnectOptions, SqliteJournalMode}};
+use sqlx::{
+    SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode},
+};
 use tower_http::services::ServeDir;
 #[derive(Serialize)]
-struct Health { status: &'static str, mode: &'static str }
-async fn health() -> Json<Health> { Json(Health { status: "ok", mode: "foundation" }) }
+struct Health {
+    status: &'static str,
+    mode: &'static str,
+}
+async fn health() -> Json<Health> {
+    Json(Health {
+        status: "ok",
+        mode: "foundation",
+    })
+}
 async fn ready(State(db): State<SqlitePool>) -> StatusCode {
-    if sqlx::query_scalar::<_, i64>("SELECT 1").fetch_one(&db).await.is_ok() { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE }
+    if sqlx::query_scalar::<_, i64>("SELECT 1")
+        .fetch_one(&db)
+        .await
+        .is_ok()
+    {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let data = std::path::PathBuf::from(std::env::var("REQUEST_DATA_DIR").unwrap_or_else(|_| "data".into()));
+    let data = std::path::PathBuf::from(
+        std::env::var("REQUEST_DATA_DIR").unwrap_or_else(|_| "data".into()),
+    );
     tokio::fs::create_dir_all(&data).await?;
-    let db = SqlitePool::connect_with(SqliteConnectOptions::new().filename(data.join("request.db")).create_if_missing(true).journal_mode(SqliteJournalMode::Wal).foreign_keys(true)).await?;
+    let db = SqlitePool::connect_with(
+        SqliteConnectOptions::new()
+            .filename(data.join("request.db"))
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .foreign_keys(true),
+    )
+    .await?;
     sqlx::migrate!().run(&db).await?;
-    let app = Router::new().route("/healthz", get(health)).route("/readyz", get(ready)).route("/api/v1/health", get(health)).route("/api/v1/activity", get(acquisition::activity)).route("/api/v1/activity/{id}/history", get(acquisition::history)).route("/api/v1/engines", get(engines::status)).route("/api/v1/providers", get(acquisition::providers)).route("/api/v1/requests", get(acquisition::list).post(acquisition::create)).route("/api/v1/requests/{id}/cancel", axum::routing::post(acquisition::cancel)).route("/api/v1/library/status", get(library::status)).route("/api/v1/library/matches", get(library::matches)).route("/api/v1/integrations", get(integrations::status)).route("/api/v1/integrations/{id}/test", axum::routing::post(integrations::test_connection)).route("/api/v1/books/search", get(catalog::search)).route("/api/v1/books/{id}", get(catalog::detail)).route("/api/v1/audiobooks/public-domain", get(catalog::public_domain)).layer(axum::Extension(catalog::Client::new()?)).nest("/api", Router::new().fallback(|| async { StatusCode::NOT_FOUND })).fallback_service(ServeDir::new("web/build")).with_state(db);
-    let listener = tokio::net::TcpListener::bind(std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into())).await?;
+    let app = Router::new()
+        .route("/healthz", get(health))
+        .route("/readyz", get(ready))
+        .route("/api/v1/health", get(health))
+        .route("/api/v1/events", get(acquisition::events))
+        .route("/api/v1/queue", get(acquisition::snapshot))
+        .route(
+            "/api/v1/activity/{id}/retry",
+            axum::routing::post(acquisition::retry),
+        )
+        .route(
+            "/api/v1/activity/{id}/cancel",
+            axum::routing::post(acquisition::cancel_job),
+        )
+        .route("/api/v1/activity", get(acquisition::activity))
+        .route("/api/v1/activity/{id}/history", get(acquisition::history))
+        .route("/api/v1/engines", get(engines::status))
+        .route("/api/v1/providers", get(acquisition::providers))
+        .route(
+            "/api/v1/requests",
+            get(acquisition::list).post(acquisition::create),
+        )
+        .route(
+            "/api/v1/requests/{id}/cancel",
+            axum::routing::post(acquisition::cancel),
+        )
+        .route("/api/v1/library/status", get(library::status))
+        .route("/api/v1/library/matches", get(library::matches))
+        .route("/api/v1/integrations", get(integrations::status))
+        .route(
+            "/api/v1/integrations/{id}/test",
+            axum::routing::post(integrations::test_connection),
+        )
+        .route("/api/v1/books/search", get(catalog::search))
+        .route("/api/v1/books/{id}", get(catalog::detail))
+        .route(
+            "/api/v1/audiobooks/public-domain",
+            get(catalog::public_domain),
+        )
+        .layer(axum::Extension(catalog::Client::new()?))
+        .nest(
+            "/api",
+            Router::new().fallback(|| async { StatusCode::NOT_FOUND }),
+        )
+        .fallback_service(ServeDir::new("web/build"))
+        .with_state(db);
+    let listener = tokio::net::TcpListener::bind(
+        std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into()),
+    )
+    .await?;
     axum::serve(listener, app).await?;
     Ok(())
 }
