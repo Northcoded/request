@@ -14,6 +14,13 @@ let requestMessages = $state<Record<string,string>>({});
 let requestBusy = $state(false);
 let requests = $state<{id:number;title:string;external_id:string;state:string}[]>([]);
 let queueError = $state('');
+async function cancelRequest(id:number){
+ try{
+ const r=await fetch('/api/v1/requests/'+id+'/cancel',{method:'POST',signal:AbortSignal.timeout(5000)});
+ if(!r.ok)throw new Error('Unable to cancel request');
+ await loadQueue();
+ }catch(e){queueError=e instanceof Error?e.message:'Cancellation failed'}
+}
 async function loadQueue(){
  queueError='';
  try{
@@ -31,7 +38,7 @@ async function requestBook(book:Book){
  }catch(e){requestMessages[book.key]=e instanceof Error?e.message:'Request failed'}
  finally{requestBusy=false}
 }
-let ownership = $state<Record<string,{state:string;count?:number}>>({});
+let ownership = $state<Record<string,{state:string;count?:number;links?:{item_id:string;url:string}[]}>>({});
 async function checkOwnership(book:Book){
  if(ownership[book.key]?.state==='checking' || ownership[book.key]?.state==='found')return;
  if(!book.author_name.length){ownership[book.key]={state:'Author unavailable'};return}
@@ -42,7 +49,7 @@ async function checkOwnership(book:Book){
  if(!response.ok)throw new Error('Library check unavailable');
  const matches=await response.json();
  if(!Array.isArray(matches))throw new Error('Unexpected library response');
- ownership[book.key]={state:matches.length?'found':'No exact match found',count:matches.length};
+ ownership[book.key]={state:matches.length?'found':'No exact match found',count:matches.length,links:matches};
  }catch{ownership[book.key]={state:'Library check unavailable'}}
 }
 let dialog: HTMLDialogElement;
@@ -143,7 +150,7 @@ function navigate(name:string){selected=name;query='';if(name==='Settings')void 
 <h2>{query?'Matching sections':'Explore your world'}</h2><div class="grid">{#each filtered as s}<button class="card" onclick={()=>navigate(s.name)}><div class="art"><s.icon size={52} strokeWidth={1.2}/></div><strong>{s.name}</strong><small>{s.desc}</small></button>{:else}<p>No matching sections.</p>{/each}</div>
 {:else if selected==='Requests'}
 <section class="settings-head"><h1>Requests</h1><p>Saved requests. Automatic acquisition is not enabled.</p><button class="primary" onclick={loadQueue}>Refresh</button></section>
-{#if queueError}<p role="alert">{queueError}</p>{:else if !requests.length}<p>No saved requests.</p>{:else}<div class="integration-grid">{#each requests as item}<article class="integration-card"><strong>{item.title}</strong><small>{item.state}</small></article>{/each}</div>{/if}
+{#if queueError}<p role="alert">{queueError}</p>{:else if !requests.length}<p>No saved requests.</p>{:else}<div class="integration-grid">{#each requests as item}<article class="integration-card"><strong>{item.title}</strong><small>{item.state}</small>{#if item.state==='requested'}<button class="preview-link" onclick={()=>cancelRequest(item.id)}>Cancel request</button>{/if}</article>{/each}</div>{/if}
 {:else if selected==='Settings'}
 <section class="settings-head"><div class="eyebrow">YOUR SERVER</div><h1>Integrations</h1><p>Manage your media ecosystem. Configuration status is not a connectivity test.</p><button class="primary" onclick={loadSettings} disabled={settingsLoading}>Refresh status</button></section>
 {#if settingsError}<p role="alert">{settingsError}</p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
@@ -163,7 +170,7 @@ function navigate(name:string){selected=name;query='';if(name==='Settings')void 
 <button class="close-preview" aria-label="Close preview" onclick={()=>dialog.close()}>×</button>
 {#if preview.cover_i}<img src={'https://covers.openlibrary.org/b/id/'+preview.cover_i+'-M.jpg'} alt="" referrerpolicy="no-referrer"/>{/if}
 <div><span class="eyebrow">BOOK PREVIEW</span><h2>{preview.title}</h2><p>{preview.author_name.join(', ')} {preview.first_publish_year || ''}</p>
-<div class="library-match" aria-live="polite"><strong>Audiobookshelf</strong><p>{ownership[preview.key]?.state==='found'?'Already in your library · '+ownership[preview.key].count+' matching item(s)':ownership[preview.key]?.state==='checking'?'Checking library…':ownership[preview.key]?.state || 'Not checked'}</p><button class="preview-link" disabled={ownership[preview.key]?.state==='checking'} onclick={()=>preview && checkOwnership(preview)}>Check library</button></div><button class="primary" disabled={requestBusy || ownership[preview.key]?.state==='found'} onclick={()=>preview && requestBook(preview)}>Request audiobook</button>{#if requestMessages[preview.key]}<p aria-live="polite">{requestMessages[preview.key]}</p>{/if}<h3>Synopsis</h3>
+<div class="library-match" aria-live="polite"><strong>Audiobookshelf</strong><p>{ownership[preview.key]?.state==='found'?'Already in your library · '+ownership[preview.key].count+' matching item(s)':ownership[preview.key]?.state==='checking'?'Checking library…':ownership[preview.key]?.state || 'Not checked'}</p>{#each ownership[preview.key]?.links || [] as match}<a href={match.url} target="_blank" rel="noreferrer">Open in Audiobookshelf ↗</a>{/each}<button class="preview-link" disabled={ownership[preview.key]?.state==='checking'} onclick={()=>preview && checkOwnership(preview)}>Check library</button></div><button class="primary" disabled={requestBusy || ownership[preview.key]?.state==='found'} onclick={()=>preview && requestBook(preview)}>Request audiobook</button>{#if requestMessages[preview.key]}<p aria-live="polite">{requestMessages[preview.key]}</p>{/if}<h3>Synopsis</h3>
 <div class="synopsis" aria-live="polite">{#if summaries[preview.key]?.error}<p>{summaries[preview.key].error}</p><button class="primary" onclick={()=>preview && loadSummary(preview)}>Retry</button>{:else if summaries[preview.key]}<p>{summaries[preview.key].text || 'No synopsis is available from Open Library.'}</p>{:else}<p>Loading synopsis…</p>{/if}</div>
 <small>Source: Open Library · Audiobook edition not verified</small></div></div>
 {/if}

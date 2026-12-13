@@ -43,7 +43,7 @@ fn result(configured: bool, authenticated: bool, library_count: Option<usize>, m
 #[derive(serde::Deserialize)]
 pub struct MatchQuery { title: String, author: String }
 #[derive(Serialize)]
-pub struct MatchResult { title: String, author: String, item_id: String }
+pub struct MatchResult { title: String, author: String, item_id: String, url: String }
 
 fn normalize(s: &str) -> String {
     s.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
@@ -72,7 +72,9 @@ pub async fn matches(axum::extract::Query(q): axum::extract::Query<MatchQuery>) 
             let metadata=&item["media"]["metadata"];
             let (Some(title),Some(author),Some(item_id))=(metadata["title"].as_str(),metadata["authorName"].as_str(),item["id"].as_str()) else { continue };
             if normalize(title)==normalize(&q.title) && normalize(author)==normalize(&q.author) {
-                found.push(MatchResult{title:title.into(),author:author.into(),item_id:item_id.into()});
+                let mut link=base.clone();
+                link.path_segments_mut().map_err(|_| StatusCode::BAD_GATEWAY)?.pop_if_empty().push("item").push(item_id);
+                found.push(MatchResult{title:title.into(),author:author.into(),item_id:item_id.into(),url:link.to_string()});
             }
         }
     }
