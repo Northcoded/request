@@ -2,12 +2,15 @@ name: Foundation CI
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: request-ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   backend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test
       - run: cargo clippy -- -D warnings
   frontend:
@@ -20,47 +23,50 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('web/package*.json') }}
+          restore-keys: npm-${{ runner.os }}-
       - run: npm install --no-audit --no-fund
       - run: npm run check
       - run: npm run build
   container:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: docker build -f Containerfile -t request:ci .
-      - run: |
-          docker run -d --name request -p 127.0.0.1:8787:8787 request:ci
-          curl --retry 15 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8787/readyz
-          curl --fail http://127.0.0.1:8787/
-  publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [backend, frontend, container]
+    needs: [backend, frontend]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-    concurrency:
-      group: request-ghcr-stable
-      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: Containerfile
           platforms: linux/amd64
-          push: true
-          tags: |
-            ghcr.io/nickmackenzie1/request:stable
-            ghcr.io/nickmackenzie1/request:sha-${{ github.sha }}
+          load: true
+          tags: request:ci
           labels: |
             org.opencontainers.image.source=https://github.com/nickmackenzie1/request
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Smoke test exact image
+        run: |
+          docker run -d --name request -p 127.0.0.1:8787:8787 request:ci
+          curl --retry 15 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:8787/readyz
+          curl --fail http://127.0.0.1:8787/
+      - uses: docker/login-action@v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish tested image without rebuilding
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker tag request:ci ghcr.io/nickmackenzie1/request:sha-${GITHUB_SHA}
+          docker tag request:ci ghcr.io/nickmackenzie1/request:stable
+          docker push ghcr.io/nickmackenzie1/request:sha-${GITHUB_SHA}
+          docker push ghcr.io/nickmackenzie1/request:stable
