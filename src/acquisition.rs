@@ -122,6 +122,7 @@ pub struct Row {
     speed: Option<i64>,
     error: Option<String>,
     item_id: Option<String>,
+    fallback_from: Option<i64>,
     id: i64,
     request_id: i64,
     job_id: i64,
@@ -132,7 +133,7 @@ pub struct Row {
     attempt: i64,
     updated_at: i64,
 }
-const ROWS: &str = "SELECT r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.error,j.item_id FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
+const ROWS: &str = "SELECT r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.error,j.item_id,j.fallback_from FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
 
 pub async fn create(State(db): State<SqlitePool>, Json(input): Json<NewRequest>) -> Api<Row> {
     guard()?;

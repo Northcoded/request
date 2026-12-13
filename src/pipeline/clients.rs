@@ -222,6 +222,15 @@ impl Clients {
         if trigger {
             send(self.http.post(format!("{url}/scan")).bearer_auth(&token)).await?;
         }
+        self.shelf().await?.exact(dest)
+    }
+    pub(super) async fn shelf(&self) -> Result<Shelf> {
+        let mut url = endpoint("ABS", "/api/libraries")?;
+        url.path_segments_mut()
+            .map_err(|_| INVALID)?
+            .push(&env("ABS_LIBRARY_ID"));
+        let token = env("ABS_TOKEN");
+        let mut shelf = Shelf::default();
         for page in 0..100 {
             let body = read(
                 self.http
@@ -232,25 +241,79 @@ impl Clients {
             .await?;
             let items = body["results"].as_array().ok_or(INVALID)?;
             for item in items {
-                if item["path"]
+                if item["isMissing"] == true
+                    || item["isInvalid"] == true
+                    || item["mediaType"] != "book"
+                {
+                    continue;
+                }
+                let media = &item["media"];
+                if media["numAudioFiles"].as_u64().unwrap_or(0) == 0
+                    && media["audioFiles"].as_array().is_none_or(Vec::is_empty)
+                {
+                    continue;
+                }
+                let id = item["id"].as_str().filter(|id| safe(id)).ok_or(INVALID)?;
+                if let Some(name) = item["path"]
                     .as_str()
                     .and_then(|p| Path::new(p).file_name())
-                    .is_some_and(|n| n == dest)
-                    && item["isMissing"] != true
-                    && item["isInvalid"] != true
-                    && item["mediaType"] == "book"
+                    .and_then(|n| n.to_str())
                 {
-                    return item["id"]
-                        .as_str()
-                        .filter(|id| safe(id))
-                        .map(str::to_owned)
-                        .ok_or(INVALID);
+                    shelf
+                        .folders
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(id.to_owned());
+                }
+                if let Some(asin) = media["metadata"]["asin"].as_str() {
+                    shelf
+                        .asins
+                        .entry(asin.to_ascii_uppercase())
+                        .or_default()
+                        .push(id.to_owned());
                 }
             }
-            if items.len() < 100 {
-                break;
+            if body["total"].as_u64().map_or(items.len() < 100, |total| {
+                page * 100 + items.len() as u64 >= total
+            }) {
+                return Ok(shelf);
             }
         }
-        Err("Awaiting Audiobookshelf indexing")
+        Err("Audiobookshelf library exceeds lookup limit")
+    }
+}
+#[derive(Default)]
+pub(super) struct Shelf {
+    folders: std::collections::HashMap<String, Vec<String>>,
+    asins: std::collections::HashMap<String, Vec<String>>,
+}
+impl Shelf {
+    fn exact(&self, dest: &str) -> Result<String> {
+        match self.folders.get(dest).map(Vec::as_slice) {
+            Some([id]) => Ok(id.clone()),
+            Some(_) => Err("Multiple library matches"),
+            None => Err("Awaiting Audiobookshelf indexing"),
+        }
+    }
+    pub(super) fn owned(&self, source: &Source) -> Result<Option<String>> {
+        let mut ids = std::collections::HashSet::new();
+        if !source.asin.is_empty() {
+            ids.extend(
+                self.asins
+                    .get(&source.asin.to_ascii_uppercase())
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        ids.extend(
+            self.folders
+                .get(&source.destination())
+                .into_iter()
+                .flatten(),
+        );
+        if ids.len() > 1 {
+            return Err("Multiple library matches");
+        }
+        Ok(ids.into_iter().next().cloned())
     }
 }

@@ -74,3 +74,11 @@ python3 tools/approve_audio.py "$HOST_AUDIO_INBOX" librivox:42 "Example recordin
 The helper hashes the files and atomically publishes one record. Repeating the identical command yields the same filename. The worker refreshes the catalog every ten seconds and rechecks unmatched jobs about every fifteen seconds. Search again to see the updated list. This can fulfill an existing request immediately. Files remain subject to checksum and audio verification before import.
 
 Only use this directory for helper-generated JSON. An unreadable or invalid update leaves the last valid catalog active and logs an error. Fix the record and wait for a refresh. To withdraw approval, stop the worker before removing the record and confirm the catalog after restarting. Client transfers already submitted must be managed in the client.
+
+## Library checks and automatic fallback
+
+Before queueing a matched source, Request checks the configured Audiobookshelf library. It looks for a unique item with audio files and either the exact Request destination folder name or a matching recording ASIN. Add the optional field `"asin": "B012345678"` to a source or pass `--asin B012345678` to the approval helper, replacing the example with the actual audiobook edition ID. Title and author similarity alone never resolves a request automatically. Missing or invalid items are ignored. Ambiguous matches, library errors and incomplete pagination above 10,000 items block the transfer and enter the existing retry cycle.
+
+Set `REQUEST_ENABLE_SOURCE_FALLBACK=true` in the acquisition overlay environment to try another approved source after a definitive transfer failure, size/type mismatch, checksum failure or audio probe failure. Default is false. Request keeps the previous attempt and error in Activity and tries at most three distinct catalog records per chain, including the first. A manual retry begins a new chain.
+
+Alternatives must share the same request key and matching ASIN fields. LibriVox recording IDs can match with both ASINs absent. An Open Library work requires a matching nonempty ASIN. No automatic switch occurs on a timeout, uncertain submission, changed source, permission issue, existing destination or scan failure. Check the external client before retrying a transfer manually.

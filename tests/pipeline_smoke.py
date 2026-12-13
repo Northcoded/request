@@ -68,8 +68,12 @@ class Fixture(BaseHTTPRequestHandler):
                 bytesTransferred=size//2 if partial else size, averageSpeed=33,
                 state="InProgress" if partial else "Completed, Succeeded")]}]})
         assert self.path.startswith("/api/libraries/books/items?")
-        self.reply({"results": [dict(id="item-"+str(i), path=str(p), mediaType="book")
-                                for i,p in enumerate(library.iterdir())]})
+        self.reply({"results": [dict(id="item-"+str(i), path=str(p), mediaType="book", media=dict(numAudioFiles=len(list(p.glob("*.mp3")))))
+                                for i,p in enumerate(library.iterdir())] + [
+                dict(id="owned", mediaType="book", path="/other/Owned",
+                     media=dict(numAudioFiles=1, metadata=dict(asin="B012345678"))),
+                dict(id="missing", mediaType="book", isMissing=True,
+                     media=dict(numAudioFiles=1, metadata=dict(asin="B012345678")))]})
 
 
 with tempfile.TemporaryDirectory() as temp:
@@ -94,6 +98,10 @@ with tempfile.TemporaryDirectory() as temp:
         catalog.append(dict(engine=engine, key=f"librivox:{i}", title=f"Book {i}",
                             tracks=[track], rights="self-generated", hash=torrent, peer="owner"))
     catalog.insert(0, dict(catalog[0], engine="slskd"))
+    catalog.extend([
+        dict(catalog[2], key="librivox:9", asin="B012345678", title="Already owned"),
+        dict(catalog[7], key="librivox:10", title="Fallback", priority=5),
+        dict(catalog[1], key="librivox:10", title="Fallback")])
     manifest = root / "sources.json"
     manifest.write_text(json.dumps(catalog))
     server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
@@ -102,7 +110,7 @@ with tempfile.TemporaryDirectory() as temp:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         address = "127.0.0.1:%d" % sock.getsockname()[1]
-    settings = dict(BIND=address, DATA_DIR=root/"db", ENABLE_LAN_QUEUE="true", ENABLE_ACQUISITION="true",
+    settings = dict(BIND=address, DATA_DIR=root/"db", ENABLE_LAN_QUEUE="true", ENABLE_SOURCE_FALLBACK="true", ENABLE_ACQUISITION="true",
                     SOURCES=manifest, EXPORT_INDEX=index, IMPORT_DIR=library, INBOX=inbox, STAGING_DIR=stage, ABS_URL=upstream,
                     ABS_TOKEN="test", ABS_LIBRARY_ID="books", QBIT_URL=upstream, QBIT_USERNAME="test",
                     QBIT_PASSWORD="test", SLSKD_URL=upstream, SLSKD_API_KEY="test")
@@ -155,6 +163,20 @@ with tempfile.TemporaryDirectory() as temp:
             time.sleep(.5)
         assert row["source"]=="audiobook-dl" and row["item_id"], row
         assert call("sources?q=export")["results"][0]["key"]=="librivox:8"
+        for n in (9,10):
+            call("requests", dict(title="fixture", key=f"librivox:{n}"))
+        for _ in range(50):
+            jobs=call("activity")
+            chain=[j for j in jobs if j["external_id"]=="10"]
+            if chain[0]["state"]=="completed":
+                break
+            time.sleep(.5)
+        owned=next(j for j in jobs if j["external_id"]=="9")
+        assert owned["item_id"]=="owned" and owned["source"]=="Audiobookshelf", owned
+        assert [j["state"] for j in chain]==["completed","failed"], chain
+        assert chain[0]["fallback_from"]==chain[1]["job_id"]
+        assert chain[1]["error"]=="Checksum mismatch"
+        assert len(scans)==5
         print("Pipeline smoke test passed")
     finally:
         proc.terminate()

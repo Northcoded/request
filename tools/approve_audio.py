@@ -14,6 +14,7 @@ parser.add_argument("title", help="Destination folder label")
 parser.add_argument("tracks", nargs="+", help="Inbox-relative files in playback order")
 parser.add_argument("--rights", required=True, help="Basis for authorized use")
 parser.add_argument("--export-index", type=Path, help="Publish a completed audiobook-dl export to a private index")
+parser.add_argument("--asin", help="Exact ten-character audiobook edition ASIN")
 args = parser.parse_args()
 root = args.root.resolve(strict=True)
 tracks = []
@@ -30,6 +31,10 @@ for name in args.tracks:
     tracks.append(dict(path=str(path.relative_to(root)), bytes=path.stat().st_size,
                        sha256=digest.hexdigest()))
 record = dict(key=args.key, title=args.title, engine="local", rights=args.rights, tracks=tracks)
+if args.asin:
+    if not re.fullmatch(r"[a-zA-Z0-9]{10}", args.asin):
+        parser.error("Expected a ten-character audiobook ASIN")
+    record["asin"] = args.asin.upper()
 if args.export_index is None:
     print(json.dumps([record], indent=2))
 else:

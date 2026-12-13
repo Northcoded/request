@@ -1,4 +1,5 @@
 mod clients;
+mod fallback;
 mod media;
 use axum::{Extension, Json, extract::Query, http::StatusCode};
 use clients::Clients;
@@ -39,6 +40,8 @@ struct Source {
     hash: String,
     #[serde(default)]
     peer: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    asin: String,
 }
 fn safe(s: &str) -> bool {
     !s.is_empty()
@@ -51,12 +54,17 @@ fn hex(s: &str, n: usize) -> bool {
     s.len() == n && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
 impl Source {
+    fn destination(&self) -> String {
+        format!("{} [{}]", self.title, self.key.replace('/', "-"))
+    }
     fn valid(&self) -> bool {
         let id = self
             .key
             .strip_prefix("librivox:")
             .or_else(|| self.key.strip_prefix("/works/OL")?.strip_suffix('W'));
         id.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            && (self.asin.is_empty()
+                || self.asin.len() == 10 && self.asin.bytes().all(|c| c.is_ascii_alphanumeric()))
             && safe(&self.title)
             && !self.rights.trim().is_empty()
             && match self.engine.as_str() {
@@ -261,10 +269,14 @@ struct Job {
 impl Worker {
     async fn tick(&self) -> Result<()> {
         let jobs=sqlx::query_as::<_,Job>("SELECT j.id, CASE WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.failures FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND j.next_poll<=unixepoch() ORDER BY j.next_poll,j.id LIMIT 8").fetch_all(&self.db).await.map_err(|_|DB)?;
+        let mut shelf = None;
         for j in jobs {
-            if let Err(reason) = self.step(&j).await {
+            if let Err(reason) = self.step(&j, &mut shelf).await {
                 if reason == DB {
                     return Err(DB);
+                }
+                if self.fallback(&j, reason).await? {
+                    continue;
                 }
                 sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=?")
  .bind(reason).bind(j.state=="verifying"||reason=="Source changed"||reason=="Transfer failed").bind(j.id).bind(j.state).execute(&self.db).await.map_err(|_|DB)?;
@@ -276,7 +288,7 @@ impl Worker {
         sqlx::query("UPDATE acquisition_jobs SET state=?,updated_at=unixepoch(),next_poll=unixepoch(),speed=NULL,error=NULL,failures=0 WHERE id=? AND state!='cancelled'").bind(state).bind(id).execute(&self.db).await.map_err(|_|DB)?;
         Ok(())
     }
-    async fn step(&self, j: &Job) -> Result<()> {
+    async fn step(&self, j: &Job, shelf: &mut Option<Result<clients::Shelf>>) -> Result<()> {
         let id = j.id;
         let entries = self.catalog.snapshot();
         let source = entries.iter().find(|s| {
@@ -284,7 +296,18 @@ impl Worker {
         });
         if j.state == "requested" || j.state == "searching" {
             if let Some(s) = source {
-                sqlx::query("UPDATE acquisition_jobs SET source=?,fingerprint=?,state='queued',bytes_total=?,updated_at=unixepoch(),next_poll=unixepoch() WHERE id=? AND state IN ('requested','searching')").bind(&s.engine).bind(s.fingerprint()).bind(s.size()).bind(id).execute(&self.db).await.map_err(|_|DB)?;
+                if shelf.is_none() {
+                    *shelf = Some(self.clients.shelf().await);
+                }
+                let index = shelf.as_ref().unwrap().as_ref().map_err(|e| *e)?;
+                if let Some(item) = index.owned(s)? {
+                    sqlx::query("UPDATE acquisition_jobs SET source='Audiobookshelf',item_id=?,state='completed',error=NULL,updated_at=unixepoch() WHERE id=? AND state IN ('requested','searching')")
+                      .bind(item).bind(id).execute(&self.db).await.map_err(|_|DB)?;
+                    return Ok(());
+                }
+                sqlx::query("UPDATE acquisition_jobs SET source=?,fingerprint=?,state='queued',error=NULL,failures=0,bytes_total=?,updated_at=unixepoch(),next_poll=unixepoch() WHERE id=? AND state IN ('requested','searching')").bind(&s.engine).bind(s.fingerprint()).bind(s.size()).bind(id).execute(&self.db).await.map_err(|_|DB)?;
+            } else if j.fingerprint.is_some() {
+                return Err("Source changed");
             } else {
                 sqlx::query("UPDATE acquisition_jobs SET next_poll=unixepoch()+15 WHERE id=?")
                     .bind(id)
@@ -295,7 +318,7 @@ impl Worker {
             return Ok(());
         }
         let s = source.ok_or("Source changed")?;
-        let dest = format!("{} [{}]", s.title, j.key.replace('/', "-"));
+        let dest = s.destination();
         let final_dir = self.library.join(&dest);
         match j.state.as_str() {
             "queued" | "transferring" => {

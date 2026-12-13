@@ -110,6 +110,7 @@
     speed: number | null;
     error: string | null;
     item_id: string | null;
+    fallback_from: number | null;
     job_id: number;
     external_id: string;
     provider: string;
@@ -858,7 +859,9 @@
             </div>
             <b>{job.state.replaceAll("_", " ")}</b>
           </div>
-          {#if job.source}<small>Source · {job.source}</small>{/if}
+          {#if job.fallback_from}<small>Automatically retried after job #{job.fallback_from}</small>{/if}
+          {#if job.source === "Audiobookshelf"}<small>Already in Audiobookshelf · No transfer needed</small>
+          {:else if job.source}<small>Source · {job.source}</small>{/if}
           {#if job.state === "transferring" && job.bytes_total && job.bytes_done !== null}
             <progress
               aria-label="Transferred bytes"
