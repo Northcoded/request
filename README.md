@@ -4,6 +4,8 @@
 
 This development branch supports catalog discovery, a shared request queue and opt-in audiobook acquisition. See [setup and limitations](docs/PIPELINE.md) before enabling transfers. See [Discovery setup](docs/DISCOVERY.md) for release comparison, author and series watches, M4B conversion and Ollama suggestions.
 
+![Request Discover with the Dracula spotlight and illustrated classics](docs/discover.jpg)
+
 ## Product direction
 
 - Discover and request films, television, audiobooks and music in one place.

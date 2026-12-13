@@ -54,6 +54,9 @@
     term = $state(""),
     kind = $state("author"),
     limit = $state(8);
+  let series = $derived([
+    ...new Set(home?.recent.map((hit) => hit.series).filter(Boolean) ?? []),
+  ]);
   async function request(
     path: string,
     body?: object,
@@ -235,6 +238,14 @@
           {title} ↗
         </a>{/each}
     </div>{/if}
+  {#if series.length}
+    <h2>Series from your watches</h2>
+    <div class="actions">
+      {#each series as title}<button onclick={() => find(title)}>
+          {title}
+        </button>{/each}
+    </div>
+  {/if}
   {#if home.enabled}
     <section>
       <h2>Following</h2>
@@ -329,8 +340,11 @@
     justify-content: start;
     text-align: left;
     flex: 0 0 min(80%, 245px);
-    min-height: 110px;
-    background: linear-gradient(120deg, #312635, #1b1b27);
+    min-height: 139px;
+    background:
+      linear-gradient(100deg, #12121bf7, #201927b8),
+      url(/editions.webp) 99% 99%/208% auto;
+    border: 1px solid #ffffff16;
     padding: 1rem;
     border-radius: 14px;
     overflow-wrap: anywhere;
@@ -346,7 +360,7 @@
   }
   article {
     border-bottom: 1px solid var(--line);
-    padding: 14px 0;
+    padding: 16px;
     overflow-wrap: anywhere;
   }
   article div {

@@ -43,6 +43,13 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         for width in (1366, 768, 360):
             p.set_viewport_size(dict(width=width, height=880))
             assert p.evaluate("document.documentElement.scrollWidth") <= width
+        p.get_by_role("button", name="Next spotlight").click()
+        p.locator("h1").filter(has_text="The Raven").wait_for()
+        p.get_by_role("button", name="Previous spotlight").click()
+        p.get_by_label("Search catalog").fill("Moby")
+        p.locator(".suggestions").get_by_text("Moby-Dick").wait_for()
+        p.keyboard.press("Escape")
+        p.get_by_label("Search catalog").fill("")
         p.get_by_label("Watch term").fill("Jo Snow")
         p.get_by_role("button", name="Follow", exact=True).click()
         p.get_by_role("button", name="Unfollow Jo Snow").click()
@@ -52,6 +59,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text('Preview',exact=True).click()
         p.locator('dialog').get_by_text('Find recordings').click()
         p.locator('.card').first.click()
+        assert p.locator('dialog').bounding_box()['width'] <= 360
         p.get_by_text('Request recording').click()
         q.get_by_text('Cancel',exact=True).first.click()
         q.get_by_text('Retry',exact=True).first.click()
@@ -61,6 +69,16 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text('Attempt 2',exact=False).first.wait_for()
         p.get_by_text('Timeline').first.click()
         p.get_by_text('requested ·',exact=False).first.wait_for()
+        p.route("**/api/v1/activity", lambda route: route.fulfill(status=503))
+        p.get_by_text("Live",exact=True).click()
+        p.get_by_role("alert").filter(has_text="Activity refresh failed. HTTP 503").wait_for()
+        assert p.get_by_text("Live",exact=True).count()==0
+        p.get_by_text("Attempt 2",exact=False).first.wait_for()
+        p.unroute("**/api/v1/activity")
+        p.get_by_role("alert").get_by_text("Retry").click()
+        p.get_by_text("Live",exact=True).wait_for()
+        assert not p.get_by_role("alert").count()
+        assert p.evaluate("document.documentElement.scrollWidth") <= 360
         ctx.route("**/api/v1/books/search**", lambda route: route.fulfill(status=503))
         ctx.route("**/api/v1/sources**", lambda route: route.fulfill(json=dict(
             enabled=True, results=[dict(key="librivox:342", title="Dracula", engine="audiobook-dl"),
