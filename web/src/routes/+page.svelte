@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Aperture, Compass, Film, Tv, Headphones, Music2, ArrowUpRight, Search } from 'lucide-svelte';
+import { Aperture, Compass, Film, Tv, Headphones, Music2, ArrowUpRight, Search, Settings } from 'lucide-svelte';
 import { onMount } from 'svelte';
 import '../app.css';
 const sections = [{name:'Movies',icon:Film,desc:'Stories worth watching'},{name:'Series',icon:Tv,desc:'Your next obsession'},{name:'Audiobooks',icon:Headphones,desc:'Get lost in a story'},{name:'Music',icon:Music2,desc:'Find your next favourite'}];
@@ -53,19 +53,39 @@ async function searchBooks(event: SubmitEvent) {
   } catch(e) { if(id===generation) error=e instanceof Error ? e.message : 'Search failed'; }
   finally { if(id===generation) loading=false; }
 }
+type Integration = {name:string;setting:string;configured:boolean};
+type Provider = {name:string;discovery:boolean;acquisition:boolean};
+let integrations = $state<Integration[]>([]);
+let providers = $state<Provider[]>([]);
+let settingsError = $state('');
+let settingsLoading = $state(false);
+async function loadSettings(){
+ settingsLoading=true;settingsError='';
+ try {
+ const responses=await Promise.all(['/api/v1/integrations','/api/v1/providers'].map(url=>fetch(url,{signal:AbortSignal.timeout(5000)})));
+ if(responses.some(r=>!r.ok))throw new Error('Unable to load integrations');
+ [integrations,providers]=await Promise.all(responses.map(r=>r.json()));
+ }catch(e){settingsError=e instanceof Error?e.message:'Unable to load integrations'}
+ finally{settingsLoading=false}
+}
 let selected = $state('Discover');
 let query = $state('');
 let status = $state('Checking API');
 let filtered = $derived(sections.filter(s=>s.name.toLowerCase().includes(query.toLowerCase())));
 onMount(async()=>{try{const r=await fetch('/api/v1/health',{signal:AbortSignal.timeout(5000)});status=r.ok?'API online':'API unavailable'}catch{status='API unavailable'}});
-function navigate(name:string){selected=name;query=''}
+function navigate(name:string){selected=name;query='';if(name==='Settings')void loadSettings()}
 </script>
 <svelte:head><title>Request — Discover something great</title></svelte:head>
-<div class="shell"><aside><button class="brand" onclick={()=>navigate('Discover')}><Aperture/> request<span>.</span></button><nav aria-label="Media"><button class:active={selected==='Discover'} onclick={()=>navigate('Discover')}><Compass size={19}/> Discover</button>{#each sections as s}<button class:active={selected===s.name} onclick={()=>navigate(s.name)}><s.icon size={19}/>{s.name}</button>{/each}</nav><small>{status} · Foundation preview</small></aside>
+<div class="shell"><aside><button class="brand" onclick={()=>navigate('Discover')}><Aperture/> request<span>.</span></button><nav aria-label="Media"><button class:active={selected==='Discover'} onclick={()=>navigate('Discover')}><Compass size={19}/> Discover</button>{#each sections as s}<button class:active={selected===s.name} onclick={()=>navigate(s.name)}><s.icon size={19}/>{s.name}</button>{/each}<button class:active={selected==='Settings'} onclick={()=>navigate('Settings')}><Settings size={19}/> Integrations</button></nav><small>{status} · Foundation preview</small></aside>
 <main><header><label><Search size={18}/><input aria-label="Filter media sections" placeholder="Find a media section" bind:value={query} oninput={()=>selected='Discover'}/></label><span class="tag">PREVIEW</span></header>
 {#if selected==='Discover'}
 {#if !query}<section class="hero"><div class="eyebrow">YOUR MEDIA. REIMAGINED.</div><h1>Your next<br/><em>obsession.</em></h1><p>Movies, series, audiobooks and music.<br/>One beautifully connected place.</p><button class="primary" onclick={()=>navigate('Audiobooks')}>Explore audiobooks <ArrowUpRight size={18}/></button></section>{/if}
 <h2>{query?'Matching sections':'Explore your world'}</h2><div class="grid">{#each filtered as s}<button class="card" onclick={()=>navigate(s.name)}><div class="art"><s.icon size={52} strokeWidth={1.2}/></div><strong>{s.name}</strong><small>{s.desc}</small></button>{:else}<p>No matching sections.</p>{/each}</div>
+{:else if selected==='Settings'}
+<section class="settings-head"><div class="eyebrow">YOUR SERVER</div><h1>Integrations</h1><p>Manage your media ecosystem. Configuration status is not a connectivity test.</p><button class="primary" onclick={loadSettings} disabled={settingsLoading}>Refresh status</button></section>
+{#if settingsError}<p role="alert">{settingsError}</p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
+<h2>Catalog providers</h2><div class="integration-grid">{#each providers as provider}<article class="integration-card"><strong>{provider.name}</strong><small>{provider.discovery?'Discovery available':'Discovery pending'}</small><small>{provider.acquisition?'Acquisition available':'Acquisition disabled'}</small></article>{/each}</div>
+<h2>Server connections</h2><div class="integration-grid">{#each integrations as integration}<article class="integration-card"><strong>{integration.name}</strong><small>{integration.configured?'Configured · untested':'Not configured'}</small><code>{integration.setting}</code><small>Connection adapter pending</small></article>{/each}</div>{/if}
 {:else if selected==='Audiobooks'}
 <section class="hero book-hero"><div class="eyebrow">THE LISTENING ROOM</div><h1>Find your next<br/><em>great story.</em></h1><p>Discover books and public-domain audiobook recordings. Choose a catalog below.</p>
 <div class="book-search" aria-label="Catalog"><button class="primary" aria-pressed={mode==='books'} onclick={()=>changeMode('books')}>Books · Open Library</button><button class="primary" aria-pressed={mode==='audio'} onclick={()=>changeMode('audio')}>Audiobooks · LibriVox</button></div>
