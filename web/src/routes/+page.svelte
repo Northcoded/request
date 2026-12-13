@@ -157,6 +157,11 @@ async function testConnection(setting:string){
  }catch(e){testResults[setting]=e instanceof Error?e.message:'Connection failed'}
  finally{testing[setting]=false}
 }
+let engines = $state<{name:string;configured:boolean;reachable:boolean;message:string}[]>([]);
+let enginesError = $state('');
+async function loadEngines(){
+ try{const r=await fetch('/api/v1/engines',{signal:AbortSignal.timeout(8000)});if(!r.ok)throw new Error('Engine check failed');engines=await r.json();enginesError=''}catch{enginesError='Engine check unavailable'}
+}
 let settingsLoading = $state(false);
 async function loadSettings(){
  settingsLoading=true;settingsError='';
@@ -172,7 +177,7 @@ let query = $state('');
 let status = $state('Checking API');
 let filtered = $derived(sections.filter(s=>s.name.toLowerCase().includes(query.toLowerCase())));
 onMount(async()=>{try{const r=await fetch('/api/v1/health',{signal:AbortSignal.timeout(5000)});status=r.ok?'API online':'API unavailable'}catch{status='API unavailable'}});
-function navigate(name:string){selected=name;query='';if(name==='Settings')void loadSettings();}
+function navigate(name:string){selected=name;query='';if(name==='Settings'){void loadSettings();void loadEngines();}}
 </script>
 <svelte:head><title>Request — Discover something great</title></svelte:head>
 <div class="shell"><aside><button class="brand" onclick={()=>navigate('Discover')}><Aperture/> request<span>.</span></button><nav aria-label="Media"><button class:active={selected==='Discover'} onclick={()=>navigate('Discover')}><Compass size={19}/> Discover</button>{#each sections as s}<button class:active={selected===s.name} onclick={()=>navigate(s.name)}><s.icon size={19}/>{s.name}</button>{/each}<button class:active={selected==='Settings'} onclick={()=>navigate('Settings')}><Settings size={19}/> Integrations</button><button class:active={selected==='Requests'} onclick={()=>navigate('Requests')}>Activity</button></nav><small>{status} · Foundation preview</small></aside>
@@ -189,7 +194,7 @@ function navigate(name:string){selected=name;query='';if(name==='Settings')void 
 <section class="settings-head"><div class="eyebrow">YOUR SERVER</div><h1>Integrations</h1><p>Manage your media ecosystem. Configuration status is not a connectivity test.</p><button class="primary" onclick={loadSettings} disabled={settingsLoading}>Refresh status</button></section>
 {#if settingsError}<p role="alert">{settingsError}</p>{:else if settingsLoading}<p>Loading integrations…</p>{:else}
 <h2>Catalog providers</h2><div class="integration-grid">{#each providers as provider}<article class="integration-card"><strong>{provider.name}</strong><small>{provider.discovery?'Discovery available':'Discovery pending'}</small><small>{provider.acquisition?'Acquisition available':'Acquisition disabled'}</small></article>{/each}</div>
-<h2>Server connections</h2><div class="integration-grid">{#each integrations as integration}<article class="integration-card"><strong>{integration.name}</strong><small>{integration.configured?'Configured · untested':'Not configured'}</small><code>{integration.setting}</code>{#if integration.setting==='REQUEST_ABS_URL'}<button class="primary" disabled={libraryTesting || !integration.configured} onclick={checkLibrary}>{libraryTesting?'Checking…':'Verify library access'}</button>{#if libraryStatus}<small aria-live="polite">{libraryStatus}</small>{/if}{/if}{#if testable.includes(integration.setting)}<button class="primary" disabled={!integration.configured || testing[integration.setting]} onclick={()=>testConnection(integration.setting)}>{testing[integration.setting]?'Testing…':'Test connection'}</button>{#if testResults[integration.setting]}<small aria-live="polite">{testResults[integration.setting]}</small>{/if}{:else}<small>Connection adapter pending</small>{/if}</article>{/each}</div>{/if}
+<h2>Acquisition engines</h2><button class="primary" onclick={loadEngines}>Check engines</button>{#if enginesError}<p role="alert">{enginesError}</p>{/if}<div class="integration-grid">{#each engines as engine}<article class="integration-card"><strong>{engine.name}</strong><small>{engine.message}</small></article>{/each}</div><h2>Server connections</h2><div class="integration-grid">{#each integrations as integration}<article class="integration-card"><strong>{integration.name}</strong><small>{integration.configured?'Configured · untested':'Not configured'}</small><code>{integration.setting}</code>{#if integration.setting==='REQUEST_ABS_URL'}<button class="primary" disabled={libraryTesting || !integration.configured} onclick={checkLibrary}>{libraryTesting?'Checking…':'Verify library access'}</button>{#if libraryStatus}<small aria-live="polite">{libraryStatus}</small>{/if}{/if}{#if testable.includes(integration.setting)}<button class="primary" disabled={!integration.configured || testing[integration.setting]} onclick={()=>testConnection(integration.setting)}>{testing[integration.setting]?'Testing…':'Test connection'}</button>{#if testResults[integration.setting]}<small aria-live="polite">{testResults[integration.setting]}</small>{/if}{:else}<small>Connection adapter pending</small>{/if}</article>{/each}</div>{/if}
 {:else if selected==='Audiobooks'}
 <section class="hero book-hero"><div class="eyebrow">THE LISTENING ROOM</div><h1>Find your next<br/><em>great story.</em></h1><p>Discover books and public-domain audiobook recordings. Choose a catalog below.</p>
 <div class="book-search" aria-label="Catalog"><button class="primary" aria-pressed={mode==='books'} onclick={()=>changeMode('books')}>Books · Open Library</button><button class="primary" aria-pressed={mode==='audio'} onclick={()=>changeMode('audio')}>Audiobooks · LibriVox</button></div>
