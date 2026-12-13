@@ -462,3 +462,61 @@ progress {
   accent-color: var(--accent);
   margin-top: 12px;
 }
+.prefs {
+  background: #191923;
+  padding: 20px;
+  border-radius: 18px;
+  margin-top: 24px;
+}
+.prefs h2 {
+  margin: 0;
+}
+.choices,
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  margin: 18px 0;
+}
+.choices label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+}
+.choices input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.fields label {
+  font-size: 14px;
+  min-width: 0;
+}
+.fields input {
+  display: block;
+  margin-top: 6px;
+  border: 1px solid #585867;
+  border-radius: 10px;
+  padding: 10px;
+}
+.fields input:focus {
+  outline: 2px solid var(--accent);
+}
+.prefs .actions,
+details {
+  margin: 16px 0;
+}
+.libby {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 6px 0 14px;
+}
+summary {
+  cursor: pointer;
+}
+details ol {
+  max-height: 28vh;
+  overflow: auto;
+}

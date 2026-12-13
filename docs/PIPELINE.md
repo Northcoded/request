@@ -82,3 +82,22 @@ Before queueing a matched source, Request checks the configured Audiobookshelf l
 Set `REQUEST_ENABLE_SOURCE_FALLBACK=true` in the acquisition overlay environment to try another approved source after a definitive transfer failure, size/type mismatch, checksum failure or audio probe failure. Default is false. Request keeps the previous attempt and error in Activity and tries at most three distinct catalog records per chain, including the first. A manual retry begins a new chain.
 
 Alternatives must share the same request key and matching ASIN fields. LibriVox recording IDs can match with both ASINs absent. An Open Library work requires a matching nonempty ASIN. No automatic switch occurs on a timeout, uncertain submission, changed source, permission issue, existing destination or scan failure. Check the external client before retrying a transfer manually.
+
+## Search preferences and library borrowing
+
+Settings → Search preferences controls which discovery providers this browser queries. Save to persist changes on this device. Open Library and LibriVox can be switched independently. The server must enable approved sources and AudiobookBay before their controls become available. Settings cannot change server credentials, acquisition policy or another device's preferences.
+
+Ranking favors exact and prefix title matches, then uses recording status and optional language, reader and approved-source preferences as scoring signals. Preferences affect presentation only. Approved catalog searches match title words in any order. LibriVox previews display plain-text descriptions, readers, genre, copyright year, duration, section counts and up to 100 section titles when reported.
+
+For Libby, paste a library page such as https://libbyapp.com/library/livebrary or enter the library short name. A search link opens the title in Libby. Leave it blank for the Libby home page. No loan status or account information is synchronized. Use Libby for holds, borrowing, returns and offline listening. Request does not enforce loan expiration for files imported into Audiobookshelf.
+
+## Numbered personal recordings
+
+For audio you are authorized to retain and import, the approval helper can read a completed inbox subdirectory of numbered MP3 files instead of listing paths. For example, use the following to preview a local catalog entry on standard output.
+
+```sh
+python3 tools/approve_audio.py /srv/request-inbox librivox:42 "Example recording" \
+  --parts "Example" --expected-parts 12 --rights "My own recording"
+```
+
+Use your actual recording identifier and permission basis. Filenames must end in a part number before the lowercase .mp3 extension, starting at 1. The helper sorts numerically, rejects gaps, duplicate numbers, duplicate bytes and symlinks, and never modifies the originals. Specify the known total with --expected-parts to catch a missing final part. Review the resulting entry before adding it to your source catalog. This generates metadata only. The worker verifies the actual audio before publication.

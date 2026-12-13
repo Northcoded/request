@@ -165,6 +165,10 @@ pub struct Search {
     key: Option<String>,
     q: Option<String>,
 }
+fn matches_query(title:&str,q:&str)->bool{
+    let title=title.to_lowercase();
+    q.split(|c:char|!c.is_alphanumeric()).filter(|s|!s.is_empty()).all(|token|title.contains(token))
+}
 pub async fn search(
     Extension(c): Extension<Arc<Catalog>>,
     Query(query): Query<Search>,
@@ -173,7 +177,7 @@ pub async fn search(
         return Err(StatusCode::FORBIDDEN);
     }
     let q = query.q.unwrap_or_default().to_lowercase();
-    let hits:Vec<_>=c.snapshot().iter().filter(|s|query.key.as_ref().is_none_or(|k|*k==s.key)&&s.title.to_lowercase().contains(&q)).take(100).map(|s|serde_json::json!({"key":s.key,"title":s.title,"engine":s.engine,"priority":s.priority,"tracks":s.tracks.len(),"bytes":s.size(),"m4b":s.rank().2})).collect();
+    let hits:Vec<_>=c.snapshot().iter().filter(|s|query.key.as_ref().is_none_or(|k|*k==s.key)&&matches_query(&s.title,&q)).take(100).map(|s|serde_json::json!({"key":s.key,"title":s.title,"engine":s.engine,"priority":s.priority,"tracks":s.tracks.len(),"bytes":s.size(),"m4b":s.rank().2})).collect();
     Ok(Json(
         serde_json::json!({"enabled":c.enabled,"results":hits}),
     ))

@@ -93,6 +93,7 @@
     first_publish_year?: number | null;
     cover_i?: number | null;
     recording?: string;
+    audio?: AudioBook;
     brief?: string;
     engines?: string[];
   };
@@ -101,6 +102,12 @@
     title: string;
     language: string;
     totaltime: string;
+    description?: string;
+    readers?: string[];
+    genres?: string[];
+    chapters?: string[];
+    sections?: number;
+    copyright_year?: string;
     authors: { first_name: string; last_name: string }[];
   };
   type Job = {
@@ -246,10 +253,124 @@
           "Unable to refresh the queue. Displayed activity may be outdated.";
     }
   }
+  const defaults = {
+    books: true,
+    audio: true,
+    approved: true,
+    bay: true,
+    libby: true,
+    library: "",
+    language: "",
+    reader: "",
+    preferLocal: true,
+  };
+  type Prefs = typeof defaults;
+  let prefs = $state({ ...defaults }),
+    draft = $state({ ...defaults }),
+    saved = $state("");
+  const storageKey = "request.discovery.v1";
+  function libraryId(value: string) {
+    return (
+      value
+        .trim()
+        .match(
+          /^(?:https:\/\/libbyapp\.com\/(?:library|search)\/)?([a-z0-9-]+)(?:\/[^?#]*)?$/i,
+        )?.[1]
+        ?.toLowerCase() ?? ""
+    );
+  }
+  function libby(title: string) {
+    const id = libraryId(prefs.library);
+    return id
+      ? "https://libbyapp.com/search/" +
+          id +
+          "/search/query-" +
+          encodeURIComponent(title) +
+          "/page-1"
+      : "https://libbyapp.com/";
+  }
+  function savePrefs() {
+    if (draft.library.trim() && !libraryId(draft.library)) {
+      saved = "Enter the library short name or its libbyapp.com/library/ link.";
+      return;
+    }
+    if (
+      !draft.books &&
+      !draft.audio &&
+      !(draft.approved && queue?.enabled) &&
+      !(draft.bay && bayEnabled)
+    ) {
+      saved = "Select at least one available search provider.";
+      return;
+    }
+    try {
+      const next = {
+        ...draft,
+        library: libraryId(draft.library),
+        language: draft.language.trim(),
+        reader: draft.reader.trim(),
+      };
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      prefs = next;
+      draft = { ...next };
+      changeMode("all");
+      saved = "Saved on this device.";
+    } catch {
+      saved = "Browser storage unavailable. Preferences were not saved.";
+    }
+  }
+  function normalize(text: string) {
+    return text
+      .normalize("NFKD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  }
+  function score(book: Book, term: string) {
+    const title = normalize(book.title);
+    let rank =
+      title === term
+        ? 100
+        : title.startsWith(term)
+          ? 60
+          : title.includes(term)
+            ? 35
+            : 0;
+    if (prefs.preferLocal && book.engines?.length) rank += 25;
+    if (book.recording) rank += 5;
+    if (
+      prefs.language &&
+      normalize(book.audio?.language ?? "") === normalize(prefs.language)
+    )
+      rank += 20;
+    if (
+      prefs.reader &&
+      book.audio?.readers?.some((r) =>
+        normalize(r).includes(normalize(prefs.reader)),
+      )
+    )
+      rank += 30;
+    return rank;
+  }
   type Listing = { title: string; url: string; details?: string };
   let bayEnabled = $state(false);
   let listings = $state<Listing[]>([]);
   onMount(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+      if (
+        stored &&
+        Object.keys(defaults).every(
+          (k) => typeof stored[k] === typeof defaults[k as keyof Prefs],
+        )
+      ) {
+        prefs = { ...defaults, ...stored };
+        draft = { ...prefs };
+      }
+    } catch {
+      saved = "Using default providers.";
+    }
     void api("providers")
       .then(
         (items: { id: string; discovery: boolean }[]) =>
@@ -312,6 +433,8 @@
       void refresh();
     }
     if (name === "Settings") {
+      draft = { ...prefs };
+      saved = "";
       void loadSettings();
       void loadEngines();
     }
@@ -333,6 +456,7 @@
     error = "";
     listings = [];
     books = [];
+    const term = normalize(bookQuery);
     const query = encodeURIComponent(bookQuery.trim());
     const merged = new Map<string, Book>();
     const failed: string[] = [];
@@ -341,8 +465,9 @@
       if (id !== generation) return;
       books = [...merged.values()].sort(
         (a, b) =>
-          Number(!!b.engines) - Number(!!a.engines) ||
-          Number(!!b.recording) - Number(!!a.recording),
+          score(b, term) - score(a, term) ||
+          a.title.localeCompare(b.title) ||
+          a.key.localeCompare(b.key),
       );
       error = failed.length
         ? failed.join(", ") + " unavailable. Try again shortly."
@@ -356,7 +481,7 @@
           .then(update),
       );
     }
-    if (bayEnabled && (mode === "all" || mode === "bay")) {
+    if (prefs.bay && bayEnabled && (mode === "all" || mode === "bay")) {
       search("AudiobookBay", "audiobooks/audiobookbay", (data: Listing[]) => {
         if (id === generation)
           listings = Array.from(
@@ -364,7 +489,7 @@
           );
       });
     }
-    if (mode === "all" || mode === "books")
+    if (prefs.books && (mode === "all" || mode === "books"))
       search("Open Library", "books/search", (data: Book[]) => {
         for (const book of data)
           merged.set(book.key, {
@@ -372,13 +497,14 @@
             engines: merged.get(book.key)?.engines,
           });
       });
-    if (mode === "all" || mode === "audio")
+    if (prefs.audio && (mode === "all" || mode === "audio"))
       search("LibriVox", "audiobooks/public-domain", (data: AudioBook[]) => {
         for (const b of data) {
           const key = "librivox:" + b.id;
           merged.set(key, {
             key,
             title: b.title,
+            audio: b,
             author_name: b.authors.map((a) =>
               (a.first_name + " " + a.last_name).trim(),
             ),
@@ -389,7 +515,11 @@
           });
         }
       });
-    if ((mode === "all" || mode === "approved") && queue?.enabled !== false)
+    if (
+      prefs.approved &&
+      (mode === "all" || mode === "approved") &&
+      queue?.enabled !== false
+    )
       search(
         "Approved sources",
         "sources",
@@ -412,13 +542,18 @@
           }
         },
       );
+    if (!searches.length) error = "Enable an available provider in Settings.";
     await Promise.all(searches);
     if (id === generation) loading = false;
   }
   function find(title: string, next: string) {
     dialog.close();
     bookQuery = title.replace("’", "'");
-    changeMode(next);
+    changeMode(
+      (next === "audio" && !prefs.audio) || (next === "books" && !prefs.books)
+        ? "all"
+        : next,
+    );
     void searchBooks();
   }
   function pick(p: PickItem): Book {
@@ -486,7 +621,9 @@
       return;
     const id = book.key.match(/^\/works\/(OL[0-9]+W)$/)?.[1];
     if (!id) {
-      summaries[book.key] = { text: book.brief ?? book.recording ?? null };
+      summaries[book.key] = {
+        text: book.brief ?? book.audio?.description ?? null,
+      };
       return;
     }
     pending.add(book.key);
@@ -648,7 +785,11 @@
 <svelte:head><title>Request · {selected}</title></svelte:head>
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === "/" && !dialog.open && document.activeElement !== field) {
+    if (
+      e.key === "/" &&
+      !dialog.open &&
+      !(document.activeElement instanceof HTMLInputElement)
+    ) {
       e.preventDefault();
       field.focus();
     }
@@ -735,7 +876,7 @@
     <div class="eyebrow">Discovery</div>
     <h1>Catalog</h1>
     <div class="actions">
-      {#each [["all", "All sources"], ["books", "Open Library"], ["audio", "LibriVox"], ...(queue?.enabled ? [["approved", "Approved"]] : []), ...(bayEnabled ? [["bay", "AudiobookBay"]] : [])] as [key, label]}<button
+      {#each [["all", "All sources"], ...(prefs.books ? [["books", "Open Library"]] : []), ...(prefs.audio ? [["audio", "LibriVox"]] : []), ...(prefs.approved && queue?.enabled ? [["approved", "Approved"]] : []), ...(prefs.bay && bayEnabled ? [["bay", "AudiobookBay"]] : [])] as [key, label]}<button
           aria-pressed={mode === key}
           onclick={() => {
             changeMode(key);
@@ -757,6 +898,14 @@
               ? "Search works by title or author. Book matches don’t guarantee an audio edition."
               : "Search public-domain recordings by title."}
     </p>
+    {#if prefs.libby && bookQuery.trim()}<a
+        class="libby"
+        rel="noreferrer"
+        target="_blank"
+        href={libby(bookQuery.trim())}
+      >
+        {prefs.library ? "Search in Libby" : "Open Libby"} ↗
+      </a>{/if}
     {#if loading}<p role="status">Searching…</p>{/if}{#if error}<p role="alert">
         {error} <button onclick={searchBooks}>Retry</button>
       </p>
@@ -859,8 +1008,12 @@
             </div>
             <b>{job.state.replaceAll("_", " ")}</b>
           </div>
-          {#if job.fallback_from}<small>Automatically retried after job #{job.fallback_from}</small>{/if}
-          {#if job.source === "Audiobookshelf"}<small>Already in Audiobookshelf · No transfer needed</small>
+          {#if job.fallback_from}<small>
+              Automatically retried after job #{job.fallback_from}
+            </small>{/if}
+          {#if job.source === "Audiobookshelf"}<small>
+              Already in Audiobookshelf · No transfer needed
+            </small>
           {:else if job.source}<small>Source · {job.source}</small>{/if}
           {#if job.state === "transferring" && job.bytes_total && job.bytes_done !== null}
             <progress
@@ -934,6 +1087,79 @@
       <button class="primary" onclick={loadSettings} disabled={settingsLoading}>
         Refresh status
       </button>
+    </section>
+    <section class="prefs">
+      <h2>Search preferences</h2>
+      <p>Saved in this browser. These choices affect search results only.</p>
+      <div class="choices">
+        <label>
+          <input type="checkbox" bind:checked={draft.books} />Open Library
+        </label>
+        <label>
+          <input type="checkbox" bind:checked={draft.audio} />LibriVox
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            bind:checked={draft.approved}
+            disabled={!queue?.enabled}
+          />Approved sources {queue?.enabled ? "" : "(queue off)"}
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            bind:checked={draft.bay}
+            disabled={!bayEnabled}
+          />AudiobookBay {bayEnabled ? "" : "(server disabled)"}
+        </label>
+        <label>
+          <input type="checkbox" bind:checked={draft.preferLocal} />Prefer
+          approved matches
+        </label>
+        <label>
+          <input type="checkbox" bind:checked={draft.libby} />Libby links
+        </label>
+      </div>
+      <div class="fields">
+        <label>
+          Preferred language<input
+            placeholder="English"
+            maxlength="60"
+            bind:value={draft.language}
+          />
+        </label>
+        <label>
+          Preferred narrator<input
+            placeholder="Reader name"
+            maxlength="100"
+            bind:value={draft.reader}
+          />
+        </label>
+        <label>
+          Libby library<input
+            placeholder="Library short name or link"
+            disabled={!draft.libby}
+            bind:value={draft.library}
+          />
+        </label>
+      </div>
+      <small>
+        Paste your Libby library page link to search by title. Leave blank to
+        open Libby’s home page. Borrowing and holds stay in Libby.
+      </small>
+      <div class="actions">
+        <button class="primary" onclick={savePrefs}>
+          Save preferences
+        </button><button
+          onclick={() => {
+            draft = { ...defaults };
+            saved = "Save to apply defaults.";
+          }}
+        >
+          Restore defaults
+        </button>
+      </div>
+      <div role="status">{saved}</div>
     </section>
     {#if settingsError}<p role="alert">
         {settingsError}
@@ -1018,6 +1244,38 @@
     </div>
     <h2 id="title">{book.title}</h2>
     <strong>{book.author_name.join(", ")}</strong>
+    {#if book.audio}
+      <small>
+        {book.recording}{book.audio.sections
+          ? " · " + book.audio.sections + " sections"
+          : ""}
+      </small>
+      {#if book.audio.readers?.length}<p>
+          Read by {book.audio.readers.join(", ")}
+        </p>{/if}
+      {#if book.audio.genres?.length}<small>
+          {book.audio.genres.join(" · ")}
+        </small>{/if}
+      {#if book.audio.copyright_year}<small>
+          Copyright year · {book.audio.copyright_year}
+        </small>{/if}
+      {#if book.audio.chapters?.length}<details>
+          <summary>Section titles ({book.audio.chapters.length})</summary>
+          <ol>
+            {#each book.audio.chapters as chapter}<li>{chapter}</li>{/each}
+          </ol>
+        </details>{/if}
+    {:else if book.first_publish_year}<small>
+        First published {book.first_publish_year}
+      </small>{/if}
+    {#if prefs.libby}<a
+        class="libby"
+        href={libby(book.title)}
+        rel="noreferrer"
+        target="_blank"
+      >
+        {prefs.library ? "Search in Libby" : "Open Libby"} ↗
+      </a>{/if}
     <p class="summary">
       {summaries[book.key]?.text ??
         summaries[book.key]?.error ??

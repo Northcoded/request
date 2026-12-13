@@ -11,12 +11,37 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("root", type=Path, help="Host inbox directory")
 parser.add_argument("key", help="Exact LibriVox or Open Library request key")
 parser.add_argument("title", help="Destination folder label")
-parser.add_argument("tracks", nargs="+", help="Inbox-relative files in playback order")
+parser.add_argument("tracks", nargs="*", help="Inbox-relative files in playback order")
 parser.add_argument("--rights", required=True, help="Basis for authorized use")
 parser.add_argument("--export-index", type=Path, help="Publish a completed audiobook-dl export to a private index")
 parser.add_argument("--asin", help="Exact ten-character audiobook edition ASIN")
+parser.add_argument("--parts", help="Inbox-relative directory of numbered, authorized MP3 files")
+parser.add_argument("--expected-parts", type=int, help="Known complete part count, including the last part")
 args = parser.parse_args()
 root = args.root.resolve(strict=True)
+if args.parts:
+    if args.tracks:
+        parser.error("Choose either ordered track paths or --parts")
+    folder = root / args.parts
+    if not folder.is_dir() or folder.resolve()!=folder or not folder.is_relative_to(root):
+        parser.error("Expected an inbox directory without symlinks")
+    parts = {}
+    for part in folder.iterdir():
+        if part.suffix.lower() != ".mp3":
+            continue
+        match = re.search(r"([0-9]+)$", part.stem)
+        if not match or part.is_symlink() or not part.is_file():
+            parser.error(f"Expected a regular numbered part: {part.name}")
+        number = int(match[1])
+        if number in parts or not 1 <= number <= 500:
+            parser.error(f"Duplicate or invalid part number {number}")
+        parts[number] = str(part.relative_to(root))
+    count = args.expected_parts if args.expected_parts is not None else len(parts)
+    if not 1 <= count <= 500 or sorted(parts) != list(range(1,count+1)):
+        parser.error("Missing or unexpected parts. Numbering must start at 1 without gaps")
+    args.tracks = [parts[i] for i in sorted(parts)]
+elif not args.tracks or args.expected_parts is not None:
+    parser.error("Supply ordered track paths or use --parts with an optional expected count")
 tracks = []
 for name in args.tracks:
     path = root / name
@@ -30,6 +55,8 @@ for name in args.tracks:
             digest.update(chunk)
     tracks.append(dict(path=str(path.relative_to(root)), bytes=path.stat().st_size,
                        sha256=digest.hexdigest()))
+if args.parts and len({track["sha256"] for track in tracks}) != len(tracks):
+    parser.error("Duplicate audio content detected. Review parts before importing")
 record = dict(key=args.key, title=args.title, engine="local", rights=args.rights, tracks=tracks)
 if args.asin:
     if not re.fullmatch(r"[a-zA-Z0-9]{10}", args.asin):

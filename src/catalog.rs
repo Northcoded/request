@@ -1,6 +1,9 @@
 use axum::{Extension, Json, extract::Query, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use std::{sync::Arc, time::{Duration, Instant}};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::Mutex;
 
 #[derive(Clone)]
@@ -23,9 +26,13 @@ impl Client {
     }
 }
 #[derive(Deserialize)]
-pub struct Search { q: String }
+pub struct Search {
+    q: String,
+}
 #[derive(Deserialize)]
-struct Response { docs: Vec<Book> }
+struct Response {
+    docs: Vec<Book>,
+}
 #[derive(Deserialize, Serialize)]
 pub struct Book {
     key: String,
@@ -35,7 +42,10 @@ pub struct Book {
     first_publish_year: Option<i32>,
     cover_i: Option<i64>,
 }
-pub async fn search(Extension(client): Extension<Client>, Query(query): Query<Search>) -> Result<Json<Vec<Book>>, (StatusCode, &'static str)> {
+pub async fn search(
+    Extension(client): Extension<Client>,
+    Query(query): Query<Search>,
+) -> Result<Json<Vec<Book>>, (StatusCode, &'static str)> {
     let q = query.q.trim();
     if q.chars().count() < 2 || q.chars().count() > 120 {
         return Err((StatusCode::BAD_REQUEST, "Enter 2–120 characters"));
@@ -43,38 +53,134 @@ pub async fn search(Extension(client): Extension<Client>, Query(query): Query<Se
     {
         let mut last = client.last.lock().await;
         if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
-            return Err((StatusCode::TOO_MANY_REQUESTS, "Please wait before searching again"));
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "Please wait before searching again",
+            ));
         }
         *last = Some(Instant::now());
     }
-    let failure = |_| (StatusCode::BAD_GATEWAY, "Open Library is temporarily unavailable");
-    let response = client.http.get("https://openlibrary.org/search.json")
-        .query(&[("q", q), ("limit", "24"), ("fields", "key,title,author_name,first_publish_year,cover_i")])
-        .send().await.map_err(failure)?
-        .error_for_status().map_err(failure)?;
+    let failure = |_| {
+        (
+            StatusCode::BAD_GATEWAY,
+            "Open Library is temporarily unavailable",
+        )
+    };
+    let response = client
+        .http
+        .get("https://openlibrary.org/search.json")
+        .query(&[
+            ("q", q),
+            ("limit", "24"),
+            ("fields", "key,title,author_name,first_publish_year,cover_i"),
+        ])
+        .send()
+        .await
+        .map_err(failure)?
+        .error_for_status()
+        .map_err(failure)?;
     let result: Response = response.json().await.map_err(failure)?;
     Ok(Json(result.docs.into_iter().take(24).collect()))
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 pub struct AudioBook {
     id: String,
     title: String,
-    #[serde(default)]
     language: String,
-    #[serde(default)]
     totaltime: String,
-    #[serde(default)]
     authors: Vec<AudioAuthor>,
+    description: Option<String>,
+    readers: Vec<String>,
+    chapters: Vec<String>,
+    sections: Option<u64>,
+    genres: Vec<String>,
+    copyright_year: String,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 struct AudioAuthor {
-    #[serde(default)]
     first_name: String,
-    #[serde(default)]
     last_name: String,
 }
-pub async fn public_domain(Extension(client): Extension<Client>, Query(query): Query<Search>) -> Result<Json<Vec<AudioBook>>, (StatusCode, &'static str)> {
+fn field(v: &serde_json::Value, key: &str) -> String {
+    match &v[key] {
+        serde_json::Value::String(s) => s.trim().chars().take(500).collect(),
+        serde_json::Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+fn recording(v: &serde_json::Value) -> Option<AudioBook> {
+    let id = field(v, "id");
+    let title = field(v, "title");
+    if id.is_empty() || id.len() > 16 || !id.bytes().all(|b| b.is_ascii_digit()) || title.is_empty()
+    {
+        return None;
+    }
+    let list = |key: &str| v[key].as_array().into_iter().flatten();
+    let authors = list("authors")
+        .map(|a| AudioAuthor {
+            first_name: field(a, "first_name"),
+            last_name: field(a, "last_name"),
+        })
+        .filter(|a| !a.first_name.is_empty() || !a.last_name.is_empty())
+        .collect();
+    let mut readers = std::collections::BTreeSet::new();
+    let mut chapters = Vec::new();
+    for section in list("sections") {
+        let name = field(section, "title");
+        if !name.is_empty() && chapters.len() < 100 {
+            chapters.push(name)
+        }
+        for reader in section["readers"].as_array().into_iter().flatten() {
+            let name = field(reader, "reader_name");
+            if !name.is_empty() && readers.len() < 100 {
+                readers.insert(name);
+            }
+        }
+    }
+    let description = v["description"]
+        .as_str()
+        .map(|raw| {
+            let fragment = scraper::Html::parse_fragment(raw);
+            fragment
+                .root_element()
+                .text()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(6000)
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty());
+    Some(AudioBook {
+        id,
+        title,
+        language: field(v, "language"),
+        totaltime: field(v, "totaltime"),
+        authors,
+        description,
+        readers: readers.into_iter().collect(),
+        chapters,
+        sections: field(v, "num_sections")
+            .parse()
+            .ok()
+            .or_else(|| v["sections"].as_array().map(|a| a.len() as u64))
+            .filter(|n| *n > 0),
+        genres: list("genres")
+            .map(|g| field(g, "name"))
+            .filter(|g| !g.is_empty())
+            .take(10)
+            .collect(),
+        copyright_year: field(v, "copyright_year"),
+    })
+}
+pub async fn public_domain(
+    Extension(client): Extension<Client>,
+    Query(query): Query<Search>,
+) -> Result<Json<Vec<AudioBook>>, (StatusCode, &'static str)> {
     let q = query.q.trim();
     if !(2..=120).contains(&q.chars().count()) {
         return Err((StatusCode::BAD_REQUEST, "Enter 2–120 characters"));
@@ -82,57 +188,140 @@ pub async fn public_domain(Extension(client): Extension<Client>, Query(query): Q
     {
         let mut last = client.audio_last.lock().await;
         if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
-            return Err((StatusCode::TOO_MANY_REQUESTS, "Please wait before searching again"));
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "Please wait before searching again",
+            ));
         }
         *last = Some(Instant::now());
     }
-    let failure = |_| (StatusCode::BAD_GATEWAY, "LibriVox is temporarily unavailable");
-    let response = client.http.get("https://librivox.org/api/feed/audiobooks/")
-        .query(&[("title", q), ("format", "json"), ("limit", "24")])
-        .send().await.map_err(failure)?.error_for_status().map_err(failure)?;
-    let result: serde_json::Value = response.json().await.map_err(failure)?;
+    let failure = |_| {
+        (
+            StatusCode::BAD_GATEWAY,
+            "LibriVox is temporarily unavailable",
+        )
+    };
+    let mut response = client
+        .http
+        .get("https://librivox.org/api/feed/audiobooks/")
+        .query(&[
+            ("title", q),
+            ("format", "json"),
+            ("limit", "24"),
+            ("extended", "1"),
+        ])
+        .send()
+        .await
+        .map_err(failure)?
+        .error_for_status()
+        .map_err(failure)?;
+    let mut bytes = Vec::new();
+    let invalid = (StatusCode::BAD_GATEWAY, "Unexpected LibriVox response");
+    while let Some(chunk) = response.chunk().await.map_err(failure)? {
+        if bytes.len() + chunk.len() > 8_000_000 {
+            return Err(invalid);
+        }
+        bytes.extend_from_slice(&chunk)
+    }
+    let result: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid)?;
     let books = match result.get("books") {
-        Some(value) => serde_json::from_value::<Vec<AudioBook>>(value.clone()).map_err(|_| (StatusCode::BAD_GATEWAY, "Unexpected LibriVox response"))?,
-        None if result.get("error").and_then(|v| v.as_str()).is_some_and(|v| v.to_lowercase().contains("no results")) => Vec::new(),
+        Some(value) => {
+            let items = value.as_array().ok_or(invalid)?;
+            let parsed: Vec<_> = items.iter().filter_map(recording).take(24).collect();
+            if !items.is_empty() && parsed.is_empty() {
+                return Err(invalid);
+            }
+            parsed
+        }
+        None if result
+            .get("error")
+            .and_then(|v| v.as_str())
+            .is_some_and(|v| v.to_lowercase().contains("no results")) =>
+        {
+            Vec::new()
+        }
         None => return Err((StatusCode::BAD_GATEWAY, "Unexpected LibriVox response")),
     };
     Ok(Json(books.into_iter().take(24).collect()))
 }
 
 #[derive(Serialize)]
-pub struct BookDetail { description: Option<String> }
+pub struct BookDetail {
+    description: Option<String>,
+}
 
 fn description(value: &serde_json::Value) -> Option<String> {
     let field = value.get("description")?;
-    let text = field.as_str().or_else(|| field.get("value").and_then(|v| v.as_str()))?;
+    let text = field
+        .as_str()
+        .or_else(|| field.get("value").and_then(|v| v.as_str()))?;
     let text: String = text.trim().chars().take(6000).collect();
     if text.is_empty() { None } else { Some(text) }
 }
 
-pub async fn detail(Extension(client): Extension<Client>, axum::extract::Path(id): axum::extract::Path<String>) -> Result<Json<BookDetail>, (StatusCode, &'static str)> {
-    if !id.strip_prefix("OL").and_then(|s| s.strip_suffix('W')).is_some_and(|s| !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_digit())) {
+pub async fn detail(
+    Extension(client): Extension<Client>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<Json<BookDetail>, (StatusCode, &'static str)> {
+    if !id
+        .strip_prefix("OL")
+        .and_then(|s| s.strip_suffix('W'))
+        .is_some_and(|s| !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_digit()))
+    {
         return Err((StatusCode::BAD_REQUEST, "Invalid book identifier"));
     }
     {
         let mut last = client.last.lock().await;
         if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
-            return Err((StatusCode::TOO_MANY_REQUESTS, "Please wait a moment and retry"));
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "Please wait a moment and retry",
+            ));
         }
         *last = Some(Instant::now());
     }
-    let failure = |_| (StatusCode::BAD_GATEWAY, "Book description temporarily unavailable");
-    let response = client.http.get(format!("https://openlibrary.org/works/{id}.json")).send().await.map_err(failure)?.error_for_status().map_err(failure)?;
+    let failure = |_| {
+        (
+            StatusCode::BAD_GATEWAY,
+            "Book description temporarily unavailable",
+        )
+    };
+    let response = client
+        .http
+        .get(format!("https://openlibrary.org/works/{id}.json"))
+        .send()
+        .await
+        .map_err(failure)?
+        .error_for_status()
+        .map_err(failure)?;
     let value: serde_json::Value = response.json().await.map_err(failure)?;
-    Ok(Json(BookDetail { description: description(&value) }))
+    Ok(Json(BookDetail {
+        description: description(&value),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn reads_recording_metadata() {
+        let book=recording(&serde_json::json!({"title":"Test","id":9,"authors":null,"description":"<b>Book</b> &amp; friends","sections":[{"title":"Part 1","readers":[{"reader_name":"Jo"}]},{"readers":[{"reader_name":"Jo"}]}]})).unwrap();
+        assert_eq!(book.description.as_deref(), Some("Book & friends"));
+        assert_eq!(book.readers, ["Jo"]);
+        assert_eq!(book.sections, Some(2));
+        assert_eq!(book.chapters, ["Part 1"]);
+        assert!(recording(&serde_json::json!({"id":"bad","title":"X"})).is_none());
+    }
+    #[test]
     fn parses_description_variants() {
-        assert_eq!(description(&serde_json::json!({"description":" A story "})).as_deref(), Some("A story"));
-        assert_eq!(description(&serde_json::json!({"description":{"value":"Another story"}})).as_deref(), Some("Another story"));
+        assert_eq!(
+            description(&serde_json::json!({"description":" A story "})).as_deref(),
+            Some("A story")
+        );
+        assert_eq!(
+            description(&serde_json::json!({"description":{"value":"Another story"}})).as_deref(),
+            Some("Another story")
+        );
         assert_eq!(description(&serde_json::json!({})), None);
     }
 }

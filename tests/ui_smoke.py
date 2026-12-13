@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         errors = []
         ctx.route("**/api/v1/audiobooks/**", lambda route: route.fulfill(json=[
             dict(id="342", title="Dracula", language="English", totaltime="13:00",
+                 readers=["Jo"], chapters=["Arrival"], description="An old castle", sections=1,
                  authors=[dict(first_name="Bram", last_name="Stoker")])
         ]))
         ctx.route("**/api/v1/providers", lambda route: route.fulfill(json=[dict(id="audiobookbay", discovery=True)]))
@@ -61,6 +62,20 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert p.locator(".card").count() == 2
         assert "Bram Stoker" in p.locator(".card").filter(has_text="Dracula").inner_text()
         p.get_by_text("Listing fixture", exact=False).wait_for()
+        p.get_by_role("button", name="Settings", exact=True).click()
+        p.get_by_label("Libby library").fill("https://libbyapp.com/library/livebrary")
+        p.get_by_label("Preferred narrator").fill("Jo")
+        p.get_by_role("checkbox", name="Open Library").uncheck()
+        p.get_by_text("Save preferences", exact=True).click()
+        p.get_by_text("Saved on this device.", exact=True).wait_for()
+        p.reload(wait_until="domcontentloaded")
+        p.get_by_role("button", name="Catalog", exact=True).click()
+        p.get_by_label("Search catalog").fill("Dracula")
+        p.get_by_label("Search catalog").press("Enter")
+        p.locator(".card").filter(has_text="Bram Stoker").click()
+        p.get_by_text("Read by Jo", exact=True).wait_for()
+        assert p.locator("dialog .libby").get_attribute("href")=="https://libbyapp.com/search/livebrary/search/query-Dracula/page-1"
+        assert not p.get_by_role("button", name="Open Library", exact=True).count()
         assert not errors, errors
         browser.close()
     finally:
