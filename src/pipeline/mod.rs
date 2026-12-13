@@ -60,7 +60,7 @@ impl Source {
             && safe(&self.title)
             && !self.rights.trim().is_empty()
             && match self.engine.as_str() {
-                "local" => true,
+                "local" | "audiobook-dl" => true,
                 "qbittorrent" => hex(&self.hash, 40),
                 "slskd" => safe(&self.peer),
                 _ => false,
@@ -91,7 +91,7 @@ impl Source {
     fn rank(&self) -> (u8, bool, bool) {
         (
             self.priority,
-            self.engine == "local",
+            matches!(self.engine.as_str(), "local" | "audiobook-dl"),
             self.tracks.iter().all(|t| t.path.ends_with(".m4b")),
         )
     }
@@ -100,10 +100,56 @@ impl Source {
     }
 }
 #[derive(Default)]
-pub struct Catalog(Vec<Source>);
+pub struct Catalog {
+    entries: std::sync::RwLock<Arc<Vec<Source>>>,
+    enabled: bool,
+}
+fn load_sources() -> Result<Vec<Source>> {
+    let mut sources = Vec::new();
+    if !env("SOURCES").is_empty() {
+        let bytes = std::fs::read(env("SOURCES")).map_err(|_| "Cannot read source catalog")?;
+        sources =
+            serde_json::from_slice::<Vec<Source>>(&bytes).map_err(|_| "Invalid source JSON")?;
+    }
+    if !env("EXPORT_INDEX").is_empty() {
+        let mut files = std::fs::read_dir(env("EXPORT_INDEX"))
+            .map_err(|_| "Cannot read export index")?
+            .collect::<std::io::Result<Vec<_>>>()
+            .map_err(|_| "Invalid directory entry")?;
+        files.sort_by_key(|f| f.file_name());
+        for file in files {
+            if file.path().extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let meta = file.metadata().map_err(|_| "Missing export record")?;
+            if !meta.is_file() || meta.len() > 1_000_000 {
+                return Err("Invalid export record");
+            }
+            let s: Source = serde_json::from_slice(
+                &std::fs::read(file.path()).map_err(|_| "Unreadable export")?,
+            )
+            .map_err(|_| "Invalid export JSON")?;
+            if s.engine != "audiobook-dl" {
+                return Err("Expected audiobook-dl export");
+            }
+            sources.push(s);
+        }
+    } else if sources.is_empty() {
+        return Err("Missing source configuration");
+    }
+    if !sources.iter().all(Source::valid) {
+        return Err("Invalid approved source");
+    }
+    sources.sort_by_key(|s| std::cmp::Reverse(s.rank()));
+    Ok(sources)
+}
+
 impl Catalog {
+    fn snapshot(&self) -> Arc<Vec<Source>> {
+        self.entries.read().unwrap().clone()
+    }
     pub fn has(&self, engine: &str) -> bool {
-        self.0.iter().any(|s| s.engine == engine)
+        self.snapshot().iter().any(|s| s.engine == engine)
     }
 }
 #[derive(Deserialize)]
@@ -119,9 +165,9 @@ pub async fn search(
         return Err(StatusCode::FORBIDDEN);
     }
     let q = query.q.unwrap_or_default().to_lowercase();
-    let hits:Vec<_>=c.0.iter().filter(|s|query.key.as_ref().is_none_or(|k|*k==s.key)&&s.title.to_lowercase().contains(&q)).take(100).map(|s|serde_json::json!({"key":s.key,"title":s.title,"engine":s.engine,"priority":s.priority,"tracks":s.tracks.len(),"bytes":s.size(),"m4b":s.rank().2})).collect();
+    let hits:Vec<_>=c.snapshot().iter().filter(|s|query.key.as_ref().is_none_or(|k|*k==s.key)&&s.title.to_lowercase().contains(&q)).take(100).map(|s|serde_json::json!({"key":s.key,"title":s.title,"engine":s.engine,"priority":s.priority,"tracks":s.tracks.len(),"bytes":s.size(),"m4b":s.rank().2})).collect();
     Ok(Json(
-        serde_json::json!({"enabled":!c.0.is_empty(),"results":hits}),
+        serde_json::json!({"enabled":c.enabled,"results":hits}),
     ))
 }
 struct Worker {
@@ -137,14 +183,10 @@ pub async fn start(db: SqlitePool) -> Result<Arc<Catalog>> {
     if env("ENABLE_ACQUISITION") != "true" || !crate::acquisition::enabled() {
         return Ok(Arc::default());
     }
-    let bytes = std::fs::read(env("SOURCES")).map_err(|_| "Cannot read source catalog")?;
-    let mut sources: Vec<Source> =
-        serde_json::from_slice(&bytes).map_err(|_| "Invalid source JSON")?;
-    if sources.is_empty() || !sources.iter().all(Source::valid) {
-        return Err("Invalid approved source");
-    }
-    sources.sort_by_key(|s| std::cmp::Reverse(s.rank()));
-    let catalog = Arc::new(Catalog(sources));
+    let catalog = Arc::new(Catalog {
+        entries: std::sync::RwLock::new(Arc::new(load_sources()?)),
+        enabled: true,
+    });
     let root = |name: &str| -> Result<PathBuf> {
         let path = PathBuf::from(env(name));
         if !path.is_absolute() || !path.is_dir() || path.canonicalize().ok().as_ref() != Some(&path)
@@ -170,6 +212,24 @@ pub async fn start(db: SqlitePool) -> Result<Arc<Catalog>> {
     let lock = std::fs::File::open(&stage).map_err(|_| "Cannot open staging root")?;
     lock.try_lock()
         .map_err(|_| "Acquisition staging already in use")?;
+    if !env("EXPORT_INDEX").is_empty() {
+        let index = root("EXPORT_INDEX")?;
+        for path in [&inbox, &stage, &library] {
+            if index.starts_with(path) || path.starts_with(&index) {
+                return Err("Use a separate private export index");
+            }
+        }
+        let shared = catalog.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                match tokio::task::spawn_blocking(load_sources).await {
+                    Ok(Ok(entries)) => *shared.entries.write().unwrap() = Arc::new(entries),
+                    _ => eprintln!("Invalid export update, retaining last valid catalog"),
+                }
+            }
+        });
+    }
     let worker = Worker {
         _lock: lock,
         db,
@@ -218,14 +278,15 @@ impl Worker {
     }
     async fn step(&self, j: &Job) -> Result<()> {
         let id = j.id;
-        let source = self.catalog.0.iter().find(|s| {
+        let entries = self.catalog.snapshot();
+        let source = entries.iter().find(|s| {
             s.key == j.key && j.fingerprint.as_ref().is_none_or(|f| *f == s.fingerprint())
         });
         if j.state == "requested" || j.state == "searching" {
             if let Some(s) = source {
                 sqlx::query("UPDATE acquisition_jobs SET source=?,fingerprint=?,state='queued',bytes_total=?,updated_at=unixepoch(),next_poll=unixepoch() WHERE id=? AND state IN ('requested','searching')").bind(&s.engine).bind(s.fingerprint()).bind(s.size()).bind(id).execute(&self.db).await.map_err(|_|DB)?;
             } else {
-                sqlx::query("UPDATE acquisition_jobs SET next_poll=unixepoch()+60 WHERE id=?")
+                sqlx::query("UPDATE acquisition_jobs SET next_poll=unixepoch()+15 WHERE id=?")
                     .bind(id)
                     .execute(&self.db)
                     .await

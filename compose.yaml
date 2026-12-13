@@ -5,6 +5,7 @@ services:
       dockerfile: Containerfile
     environment:
       REQUEST_ENABLE_LAN_QUEUE: ${REQUEST_ENABLE_LAN_QUEUE:-false}
+      REQUEST_ENABLE_AUDIOBOOKBAY_SEARCH: ${REQUEST_ENABLE_AUDIOBOOKBAY_SEARCH:-false}
     ports:
       - "127.0.0.1:8787:8787"
     volumes:

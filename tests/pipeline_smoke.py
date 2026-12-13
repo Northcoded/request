@@ -77,6 +77,8 @@ with tempfile.TemporaryDirectory() as temp:
     inbox, library, stage = (root / x for x in ("inbox", "library", "stage"))
     for folder in (inbox, library, stage):
         folder.mkdir()
+    index = root / "exports"
+    index.mkdir()
     audio = inbox / "test.mp3"
     subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
                     "sine=frequency=500:duration=1", str(audio)], check=True)
@@ -101,7 +103,7 @@ with tempfile.TemporaryDirectory() as temp:
         sock.bind(("127.0.0.1", 0))
         address = "127.0.0.1:%d" % sock.getsockname()[1]
     settings = dict(BIND=address, DATA_DIR=root/"db", ENABLE_LAN_QUEUE="true", ENABLE_ACQUISITION="true",
-                    SOURCES=manifest, IMPORT_DIR=library, INBOX=inbox, STAGING_DIR=stage, ABS_URL=upstream,
+                    SOURCES=manifest, EXPORT_INDEX=index, IMPORT_DIR=library, INBOX=inbox, STAGING_DIR=stage, ABS_URL=upstream,
                     ABS_TOKEN="test", ABS_LIBRARY_ID="books", QBIT_URL=upstream, QBIT_USERNAME="test",
                     QBIT_PASSWORD="test", SLSKD_URL=upstream, SLSKD_API_KEY="test")
     def start():
@@ -143,6 +145,16 @@ with tempfile.TemporaryDirectory() as temp:
         assert all(rows[i]["state"]=="failed" for i in range(4,8)), rows
         assert rows[8]["state"]=="requested" and not list(stage.iterdir())
         assert not list((library/"Book 6 [librivox:6]").iterdir())
+        subprocess.run(["python3", "tools/approve_audio.py", str(inbox), "librivox:8",
+                        "Approved export", "test.mp3", "--rights", "fixture",
+                        "--export-index", str(index)], check=True)
+        for _ in range(85):
+            row = next(j for j in call("activity") if j["external_id"]=="8")
+            if row["state"]=="completed":
+                break
+            time.sleep(.5)
+        assert row["source"]=="audiobook-dl" and row["item_id"], row
+        assert call("sources?q=export")["results"][0]["key"]=="librivox:8"
         print("Pipeline smoke test passed")
     finally:
         proc.terminate()

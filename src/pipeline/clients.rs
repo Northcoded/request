@@ -125,7 +125,7 @@ impl Clients {
     }
     pub(super) async fn poll(&self, s: &Source) -> Result<Option<(i64, Option<i64>, bool)>> {
         match s.engine.as_str() {
-            "local" => Ok(Some((s.size(), None, true))),
+            "local" | "audiobook-dl" => Ok(Some((s.size(), None, true))),
             "qbittorrent" => {
                 let result = read(self.qb(false).await?.query(&[("hashes", &s.hash)])).await;
                 if result.is_err() {

@@ -7,6 +7,7 @@ use tokio::sync::Mutex;
 pub struct Client {
     http: reqwest::Client,
     last: Arc<Mutex<Option<Instant>>>,
+    audio_last: Arc<Mutex<Option<Instant>>>,
 }
 impl Client {
     pub fn new() -> Result<Self, reqwest::Error> {
@@ -16,6 +17,7 @@ impl Client {
                 .redirect(reqwest::redirect::Policy::none())
                 .user_agent("Request/0.1 (https://github.com/nickmackenzie1/request)")
                 .build()?,
+            audio_last: Arc::new(Mutex::new(None)),
             last: Arc::new(Mutex::new(None)),
         })
     }
@@ -78,7 +80,7 @@ pub async fn public_domain(Extension(client): Extension<Client>, Query(query): Q
         return Err((StatusCode::BAD_REQUEST, "Enter 2–120 characters"));
     }
     {
-        let mut last = client.last.lock().await;
+        let mut last = client.audio_last.lock().await;
         if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return Err((StatusCode::TOO_MANY_REQUESTS, "Please wait before searching again"));
         }

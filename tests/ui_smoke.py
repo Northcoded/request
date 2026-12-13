@@ -23,6 +23,9 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             dict(id="342", title="Dracula", language="English", totaltime="13:00",
                  authors=[dict(first_name="Bram", last_name="Stoker")])
         ]))
+        ctx.route("**/api/v1/providers", lambda route: route.fulfill(json=[dict(id="audiobookbay", discovery=True)]))
+        ctx.route("**/api/v1/audiobooks/audiobookbay**", lambda route: route.fulfill(json=[
+            dict(title="Listing fixture", url="https://audiobookbay.lu/fixture")]))
         p, q = ctx.new_page(), ctx.new_page()
         for tab in [p, q]:
             tab.set_default_timeout(7000)
@@ -46,6 +49,18 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text('Attempt 2',exact=False).first.wait_for()
         p.get_by_text('Timeline').first.click()
         p.get_by_text('requested ·',exact=False).first.wait_for()
+        ctx.route("**/api/v1/books/search**", lambda route: route.fulfill(status=503))
+        ctx.route("**/api/v1/sources**", lambda route: route.fulfill(json=dict(
+            enabled=True, results=[dict(key="librivox:342", title="Dracula", engine="audiobook-dl"),
+                                   dict(key="librivox:987", title="Another reading", engine="local")])))
+        p.get_by_role("button", name="Catalog", exact=True).click()
+        p.get_by_role("button", name="All sources", exact=True).click()
+        p.get_by_text("Open Library unavailable", exact=False).wait_for()
+        p.locator(".card").filter(has_text="audiobook-dl").wait_for()
+        p.locator(".card").filter(has_text="Another reading").wait_for()
+        assert p.locator(".card").count() == 2
+        assert "Bram Stoker" in p.locator(".card").filter(has_text="Dracula").inner_text()
+        p.get_by_text("Listing fixture", exact=False).wait_for()
         assert not errors, errors
         browser.close()
     finally:

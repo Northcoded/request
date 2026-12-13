@@ -54,3 +54,23 @@ After completion the worker copies into private staging, verifies ordered files 
 ## Reproducible checks
 
 On Linux with Rust stable, Python 3, FFmpeg and FFprobe run `cargo build --locked`, `cargo test --locked`, `cargo clippy --locked -- -D warnings`, `python3 tests/queue_smoke.py` and `python3 tests/pipeline_smoke.py`. The pipeline test uses temporary folders, a generated MP3 and loopback client fixtures. It exercises both submissions, progress, restart, ranking, malformed input, conflicts, checksums and scan reconciliation. Real service compatibility needs a controlled test on your versions. For the frontend run `npm ci && npm run check && npm run build` in web, then `python3 tests/ui_smoke.py` from the repository root with Playwright Chromium installed.
+
+## Unified search and audiobook-dl exports
+
+All sources searches Open Library, LibriVox and the approved catalog independently. The browser displays successful results even if another provider fails. A provider ID identifies a single result. An Open Library work and a LibriVox recording of that work remain separate. Approved matches appear first. Select Approved for local catalog results only.
+
+The optional [audiobook-dl](https://github.com/jo1gi/audiobook-dl) integration accepts completed, authorized DRM-free exports from that tool or another personal collection. Request does not launch the downloader, log in to storefronts or copy subscription and loan credentials. It does not search commercial catalogs. Check your permission to keep and share each recording.
+
+1. Follow the acquisition setup above. Create a separate, operator-controlled directory for the export index, outside the inbox, staging and library. Keep the index inaccessible to download clients. Set HOST_EXPORT_INDEX to its absolute path. The exports overlay sets REQUEST_EXPORT_INDEX inside the container. Without this setting, live indexing is off. For an export-only installation use a file containing `[]` as HOST_SOURCE_CATALOG.
+2. Add the overlay to the same Compose project with `podman compose -f compose.yaml -f deploy/acquisition.compose.yaml -f deploy/exports.compose.yaml up -d --build`. Keep the existing stack name, ports and data volume. The app needs read access to the index and audio. The helper creates private records by default. Grant the mapped service user read access via a dedicated group or ACL where needed.
+3. Finish exporting into the inbox before approving files. Pass the exact request key and all tracks in playback order. For example, in a shell with the two host paths defined, replace the example title, key and filenames below.
+
+```sh
+python3 tools/approve_audio.py "$HOST_AUDIO_INBOX" librivox:42 "Example recording" \
+  "Example/01.mp3" "Example/02.mp3" --rights "Authorized personal copy" \
+  --export-index "$HOST_EXPORT_INDEX"
+```
+
+The helper hashes the files and atomically publishes one record. Repeating the identical command yields the same filename. The worker refreshes the catalog every ten seconds and rechecks unmatched jobs about every fifteen seconds. Search again to see the updated list. This can fulfill an existing request immediately. Files remain subject to checksum and audio verification before import.
+
+Only use this directory for helper-generated JSON. An unreadable or invalid update leaves the last valid catalog active and logs an error. Fix the record and wait for a refresh. To withdraw approval, stop the worker before removing the record and confirm the catalog after restarting. Client transfers already submitted must be managed in the client.
