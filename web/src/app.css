@@ -905,3 +905,4 @@ h2[id] {
   .recording {grid-template-columns:48px minmax(0,1fr);gap:14px;padding:16px}
   .recording button {grid-column:2}
 }
+.recording .spine {position:relative;overflow:hidden;width:100%}.recording .spine .binding {position:absolute;inset:0;font-size:11px}.recording .spine img {height:100%;object-fit:cover}.recording {margin-top:14px}

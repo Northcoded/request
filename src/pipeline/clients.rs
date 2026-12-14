@@ -86,7 +86,7 @@ impl Clients {
             );
         }
         let url = endpoint("QBIT", &format!("/api/v2/torrents/{action}"))?;
-        let req = if action == "add" {
+        let req = if matches!(action, "add" | "delete" | "stop" | "pause") {
             self.http.post(url)
         } else {
             self.http.get(url)
@@ -332,6 +332,16 @@ impl Clients {
                     .and_then(|p| Path::new(p).file_name())
                     .and_then(|n| n.to_str())
                 {
+                    if let Some(author) = item["path"]
+                        .as_str()
+                        .and_then(|p| Path::new(p).parent()?.file_name()?.to_str())
+                    {
+                        shelf
+                            .folders
+                            .entry(format!("{author}/{name}"))
+                            .or_default()
+                            .push(id.to_owned());
+                    }
                     shelf
                         .folders
                         .entry(name.to_owned())
@@ -388,5 +398,166 @@ impl Shelf {
             return Err("Multiple library matches");
         }
         Ok(ids.into_iter().next().cloned())
+    }
+}
+
+impl Clients {
+    pub(super) async fn stop_transfer(
+        &self,
+        db: &SqlitePool,
+        j: &Job,
+        restart: bool,
+    ) -> Result<bool> {
+        if !j.sent {
+            return Ok(false);
+        }
+        if !j.managed {
+            return Err("Transfer ownership unknown. Manage it in the download client.");
+        }
+        if j.key.starts_with("bay:") {
+            let hash = j
+                .fingerprint
+                .as_deref()
+                .and_then(|v| v.strip_prefix("bt:"))
+                .filter(|v| hex(v, 40))
+                .ok_or(INVALID)?;
+            if j.key != format!("bay:{:x}", Sha256::digest(hash.as_bytes())) {
+                return Err(INVALID);
+            }
+            let data = self.qb_data("info", hash).await?;
+            if let Some(t) = data
+                .as_array()
+                .ok_or(INVALID)?
+                .iter()
+                .find(|v| v["hash"] == hash)
+            {
+                if t["save_path"].as_str().is_none_or(|p| {
+                    p.trim_end_matches('/') != env("QBIT_SAVE_PATH").trim_end_matches('/')
+                }) {
+                    return Err("Torrent moved. Manage it in qBittorrent.");
+                }
+                let mut purge = false;
+                let mut mixed = false;
+                if !restart && t["progress"].as_f64().is_some_and(|p| p < 1.0) {
+                    let stop = self
+                        .qb_api("stop")
+                        .await?
+                        .form(&[("hashes", hash)])
+                        .send()
+                        .await
+                        .map_err(|_| NETWORK)?;
+                    if stop.status() == reqwest::StatusCode::NOT_FOUND {
+                        send(self.qb_api("pause").await?.form(&[("hashes", hash)])).await?;
+                    } else if !stop.status().is_success() {
+                        return Err("Could not stop qBittorrent");
+                    }
+                    let paused = self.qb_data("info", hash).await?;
+                    if !paused.as_array().ok_or(INVALID)?.iter().any(|v| {
+                        v["hash"] == hash
+                            && matches!(v["state"].as_str(), Some("stoppedDL" | "pausedDL"))
+                    }) {
+                        return Err("Check the stopped torrent before cleanup");
+                    }
+                    let data = self.qb_data("files", hash).await?;
+                    let files = data.as_array().ok_or(INVALID)?;
+                    purge = !files.is_empty()
+                        && files.iter().all(|f| {
+                            f["progress"]
+                                .as_f64()
+                                .is_some_and(|p| (0.0..1.0).contains(&p))
+                        });
+                    mixed = !purge
+                        && files
+                            .iter()
+                            .any(|f| f["progress"].as_f64().is_some_and(|p| p < 1.0));
+                }
+                send(self.qb_api("delete").await?.form(&[
+                    ("hashes", hash),
+                    ("deleteFiles", if purge { "true" } else { "false" }),
+                ]))
+                .await?;
+                if mixed {
+                    return Err(
+                        "Torrent stopped. Partial files kept with completed files to prevent data loss.",
+                    );
+                }
+            }
+            return Ok(false);
+        }
+        let mut s = soul::load(db, j).await?;
+        let response = self.soul(&s, false)?.send().await.map_err(|_| NETWORK)?;
+        if !response.status().is_success() {
+            return Err("Could not confirm the slskd transfer. Check slskd.");
+        }
+        let data = decode(response).await?;
+        let files: Vec<_> = data["directories"]
+            .as_array()
+            .ok_or(INVALID)?
+            .iter()
+            .flat_map(|d| d["files"].as_array().into_iter().flatten())
+            .collect();
+        let mut cleanup_failed = false;
+        let mut finished = std::collections::HashSet::new();
+        for t in &s.tracks {
+            let mut hits = files
+                .iter()
+                .filter(|f| f["filename"] == t.remote && f["size"] == t.bytes);
+            let Some(f) = hits.next() else { continue };
+            if hits.next().is_some() {
+                return Err("Multiple slskd transfers match. Check slskd.");
+            }
+            if f["state"].as_str().ok_or(INVALID)?.contains("Succeeded") {
+                finished.insert(t.remote.clone());
+                continue;
+            }
+            let id = f["id"]
+                .as_str()
+                .filter(|s| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+                .ok_or(INVALID)?;
+            let mut url = endpoint("SLSKD", "/api/v0/transfers/downloads")?;
+            url.path_segments_mut()
+                .map_err(|_| INVALID)?
+                .extend([&s.peer, id]);
+            send(
+                self.http
+                    .delete(url)
+                    .header("X-API-Key", env("SLSKD_API_KEY"))
+                    .query(&[("remove", "true")]),
+            )
+            .await?;
+            if !restart
+                && f["bytesTransferred"]
+                    .as_i64()
+                    .is_some_and(|n| n > 0 && n < t.bytes)
+            {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                let partial = format!("{}/{}", s.peer, t.remote.replace('\\', "/"));
+                if !partial.split('/').all(safe) {
+                    return Err("Unsafe partial file name");
+                }
+                let mut url = endpoint("SLSKD", "/api/v0/files/incomplete/files")?;
+                url.path_segments_mut()
+                    .map_err(|_| INVALID)?
+                    .push(&STANDARD.encode(partial));
+                let result = self
+                    .http
+                    .delete(url)
+                    .header("X-API-Key", env("SLSKD_API_KEY"))
+                    .send()
+                    .await;
+                cleanup_failed |=
+                    !result.is_ok_and(|r| r.status() == reqwest::StatusCode::NO_CONTENT);
+            }
+        }
+        if cleanup_failed {
+            return Err("Transfer stopped. Could not verify partial file cleanup in slskd.");
+        }
+        if restart {
+            s.tracks.retain(|t| !finished.contains(&t.remote));
+            if !s.tracks.is_empty() {
+                self.submit(&s).await?
+            }
+        }
+        Ok(restart)
     }
 }

@@ -1,13 +1,3 @@
-import type { Folder } from "./Soulseek.svelte";
-
-type Listing = { title: string; url: string; details?: string };
-type Match = {
-  title: string;
-  key: string;
-  rank: number;
-  folder?: Folder;
-  listing?: Listing;
-};
 const words = (s: string) =>
   s
     .normalize("NFKD")
@@ -30,38 +20,27 @@ export function friendlyTitle(value: string) {
   );
 }
 
-// Keep different authors, translations and abridgements distinct. Never merge their files.
-export function recordings(
-  query: string,
-  folders: Folder[],
-  listings: Listing[],
-) {
-  const choices = new Map<string, Match>();
-  const term = words(query);
-  function add(
-    raw: string,
-    score: number,
-    source: { folder?: Folder; listing?: Listing },
-  ) {
-    const title = friendlyTitle(raw);
-    const key = words(title);
-    if (!key) return;
-    const rank = score + (key === term ? 20 : key.includes(term) ? 15 : 0);
-    const prev = choices.get(key);
-    if (!prev || rank > prev.rank)
-      choices.set(key, { title, key, rank, ...source });
-  }
-  for (const f of folders) {
-    if (!f.likely) continue;
-    const single = f.files.length === 1 && /\.m4b$/i.test(f.files[0]);
-    add(
-      f.title,
-      (single ? 12 : 0) +
-        (f.free ? 4 : 0) +
-        (/unabridged/i.test(f.title) ? 2 : 0),
-      { folder: f },
-    );
-  }
-  for (const l of listings) add(l.title, 0, { listing: l });
-  return [...choices.values()].sort((a, b) => b.rank - a.rank);
+export function bookQuery(input: string) {
+  const text = input.trim().replace(/^find\s+(?:me\s+)?/i, "");
+  const by = text.match(/^(.+?)\s+by\s+(.+)$/i);
+  return { title: by?.[1] ?? text, author: by?.[2] ?? "" };
+}
+export function rankBooks<
+  T extends { title: string; author_name: string[]; cover_i?: number | null },
+>(input: string, items: T[]) {
+  const { title, author } = bookQuery(input);
+  const score = (b: T) =>
+    Number(words(title) === words(b.title)) * 10 + Number(!!b.cover_i);
+  const seen = new Set<string>();
+  return items
+    .filter(
+      (b) => !author || b.author_name.some((a) => words(a) === words(author)),
+    )
+    .sort((a, b) => score(b) - score(a))
+    .filter((b) => {
+      const key = words(b.title) + "|" + words(b.author_name.join(" "));
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }

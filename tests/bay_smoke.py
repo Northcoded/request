@@ -18,6 +18,10 @@ other = "b" * 40
 save = "/data/request-audio"
 sent = []
 scans = []
+partial="c"*40
+mixed="d"*40
+stopped=set()
+removed={}
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -35,6 +39,16 @@ class Fixture(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         if self.path == "/api/v2/auth/login":
             return self.answer(b"Ok.", True)
+        if self.path in ("/api/v2/torrents/stop","/api/v2/torrents/delete"):
+            args=urllib.parse.parse_qs(body.decode())
+            h=args["hashes"][0]
+            assert h in (partial,mixed)
+            if self.path.endswith("stop"):
+                stopped.add(h)
+            else:
+                assert h in stopped
+                removed[h]=args["deleteFiles"][0]
+            return self.answer(b"Ok.")
         if self.path == "/api/v2/torrents/add":
             assert self.headers["Cookie"] == "SID=test"
             assert ("magnet:?xt=urn:btih:" + torrent).encode() in body
@@ -53,10 +67,15 @@ class Fixture(BaseHTTPRequestHandler):
                 for p in output.iterdir() if scans]})
         if self.path.startswith("/api/v2/torrents/info?hashes="):
             h = self.path.split("=")[1]
+            if h in (mixed,partial):
+                return self.answer([dict(hash=h,state="stoppedDL" if h in stopped else "downloading",
+                    progress=.5,save_path=save,size=100,amount_left=50)])
             if h == torrent and not sent:
                 return self.answer([])
             return self.answer([dict(hash=h, size=total, state="uploading", progress=1,
                 amount_left=0, save_path=save if h == torrent else "/data/unrelated")])
+        if self.path.endswith(partial) or self.path.endswith(mixed):
+            return self.answer([dict(progress=.5),dict(progress=1 if self.path.endswith(mixed) else .4)])
         assert self.path == "/api/v2/torrents/files?hash=" + torrent
         self.answer([dict(name=p.name, size=p.stat().st_size, progress=1, priority=1)
                      for p in inbox.iterdir()])
@@ -117,6 +136,14 @@ with tempfile.TemporaryDirectory() as directory:
         assert len(sent)==len(scans)==len(list(output.iterdir()))==1
         dest = next(output.iterdir())
         assert [p.read_bytes() for p in sorted(dest.iterdir())] == [(inbox/f"{n}.mp3").read_bytes() for n in (2,10)]
+        with sqlite3.connect(root/"request.db") as db:
+            for h in (partial,mixed):
+                rid=db.execute("INSERT INTO media_requests(provider,external_id,title) VALUES('audiobookbay',?,'Fixture')",("bay:"+hashlib.sha256(h.encode()).hexdigest(),)).lastrowid
+                db.execute("INSERT INTO acquisition_jobs(request_id,fingerprint,managed,sent,state,command) VALUES(?,?,1,1,'transferring','remove')",(rid,"bt:"+h))
+        for _ in range(20):
+            if len(removed)==2: break
+            time.sleep(.5)
+        assert removed=={partial:"true",mixed:"false"},removed
         print("Bay transfer and verified import passed")
     finally:
         process.terminate()

@@ -70,6 +70,12 @@ fn hex(s: &str, n: usize) -> bool {
 }
 impl Source {
     fn destination(&self) -> String {
+        if (self.key.starts_with("soul:") || self.key.starts_with("bay:"))
+            && safe(&self.author)
+            && safe(&self.title)
+        {
+            return format!("{}/{}", self.author, self.title);
+        }
         format!("{} [{}]", self.title, self.key.replace('/', "-"))
     }
     fn valid(&self) -> bool {
@@ -356,6 +362,10 @@ pub async fn start(db: SqlitePool) -> Result<Arc<Catalog>> {
 }
 #[derive(sqlx::FromRow)]
 struct Job {
+    managed: bool,
+    command: Option<String>,
+    book_author: Option<String>,
+    title: String,
     id: i64,
     key: String,
     state: String,
@@ -366,9 +376,21 @@ struct Job {
 }
 impl Worker {
     async fn tick(&self) -> Result<()> {
-        let jobs=sqlx::query_as::<_,Job>("SELECT j.id, CASE WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.failures,j.peer_position FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND j.next_poll<=unixepoch() ORDER BY j.next_poll,j.id LIMIT 8").fetch_all(&self.db).await.map_err(|_|DB)?;
+        let jobs=sqlx::query_as::<_,Job>("SELECT j.managed,j.command,r.book_author,r.title,j.id, CASE WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.failures,j.peer_position FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND j.next_poll<=unixepoch() ORDER BY j.next_poll,j.id LIMIT 8").fetch_all(&self.db).await.map_err(|_|DB)?;
         let mut shelf = None;
         for j in jobs {
+            if let Some(cmd) = j.command.as_deref() {
+                let restart = cmd == "restart";
+                match self.clients.stop_transfer(&self.db, &j, restart).await {
+                    Ok(sent) => {
+                        sqlx::query("UPDATE acquisition_jobs SET state=?,removed=?,command=NULL,sent=?,managed=?,bytes_done=0,speed=NULL,peer_position=NULL,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=?").bind(if restart{"queued"}else{"cancelled"}).bind(!restart).bind(sent).bind(sent).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
+                    }
+                    Err(reason) => {
+                        sqlx::query("UPDATE acquisition_jobs SET command=NULL,state='failed',error=?,updated_at=unixepoch() WHERE id=?").bind(format!("Could not {cmd}. {reason}")).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
+                    }
+                }
+                continue;
+            }
             if let Err(reason) = self.step(&j, &mut shelf).await {
                 if reason == DB {
                     return Err(DB);
@@ -379,7 +401,7 @@ impl Worker {
                 {
                     continue;
                 }
-                sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=?")
+                sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=? AND command IS NULL")
  .bind(reason).bind(j.state=="verifying"||reason=="Source changed"||reason=="Transfer failed").bind(j.id).bind(j.state).execute(&self.db).await.map_err(|_|DB)?;
             }
         }
@@ -396,7 +418,12 @@ impl Worker {
         let id = j.id;
         let entries = self.catalog.snapshot();
         let mut selection = if j.key.starts_with("soul:") {
-            Some(soul::load(&self.db, j).await?)
+            let mut s = soul::load(&self.db, j).await?;
+            if let Some(a) = &j.book_author {
+                s.author = a.clone();
+                s.title = j.title.clone();
+            }
+            Some(s)
         } else {
             None
         };
@@ -455,15 +482,20 @@ impl Worker {
                 }
                 let progress = self.clients.poll(s, &self.db, j).await?;
                 if progress.is_none() && !j.sent {
-                    let changed=sqlx::query("UPDATE acquisition_jobs SET sent=1 WHERE id=? AND sent=0 AND state='queued'").bind(id).execute(&self.db).await.map_err(|_|DB)?;
+                    let changed=sqlx::query("UPDATE acquisition_jobs SET sent=1 WHERE id=? AND sent=0 AND state='queued' AND command IS NULL").bind(id).execute(&self.db).await.map_err(|_|DB)?;
                     if changed.rows_affected() == 1 {
-                        self.clients.submit(s).await?
+                        self.clients.submit(s).await?;
+                        sqlx::query("UPDATE acquisition_jobs SET managed=1 WHERE id=?")
+                            .bind(id)
+                            .execute(&self.db)
+                            .await
+                            .map_err(|_| DB)?;
                     }
                     return Ok(());
                 }
                 let (done, speed, complete) =
                     progress.ok_or("Waiting for client acknowledgement")?;
-                sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_done=?,speed=?,sent=1,error=NULL,failures=0,updated_at=unixepoch(),next_poll=unixepoch()+2 WHERE id=? AND state IN ('queued','transferring')").bind(if complete{"verifying"}else{"transferring"}).bind(done).bind(speed).bind(id).execute(&self.db).await.map_err(|_|DB)?;
+                sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_done=?,speed=?,sent=1,error=NULL,failures=0,updated_at=unixepoch(),next_poll=unixepoch()+2 WHERE id=? AND command IS NULL AND state IN ('queued','transferring')").bind(if complete{"verifying"}else{"transferring"}).bind(done).bind(speed).bind(id).execute(&self.db).await.map_err(|_|DB)?;
             }
             "verifying" => {
                 if j.key.starts_with("soul:") {

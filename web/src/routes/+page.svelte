@@ -16,7 +16,11 @@
     RefreshCw,
   } from "lucide-svelte";
   import Soulseek, { type Folder } from "./Soulseek.svelte";
-  import { friendlyTitle, recordings } from "./recordings";
+  import {
+    friendlyTitle,
+    bookQuery as parseBook,
+    rankBooks,
+  } from "./recordings";
   import Discovery from "./Discovery.svelte";
   import { onMount } from "svelte";
   import "../app.css";
@@ -146,6 +150,9 @@
     authors: { first_name: string; last_name: string }[];
   };
   type Job = {
+    managed?: boolean;
+    command?: string;
+    book_author?: string;
     source: string | null;
     bytes_done: number | null;
     bytes_total: number | null;
@@ -244,7 +251,7 @@
   }
   async function api(path: string, body?: object) {
     const res = await fetch("/api/v1/" + path, {
-      signal: AbortSignal.timeout(16000),
+      signal: AbortSignal.timeout(path === "books/download" ? 65000 : 16000),
       ...(body
         ? {
             method: "POST",
@@ -253,6 +260,16 @@
           }
         : {}),
     });
+    if (!res.ok && path === "books/download")
+      throw Error(
+        res.status === 404
+          ? "No confident recording match. Try More options."
+          : "Couldn’t start the download. Check Activity or try again.",
+      );
+    if (!res.ok && path.startsWith("queue/jobs/"))
+      throw Error(
+        "Couldn’t verify this transfer. Refresh Activity or check your download client.",
+      );
     if (!res.ok && (path === "queue" || path.startsWith("queue/jobs")))
       throw Error("HTTP " + res.status + ".");
     if (!res.ok && path.startsWith("soulseek?"))
@@ -525,32 +542,63 @@
   const simple = $derived(focused && !advanced);
   let submitted = $state("");
   let listings = $state<Listing[]>([]);
-  const choices = $derived(
-    recordings(
-      submitted,
-      directSoul ? folders : [],
-      listings.filter(
-        (item) =>
-          directBay || approvals.some((a) => a.url === listingId(item.url)),
-      ),
-    ),
-  );
-  function choose(item: (typeof choices)[number]) {
-    if (item.folder) return downloadFolder(item.folder);
-    const listing = item.listing;
-    if (!listing) return;
-    const approved = approvals.find((a) => a.url === listingId(listing.url));
-    return getListing(approved ?? listing, !approved);
+  let resolving = $state(""),
+    downloadError = $state("");
+  const canSoul = $derived(prefs.soul && directSoul);
+  const canBay = $derived(prefs.bay && directBay);
+  async function downloadBook(book: Book) {
+    if (busy) return;
+    busy = true;
+    resolving = book.title;
+    downloadError = "";
+    try {
+      const row: Job = await api("books/download", {
+        title: book.title,
+        author: book.author_name[0],
+        soul: canSoul,
+        bay: canBay,
+        authorized: true,
+      });
+      const cover = bookCover(book);
+      if (cover) requestedCovers[row.external_id] = cover;
+      if (selected === "Catalog") navigate("Activity");
+      await refresh();
+    } catch (e) {
+      downloadError = book.title + " · " + message(e);
+    } finally {
+      busy = false;
+      resolving = "";
+    }
   }
   function toggleOptions() {
     advanced = !advanced;
-    if (!advanced && mode !== "all") {
-      mode = "all";
-      if (!searchedAll && submitted) {
-        if (selected === "Catalog") void searchBooks();
-        else changeMode("all");
-      }
-    }
+    mode = "all";
+    if (selected === "Catalog" && submitted) void searchBooks();
+    else changeMode("all");
+  }
+  function manage(job: Job, command: string) {
+    const active =
+      ["queued", "transferring"].includes(job.state) ||
+      (job.state === "failed" &&
+        job.managed &&
+        !job.error?.startsWith("Could not remove."));
+    const question =
+      command === "restart"
+        ? "Restart this transfer?"
+        : active
+          ? "Cancel this transfer and remove unfinished files where possible? Completed books will be kept."
+          : "Remove this entry from Activity? Library files will be kept.";
+    if (window.confirm(question))
+      void mutate("queue/jobs/" + job.job_id + "/" + command);
+  }
+  function searchAgain(job: Job) {
+    advanced = false;
+    find(
+      job.book_author
+        ? job.title + " by " + job.book_author
+        : friendlyTitle(job.title),
+      "all",
+    );
   }
   async function downloadFolder(f: Folder) {
     if (
@@ -650,7 +698,11 @@
           ? "Saved to the household queue."
           : path.endsWith("retry")
             ? "Requested again."
-            : "Request cancelled.";
+            : path.endsWith("remove")
+              ? "Removal requested."
+              : path.endsWith("restart")
+                ? "Restart requested."
+                : "Request cancelled.";
     } catch (e) {
       notice = message(e);
     } finally {
@@ -773,6 +825,23 @@
     if (id !== generation) return;
     if (simple || (focused && !["all", "bay", "soul"].includes(mode)))
       mode = "all";
+    if (simple) {
+      downloadError = "";
+      const input = submitted;
+      const { title, author } = parseBook(input);
+      const params = new URLSearchParams({ q: title });
+      if (author) params.set("author", author);
+      try {
+        const found: Book[] = await api("books/search?" + params);
+        if (generation === id) books = rankBooks(input, found);
+      } catch {
+        if (generation === id)
+          error = "Book search is unavailable. Try again or open More options.";
+      } finally {
+        if (generation === id) loading = false;
+      }
+      return;
+    }
     searchedAll = mode === "all";
     const term = normalize(submitted);
     const query = encodeURIComponent(submitted);
@@ -802,27 +871,7 @@
     if (prefs.soul && soulEnabled && (mode === "all" || mode === "soul")) {
       soulLoading = true;
       searches.push(
-        (async () => {
-          const term = submitted;
-          if (
-            simple &&
-            term.length <= 110 &&
-            !/\baudio\s*books?\b/i.test(term)
-          ) {
-            const matches: Folder[] = await api(
-              "soulseek?q=" + encodeURIComponent(term + " audiobook"),
-            );
-            if (id !== generation || matches.some((f) => f.likely))
-              return matches;
-            const broad: Folder[] = await api("soulseek?q=" + query).catch(
-              () => [],
-            );
-            return [
-              ...new Map([...broad, ...matches].map((f) => [f.id, f])).values(),
-            ];
-          }
-          return api("soulseek?q=" + query);
-        })()
+        api("soulseek?q=" + query)
           .then((items: Folder[]) => {
             if (id === generation) {
               folders = items;
@@ -1234,6 +1283,8 @@
   </span>
 {/snippet}
 <main>
+  {#if resolving}<p role="status">Finding a recording of “{resolving}”…</p>{/if}
+  {#if downloadError}<p role="alert">{downloadError}</p>{/if}
   {#if selected !== "Activity"}{@render warning()}{/if}
   {#if selected === "Discover"}
     <section class="hero" aria-label="Featured classics">
@@ -1338,60 +1389,60 @@
         </div>
       {:else}
         {#if loading}<p role="status">Finding audiobooks for “{submitted}”…</p>
-        {:else if !choices.length}
+        {:else if !books.length}
           <p role="status">
-            {folders.length || listings.length
-              ? "No clear match. Try adding the author or check More options."
-              : error
-                ? "We couldn’t finish the search. Please try again."
-                : "No matches for “" +
-                  submitted +
-                  "”. Try a shorter title or add the author."}
+            {error ||
+              "No books found. Try a shorter title or check the author’s spelling."}
           </p>
-          <button class="soft" onclick={searchBooks}>Try again</button>
+          {#if error}<button class="soft" onclick={searchBooks}>
+              Try again
+            </button>{/if}
         {:else}
           <p>Results for “{submitted}”</p>
-          {#if soulNotice || bayNotice}<p role="alert">
-              {soulNotice || bayNotice}
-            </p>{/if}
-          {#each choices.slice(0, shown) as item (item.key)}
-            {@const match = picks.find((p) => normalize(p[0]) === item.key)}
+          <small>
+            Only download recordings you have permission to use.{canBay
+              ? " Torrent downloads can also share files with others."
+              : ""}
+          </small>
+          {#each books.slice(0, shown) as book (book.key)}
             {@const existing = queue?.requests.find(
               (j) =>
-                !["failed", "cancelled"].includes(j.state) &&
-                ((item.folder && item.folder.id === j.external_id) ||
-                  (item.listing &&
-                    j.listing &&
-                    listingId(item.listing.url) === listingId(j.listing))),
+                j.book_author &&
+                normalize(j.book_author) ===
+                  normalize(book.author_name[0] ?? "") &&
+                normalize(j.title) === normalize(book.title) &&
+                !["failed", "cancelled"].includes(j.state),
             )}
             <article class="recording">
               <div class="spine">
-                {#if match}<img src={match[5]} alt="" />{:else}<Headphones
-                    size={25}
-                  />{/if}
+                {@render jacket(book.title, bookCover(book))}
               </div>
               <div>
-                <h2>{item.title}</h2>
-                {#if match}<small>{match[1]}</small>{/if}
+                <h2>{book.title}</h2>
+                <span>
+                  {book.author_name.join(", ") || "Unknown author"}
+                </span><small>{book.first_publish_year ?? ""}</small>
               </div>
               {#if existing}<button
                   class="soft"
                   onclick={() => navigate("Activity")}
                 >
                   {existing.state === "completed"
-                    ? "View in Activity"
-                    : "Already requested"}
+                    ? "In library"
+                    : "View progress"}
                 </button>
+              {:else if !book.author_name.length}<small>Author unknown</small>
+              {:else if !canBay && !canSoul}<small>Downloads disabled</small>
               {:else}<button
                   class="primary"
                   disabled={busy || !queue?.enabled}
-                  onclick={() => choose(item)}
+                  onclick={() => downloadBook(book)}
                 >
-                  Request book
+                  {resolving === book.title ? "Finding recording…" : "Download"}
                 </button>{/if}
             </article>
           {/each}
-          {#if choices.length > shown}<button
+          {#if books.length > shown}<button
               class="soft"
               onclick={() => (shown += 5)}
             >
@@ -1684,24 +1735,48 @@
               >
                 Timeline
               </button>
-              {#if ["requested", "awaiting_selection"].includes(job.state)}<button
-                  onclick={() => find(job.title, "all")}
-                >
-                  {focused ? "Find a recording" : "Review releases"}
-                </button>{/if}
-              {#if job.state === "requested"}<button
-                  disabled={busy}
-                  onclick={() => mutate("activity/" + job.job_id + "/cancel")}
-                >
-                  Cancel
-                </button>
-              {:else if ["cancelled", "failed"].includes(job.state) && !activity.some((other) => other.provider === job.provider && other.external_id === job.external_id && other.job_id > job.job_id)}
-                <button
-                  disabled={busy}
-                  onclick={() => mutate("activity/" + job.job_id + "/retry")}
-                >
-                  Retry
-                </button>{/if}
+              {#if job.command}<small>
+                  {job.command === "remove" ? "Removing…" : "Restarting…"}
+                </small>
+              {:else}
+                <button onclick={() => searchAgain(job)}>Search again</button>
+                {#if ["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider)}
+                  <button
+                    disabled={busy}
+                    onclick={() => manage(job, "restart")}
+                  >
+                    Restart
+                  </button>
+                {/if}
+                {#if terminal.includes(job.state) || job.state === "requested" || (["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider))}
+                  <button disabled={busy} onclick={() => manage(job, "remove")}>
+                    Remove
+                  </button>
+                {/if}
+                {#if !focused && ["requested", "awaiting_selection"].includes(job.state)}<button
+                    onclick={() => find(job.title, "all")}
+                  >
+                    {focused ? "Find a recording" : "Review releases"}
+                  </button>{/if}
+                {#if job.state === "requested"}<button
+                    disabled={busy}
+                    onclick={() => mutate("activity/" + job.job_id + "/cancel")}
+                  >
+                    Cancel
+                  </button>
+                {:else if ["cancelled", "failed"].includes(job.state) && !activity.some((other) => other.provider === job.provider && other.external_id === job.external_id && other.job_id > job.job_id)}
+                  <button
+                    disabled={busy}
+                    onclick={() =>
+                      job.state === "failed" &&
+                      job.managed &&
+                      ["slskd", "audiobookbay"].includes(job.provider) &&
+                      !job.error?.startsWith("Could not remove.")
+                        ? manage(job, "restart")
+                        : mutate("activity/" + job.job_id + "/retry")}
+                  >
+                    {focused ? "Restart" : "Retry"}
+                  </button>{/if}{/if}
             </div>
             {#if history[job.job_id]}<ol class="timeline">
                 {#each [...history[job.job_id]].reverse() as event}<li>
@@ -1766,7 +1841,7 @@
           <small>
             {advanced
               ? "Source details are visible."
-              : "Request picks a recording for each title."}
+              : "Choose a book and Request will find a recording."}
           </small>
         </div>
         <button class="soft" onclick={toggleOptions}>

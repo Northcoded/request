@@ -11,12 +11,12 @@ use std::{
 
 #[derive(Deserialize)]
 pub struct SearchQuery {
-    q: String,
+    pub(crate) q: String,
 }
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct ResultItem {
-    title: String,
-    url: String,
+    pub(crate) title: String,
+    pub(crate) url: String,
     cover: Option<String>,
     details: Option<String>,
 }
@@ -285,8 +285,10 @@ fn listing_hash(html: &str) -> Option<String> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Select {
-    url: String,
-    authorized: bool,
+    #[serde(skip)]
+    pub(crate) book: Option<(String, String)>,
+    pub(crate) url: String,
+    pub(crate) authorized: bool,
 }
 pub async fn select(
     axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>,
@@ -334,10 +336,11 @@ pub async fn select(
     while title.len() > 135 {
         title.pop();
     }
-    crate::acquisition::insert_request(
+    crate::acquisition::insert_book(
         &db,
         crate::acquisition::NewRequest { key, title },
         Some((format!("bt:{hash}"), url)),
+        input.book,
     )
     .await
 }

@@ -148,23 +148,22 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             if r.request.method=="POST":
                 assert r.request.post_data_json==dict(id="folder",authorized=True)
                 return r.fulfill(json=dict(state="requested"))
-            assert "Dracula%20audiobook" in r.request.url
+            assert "Dracula" in r.request.url
             row=dict(id="folder",title="Bram Stoker · Dracula",peer="reader",free=True,
                      queue=3,speed=5000000,bytes=250000000,files=["02.mp3","10.mp3"],likely=True)
             r.fulfill(json=[row,dict(row,id="song",title="DJ Edit",likely=False)])
         p.route("**/api/v1/soulseek**",soul)
+        p.route("**/api/v1/books/search**",lambda r:r.fulfill(json=[dict(key="/works/OL1W",title="Dracula",author_name=["Bram Stoker"])]))
         p.reload(wait_until="networkidle")
         p.get_by_label("Search catalog").fill("Dracula")
         p.get_by_label("Search catalog").press("Enter")
         p.get_by_role("button",name="More options").wait_for()
         p.locator(".recording").first.wait_for()
-        assert p.get_by_text("Request book",exact=True).count()==2
+        assert p.get_by_text("Download",exact=True).count()==1
         assert not p.get_by_role("button",name="Soulseek",exact=True).count()
         assert not p.get_by_text("Slot available").count()
         assert p.evaluate("document.documentElement.scrollWidth") <= 360
-        p.once("dialog",lambda d:d.dismiss())
-        p.get_by_text("Request book",exact=True).first.click()
-        assert calls==["GET"]
+        assert not calls
         p.get_by_role("button",name="More options").click()
         p.get_by_text("Slot available").wait_for()
         assert not p.get_by_text("DJ Edit").count()
@@ -191,26 +190,23 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_label("Show other sources").uncheck()
         p.get_by_text("Save preferences",exact=True).click()
         p.route("**/api/v1/audiobooks/audiobookbay?*",lambda r:r.fulfill(status=502))
-        queries=[]
-        def fallback(r):
-            if r.request.method=="POST":
-                assert r.request.post_data_json==dict(id="single",authorized=True)
-                queries.append("selected")
-                return r.fulfill(json=dict(state="requested"))
-            queries.append(r.request.url.split("?q=")[1])
-            row=dict(id="parts",title="North",peer="reader",free=True,queue=1,
-                     speed=5000000,bytes=250000000,files=["02.mp3","10.mp3"],likely=True)
-            r.fulfill(json=[] if len(queries)==1 else [row,dict(row,id="single",title="North [M4B]",files=["North.m4b"])])
-        p.route("**/api/v1/soulseek**",fallback)
-        p.get_by_label("Search catalog").fill("North")
+        requests=[]
+        def works(r):
+            assert "q=It&author=Stephen+King" in r.request.url
+            r.fulfill(json=[dict(key="/works/OL2W",title="It",author_name=["Someone Else"]),
+                            dict(key="/works/OL3W",title="It",author_name=["Stephen King"],first_publish_year=1986)])
+        def download(r):
+            requests.append(r.request.post_data_json)
+            r.fulfill(json=dict(state="requested",external_id="soul:test"))
+        p.route("**/api/v1/books/search**",works)
+        p.route("**/api/v1/books/download",download)
+        p.get_by_label("Search catalog").fill("It by Stephen King")
         p.get_by_label("Search catalog").press("Enter")
-        p.get_by_text("Request book",exact=True).wait_for()
-        assert queries==["North%20audiobook","North"]
-        assert not p.get_by_text("AudiobookBay unavailable",exact=False).count()
-        p.once("dialog",lambda d:d.accept())
-        p.get_by_text("Request book",exact=True).click()
+        p.get_by_text("Stephen King",exact=True).wait_for()
+        assert not p.get_by_text("Someone Else").count()
+        p.get_by_text("Download",exact=True).click()
         p.locator("h1").filter(has_text="Activity").wait_for()
-        assert queries[-1]=="selected"
+        assert requests==[dict(title="It",author="Stephen King",bay=True,soul=True,authorized=True)]
         assert not errors, errors
         browser.close()
     finally:

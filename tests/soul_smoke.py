@@ -1,5 +1,7 @@
 """Run after building Request. No external clients or peer connections."""
 import json
+import base64
+import urllib.parse
 import os
 import socket
 import subprocess
@@ -12,6 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sent, scans, positions = [], [], []
+deletes=[]
+partial=False
 
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self,*args):
@@ -22,6 +26,18 @@ class Fixture(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(value).encode())
 
+    def do_DELETE(self):
+        assert self.headers["X-API-Key"]=="test"
+        if "/incomplete/files/" in self.path:
+            name=base64.b64decode(urllib.parse.unquote(self.path.split("/")[-1])).decode()
+            assert name=="reader/Audiobooks/Bram Stoker/Dracula/10.mp3",name
+            deletes.append("partial")
+        else:
+            assert self.path=="/api/v0/transfers/downloads/reader/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?remove=true"
+            deletes.append("transfer")
+        self.send_response(204)
+        self.end_headers()
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length",0)))
         if self.path=="/api/libraries/books/scan":
@@ -31,14 +47,14 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path=="/api/v0/searches":
             return self.answer(dict(id="abcd"))
         assert self.path=="/api/v0/transfers/downloads/reader"
-        assert json.loads(body)==tracks
+        assert json.loads(body)==(tracks[1:] if partial and sent else tracks)
         sent.append(True)
         self.answer({})
 
     def do_GET(self):
         if self.path.startswith("/api/libraries/books/items?"):
             return self.answer({"results":[dict(id="added",path=str(p),mediaType="book",
-                media=dict(numAudioFiles=2)) for p in output.iterdir() if scans]})
+                media=dict(numAudioFiles=2)) for p in output.glob("*/*") if scans]})
         assert self.headers["X-API-Key"]=="test"
         if self.path=="/api/v0/server":
             return self.answer(dict(isLoggedIn=True))
@@ -53,6 +69,10 @@ class Fixture(BaseHTTPRequestHandler):
             positions.append(True)
             return self.answer(4)
         assert self.path=="/api/v0/transfers/downloads/reader"
+        if sent and partial:
+            return self.answer(dict(directories=[dict(files=[
+                dict(tracks[0],state="Completed, Succeeded",bytesTransferred=tracks[0]["size"]),
+                dict(tracks[1],state="InProgress",bytesTransferred=10,id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")])]))
         if sent and not positions:
             return self.answer(dict(directories=[dict(files=[dict(t,state="Queued, Remotely",
                 id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",bytesTransferred=0) for t in tracks])]))
@@ -69,7 +89,7 @@ with tempfile.TemporaryDirectory() as directory:
         path=soul/"Dracula"/f"{n}.mp3"
         subprocess.run(["ffmpeg","-loglevel","error","-f","lavfi","-i",
             f"sine=frequency={n*100}:duration=1",str(path)],check=True)
-        tracks.append(dict(filename="Audiobooks\\Dracula\\"+path.name,size=path.stat().st_size))
+        tracks.append(dict(filename="Audiobooks\\Bram Stoker\\Dracula\\"+path.name,size=path.stat().st_size))
     fixture=ThreadingHTTPServer(("127.0.0.1",0),Fixture)
     threading.Thread(target=fixture.serve_forever,daemon=True).start()
     upstream=f"http://127.0.0.1:{fixture.server_port}"
@@ -84,11 +104,11 @@ with tempfile.TemporaryDirectory() as directory:
     env.update({"REQUEST_"+k:str(v) for k,v in opts.items()})
     def api(path,data=None,status=200):
         req=urllib.request.Request(f"http://{addr}/api/v1/"+path,
-            data=json.dumps(data).encode() if data else None,headers={"Content-Type":"application/json"})
+            data=json.dumps(data).encode() if data is not None else None,headers={"Content-Type":"application/json"})
         try:
             with urllib.request.urlopen(req) as r:
                 assert r.status==status
-                return json.load(r)
+                return None if status==204 else json.load(r)
         except urllib.error.HTTPError as e:
             assert e.code==status,e
     process=subprocess.Popen(["target/debug/request"],env=env)
@@ -102,6 +122,10 @@ with tempfile.TemporaryDirectory() as directory:
         assert top["files"]==["2.mp3","10.mp3"] and top["likely"] and top["queue"]==2
         api("soulseek",dict(id="unknown",authorized=True),409)
         api("soulseek",dict(id=top["id"],authorized=False),403)
+        request=dict(title="Dracula",author="Bram Stoker",authorized=True,soul=True,bay=False)
+        api("books/download",dict(request,author="Unknown"),404)
+        row=api("books/download",request)
+        assert row["book_author"]=="Bram Stoker"
         body=dict(id=top["id"],authorized=True)
         assert api("soulseek",body)["job_id"]==api("soulseek",body)["job_id"]
         process.terminate()
@@ -117,8 +141,34 @@ with tempfile.TemporaryDirectory() as directory:
         assert queued and job["peer_position"] is None and len(positions)==1
         assert job["item_id"]=="added" and job["bytes_done"]==top["bytes"],job
         assert len(sent)==len(scans)==len(list(output.iterdir()))==1
-        assert [p.read_bytes() for p in sorted(next(output.iterdir()).iterdir())]==[
+        assert [p.read_bytes() for p in sorted((output/"Bram Stoker"/"Dracula").iterdir())]==[
             (soul/"Dracula"/name).read_bytes() for name in top["files"]]
+        api(f"queue/jobs/{job['job_id']}/remove",{},204)
+        assert not api("queue/jobs") and (output/"Bram Stoker"/"Dracula"/"0001.mp3").exists()
+        partial=True
+        sent.clear()
+        scans.clear()
+        # Exercise cancellation in a fresh fixture directory without a matching library item.
+        (output/"Bram Stoker").rename(root/"verified")
+        import sqlite3
+        with sqlite3.connect(root/"request.db") as db:
+            db.execute("UPDATE acquisition_jobs SET state='cancelled' WHERE removed=1")
+        second=api("books/download",request)
+        for command in ("restart","remove"):
+            for _ in range(32):
+                time.sleep(.5)
+                row,=api("queue/jobs")
+                if row["state"]=="transferring" and not row["command"]:
+                    break
+            assert row["state"]=="transferring",row
+            api(f"queue/jobs/{second['job_id']}/{command}",{},204)
+        for _ in range(15):
+            time.sleep(.5)
+            if not api("queue/jobs"):
+                break
+        assert not api("queue/jobs")
+        assert deletes==["transfer","transfer","partial"],deletes
+        assert len(sent)==2
         print("Soulseek grouping, confirmation, restart, transfer and verified import passed")
     finally:
         process.terminate()

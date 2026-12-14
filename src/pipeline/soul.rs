@@ -42,6 +42,8 @@ pub struct Folder {
     #[serde(skip)]
     score: i32,
     #[serde(skip)]
+    directory: String,
+    #[serde(skip)]
     manifest: String,
 }
 type Cache = HashMap<String, (Instant, String)>;
@@ -172,6 +174,7 @@ fn groups(data: &Value, query: &str) -> Result<Vec<Folder>> {
                 speed: peer["uploadSpeed"].as_u64(),
                 likely,
                 score,
+                directory: dir.into(),
                 manifest,
             });
         }
@@ -234,6 +237,8 @@ pub async fn search(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
+    #[serde(skip)]
+    book: Option<(String, String)>,
     id: String,
     authorized: bool,
 }
@@ -258,13 +263,14 @@ pub async fn select(
         .execute(&db)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    acquisition::insert_request(
+    acquisition::insert_book(
         &db,
         acquisition::NewRequest {
             key: source.key,
             title: source.title,
         },
         Some((input.id, String::new())),
+        input.book,
     )
     .await
 }
@@ -288,4 +294,175 @@ pub(super) async fn load(db: &SqlitePool, j: &Job) -> Result<Source> {
     }
     s.key = key;
     Ok(s)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Download {
+    title: String,
+    author: String,
+    soul: bool,
+    bay: bool,
+    authorized: bool,
+}
+
+fn words(value: &str) -> String {
+    value
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// Require a full title phrase and the author. In particular "It" must not
+// select "It Ends With Us", "Bit" or a collection by the same author.
+fn matches_book(label: &str, author_context: &str, title: &str, author: &str) -> bool {
+    let name = format!(" {} ", words(label));
+    let writer = format!(" {author} ");
+    if !format!(" {} ", words(author_context)).contains(&writer) && !name.contains(&writer) {
+        return false;
+    }
+    let rest = name.replace(&writer, " ");
+    let needle = format!(" {title} ");
+    if !rest.contains(&needle) {
+        return false;
+    }
+    let extra = rest.replacen(&needle, " ", 1);
+    extra.split_whitespace().all(|token| {
+        matches!(
+            token,
+            "by" | "unabridged"
+                | "audiobook"
+                | "audiobooks"
+                | "m4b"
+                | "mp3"
+                | "m4a"
+                | "flac"
+                | "opus"
+                | "ogg"
+                | "english"
+                | "audible"
+                | "studios"
+                | "kbps"
+        ) || (token.len() == 4
+            && token
+                .parse::<u16>()
+                .is_ok_and(|year| (1800..=2100).contains(&year)))
+    })
+}
+
+pub async fn download(
+    State(db): State<SqlitePool>,
+    Extension(engine): Extension<Arc<discovery::Engine>>,
+    Json(input): Json<Download>,
+) -> std::result::Result<Json<acquisition::Row>, StatusCode> {
+    use crate::audiobookbay as bay;
+    let soul = input.soul && enabled();
+    let torrent = input.bay && bay::direct_enabled();
+    if !input.authorized || !(soul || torrent) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let title = words(&input.title);
+    let author = words(&input.author);
+    let query = format!("{author} {title}");
+    if title.is_empty() || author.is_empty() || query.chars().count() > 120 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let clean = |s: &str| s.replace(['/', '\\'], " - ").trim().to_owned();
+    let book = Some((clean(&input.title), clean(&input.author)));
+    if !book.as_ref().is_some_and(|(t, a)| safe(t) && safe(a)) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut responded = false;
+    if soul {
+        let mut terms = vec![query.clone()];
+        if query.chars().count() <= 110 {
+            terms.insert(0, format!("{query} audiobook"))
+        }
+        for q in terms {
+            let Ok(Json(folders)) = search(Extension(engine.clone()), Query(Search { q })).await
+            else {
+                continue;
+            };
+            responded = true;
+            let best = folders
+                .iter()
+                .filter(|f| {
+                    let dir = f.directory.rsplit(['/', '\\']).next().unwrap_or_default();
+                    f.likely
+                        && (matches_book(&f.title, &f.directory, &title, &author)
+                            || (f.files.len() > 1
+                                && matches_book(dir, &f.directory, &title, &author)))
+                })
+                .max_by_key(|f| {
+                    (
+                        f.files.len() == 1 && f.files[0].to_lowercase().ends_with(".m4b"),
+                        f.free == Some(true),
+                        f.score,
+                        std::cmp::Reverse(f.queue.unwrap_or(u64::MAX)),
+                        f.speed,
+                    )
+                });
+            if let Some(f) = best {
+                return select(
+                    State(db),
+                    Json(Selection {
+                        id: f.id.clone(),
+                        authorized: true,
+                        book,
+                    }),
+                )
+                .await;
+            }
+        }
+    }
+    if torrent && let Ok(Json(items)) = bay::search(Query(bay::SearchQuery { q: query })).await {
+        responded = true;
+        if let Some(item) = items
+            .into_iter()
+            .find(|i| matches_book(&i.title, "", &title, &author))
+        {
+            return bay::select(
+                State(db),
+                Json(bay::Select {
+                    url: item.url,
+                    authorized: true,
+                    book,
+                }),
+            )
+            .await;
+        }
+    }
+    Err(if responded {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::BAD_GATEWAY
+    })
+}
+
+#[test]
+fn short_book_titles_require_a_distinct_match() {
+    for candidate in [
+        "Stephen King - It (1986).m4b",
+        "It - Stephen King",
+        "Stephen King - IT [Unabridged]",
+    ] {
+        assert!(matches_book(candidate, "", "it", "stephen king"));
+    }
+    for candidate in [
+        "Stephen King - Bit",
+        "Stephen King - It Chapter 2",
+        "It - Other Author",
+        "Stephen King - It Ends With Us",
+        "Stephen King - It collection",
+    ] {
+        assert!(!matches_book(candidate, "", "it", "stephen king"));
+    }
+    assert!(matches_book(
+        "It",
+        "Books/Stephen King/It",
+        "it",
+        "stephen king"
+    ));
 }

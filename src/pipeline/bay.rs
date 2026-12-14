@@ -94,7 +94,7 @@ impl Worker {
             peer: String::new(),
             asin: String::new(),
             audiobookbay: String::new(),
-            author: String::new(),
+            author: j.book_author.clone().unwrap_or_default(),
             narrator: String::new(),
             merge_m4b: false,
         };
@@ -130,7 +130,7 @@ impl Worker {
                         .text("stopped", "false")
                         .text("paused", "false");
                     let req = self.clients.qb_api("add").await?.multipart(form);
-                    let claimed=sqlx::query("UPDATE acquisition_jobs SET sent=1 WHERE id=? AND state='queued' AND sent=0").bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
+                    let claimed=sqlx::query("UPDATE acquisition_jobs SET sent=1 WHERE id=? AND state='queued' AND sent=0 AND command IS NULL").bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
                     if claimed.rows_affected() == 1 {
                         let r = req
                             .send()
@@ -141,6 +141,11 @@ impl Worker {
                         {
                             return Err("Transfer failed");
                         }
+                        sqlx::query("UPDATE acquisition_jobs SET managed=1 WHERE id=?")
+                            .bind(j.id)
+                            .execute(&self.db)
+                            .await
+                            .map_err(|_| DB)?;
                     }
                     return Ok(());
                 };
@@ -167,7 +172,7 @@ impl Worker {
                     && t["progress"].as_f64() == Some(1.)
                     && !state.starts_with("checking")
                     && state != "moving";
-                sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_total=?,bytes_done=?,speed=?,sent=1,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=?")
+                sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_total=?,bytes_done=?,speed=?,sent=1,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=? AND command IS NULL")
                 .bind(if done{"verifying"}else{"transferring"}).bind(total).bind(total-left).bind(t["dlspeed"].as_i64()).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
             }
             "verifying" => {

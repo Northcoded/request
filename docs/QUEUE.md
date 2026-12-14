@@ -11,3 +11,9 @@ All routes below use /api/v1.
 5. POST /activity/{job_id}/cancel for requested jobs or /activity/{job_id}/retry for the latest failed or cancelled job. Refresh on 204 or 409 (stale or invalid action). Prefer job IDs over the legacy request-level cancellation route.
 
 Run cargo test, cargo build and python3 tests/queue_smoke.py. The smoke test uses disposable SQLite storage and loopback only.
+
+## Book selection and transfer management (schema 10)
+
+GET /books/search?q=It&author=Stephen%20King returns book records. POST /books/download accepts JSON with title, author, soul and bay booleans for source choices, and authorized=true. It returns the selected request row, 404 if no confident match was found, or an error when providers are unavailable. The simple view displays progress while the server searches. A queued job survives a restart, an unresolved search does not.
+
+POST /queue/jobs/{job_id}/remove and POST /queue/jobs/{job_id}/restart take a JSON object. A 204 can indicate a pending command. Poll the queue for the outcome. A conflict means the state changed or ownership is unverified. The removed flag hides prior activity while preserving deduplication and history. See DISCOVERY.md for cleanup limitations.

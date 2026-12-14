@@ -121,6 +121,20 @@ impl Worker {
         dest: &Path,
         inbox: &Path,
     ) -> Result<()> {
+        let parent = dest.parent().ok_or(IO)?;
+        if parent != self.library {
+            if parent.parent() != Some(self.library.as_path()) {
+                return Err(IO);
+            }
+            match fs::create_dir(parent) {
+                Ok(()) => (),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(_) => return Err(IO),
+            }
+            if !parent.symlink_metadata().map_err(|_| IO)?.is_dir() {
+                return Err("Unsafe author folder");
+            }
+        }
         // Single writer, private staging root. Only discard known partial track names.
         let stage = self.stage.join(format!("request-{id}-{}", s.fingerprint()));
         if let Ok(meta) = stage.symlink_metadata() {
@@ -199,7 +213,7 @@ impl Worker {
                     .and_then(|f| f.sync_all())
                     .map_err(|_| IO)?;
                 publish_dir(&stage, dest)?;
-                File::open(&self.library)
+                File::open(parent)
                     .and_then(|f| f.sync_all())
                     .map_err(|_| IO)?;
             }

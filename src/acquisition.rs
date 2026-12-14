@@ -184,6 +184,9 @@ pub(crate) fn identity(key: &str) -> Option<(&'static str, &str)> {
 
 #[derive(Serialize, sqlx::FromRow, Debug)]
 pub struct Row {
+    managed: bool,
+    command: Option<String>,
+    book_author: Option<String>,
     source: Option<String>,
     bytes_done: Option<i64>,
     bytes_total: Option<i64>,
@@ -203,7 +206,7 @@ pub struct Row {
     attempt: i64,
     updated_at: i64,
 }
-const ROWS: &str = "SELECT r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.peer_position,j.error,j.item_id,j.fallback_from,j.listing FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
+const ROWS: &str = "SELECT j.managed,j.command,r.book_author,r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.peer_position,j.error,j.item_id,j.fallback_from,j.listing FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
 
 pub async fn create(State(db): State<SqlitePool>, Json(input): Json<NewRequest>) -> Api<Row> {
     guard()?;
@@ -244,6 +247,14 @@ pub(crate) async fn insert_request(
     input: NewRequest,
     pin: Option<(String, String)>,
 ) -> Api<Row> {
+    insert_book(db, input, pin, None).await
+}
+pub(crate) async fn insert_book(
+    db: &SqlitePool,
+    input: NewRequest,
+    pin: Option<(String, String)>,
+    book: Option<(String, String)>,
+) -> Api<Row> {
     let (provider, key) = if input.key.starts_with("bay:")
         && pin.as_ref().is_some_and(|(fp, _)| fp.starts_with("bt:"))
     {
@@ -254,13 +265,14 @@ pub(crate) async fn insert_request(
     } else {
         identity(&input.key).ok_or(StatusCode::BAD_REQUEST)?
     };
-    let title = input.title.trim();
+    let (book_title, author) = book.unzip();
+    let title = book_title.as_deref().unwrap_or(&input.title).trim();
     if title.is_empty() || title.len() > 500 {
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut tx = db.begin().await.map_err(internal)?;
-    sqlx::query("INSERT INTO media_requests(provider,external_id,title) VALUES (?,?,?) ON CONFLICT(provider,external_id) DO NOTHING")
- .bind(provider).bind(key).bind(title).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query("INSERT INTO media_requests(provider,external_id,title,book_author) VALUES (?,?,?,?) ON CONFLICT(provider,external_id) DO NOTHING")
+ .bind(provider).bind(key).bind(title).bind(author).execute(&mut *tx).await.map_err(internal)?;
     let id: i64 =
         sqlx::query_scalar("SELECT id FROM media_requests WHERE provider=? AND external_id=?")
             .bind(provider)
@@ -272,6 +284,11 @@ pub(crate) async fn insert_request(
  SELECT ?,(SELECT count(*) FROM acquisition_jobs WHERE request_id=?),?,?,?
  WHERE NOT EXISTS (SELECT 1 FROM acquisition_jobs WHERE request_id=? AND state NOT IN ('cancelled','failed'))")
  .bind(id).bind(id).bind(pin.as_ref().map(|p|&p.0)).bind(pin.as_ref().map(|p|&p.1).filter(|u|!u.is_empty())).bind(pin.is_some()).bind(id).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query("UPDATE acquisition_jobs SET removed=0 WHERE request_id=? AND state='completed'")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
     let row = sqlx::query_as::<_, Row>(&format!("{ROWS} WHERE r.id=? ORDER BY j.id DESC LIMIT 1"))
         .bind(id)
         .fetch_one(&mut *tx)
@@ -346,7 +363,7 @@ async fn rows(
         ""
     };
     sqlx::query_as(&format!(
-        "{ROWS} WHERE j.id<? {filter} ORDER BY j.id DESC LIMIT 100"
+        "{ROWS} WHERE j.removed=0 AND j.id<? {filter} ORDER BY j.id DESC LIMIT 100"
     ))
     .bind(page.before.unwrap_or(i64::MAX))
     .fetch_all(conn)
@@ -385,7 +402,7 @@ pub async fn snapshot(State(db): State<SqlitePool>) -> Api<Snapshot> {
         .fetch_one(&mut *tx)
         .await
         .map_err(internal)?;
-    let counts=sqlx::query_as::<_,(String,i64)>("SELECT state,count(*) FROM acquisition_jobs j WHERE id=(SELECT max(id) FROM acquisition_jobs WHERE request_id=j.request_id) GROUP BY state").fetch_all(&mut *tx).await.map_err(internal)?.into_iter().collect();
+    let counts=sqlx::query_as::<_,(String,i64)>("SELECT state,count(*) FROM acquisition_jobs j WHERE removed=0 AND id=(SELECT max(id) FROM acquisition_jobs WHERE request_id=j.request_id) GROUP BY state").fetch_all(&mut *tx).await.map_err(internal)?.into_iter().collect();
     let requests = rows(&mut tx, Page::default(), true).await?;
     tx.commit().await.map_err(internal)?;
     Ok(Json(Snapshot {
@@ -547,4 +564,38 @@ mod tests {
         assert_eq!(next.id, first.id);
         assert!(replay(&db, missed[1].id).await.unwrap().is_empty());
     }
+}
+
+pub async fn manage(
+    State(db): State<SqlitePool>,
+    Path((id, action)): Path<(i64, String)>,
+    Json(_): Json<serde_json::Value>,
+) -> Result<StatusCode, StatusCode> {
+    guard()?;
+    if !matches!(action.as_str(), "remove" | "restart") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    // A failed transfer can still have partial files in its client. Only the
+    // latest attempt owns that transfer. Older attempts are history only.
+    let failed=sqlx::query("UPDATE acquisition_jobs SET state='queued',command=?,next_poll=0
+        WHERE id=? AND state='failed' AND managed=1 AND removed=0 AND command IS NULL
+        AND COALESCE(error,'') NOT LIKE 'Could not remove.%'
+        AND id=(SELECT max(newer.id) FROM acquisition_jobs newer WHERE newer.request_id=acquisition_jobs.request_id)
+        AND request_id IN (SELECT id FROM media_requests WHERE provider IN ('slskd','audiobookbay'))")
+        .bind(&action).bind(id).execute(&db).await.map_err(internal)?;
+    if failed.rows_affected() == 1 {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    if action == "remove" {
+        let result=sqlx::query("UPDATE acquisition_jobs SET removed=1,state=CASE WHEN state='requested' THEN 'cancelled' ELSE state END WHERE id=? AND command IS NULL AND state IN ('requested','completed','cancelled','failed')").bind(id).execute(&db).await.map_err(internal)?;
+        if result.rows_affected() == 1 {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+    }
+    let result=sqlx::query("UPDATE acquisition_jobs SET command=?, next_poll=0 WHERE id=? AND command IS NULL AND removed=0 AND state IN ('queued','transferring') AND (managed=1 OR sent=0) AND request_id IN (SELECT id FROM media_requests WHERE provider IN ('slskd','audiobookbay'))").bind(action).bind(id).execute(&db).await.map_err(internal)?;
+    Ok(if result.rows_affected() == 1 {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::CONFLICT
+    })
 }

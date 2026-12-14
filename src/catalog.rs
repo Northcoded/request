@@ -28,6 +28,7 @@ impl Client {
 #[derive(Deserialize)]
 pub struct Search {
     q: String,
+    author: Option<String>,
 }
 #[derive(Deserialize)]
 struct Response {
@@ -66,11 +67,16 @@ pub async fn search(
             "Open Library is temporarily unavailable",
         )
     };
-    let response = client
-        .http
-        .get("https://openlibrary.org/search.json")
+    let request = client.http.get("https://openlibrary.org/search.json");
+    let request = match query.author.as_deref().map(str::trim) {
+        Some(author) if (1..=120).contains(&author.chars().count()) => {
+            request.query(&[("title", q), ("author", author)])
+        }
+        Some(_) => return Err((StatusCode::BAD_REQUEST, "Invalid author")),
+        None => request.query(&[("q", q)]),
+    };
+    let response = request
         .query(&[
-            ("q", q),
             ("limit", "24"),
             ("fields", "key,title,author_name,first_publish_year,cover_i"),
         ])
