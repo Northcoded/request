@@ -117,3 +117,9 @@ Use a title, “It by Stephen King”, “a scary Stephen King audiobook under 1
 - Library shelves use listening history, shared genres, authors and narrators. Weekend listens are five to twelve hours. Next in a series requires the immediately preceding library volume to be finished.
 - Automatic selection favors single M4B recordings and screens compact track numbers and common music labels. Restart resets the stall clock. In simple view use Manage download for the timeline, alternate searches, restart and removal. Removal still requires confirmation.
 - On HTTPS or localhost, open Settings to install Request where supported and opt into household completion and failure alerts. Alert titles include book names on this device. An open app or tab must receive the queue change. There is no background push server. On a plain HTTP LAN address use Downloads for status. The service worker provides an offline connection message and does not cache audiobooks, pages or API data.
+
+## Home, Library and Downloads
+
+Use the search field from any tab, or select its magnifying glass to browse books. Settings stays behind the gear. The Library groups recordings with matching normalized title and author, prioritizing recent listening. Select **All recordings** in a book preview to choose a different narrator. Filtering can find an alternate narrator directly. Different known authors stay separate. Grouping changes the display only and never deletes underlying files or import history.
+
+Cover images use the synced library where possible, then matching catalog artwork and bundled classic covers. A readable title remains when artwork is missing. Refresh Library to retry previously missing art. Search and shelf reads retry once on temporary outages. Download submissions need an explicit retry.

@@ -579,7 +579,10 @@ pub async fn download(
             }
         }
     }
-    if torrent && let Ok(Json(items)) = bay::search(Query(bay::SearchQuery { q: query })).await {
+    if torrent {
+        let Json(items) = bay::search(Query(bay::SearchQuery { q: query }))
+            .await
+            .map_err(|(status, _)| status)?;
         responded = true;
         let mut candidates = items
             .into_iter()

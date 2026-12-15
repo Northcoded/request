@@ -5,9 +5,53 @@ use tokio::sync::Mutex;
 
 const NETWORK: &str = "Client connection failed";
 const INVALID: &str = "Unexpected client response";
+pub(super) const LOGIN_DENIED: &str = "qBittorrent rejected the Web UI username or password. Check QBIT_USERNAME and QBIT_PASSWORD in Arcane.";
+pub(super) const LOGIN_BLOCKED: &str = "qBittorrent blocked login. Wait for the Web UI lockout to expire and check its access settings.";
+pub(super) const LOGIN_COOKIE: &str =
+    "qBittorrent returned no usable session. Check QBIT_URL and any reverse proxy.";
+fn session_cookie(headers: &reqwest::header::HeaderMap) -> Result<String> {
+    let cookies: Vec<_> = headers
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|header| {
+            let pair = header.to_str().ok()?.split(';').next()?.trim();
+            let (key, value) = pair.split_once('=')?;
+            if key.is_empty()
+                || value.is_empty()
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+            {
+                return None;
+            }
+            Some((key, pair))
+        })
+        .collect();
+    let known: Vec<_> = cookies
+        .iter()
+        .filter(|(key, _)| {
+            *key == "SID"
+                || key
+                    .strip_prefix("QBT_SID_")
+                    .is_some_and(|p| p.parse::<u16>().is_ok())
+        })
+        .collect();
+    match known.as_slice() {
+        [(_, pair)] => Ok((*pair).to_string()),
+        [] if cookies.len() == 1 => Ok(cookies[0].1.to_string()),
+        _ => Err(LOGIN_COOKIE),
+    }
+}
+#[derive(Default)]
+struct Session {
+    cookie: Option<String>,
+    rejected: Option<(std::time::Instant, &'static str)>,
+}
+// One configured Web UI per process. The Settings probe shares the worker's
+// session and cooldown so it cannot create a separate retry loop.
+static SESSION: std::sync::LazyLock<Mutex<Session>> = std::sync::LazyLock::new(Default::default);
 pub(super) struct Clients {
     http: Client,
-    sid: Mutex<Option<String>>,
 }
 pub(super) fn endpoint(service: &str, path: &str) -> Result<Url> {
     let base = env(&format!("{service}_URL"));
@@ -49,43 +93,80 @@ impl Clients {
         if env("ABS_TOKEN").is_empty() || !safe(&env("ABS_LIBRARY_ID")) {
             return Err("Missing Audiobookshelf settings");
         }
+        Self::client()
+    }
+    fn client() -> Result<Self> {
         Ok(Self {
             http: Client::builder()
                 .timeout(Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .map_err(|_| NETWORK)?,
-            sid: Mutex::new(None),
         })
     }
-    async fn qb(&self, post: bool) -> Result<RequestBuilder> {
-        self.qb_api(if post { "add" } else { "info" }).await
-    }
     pub(super) async fn qb_api(&self, action: &str) -> Result<RequestBuilder> {
-        let mut sid = self.sid.lock().await;
+        let mut sid = SESSION.lock().await;
         let origin = endpoint("QBIT", "")?.origin().ascii_serialization();
-        if sid.is_none() {
-            let r = send(
-                self.http
-                    .post(endpoint("QBIT", "/api/v2/auth/login")?)
-                    .header("Origin", &origin)
-                    .form(&[
-                        ("username", env("QBIT_USERNAME")),
-                        ("password", env("QBIT_PASSWORD")),
-                    ]),
-            )
-            .await?;
-            *sid = Some(
-                r.headers()
-                    .get_all("set-cookie")
-                    .iter()
-                    .filter_map(|v| v.to_str().ok()?.split(';').next())
-                    .find(|s| s.starts_with("SID="))
-                    .ok_or("qBittorrent login failed")?
-                    .to_string(),
-            );
+        if let Some((since, reason)) = sid.rejected
+            && since.elapsed() < Duration::from_secs(60)
+        {
+            return Err(reason);
         }
-        let url = endpoint("QBIT", &format!("/api/v2/torrents/{action}"))?;
+        if sid.cookie.is_none() {
+            let username = env("QBIT_USERNAME");
+            let password = env("QBIT_PASSWORD");
+            if username.is_empty() || password.is_empty() {
+                return Err(LOGIN_DENIED);
+            }
+            let mut r = self
+                .http
+                .post(endpoint("QBIT", "/api/v2/auth/login")?)
+                .header("Origin", &origin)
+                .header(
+                    "Referer",
+                    format!("{}/", endpoint("QBIT", "")?.as_str().trim_end_matches('/')),
+                )
+                .form(&[("username", username), ("password", password)])
+                .send()
+                .await
+                .map_err(|_| NETWORK)?;
+            let outcome = match r.status().as_u16() {
+                401 => Err(LOGIN_DENIED),
+                403 => Err(LOGIN_BLOCKED),
+                204 => session_cookie(r.headers()),
+                200 => {
+                    let mut body = Vec::new();
+                    while let Some(chunk) = r.chunk().await.map_err(|_| NETWORK)? {
+                        if body.len() + chunk.len() > 256 {
+                            break;
+                        }
+                        body.extend_from_slice(&chunk);
+                    }
+                    match body.trim_ascii() {
+                        b"Ok." => session_cookie(r.headers()),
+                        b"Fails." => Err(LOGIN_DENIED),
+                        _ => Err(LOGIN_COOKIE),
+                    }
+                }
+                500..=599 => return Err(NETWORK),
+                _ => Err(LOGIN_COOKIE),
+            };
+            match outcome {
+                Ok(cookie) => {
+                    sid.cookie = Some(cookie);
+                    sid.rejected = None;
+                }
+                Err(reason) => {
+                    sid.rejected = Some((std::time::Instant::now(), reason));
+                    return Err(reason);
+                }
+            }
+        }
+        let url = if action == "version" {
+            endpoint("QBIT", "/api/v2/app/version")?
+        } else {
+            endpoint("QBIT", &format!("/api/v2/torrents/{action}"))?
+        };
         let req = if matches!(
             action,
             "add" | "delete" | "stop" | "pause" | "start" | "resume"
@@ -96,15 +177,32 @@ impl Clients {
         };
         Ok(req
             .header("Origin", origin)
-            .header("Cookie", sid.as_ref().unwrap()))
+            .header("Cookie", sid.cookie.as_ref().unwrap()))
     }
     pub(super) async fn qb_data(&self, action: &str, hash: &str) -> Result<Value> {
         let key = if action == "files" { "hash" } else { "hashes" };
-        let result = read(self.qb_api(action).await?.query(&[(key, hash)])).await;
-        if result.is_err() {
-            *self.sid.lock().await = None
+        // Only repeat safe reads. Never replay a submission or removal.
+        for attempt in 0..2 {
+            let r = self
+                .qb_api(action)
+                .await?
+                .query(&[(key, hash)])
+                .send()
+                .await
+                .map_err(|_| NETWORK)?;
+            if matches!(r.status().as_u16(), 401 | 403) {
+                SESSION.lock().await.cookie = None;
+                if attempt == 0 {
+                    continue;
+                }
+                return Err(LOGIN_BLOCKED);
+            }
+            if !r.status().is_success() {
+                return Err("Service rejected request");
+            }
+            return decode(r).await;
         }
-        result
+        Err(LOGIN_BLOCKED)
     }
     fn soul(&self, s: &Source, post: bool) -> Result<RequestBuilder> {
         let mut u = endpoint("SLSKD", "/api/v0/transfers/downloads")?;
@@ -121,7 +219,7 @@ impl Clients {
             "qbittorrent" => {
                 let form = reqwest::multipart::Form::new()
                     .text("urls", format!("magnet:?xt=urn:btih:{}", s.hash));
-                let r = send(self.qb(true).await?.multipart(form)).await?;
+                let r = send(self.qb_api("add").await?.multipart(form)).await?;
                 if r.text().await.map_err(|_| NETWORK)?.trim() != "Ok." {
                     return Err("Torrent submission rejected");
                 }
@@ -180,11 +278,7 @@ impl Clients {
         match s.engine.as_str() {
             "local" | "audiobook-dl" => Ok(Some((s.size(), None, true))),
             "qbittorrent" => {
-                let result = read(self.qb(false).await?.query(&[("hashes", &s.hash)])).await;
-                if result.is_err() {
-                    *self.sid.lock().await = None
-                }
-                let data = result?;
+                let data = self.qb_data("info", &s.hash).await?;
                 let Some(t) = data.as_array().ok_or(INVALID)?.iter().find(|v| {
                     v["hash"]
                         .as_str()
@@ -609,5 +703,68 @@ impl Clients {
             }
         }
         Ok(restart)
+    }
+}
+
+pub(crate) async fn test_qbit() -> Result<()> {
+    let client = Clients::client()?;
+    for attempt in 0..2 {
+        let mut r = client
+            .qb_api("version")
+            .await?
+            .send()
+            .await
+            .map_err(|_| NETWORK)?;
+        if matches!(r.status().as_u16(), 401 | 403) {
+            SESSION.lock().await.cookie = None;
+            if attempt == 0 {
+                continue;
+            }
+            return Err(LOGIN_BLOCKED);
+        }
+        if !r.status().is_success() {
+            return Err("Check QBIT_URL. The Web UI version endpoint was unavailable.");
+        }
+        let mut value = Vec::new();
+        while let Some(chunk) = r.chunk().await.map_err(|_| NETWORK)? {
+            if value.len() + chunk.len() > 128 {
+                return Err(LOGIN_COOKIE);
+            }
+            value.extend_from_slice(&chunk);
+        }
+        let text = std::str::from_utf8(&value)
+            .map_err(|_| INVALID)?
+            .trim()
+            .trim_start_matches('v');
+        if text
+            .split('.')
+            .take(2)
+            .filter(|v| v.parse::<u16>().is_ok())
+            .count()
+            == 2
+        {
+            return Ok(());
+        }
+        return Err(LOGIN_COOKIE);
+    }
+    Err(LOGIN_BLOCKED)
+}
+
+#[test]
+fn recognizes_session_formats_without_cookie_attributes() {
+    use reqwest::header::{HeaderMap, HeaderValue, SET_COOKIE};
+    for value in ["SID=legacy", "QBT_SID_8080=modern", "custom_name=abc=="] {
+        let mut h = HeaderMap::new();
+        h.append(
+            SET_COOKIE,
+            HeaderValue::from_str(&format!("{value}; Path=/; HttpOnly")).unwrap(),
+        );
+        assert_eq!(session_cookie(&h).unwrap(), value);
+        h.append(SET_COOKIE, HeaderValue::from_static("proxy=abc"));
+        if value.starts_with("custom") {
+            assert!(session_cookie(&h).is_err())
+        } else {
+            assert_eq!(session_cookie(&h).unwrap(), value)
+        }
     }
 }

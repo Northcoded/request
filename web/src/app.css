@@ -1039,3 +1039,21 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
   font-weight:700;
 }
 .job .primary {display:inline-flex;align-items:center;margin-top:10px}
+
+.lookup .open-search {padding:0;min-width:24px;justify-content:center}
+.lookup input {min-width:0}
+.waiting {display:flex;gap:10px;align-items:center;padding:18px 0;color:var(--muted)}
+.waiting svg {color:var(--accent)}
+.listing {display:flow-root;padding:16px}
+.listing-art {float:left;width:72px;aspect-ratio:2/3;margin:0 16px 8px 0}
+.listing-art .binding {aspect-ratio:2/3}
+.binding:not(:has(img:not([hidden]))) {
+  background:linear-gradient(90deg,#0001 3%,transparent 4%),#e9e1d2;
+  box-shadow:inset 0 0 0 1px #0001;
+}
+@media(prefers-reduced-motion:no-preference){
+  .waiting svg {animation:turn 1.4s linear infinite}
+  .binding img, .job-jacket img {animation:appear .18s ease-out}
+  @keyframes turn {to {transform:rotate(360deg)}}
+  @keyframes appear {from {opacity:0} to {opacity:1}}
+}

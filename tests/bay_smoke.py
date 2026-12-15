@@ -17,6 +17,7 @@ torrent = "e" * 40
 other = "b" * 40
 save = "/data/request-audio"
 sent = []
+logins = []
 scans = []
 partial="c"*40
 mixed="d"*40
@@ -40,7 +41,14 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         if self.path == "/api/v2/auth/login":
-            return self.answer(b"Ok.", True)
+            assert urllib.parse.parse_qs(body.decode())=={"username":["test"],"password":["test"]}
+            assert self.headers["Origin"]==upstream and self.headers["Referer"]==upstream+"/"
+            logins.append(True)
+            self.send_response(204)
+            self.send_header("Set-Cookie","proxy=fixture; Path=/")
+            self.send_header("Set-Cookie",f"QBT_SID_8080=test{len(logins)}; HttpOnly; Path=/")
+            self.end_headers()
+            return
         if self.path in ("/api/v2/torrents/stop","/api/v2/torrents/start","/api/v2/torrents/delete"):
             args=urllib.parse.parse_qs(body.decode())
             h=args["hashes"][0]
@@ -54,7 +62,7 @@ class Fixture(BaseHTTPRequestHandler):
                 removed[h]=args["deleteFiles"][0]
             return self.answer(b"Ok.")
         if self.path == "/api/v2/torrents/add":
-            assert self.headers["Cookie"] == "SID=test"
+            assert self.headers["Cookie"] == "QBT_SID_8080=test2"
             assert ("magnet:?xt=urn:btih:" + torrent).encode() in body
             assert save.encode() in body and b'autoTMM' in body
             sent.append(True)
@@ -64,12 +72,21 @@ class Fixture(BaseHTTPRequestHandler):
         self.answer({})
 
     def do_GET(self):
+        if self.path=="/api/v2/app/version":
+            assert self.headers["Cookie"]=="QBT_SID_8080=test1"
+            return self.answer(b"v5.2.0")
         if self.path.startswith("/api/libraries/books/items?"):
             assert self.headers["Authorization"] == "Bearer test"
             return self.answer({"results": [
                 dict(id="added", path=str(p), mediaType="book", media=dict(numAudioFiles=2))
                 for p in output.iterdir() if scans]})
         if self.path.startswith("/api/v2/torrents/info?hashes="):
+            if len(logins)==1:
+                assert self.headers["Cookie"]=="QBT_SID_8080=test1"
+                self.send_response(403)
+                self.end_headers()
+                return
+            assert self.headers["Cookie"]=="QBT_SID_8080=test2"
             h = self.path.split("=")[1]
             if h in (mixed,partial,stalled):
                 return self.answer([dict(hash=h,state="stoppedDL" if h in stopped else "downloading",
@@ -114,6 +131,10 @@ with tempfile.TemporaryDirectory() as directory:
         time.sleep(.6)
         with urllib.request.urlopen(base+"providers") as r:
             assert any(v["id"] == "bay-download" for v in json.load(r))
+        with urllib.request.urlopen(urllib.request.Request(base+"integrations/REQUEST_QBIT_URL/test",data=b"")) as r:
+            check=json.load(r)
+            assert check["reachable"] and "Signed in" in check["message"] and "test1" not in str(check)
+        assert not sent and len(logins)==1
         for url in ("https://example.com/abc", "https://audiobookbay.lu/not-seen/"):
             req = urllib.request.Request(base+"audiobooks/audiobookbay/select",
                 data=json.dumps(dict(url=url, authorized=True)).encode(),
@@ -160,6 +181,7 @@ with tempfile.TemporaryDirectory() as directory:
                 assert current["paused"]==(cmd=="pause") and (partial in stopped)==current["paused"],current
         assert any(j["fallback_from"]==job for j in jobs),jobs
         assert removed=={partial:"true",mixed:"false",stalled:"false"},removed
+        assert len(logins)==2
         print("Bay transfer and verified import passed")
     finally:
         process.terminate()

@@ -41,7 +41,8 @@ impl ResultItem {
 }
 
 const SOURCE_HOST: &str = "audiobookbay.lu";
-static LAST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+// Serialize cache misses so repeated clicks share the first successful response.
+static SEARCH_GATE: tokio::sync::Mutex<Option<Instant>> = tokio::sync::Mutex::const_new(None);
 
 pub fn enabled() -> bool {
     std::env::var("REQUEST_ENABLE_AUDIOBOOKBAY_SEARCH").as_deref() == Ok("true")
@@ -50,10 +51,11 @@ fn parse_results(body: &str) -> Vec<ResultItem> {
     let html = Html::parse_document(body);
     let post = Selector::parse(".post, article").expect("selector");
     let heading =
-        Selector::parse(".postTitle h2 a, h2.entry-title a, h2.postTitle a").expect("selector");
+        Selector::parse(".postTitle h2 a, .entry-title a, h2.postTitle a, .post-title a, a.postTitle, .postTitle > a").expect("selector");
     let image = Selector::parse("img").expect("selector");
-    let info = Selector::parse(".postInfo").expect("selector");
+    let info = Selector::parse(".postInfo, .entry-meta").expect("selector");
     let base = reqwest::Url::parse(&format!("https://{SOURCE_HOST}/")).expect("fixed URL");
+    let mut seen = std::collections::HashSet::new();
     html.select(&post)
         .take(30)
         .filter_map(|node| {
@@ -69,21 +71,26 @@ fn parse_results(body: &str) -> Vec<ResultItem> {
                 return None;
             }
             let href = link.value().attr("href")?;
-            let target = base.join(href).ok()?;
-            if target.scheme() != "https"
-                || target.host_str() != Some(SOURCE_HOST)
-                || !target.username().is_empty()
-                || target.password().is_some()
-            {
+            let mut target = base.join(href).ok()?;
+            target.set_fragment(None);
+            if !seen.insert(canonical(target.as_str())?) {
                 return None;
             }
             let cover = node
                 .select(&image)
                 .next()
-                .and_then(|img| img.value().attr("src"))
+                .and_then(|img| {
+                    img.value()
+                        .attr("data-src")
+                        .or_else(|| img.value().attr("data-lazy-src"))
+                        .or_else(|| img.value().attr("src"))
+                })
                 .and_then(|src| base.join(src).ok())
                 .filter(|url| {
                     url.scheme() == "https"
+                        && url.port().is_none()
+                        && url.username().is_empty()
+                        && url.password().is_none()
                         && url
                             .host_str()
                             .is_some_and(|h| h == SOURCE_HOST || h.ends_with(".audiobookbay.lu"))
@@ -212,64 +219,63 @@ pub async fn search(
     if !(2..=120).contains(&q.chars().count()) {
         return Err((StatusCode::BAD_REQUEST, "Enter 2–120 characters"));
     }
-    let cache = RECENT.get_or_init(|| Mutex::new(Recent::new()));
-    let key = q.to_lowercase();
-    if let Some((_, items)) = cache
+    let key = q
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let client = client().map_err(|_| (StatusCode::BAD_GATEWAY, "Search unavailable"))?;
+    cached_search(key, |url| fetch_page(&client, url))
+        .await
+        .map(Json)
+}
+type Failure = (StatusCode, &'static str);
+fn cached(key: &str) -> Option<Vec<ResultItem>> {
+    RECENT
+        .get()?
         .lock()
-        .ok()
-        .and_then(|m| m.get(&key).cloned())
+        .ok()?
+        .get(key)
         .filter(|(t, _)| t.elapsed() < Duration::from_secs(180))
-    {
+        .map(|(_, items)| items.clone())
+}
+async fn cached_search<F, Fut>(key: String, fetch: F) -> Result<Vec<ResultItem>, Failure>
+where
+    F: Fn(reqwest::Url) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<ResultItem>, Failure>>,
+{
+    if let Some(items) = cached(&key) {
         remember(&items);
-        return Ok(Json(items));
+        return Ok(items);
     }
-    {
-        let lock = LAST.get_or_init(|| Mutex::new(None));
-        let mut last = lock
-            .lock()
-            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Search unavailable"))?;
-        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
-            return Err((
+    let mut last = tokio::time::timeout(Duration::from_secs(15), SEARCH_GATE.lock())
+        .await
+        .map_err(|_| {
+            (
                 StatusCode::TOO_MANY_REQUESTS,
-                "Please wait before searching again",
-            ));
+                "Another search is running. Please try again shortly.",
+            )
+        })?;
+    if let Some(items) = cached(&key) {
+        remember(&items);
+        return Ok(items);
+    }
+    let mut attempt = 0;
+    let items = loop {
+        if let Some(t) = *last {
+            tokio::time::sleep(Duration::from_secs(3).saturating_sub(t.elapsed())).await;
         }
         *last = Some(Instant::now());
-    }
-    let client = client().map_err(|_| (StatusCode::BAD_GATEWAY, "Search unavailable"))?;
-    let url = search_url(q);
-    let mut response = client.get(url).send().await.map_err(|e| {
-        (
-            StatusCode::BAD_GATEWAY,
-            if e.is_timeout() {
-                "AudiobookBay timed out. Try again."
-            } else if e.is_connect() {
-                "Cannot connect to AudiobookBay. Check container DNS, network and TLS."
-            } else {
-                "AudiobookBay connection failed."
-            },
-        )
-    })?;
-    if !response.status().is_success() {
-        return Err((StatusCode::BAD_GATEWAY, problem(response.status().as_u16())));
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| {
-        (
-            StatusCode::BAD_GATEWAY,
-            "AudiobookBay response interrupted.",
-        )
-    })? {
-        if bytes.len() + chunk.len() > 1_500_000 {
-            return Err((
-                StatusCode::BAD_GATEWAY,
-                "Search response exceeds size limit",
-            ));
+        match fetch(search_url(&key)).await {
+            Err((StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT, _))
+                if attempt == 0 =>
+            {
+                attempt += 1
+            }
+            result => break result?,
         }
-        bytes.extend_from_slice(&chunk);
-    }
-    let items =
-        parse_page(&String::from_utf8_lossy(&bytes)).map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    };
+    let cache = RECENT.get_or_init(|| Mutex::new(Recent::new()));
     if let Ok(mut m) = cache.lock() {
         if m.len() >= 32 {
             m.clear()
@@ -277,8 +283,57 @@ pub async fn search(
         m.insert(key, (Instant::now(), items.clone()));
     }
     remember(&items);
-    Ok(Json(items))
+    Ok(items)
 }
+
+async fn fetch_page(
+    client: &reqwest::Client,
+    url: reqwest::Url,
+) -> Result<Vec<ResultItem>, Failure> {
+    let mut response = client.get(url).send().await.map_err(|e| {
+        if e.is_timeout() {
+            (
+                StatusCode::GATEWAY_TIMEOUT,
+                "AudiobookBay took too long to respond. Try again later.",
+            )
+        } else if e.is_connect() {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Cannot connect to AudiobookBay. Check container DNS, network and TLS.",
+            )
+        } else {
+            (StatusCode::BAD_GATEWAY, "AudiobookBay connection failed.")
+        }
+    })?;
+    if !response.status().is_success() {
+        let code = response.status().as_u16();
+        let status = match code {
+            429 => StatusCode::TOO_MANY_REQUESTS,
+            502..=504 if !response.headers().contains_key("retry-after") => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+            _ => StatusCode::BAD_GATEWAY,
+        };
+        return Err((status, problem(code)));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "AudiobookBay response interrupted.",
+        )
+    })? {
+        if bytes.len() + chunk.len() > 1_500_000 {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Search response exceeds size limit",
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    parse_page(&String::from_utf8_lossy(&bytes)).map_err(|e| (StatusCode::BAD_GATEWAY, e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,6 +355,44 @@ mod tests {
                 .unwrap_or("")
                 .contains("English")
         );
+    }
+    #[test]
+    fn handles_lazy_covers_and_collapses_repeated_cards() {
+        let rows=parse_page(r#"<article><h3 class="entry-title"><a href="/book">Book</a></h3><img data-src="/art.jpg"></article>
+        <article><a class="postTitle" href="/book/#comments">Book</a></article>
+        <article><a class="postTitle" href="https://audiobookbay.lu:8080/bad">Bad</a></article>"#).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].cover.as_deref(),
+            Some("https://audiobookbay.lu/art.jpg")
+        );
+    }
+    #[tokio::test]
+    async fn recovers_once_and_coalesces_identical_searches() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let count = AtomicUsize::new(0);
+        let fetch = |_| {
+            std::future::ready(if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                Err((StatusCode::SERVICE_UNAVAILABLE, "temporary"))
+            } else {
+                Ok(vec![])
+            })
+        };
+        let (a, b) = tokio::join!(
+            cached_search("fixture".into(), fetch),
+            cached_search("fixture".into(), fetch)
+        );
+        assert!(a.is_ok() && b.is_ok());
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        let denied = |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Err((StatusCode::TOO_MANY_REQUESTS, "limit")))
+        };
+        assert_eq!(
+            cached_search("limited".into(), denied).await.unwrap_err().0,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 3);
     }
     #[test]
     fn refuses_links_off_source() {

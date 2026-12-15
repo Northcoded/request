@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    AudioLines, LayoutGrid, Library, Download, Bookmark,
+    AudioLines, Library, Download, Bookmark,
     Compass,
     Headphones,
     Activity,
@@ -17,7 +17,7 @@
   import {
     friendlyTitle,
     bookQuery as parseBook,
-    rankBooks,
+    rankBooks, workKey, uniqueWorks,
   } from "./recordings";
   import Discovery from "./Discovery.svelte";
   import { onMount, untrack } from "svelte";
@@ -25,9 +25,8 @@
   import Device from "./Device.svelte";
   import {genres, collections, intent, inDuration, matchesGenre, seriesInfo} from "./discover";
   const nav = [
-    ["Discover", Compass],
-    ["Browse", LayoutGrid],
-    ["My Library", Library],
+    ["Home", Compass],
+    ["Library", Library],
     ["Downloads", Download],
   ] as const;
   const picks = [
@@ -112,9 +111,27 @@
   let collection = $state<LibrarySnapshot>();
   let syncing = $state(false), syncIssue = $state(""), libraryQuery = $state("");
   let displayLimit = $state(48);
-  const library = $derived(collection?.items ?? []);
-  const libraryByKey = $derived(new Map(library.map(i => ["abs:" + i.id, i])));
-  const matching = $derived(library.filter(i => normalize([i.title, i.author, i.reader, i.series].join(" ")).includes(normalize(libraryQuery))));
+  const allEditions = $derived(collection?.items ?? []);
+  const editionsByWork = $derived.by(()=>{
+    const groups = new Map<string,LibraryItem[]>();
+    for (const item of allEditions) {
+      const key=workKey(item.title,item.author,item.id);
+      if(!groups.has(key)) groups.set(key,[]);
+      groups.get(key)!.push(item);
+    }
+    for(const rows of groups.values()) {
+      rows.sort((a,b)=> b.last_played-a.last_played || Number(b.finished)-Number(a.finished) || b.added-a.added);
+    }
+    return groups;
+  });
+  const library=$derived([...editionsByWork.values()].map(rows=>rows[0]));
+  function versions(item: LibraryItem) {
+    return editionsByWork.get(workKey(item.title,item.author,item.id)) ?? [item];
+  }
+  const libraryByKey = $derived(new Map(allEditions.map(i => ["abs:" + i.id, i])));
+  const matching = $derived(!libraryQuery.trim() ? library : [...editionsByWork.values()]
+    .map(rows=>rows.find(i=>normalize([i.title,i.author,i.reader,i.series].join(" ")).includes(normalize(libraryQuery))))
+    .filter((i):i is LibraryItem=>!!i));
   const listening = $derived(library.filter(i => !i.finished && i.progress && i.progress < 1)
     .sort((a,b) => b.last_played - a.last_played));
   const inspiration = $derived(listening[0] ?? library.filter(i => i.finished && i.last_played)
@@ -127,12 +144,11 @@
     return {key:"abs:" + i.id, title:i.title, author_name:i.author ? [i.author] : [], brief:i.description};
   }
   function matchesBook(i: LibraryItem, b: Book) {
-    return !!i.author && normalize(i.title) === normalize(b.title) &&
-      normalize(i.author) === normalize(b.author_name.join(", "));
+    return workKey(i.title,i.author,"abs:"+i.id)===workKey(b.title,b.author_name.join(", "),b.key);
   }
   function localEdition(book: Book) {
     if (book.key.startsWith("abs:")) return libraryByKey.get(book.key);
-    return library.find(i => matchesBook(i,book));
+    return editionsByWork.get(workKey(book.title,book.author_name.join(", "),book.key))?.[0];
   }
   function relatedBooks(book: Book, edition?: LibraryItem) {
     return library.filter(i => i.id !== edition?.id && !matchesBook(i,book) &&
@@ -152,6 +168,7 @@
       if (!res.ok) throw Error();
       const next: LibrarySnapshot = await res.json();
       collection = next;
+      if(force) missingCovers={};
       syncIssue = next.stale ? "Sync failed. Showing the last available library." : "";
     } catch {
       syncIssue = collection ? "Sync failed. Showing the last available library." : "Audiobookshelf is unavailable.";
@@ -212,16 +229,16 @@
     await readBookmarks();
   }
   function bookCover(book: Book) {
-    const item = libraryByKey.get(book.key);
-    if (item) return "/api/v1/library/books/" + encodeURIComponent(item.id) + "/cover";
-    if (book.cover_i && book.cover_i > 0)
-      return (
-        "https://covers.openlibrary.org/b/id/" +
-        book.cover_i +
-        "-L.jpg?default=false"
-      );
-    if (book.brief) return picks.find((p) => book.key === "pick:" + p[0])?.[5];
-    return undefined;
+    const item = localEdition(book);
+    const key=workKey(book.title,book.author_name.join(", "),book.key);
+    const classic=picks.find(p=>workKey(p[0],p[1],"pick:"+p[0])===key);
+    const id=book.cover_i || requestedCovers[key];
+    const sources = [
+      item && "/api/v1/library/books/"+encodeURIComponent(item.id)+"/cover",
+      id && id>0 && "https://covers.openlibrary.org/b/id/"+id+"-L.jpg?default=false",
+      classic?.[5],
+    ];
+    return sources.find((src):src is string=>!!src && !missingCovers[src]);
   }
   const coverKey = "request.coverIds.v1";
   let requestedCovers = $state<Record<string, number>>({});
@@ -231,6 +248,7 @@
     const id = book.cover_i;
     if (!id || !Number.isSafeInteger(id) || id < 1) return;
     requestedCovers[key] = id;
+    requestedCovers[workKey(book.title,book.author_name.join(", "),book.key)] = id;
     try {
       const entries = Object.entries(requestedCovers).slice(-300);
       localStorage.setItem(coverKey, JSON.stringify(Object.fromEntries(entries)));
@@ -240,7 +258,7 @@
   }
   function jobCover(job: Job) {
     const key = job.provider === "librivox" ? "librivox:" + job.external_id : job.external_id;
-    const id = requestedCovers[key];
+    const id = requestedCovers[key] ?? requestedCovers[workKey(job.title,job.book_author??"",job.external_id)];
     const title = normalize(friendlyTitle(job.title));
     const classic = picks.find(([name, author]) =>
       (!job.book_author || normalize(job.book_author) === normalize(author)) &&
@@ -321,7 +339,7 @@
     counts: Record<string, number>;
     requests: Job[];
   };
-  let selected = $state("Discover"),
+  let selected = $state("Home"),
     mode = $state("all"),
     bookQuery = $state(""),
     loading = $state(false),
@@ -395,9 +413,9 @@
     );
   }
   async function api(path: string, body?: object) {
-    const res = await fetch("/api/v1/" + path, {
+    const send = () => fetch("/api/v1/" + path, {
       keepalive: path === "bookmarks" && !!body,
-      signal: AbortSignal.timeout(path === "books/download" ? 65000 : 16000),
+      signal: AbortSignal.timeout(path === "books/download" ? 105000 : path.startsWith("audiobooks/audiobookbay?") ? 48000 : 16000),
       ...(body
         ? {
             method: "POST",
@@ -406,6 +424,14 @@
           }
         : {}),
     });
+    const retryable=!body && (path.startsWith("books/search?") || path.startsWith("books/browse?"));
+    const first=await send().catch((error)=>{
+      if(!retryable || !(error instanceof TypeError)) throw error;
+      return null;
+    });
+    const retry=!first || (retryable && [502,503,504].includes(first.status) && !first.headers.has("Retry-After"));
+    if(retry) await new Promise(resolve=>setTimeout(resolve,1100));
+    const res=retry || !first ? await send() : first;
     if (!res.ok && path.startsWith("audiobooks/audiobookbay?"))
       throw Error(
         (await res.text()).slice(0, 180) || "AudiobookBay is unavailable.",
@@ -413,8 +439,11 @@
     if (!res.ok && path === "books/download")
       throw Error(
         res.status === 404
-          ? "No confident recording match. Try More options."
-          : "Couldn’t start the download. Check Downloads or try again.",
+          ? "We couldn’t find a complete recording by this author. Try another title or check More options."
+          : res.status===429 ? "Search is busy. Please wait a moment before trying again."
+          : [502,503,504].includes(res.status) ? "A source couldn’t finish the search. Please try again in a few minutes."
+          : res.status===422 ? "This recording couldn’t be verified. Choose a different one."
+          : "Couldn’t start the download. Check Downloads before trying again.",
       );
     if (!res.ok && path.startsWith("queue/jobs/"))
       throw Error(
@@ -460,6 +489,8 @@
     return res.status === 204 ? null : res.json();
   }
   function message(e: unknown) {
+    if(e instanceof DOMException && e.name==="TimeoutError") return "That took longer than expected. Check Downloads before trying again.";
+    if(e instanceof TypeError) return "Connection lost. Check your home network or VPN and try again.";
     return e instanceof Error ? e.message : "Unable to reach server";
   }
   let lastSync = $state(""),
@@ -690,7 +721,7 @@
       busy = false;
     }
   }
-  type Listing = { title: string; url: string; details?: string };
+  type Listing = { title: string; url: string; details?: string; cover?: string };
   let soulEnabled = $state(false),
     directSoul = $state(false),
     folders = $state<Folder[]>([]),
@@ -704,6 +735,7 @@
   const simple = $derived(focused && !advanced);
   let submitted = $state("");
   let listings = $state<Listing[]>([]);
+  let failedBook=$state<Book>();
   let resolving = $state(""),
     downloadError = $state("");
   const canSoul = $derived(prefs.soul && directSoul);
@@ -712,6 +744,7 @@
     if (busy) return;
     if (dialog.open) dialog.close();
     busy = true;
+    failedBook=undefined;
     resolving = book.title;
     downloadError = "";
     try {
@@ -726,6 +759,7 @@
       navigate("Downloads");
       await refresh();
     } catch (e) {
+      failedBook=book;
       downloadError = book.title + " · " + message(e);
     } finally {
       busy = false;
@@ -796,13 +830,13 @@
             "books/author?"+new URLSearchParams({name:author,page:String(next)}));
           if(n!==shelfVersion)return;
           if(next===1){bio=data.biography??"";attribution=data.source??"";}
-          shelfBooks=[...new Map([...shelfBooks,...data.works].map(b=>[b.key,b])).values()];
+          shelfBooks=uniqueWorks([...new Map([...shelfBooks,...data.works].map(b=>[b.key,b])).values()]);
           moreWorks=data.more;page=next;return;
         } catch(e) {if(next>1)throw e;}
       }
       const results: Book[] = await api("books/browse?" + params);
       if (n !== shelfVersion) return;
-      shelfBooks = results.filter(
+      shelfBooks = uniqueWorks(results).filter(
         (b) =>
           name !== "suggested" || (!localEdition(b) && !queue?.requests.some((j) => sameBook(j, b))),
       );
@@ -816,7 +850,7 @@
   }
   function viewAuthor(author: string) {
     dialog.close();
-    navigate("Discover");
+    navigate("Home");
     void browse("author", author);
     requestAnimationFrame(() =>
       document.getElementById("browse")?.scrollIntoView({ block: "start" }),
@@ -972,7 +1006,7 @@
         directSoul = items.some((i) => i.id === "soul-download" && i.discovery);
         bayEnabled = items.some((i) => i.id === "audiobookbay" && i.discovery);
         directBay = items.some((i) => i.id === "bay-download" && i.discovery);
-        if (selected === "Discover" && !shelfVersion) void browse("trending");
+        if (selected === "Home" && !shelfVersion) void browse("trending");
       })
       .catch(() => {});
     void refresh();
@@ -1088,13 +1122,13 @@
       : [],
   );
   function navigate(name: string) {
-    if(name==="Discover" && shelfName==="author") void browse("trending");
+    if(name==="Home" && shelfName==="author") void browse("trending");
     suggesting = false;
     selected = name;
     notice = "";
     endHover();
     window.scrollTo(0, 0);
-    if (name === "My Library" && queue?.enabled) {
+    if (name === "Library" && queue?.enabled) {
       libraryQuery = "";
       displayLimit = 48;
       void readBookmarks();
@@ -1137,20 +1171,20 @@
   let matchedEditions=$state<Record<string,Edition>>({});
   async function searchIntent(f:NonNullable<ReturnType<typeof intent>>,id:number) {
     const reader=(value:string)=>!f.narrator || normalize(value).includes(normalize(f.narrator));
-    const owned=library.filter(i=>reader(i.reader) && inDuration(i.seconds,f)
+    const owned=allEditions.filter(i=>reader(i.reader) && inDuration(i.seconds,f)
       && (!f.genre || matchesGenre(i.genres??"",f.genre))
       && (!f.term || normalize(i.author+" "+i.title).includes(normalize(f.term))));
     const verify=!!(f.narrator || f.seconds);
     smart= f.genre || f.term ? (verify ? "Library and up to four catalog titles with matching recording details" : "Library and catalog") : "Your Audiobookshelf library";
     try {
       if(id!==generation)return;
-      books=owned.map(libraryBook);
+      books=uniqueWorks(owned.map(libraryBook));
       if(!f.genre && !f.term)return;
       const path=f.genre ? "books/browse?"+new URLSearchParams({shelf:"genre",genre:f.genre,author:f.term})
         : "books/search?"+new URLSearchParams({q:f.term});
       const results:Book[]=await api(path);
       if(id!==generation)return;
-      const pool=results.filter(b=>!localEdition(b) && (!f.term ||
+      const pool=uniqueWorks(results).filter(b=>!localEdition(b) && (!f.term ||
         normalize([...b.author_name,b.title].join(" ")).includes(normalize(f.term))));
       if(verify) {
         await Promise.all(pool.slice(0,4).map(loadEditions));
@@ -1201,7 +1235,7 @@
       try {
         const found: Book[] = await api("books/search?" + params);
         if (generation === id) {
-          books = rankBooks(input, found);
+          books = uniqueWorks(rankBooks(input, found));
           for (const book of books.slice(0, shown)) void checkOwnership(book);
         }
       } catch {
@@ -1373,10 +1407,16 @@
       if (job.state === "completed" && job.item_id && !items.has(job.item_id))
         items.set(job.item_id, job);
     }
-    return [...items.values()].filter(j => !libraryByKey.has("abs:" + j.item_id));
+    const seen=new Set<string>();
+    return [...items.values()].filter(j=>{
+      if(libraryByKey.has("abs:"+j.item_id)) return false;
+      const key=workKey(j.title,j.book_author??"",j.item_id!);
+      if(seen.has(key)||editionsByWork.has(key)) return false;
+      seen.add(key); return true;
+    });
   });
   $effect(() => {
-    if (selected === "Discover" && queue?.enabled && (canSoul || canBay)) {
+    if (selected === "Home" && queue?.enabled && (canSoul || canBay)) {
       const book = featuredBook;
       untrack(() => void checkOwnership(book));
     }
@@ -1531,6 +1571,7 @@
   let testing = $state<Record<string, boolean>>({});
   const testable = [
     "REQUEST_ABS_URL",
+    "REQUEST_QBIT_URL",
     "REQUEST_OLLAMA_URL",
     "REQUEST_OIDC_ISSUER",
   ];
@@ -1539,7 +1580,7 @@
     try {
       const response = await fetch(
         "/api/v1/integrations/" + setting + "/test",
-        { method: "POST", signal: AbortSignal.timeout(8000) },
+        { method: "POST", signal: AbortSignal.timeout(15000) },
       );
       if (!response.ok)
         throw new Error("Test unavailable or invalid configuration");
@@ -1607,12 +1648,12 @@
   }}
 />
 <header>
-  <button class="brand" onclick={() => navigate("Discover")}>
+  <button class="brand" onclick={() => navigate("Home")}>
     <AudioLines size={34} />Request
   </button>
-  <nav>
+  <nav aria-label="Main">
     {#each nav as [name, Icon]}<button
-        aria-current={selected === name ? "page" : undefined}
+        aria-current={selected === name || (selected==="Browse" && name==="Home") ? "page" : undefined}
         onclick={() => navigate(name)}
       >
         <Icon size={18} />{name}{#if name === "Downloads" && active}<b>
@@ -1631,7 +1672,7 @@
       void searchBooks();
     }}
   >
-    <Search size={18} /><input
+    <button type="button" class="open-search" aria-label="Browse books" onclick={()=>{navigate("Browse");field.focus();}}><Search size={18}/></button><input
       bind:this={field}
       required
       minlength="2"
@@ -1655,6 +1696,9 @@
     aria-current={selected === "Settings" ? "page" : undefined}
     onclick={() => navigate("Settings")}><Settings size={20}/></button>
 </header>
+{#snippet loadingStatus(label:string)}
+  <div class="waiting" role="status"><RefreshCw size={18}/>{label}</div>
+{/snippet}
 {#snippet warning()}
   {#if queueError}<div role="alert" class="warning">
       <AlertCircle size={19} /><span>
@@ -1675,7 +1719,7 @@
           alt=""
           referrerpolicy="no-referrer"
           loading={eager ? "eager" : "lazy"}
-          onerror={(e) => e.currentTarget.setAttribute("hidden", "")}
+          onerror={(e) => { missingCovers[src]=true; e.currentTarget.setAttribute("hidden",""); }}
         />{/key}{/if}
   </span>
 {/snippet}
@@ -1700,7 +1744,7 @@
       <div class="collection-item">
         <button class="card" onclick={() => openPreview(book)}>
           <div class="album">{@render jacket(item.title,bookCover(book))}</div>
-          <strong>{item.title}</strong><small>{item.author}</small>
+          <strong>{item.title}</strong><small>{item.author}{versions(item).length>1?" · "+versions(item).length+" recordings":""}</small>
         </button>
         {#if item.progress && !item.finished}
           <progress value={item.progress} max="1" aria-label={"Listening progress for " + item.title}></progress>
@@ -1713,8 +1757,11 @@
   </div>
 {/snippet}
 <main>
-  {#if resolving}<p role="status">Finding a recording of “{resolving}”…</p>{/if}
-  {#if downloadError}<p role="alert">{downloadError}</p>{/if}
+  {#if resolving}{@render loadingStatus("Finding a recording of “"+resolving+"”…")}{/if}
+  {#if downloadError}<div class="warning" role="alert"><span>{downloadError}</span>
+    {#if failedBook}<button disabled={busy} onclick={()=>failedBook && downloadBook(failedBook)}>Try again</button>{/if}
+    <button onclick={()=>{downloadError="";failedBook=undefined;}}>Dismiss</button>
+  </div>{/if}
   {#if selected !== "Downloads"}{@render warning()}{/if}
   {#if selected==="Settings"}
     <section class="settings-head">
@@ -1732,7 +1779,7 @@
     </section>
   {/if}
   <Device shown={selected==="Settings"} bind:alerts />
-  {#if selected === "Discover"}
+  {#if selected === "Home"}
     {#if shelfName!=="author"}
     <section class="hero" aria-label="Featured classics">
       <div class="display-book">
@@ -1799,7 +1846,7 @@
     {#if library.length}
       <div class="line">
         <h2>Recently added</h2>
-        <button onclick={() => navigate("My Library")}>My Library <ChevronRight size={17}/></button>
+        <button onclick={() => navigate("Library")}>Library <ChevronRight size={17}/></button>
       </div>
       {@render collectionShelf(library.slice(0,6))}
       {#if syncIssue}<small>{syncIssue}</small>{/if}
@@ -1831,7 +1878,7 @@
         </button>{/each}
     </div>
     {:else}
-      <button class="soft" onclick={()=>navigate("Discover")}>← Back to Discover</button>
+      <button class="soft" onclick={()=>navigate("Home")}>← Back to Home</button>
     {/if}
     <section id="browse">
         <div class="tabs">
@@ -1896,7 +1943,7 @@
         {/if}
         {#if collections.includes(shelfName)||shelfName==="narrator"}
           {#if localShelf.length}{@render collectionShelf(localShelf,true)}{:else}<p>No matching recordings in your library yet.</p>{/if}
-        {:else if shelfBusy && !shelfBooks.length}<p role="status">Loading books…</p>
+        {:else if shelfBusy && !shelfBooks.length}{@render loadingStatus("Loading books…")}
         {:else if shelfError && !moreWorks}<p role="status">{shelfError}</p>
           <button class="soft" onclick={() => browse(shelfName, shelfAuthor)}>
             Retry shelf
@@ -1935,9 +1982,9 @@
         find={(q) => find(q, "all")}
         {refresh}
       />{/if}
-  {:else if selected === "My Library"}
+  {:else if selected === "Library"}
     <div class="line">
-      <h1>My Library</h1>
+      <h1>Library</h1>
       {#if queue?.enabled}<button class="soft" disabled={syncing} onclick={() => refreshCollection(true)}>
         <RefreshCw size={16}/>{syncing ? "Syncing…" : "Refresh"}
       </button>{/if}
@@ -1953,7 +2000,13 @@
         {#if matching.length > displayLimit}
           <button class="soft" onclick={() => displayLimit += 48}>Show more books</button>
         {/if}
-      {:else}<p>{library.length ? "No books match that filter." : "No playable audiobooks found."}</p>{/if}
+      {:else if library.length}
+        <p>No books match “{libraryQuery}”.</p>
+        <button class="soft" onclick={()=>libraryQuery=""}>Clear filter</button>
+      {:else}<p>Your library is ready for its first audiobook.</p>
+        <button class="soft" onclick={()=>navigate("Browse")}>Find a book</button>
+      {/if}
+    {:else if syncing}{@render loadingStatus("Opening your library…")}
     {/if}
     {#if imported.length}
       <div class="line">
@@ -1987,12 +2040,12 @@
           <button disabled={saving} onclick={() => toggleBookmark(book)}>Remove bookmark</button>
         </div>
       {:else}
-        <button class="soft" onclick={() => navigate("Discover")}>Explore books</button>
+        <div><p>Tap Save for later on a book to keep it here.</p><button class="soft" onclick={() => navigate("Home")}>Explore books</button></div>
       {/each}
     </div>
   {:else if selected === "Browse"}
     <div class="line">
-      <h1>{simple ? "Audiobooks" : "Browse"}</h1>
+      <h1>{submitted ? "Search results" : "Browse books"}</h1>
       {#if focused}<button
           class="soft"
           aria-pressed={advanced}
@@ -2018,7 +2071,7 @@
             </button>{/each}
         </div>
       {:else}
-        {#if loading}<p role="status">Finding audiobooks for “{submitted}”…</p>
+        {#if loading}{@render loadingStatus("Finding audiobooks for “"+submitted+"”…")}
         {:else if !books.length}
           <p role="status">
             {smart ? "No verified match. Try removing a filter or searching by title." : error ||
@@ -2168,10 +2221,10 @@
             {size}
             notice={soulNotice}
           />{/key}{/if}
-      {#if mode === "bay" && !loading && searched && !listings.length && !error && soulDone}<p>
+      {#if mode === "bay" && !loading && searched && !listings.length && !error}<p>
           No AudiobookBay matches.
         </p>{/if}
-      {#if !books.length && !listings.length && !soulDone}{#if searched && !loading && !error}<p>
+      {#if mode!=="bay" && !books.length && !listings.length && !soulDone}{#if searched && !loading && !error}<p>
             No matches. Try a shorter title.
           </p>{/if}
         {#if !loading}<h2>Try a title</h2>
@@ -2230,7 +2283,8 @@
         </p>
         <p role="status">{bayNotice}</p>
         {#each listings as listing}
-          <article>
+          <article class="listing">
+            {#if listing.cover}<div class="listing-art">{@render jacket(listing.title, listing.cover)}</div>{/if}
             <a href={listing.url} target="_blank" rel="noreferrer">
               {listing.title} ↗
             </a>
@@ -2494,7 +2548,7 @@
                 ? "Downloads unavailable"
                 : filter === "History"
                   ? "No past requests yet"
-                  : "No matching activity"}
+                  : filter==="Transfers" ? "Nothing downloading right now" : filter==="Active" ? "You’re all caught up" : "No downloads yet"}
           </h2>
           {#if active && filter !== "Active"}<button
               class="soft"
@@ -2730,7 +2784,7 @@
                 {integration.name}
               </strong><small>
                 {integration.configured
-                  ? "Configured · untested"
+                  ? testResults[integration.setting] ? "Configured" : "Configured · untested"
                   : "Not configured"}
               </small><code>
                 {integration.setting}
@@ -2750,7 +2804,7 @@
                 >
                   {testing[integration.setting]
                     ? "Testing…"
-                    : "Test connection"}
+                    : integration.setting==="REQUEST_QBIT_URL" ? "Test login" : "Test connection"}
                 </button>{#if testResults[integration.setting]}<small
                     aria-live="polite"
                   >
@@ -2817,6 +2871,16 @@
         {#if local.seconds}<span>{Math.floor(local.seconds / 3600)}h {Math.floor(local.seconds / 60) % 60}m</span>{/if}
         {#if local.series}<span>{local.series}</span>{/if}
       </div>
+      {#if versions(local).length>1}
+        <details class="shelf-tools">
+          <summary>All recordings ({versions(local).length})</summary>
+          {#each versions(local) as v (v.id)}
+            <button class="soft" disabled={v.id===local.id} onclick={()=>openPreview(libraryBook(v))}>
+              {v.reader || v.title} · {Math.round(v.seconds/60)} min{v.id===local.id?" · Selected":""}
+            </button>
+          {/each}
+        </details>
+      {/if}
     {:else if edition}
       <div class="edition">
         <small>{edition.provider} edition</small>

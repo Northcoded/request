@@ -29,7 +29,10 @@ class Shelf(BaseHTTPRequestHandler):
                              series=[dict(name="Chronicles", sequence=str(n+1))],
                              description="<b>A remarkable adventure.</b>")))
                     for n in range(100*page, min(100*page+100,101))]
-            data = dict(total=101, results=rows)
+            if page:
+                rows.append(dict(id="101",mediaType="book",addedAt=150,media=dict(duration=8100,
+                    metadata=dict(title="A Writer - Story 0",authorName="A Writer",narratorName="Alternate Reader"))))
+            data = dict(total=102, results=rows)
         elif url.path == "/api/me":
             data = dict(token="private-test-token", mediaProgress=[
                 dict(libraryItemId="0", progress=.42, lastUpdate=2000),
@@ -74,13 +77,17 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
         assert p.request.get(root+"/api/v1/books/browse?shelf=genre&genre=invalid").status==400
         data = p.request.get(root+"/api/v1/library/books")
         assert "private-test-token" not in data.text()
-        assert len(data.json()["items"]) == 100
+        assert len(data.json()["items"]) == 101
         assert p.request.get(root+"/api/v1/library/books/unknown/cover").status == 404
         p.get_by_text("Resume · 42%",exact=False).first.wait_for()
         p.locator(".collection-item button").first.click()
         dialog = p.locator("dialog")
         for label in ("Read by Sam Reader","2h 4m","Chronicles · Book 1","A remarkable adventure.","Related in your library"):
             dialog.get_by_text(label,exact=True).wait_for()
+        p.wait_for_function("document.querySelector('dialog .preview-art img')?.naturalWidth>0")
+        dialog.get_by_text("All recordings (2)").click()
+        dialog.get_by_text("Alternate Reader · 135 min",exact=True).click()
+        dialog.get_by_text("Read by Alternate Reader",exact=True).wait_for()
         dialog.get_by_text("Save for later",exact=True).click()
         dialog.get_by_text("Saved for later",exact=True).wait_for()
         q = client(360)
@@ -91,8 +98,13 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
         q.get_by_label("Search catalog").fill("horror books narrated by Sam Reader under 3 hours")
         q.get_by_label("Search catalog").press("Enter")
         q.get_by_text("Book details",exact=True).first.wait_for()
-        q.locator("nav").get_by_text("My Library").click()
+        q.locator("nav").get_by_text("Library").click()
         q.get_by_text("Remove bookmark").wait_for()
+        q.get_by_label("Filter library").fill("Unknown fixture")
+        q.get_by_text("Clear filter").click()
+        q.get_by_label("Filter library").fill("Alternate Reader")
+        q.locator(".collection-item strong").filter(has_text="A Writer - Story 0").first.wait_for()
+        assert q.locator(".collection-item .album").count()==1
         q.get_by_label("Filter library").fill("Story 100")
         q.locator(".album").first.wait_for()
         assert q.locator(".collection-item .album").count()==1

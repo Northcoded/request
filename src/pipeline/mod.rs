@@ -8,6 +8,7 @@ pub mod offline;
 pub mod soul;
 use axum::{Extension, Json, extract::Query, http::StatusCode};
 use clients::Clients;
+pub(crate) use clients::test_qbit;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -444,7 +445,7 @@ impl Worker {
                     continue;
                 }
                 sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=? AND command IS NULL AND transport IS NULL")
- .bind(reason).bind(j.state=="verifying"||reason=="Source changed"||reason=="Transfer failed").bind(j.id).bind(j.state).execute(&self.db).await.map_err(|_|DB)?;
+ .bind(reason).bind(j.state=="verifying"||matches!(reason, "Source changed"|"Transfer failed"|clients::LOGIN_DENIED|clients::LOGIN_BLOCKED|clients::LOGIN_COOKIE)).bind(j.id).bind(j.state).execute(&self.db).await.map_err(|_|DB)?;
             }
         }
         Ok(())
