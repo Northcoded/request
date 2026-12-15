@@ -506,7 +506,7 @@ pub async fn download(
         responded = true;
         let mut candidates = items
             .into_iter()
-            .filter(|i| matches_book(&i.title, "", &title, &author))
+            .filter(|i| i.recording_candidate() && matches_book(&i.title, "", &title, &author))
             .take(2);
         if let Some(item) = candidates.next() {
             let row = bay::select(

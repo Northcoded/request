@@ -20,6 +20,26 @@ pub struct ResultItem {
     cover: Option<String>,
     details: Option<String>,
 }
+impl ResultItem {
+    pub(crate) fn recording_candidate(&self) -> bool {
+        let details = self.details.as_deref().unwrap_or_default().to_lowercase();
+        ![
+            "plays & theater",
+            "plays & theatre",
+            "radio drama",
+            "stage adaptation",
+            "soundtrack",
+            "music album",
+            "audio sample",
+        ]
+        .iter()
+        .any(|tag| details.contains(tag))
+            && !details
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|t| matches!(t, "abridged" | "excerpt" | "incomplete"))
+    }
+}
+
 const SOURCE_HOST: &str = "audiobookbay.lu";
 static LAST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
@@ -87,6 +107,29 @@ fn parse_results(body: &str) -> Vec<ResultItem> {
 }
 type Recent = std::collections::HashMap<String, (Instant, Vec<ResultItem>)>;
 static RECENT: OnceLock<Mutex<Recent>> = OnceLock::new();
+fn search_url(query: &str) -> reqwest::Url {
+    let mut url = reqwest::Url::parse(&format!("https://{SOURCE_HOST}/")).expect("fixed URL");
+    url.query_pairs_mut()
+        .append_pair("s", &query.trim().to_lowercase());
+    url
+}
+
+#[test]
+fn normalized_search_and_adaptation_filter() {
+    assert_eq!(
+        search_url("  Bram Stoker Dracula ").as_str(),
+        "https://audiobookbay.lu/?s=bram+stoker+dracula"
+    );
+    let mut result = ResultItem {
+        title: "Dracula - Bram Stoker".into(),
+        url: String::new(),
+        cover: None,
+        details: Some("Category: Full Cast  Plays & Theater".into()),
+    };
+    assert!(!result.recording_candidate());
+    result.details = Some("Unabridged".into());
+    assert!(result.recording_candidate());
+}
 fn client() -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
@@ -97,6 +140,10 @@ fn client() -> Result<reqwest::Client, reqwest::Error> {
                 && a.url().port().is_none()
                 && a.url().username().is_empty()
                 && a.url().password().is_none()
+                && (a.url().path() != "/"
+                    || a.url()
+                        .query_pairs()
+                        .any(|(k, v)| k == "s" && !v.is_empty()))
             {
                 a.follow()
             } else {
@@ -108,7 +155,7 @@ fn client() -> Result<reqwest::Client, reqwest::Error> {
 }
 fn problem(code: u16) -> &'static str {
     match code {
-        301..=399 => "AudiobookBay redirected outside the configured site or too many times.",
+        301..=399 => "AudiobookBay redirected away from the requested page. Try a shorter search.",
         401 | 403 => "AudiobookBay refused access. Check the site from the Request host.",
         429 => "AudiobookBay is rate limiting searches. Wait a few minutes.",
         500..=599 => "AudiobookBay reported a server error. Try later.",
@@ -190,9 +237,7 @@ pub async fn search(
         *last = Some(Instant::now());
     }
     let client = client().map_err(|_| (StatusCode::BAD_GATEWAY, "Search unavailable"))?;
-    let mut url = reqwest::Url::parse(&format!("https://{SOURCE_HOST}/"))
-        .map_err(|_| (StatusCode::BAD_GATEWAY, "Search unavailable"))?;
-    url.query_pairs_mut().append_pair("s", q);
+    let url = search_url(q);
     let mut response = client.get(url).send().await.map_err(|e| {
         (
             StatusCode::BAD_GATEWAY,
