@@ -114,6 +114,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Download via qBittorrent", exact=True).click()
         p.get_by_text("Follow progress in Downloads.", exact=False).wait_for()
         p.get_by_role("button", name="Settings", exact=True).click()
+        p.get_by_text("Advanced settings",exact=True).click()
         p.get_by_text("No backup records yet.", exact=True).wait_for()
         ctx.route("**/api/v1/offline", lambda route: route.fulfill(json=dict(enabled=True, records=[
             dict(id=1, title="Backup fixture", token="abc", state="verified", bytes=1024,
@@ -197,6 +198,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("button",name="Browse",exact=True).click()
         p.get_by_role("button",name="LibriVox",exact=True).wait_for()
         p.get_by_role("button",name="Settings",exact=True).click()
+        p.get_by_text("Advanced settings",exact=True).click()
         p.get_by_label("Show other sources").uncheck()
         p.get_by_text("Save preferences",exact=True).click()
         p.route("**/api/v1/audiobooks/audiobookbay?*",lambda r:r.fulfill(status=502))
@@ -212,14 +214,28 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.route("**/api/v1/books/download",download)
         p.route("**/api/v1/library/matches?*",lambda r:r.fulfill(json=[]))
         p.route("**/api/v1/books/OL3W",lambda r:r.fulfill(json=dict(description="A story in Derry.")))
-        p.route("**/api/v1/explore?metadata_only=*",lambda r:r.fulfill(json=dict(hits=[dict(title="It",author="Stephen King",reader="Test Narrator",series="Test Series",position="1",minutes=122,provider="Audible CA")])))
+        p.route("**/api/v1/books/author?*",lambda r:r.fulfill(json=dict(works=[dict(key="/works/OL3W",title="It",author_name=["Stephen King"])],biography="Fixture biography",more=False)))
         p.route("**/api/v1/books/browse?*",lambda r:r.fulfill(json=[dict(key="/works/OL3W",title="It",author_name=["Stephen King"])]))
+        p.route("**/api/v1/explore?metadata_only=*",lambda r:r.fulfill(json=dict(hits=[
+            dict(title="It",author="Stephen King",reader="Test Narrator",minutes=122,provider="Audible CA"),
+            dict(title="It",author="Stephen King",reader="Short Edition",minutes=90,provider="Audible CA")])))
+        for hours in (1,2,10):
+            p.get_by_label("Search catalog").fill(f"a scary Stephen King audiobook under {hours} hours")
+            with p.expect_response(lambda r: "shelf=genre&genre=horror&author=stephen+king" in r.url):
+                p.get_by_label("Search catalog").press("Enter")
+            if hours==1:
+                p.get_by_text("No verified match.",exact=False).wait_for()
+            elif hours==2:
+                p.get_by_text("Read by Short Edition",exact=False).wait_for()
+            else:
+                p.get_by_text("Read by Test Narrator",exact=False).wait_for()
+        assert requests==[]
         p.get_by_label("Search catalog").fill("It by Stephen King")
         p.get_by_label("Search catalog").press("Enter")
         p.get_by_text("Stephen King",exact=True).wait_for()
         assert not p.get_by_text("Someone Else").count()
         p.get_by_text("Book details",exact=True).click()
-        p.get_by_text("Read by Test Narrator").wait_for()
+        p.locator("dialog").get_by_text("Read by Test Narrator",exact=True).wait_for()
         p.get_by_text("75 ratings on Open Library",exact=False).wait_for()
         p.locator("dialog .save-book").click()
         p.locator("dialog .save-book[aria-pressed=true]").wait_for()
@@ -227,6 +243,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("2h 2m").wait_for()
         p.locator("dialog").get_by_text("Stephen King",exact=True).click()
         p.locator("#browse h2").filter(has_text="Stephen King").wait_for()
+        p.get_by_text("Fixture biography",exact=True).wait_for()
         p.get_by_text("New releases",exact=True).click()
         p.locator("#browse h2").filter(has_text="First published").wait_for()
         p.locator("#browse .card").first.click()
@@ -274,6 +291,10 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("button", name="Downloads").click()
         p.locator(".thumb img[src='/covers/frankenstein.webp']").wait_for()
         p.locator(".thumb img[src*='/b/id/42-L.jpg']").wait_for()
+        first = p.locator(".job").first
+        assert not first.get_by_text("Remove",exact=True).is_visible()
+        first.get_by_text("Manage download",exact=True).click()
+        first.get_by_text("Remove",exact=True).wait_for()
         assert not errors, errors
         browser.close()
     finally:

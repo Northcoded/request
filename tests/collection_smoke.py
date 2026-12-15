@@ -25,7 +25,7 @@ class Shelf(BaseHTTPRequestHandler):
                 return self.send_error(503)
             rows = [dict(id=str(n), mediaType="book", addedAt=101-n, isInvalid=n == 99,
                          media=dict(duration=7450, metadata=dict(
-                             title=f"Story {n}", authorName="A Writer", narratorName="Sam Reader",
+                             genres=["Horror"], title=f"Story {n}", authorName="A Writer", narratorName="Sam Reader",
                              series=[dict(name="Chronicles", sequence=str(n+1))],
                              description="<b>A remarkable adventure.</b>")))
                     for n in range(100*page, min(100*page+100,101))]
@@ -68,6 +68,10 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
             assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             return p
         p = client(1280)
+        assert p.request.get(root+"/request.webmanifest").json()["display"]=="standalone"
+        assert p.evaluate("navigator.serviceWorker.ready.then(r=>r.scope)") == root+"/"
+        assert p.request.get(root+"/api/v1/books/author?name=a&page=0").status==400
+        assert p.request.get(root+"/api/v1/books/browse?shelf=genre&genre=invalid").status==400
         data = p.request.get(root+"/api/v1/library/books")
         assert "private-test-token" not in data.text()
         assert len(data.json()["items"]) == 100
@@ -80,6 +84,13 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
         dialog.get_by_text("Save for later",exact=True).click()
         dialog.get_by_text("Saved for later",exact=True).wait_for()
         q = client(360)
+        q.get_by_text("Browse by length, series or narrator").click()
+        q.get_by_text("Sam Reader · 100",exact=True).click()
+        q.locator("#browse h2").filter(has_text="Read by Sam Reader").wait_for()
+        assert q.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        q.get_by_label("Search catalog").fill("horror books narrated by Sam Reader under 3 hours")
+        q.get_by_label("Search catalog").press("Enter")
+        q.get_by_text("Book details",exact=True).first.wait_for()
         q.locator("nav").get_by_text("My Library").click()
         q.get_by_text("Remove bookmark").wait_for()
         q.get_by_label("Filter library").fill("Story 100")

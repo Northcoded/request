@@ -136,6 +136,7 @@ fn groups(data: &Value, query: &str) -> Result<Vec<Folder>> {
             ]
             .iter()
             .any(|s| context.contains(s));
+            let single_m4b = files.len() == 1 && files[0].to_ascii_lowercase().ends_with(".m4b");
             let likely = complete_set(&files)
                 && !music
                 && (book
@@ -143,6 +144,7 @@ fn groups(data: &Value, query: &str) -> Result<Vec<Folder>> {
                     || files.len() >= 3 && bytes >= 150_000_000);
             let free = peer["hasFreeUploadSlot"].as_bool();
             let score = 100 * i32::from(likely)
+                + 35 * i32::from(single_m4b && likely)
                 + 40 * i32::from(book)
                 + 20 * i32::from(title.to_lowercase().contains(&query.to_lowercase()))
                 + 10 * i32::from(free == Some(true))
@@ -310,6 +312,9 @@ pub struct Download {
 // A search response can be a subset of a folder. Reject visible holes and
 // samples for automatic selection. Keep the raw folder available for review.
 pub(super) fn complete_set(files: &[String]) -> bool {
+    if files.is_empty() {
+        return false;
+    }
     let mut indices = Vec::new();
     for file in files {
         let stem = file.rsplit_once('.').map_or(file.as_str(), |v| v.0);
@@ -327,9 +332,23 @@ pub(super) fn complete_set(files: &[String]) -> bool {
                     | "excerpt"
                     | "incomplete"
                     | "instrumental"
+                    | "samplepack"
+                    | "acapella"
+                    | "bootleg"
+                    | "megamix"
+                    | "ringtone"
                     | "abridged"
             )
-        }) || label.contains("dj edit")
+        }) || [
+            "dj edit",
+            "radio edit",
+            "club mix",
+            "extended mix",
+            "original mix",
+            "music video",
+        ]
+        .iter()
+        .any(|m| label.contains(m))
         {
             return false;
         }
@@ -337,6 +356,29 @@ pub(super) fn complete_set(files: &[String]) -> bool {
             .iter()
             .position(|v| matches!(*v, "chapter" | "track" | "part" | "disc" | "cd"));
         let offset = explicit.map_or(0, |v| v + 1);
+        // A single file labelled CD2, Part03 or Ch04 is only a fragment.
+        if tokens.iter().any(|word| {
+            ["cd", "disc", "disk", "part", "chapter", "ch", "track"]
+                .iter()
+                .any(|prefix| {
+                    word.strip_prefix(prefix)
+                        .is_some_and(|suffix| suffix.parse::<u16>().is_ok())
+                })
+        }) {
+            if files.len() == 1 {
+                return false;
+            }
+            if explicit.is_none()
+                && tokens[0].parse::<usize>().is_err()
+                && let Some(n) = tokens.iter().find_map(|t| {
+                    ["chapter", "track", "part", "disc", "disk", "cd", "ch"]
+                        .iter()
+                        .find_map(|prefix| t.strip_prefix(prefix)?.parse::<usize>().ok())
+                })
+            {
+                indices.push(n);
+            }
+        }
         if let Some(n) = tokens
             .get(offset)
             .and_then(|t| t.parse::<usize>().ok())
@@ -370,6 +412,22 @@ fn excludes_samples_and_gaps() {
     assert!(!check(&["01 of 30.mp3", "02 of 30.mp3"]));
     assert!(!check(&["Dracula (Remix).m4b"]));
     assert!(!check(&["Part 1.mp3"]));
+    assert!(!check(&["Dracula CD2.m4b"]));
+    assert!(!check(&["Ch01.mp3", "Ch03.mp3"]));
+    assert!(check(&["Ch02.mp3", "Ch01.mp3"]));
+    assert!(!check(&["01.mp3", "02 (Radio Edit).mp3"]));
+    assert!(matches_book(
+        "Bram Stoker - Dracula [128 kbps]",
+        "",
+        "dracula",
+        "bram stoker"
+    ));
+    assert!(!matches_book(
+        "Dracula",
+        "Abridged/Bram Stoker",
+        "dracula",
+        "bram stoker"
+    ));
 }
 fn words(value: &str) -> String {
     value
@@ -384,6 +442,15 @@ fn words(value: &str) -> String {
 // select "It Ends With Us", "Bit" or a collection by the same author.
 fn matches_book(label: &str, author_context: &str, title: &str, author: &str) -> bool {
     let name = format!(" {} ", words(label));
+    let context = words(author_context);
+    if context.split_whitespace().any(|t| {
+        matches!(
+            t,
+            "abridged" | "incomplete" | "sampler" | "samples" | "excerpt" | "remixes"
+        )
+    }) {
+        return false;
+    }
     let writer = format!(" {author} ");
     let author_near_title = author_context.rsplit(['/', '\\']).take(2).any(|part| {
         let part = words(part);
@@ -414,10 +481,20 @@ fn matches_book(label: &str, author_context: &str, title: &str, author: &str) ->
                 | "audible"
                 | "studios"
                 | "kbps"
-        ) || (token.len() == 4
-            && token
-                .parse::<u16>()
-                .is_ok_and(|year| (1800..=2100).contains(&year)))
+        ) || token
+            .strip_suffix("kbps")
+            .unwrap_or(token)
+            .parse::<u16>()
+            .is_ok_and(|rate| {
+                matches!(
+                    rate,
+                    32 | 48 | 64 | 80 | 96 | 112 | 128 | 160 | 192 | 224 | 256 | 320
+                ) && (token.ends_with("kbps") || extra.contains(&format!("{token} kbps")))
+            })
+            || (token.len() == 4
+                && token
+                    .parse::<u16>()
+                    .is_ok_and(|year| (1800..=2100).contains(&year)))
     })
 }
 

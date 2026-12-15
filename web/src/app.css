@@ -1008,3 +1008,34 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
 .save-book[aria-pressed="true"] svg {fill:currentColor}
 .related {text-align:left;justify-content:flex-start;margin-top:12px}
 .related .album {flex:0 0 52px;margin:0}
+
+.device-row {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;
+  gap:14px;
+  padding:16px 0;
+  border-bottom:1px solid var(--line);
+}
+.device-row small {display:block}
+.bio {max-width:72ch;white-space:pre-line;overflow-wrap:anywhere}
+#browse .choices {display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+#browse .choices button[aria-pressed=true] {background:var(--accent);color:white}
+#browse .choices button {white-space:normal;overflow-wrap:anywhere}
+#browse h3 {font-size:1rem;margin:24px 0 8px}
+@media(max-width:640px){
+  main {padding-bottom:calc(40px + env(safe-area-inset-bottom))}
+  nav button, .soft, .primary, .actions button, summary {min-height:44px;touch-action:manipulation}
+  input[type=search],input[type=text],input:not([type]) {font-size:16px}
+  #browse .choices {flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:6px}
+  #browse .choices button {flex:none;max-width:80%;scroll-snap-align:start}
+  .device-row {gap:9px}
+}
+.manage summary, .shelf-tools summary {
+  cursor:pointer;
+  color:var(--accent);
+  padding:12px 0;
+  font-size:.92rem;
+  font-weight:700;
+}
+.job .primary {display:inline-flex;align-items:center;margin-top:10px}

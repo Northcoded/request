@@ -390,7 +390,7 @@ impl Worker {
                     .stop_transfer(&self.db, &j, cmd == "resume")
                     .await;
                 let error = outcome.err().map(|why| format!("Could not {cmd}. {why}"));
-                sqlx::query("UPDATE acquisition_jobs SET transport=NULL,paused=CASE WHEN ? THEN ? ELSE paused END,error=?,speed=NULL,updated_at=unixepoch(),next_poll=unixepoch()+3 WHERE id=?")
+                sqlx::query("UPDATE acquisition_jobs SET progress_at=unixepoch(),transport=NULL,paused=CASE WHEN ? THEN ? ELSE paused END,error=?,speed=NULL,updated_at=unixepoch(),next_poll=unixepoch()+3 WHERE id=?")
                     .bind(error.is_none()).bind(cmd=="pause").bind(error).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
                 continue;
             }
@@ -398,7 +398,7 @@ impl Worker {
                 let restart = cmd == "restart";
                 match self.clients.stop_transfer(&self.db, &j, restart).await {
                     Ok(sent) => {
-                        sqlx::query("UPDATE acquisition_jobs SET state=?,removed=?,paused=0,command=NULL,sent=?,managed=?,bytes_done=0,speed=NULL,peer_position=NULL,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=?").bind(if restart{"queued"}else{"cancelled"}).bind(!restart).bind(sent).bind(sent).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
+                        sqlx::query("UPDATE acquisition_jobs SET progress_at=unixepoch(),state=?,removed=?,paused=0,command=NULL,sent=?,managed=?,bytes_done=0,speed=NULL,peer_position=NULL,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=?").bind(if restart{"queued"}else{"cancelled"}).bind(!restart).bind(sent).bind(sent).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
                     }
                     Err(reason) => {
                         sqlx::query("UPDATE acquisition_jobs SET paused=0,command=NULL,state='failed',error=?,updated_at=unixepoch() WHERE id=?").bind(format!("Could not {cmd}. {reason}")).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
@@ -607,7 +607,9 @@ pub async fn cover(
     artwork(&item).await
 }
 
-async fn artwork(item: &str) -> std::result::Result<impl axum::response::IntoResponse + use<>, StatusCode> {
+async fn artwork(
+    item: &str,
+) -> std::result::Result<impl axum::response::IntoResponse + use<>, StatusCode> {
     let mut url =
         clients::endpoint("ABS", "/api/items").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     url.path_segments_mut()

@@ -333,6 +333,7 @@ mod tests {
 
 #[derive(Deserialize)]
 pub struct Browse {
+    genre: Option<String>,
     shelf: String,
     author: Option<String>,
 }
@@ -344,7 +345,23 @@ pub async fn browse(
     Query(input): Query<Browse>,
 ) -> Result<Json<Vec<Book>>, StatusCode> {
     let name = input.author.as_deref().unwrap_or("").trim();
+    let genre = input.genre.as_deref().unwrap_or("");
     let key = match input.shelf.as_str() {
+        "genre"
+            if matches!(
+                genre,
+                "horror"
+                    | "fantasy"
+                    | "science fiction"
+                    | "romance"
+                    | "mystery"
+                    | "history"
+                    | "biography"
+                    | "thriller"
+            ) && name.chars().count() <= 120 =>
+        {
+            format!("genre:{genre}:{}", name.to_lowercase())
+        }
         "author" if (1..=120).contains(&name.chars().count()) => {
             format!("author:{}", name.to_lowercase())
         }
@@ -394,6 +411,14 @@ pub async fn browse(
             ),
             ("sort", "new".to_owned()),
         ]),
+        "genre" => {
+            let req = search.query(&[("subject", genre)]);
+            if name.is_empty() {
+                req
+            } else {
+                req.query(&[("author", name)])
+            }
+        }
         _ => search.query(&[("author", name)]),
     };
     let mut response = req
@@ -427,7 +452,7 @@ pub async fn browse(
             b.key.starts_with("/works/OL")
                 && !b.title.trim().is_empty()
                 && !b.author_name.is_empty()
-                && (input.shelf != "author"
+                && (name.is_empty()
                     || b.author_name
                         .iter()
                         .any(|a| a.to_lowercase() == name.to_lowercase()))
@@ -443,4 +468,129 @@ pub async fn browse(
     }
     cache.insert(key, (Instant::now(), books.clone()));
     Ok(Json(books))
+}
+
+#[derive(Deserialize)]
+pub struct AuthorQuery {
+    name: String,
+    page: Option<u32>,
+}
+#[derive(Serialize)]
+pub struct AuthorPage {
+    biography: Option<String>,
+    source: Option<String>,
+    works: Vec<Book>,
+    more: bool,
+}
+
+impl Client {
+    async fn catalog_json(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<serde_json::Value, StatusCode> {
+        {
+            let mut last = self.last.lock().await;
+            if let Some(t) = *last {
+                tokio::time::sleep(Duration::from_secs(1).saturating_sub(t.elapsed())).await;
+            }
+            *last = Some(Instant::now());
+        }
+        let bad = |_| StatusCode::BAD_GATEWAY;
+        let mut response = req
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(bad)?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(bad)? {
+            if bytes.len() + chunk.len() > 3_000_000 {
+                return Err(StatusCode::BAD_GATEWAY);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| StatusCode::BAD_GATEWAY)
+    }
+    async fn biography(&self, name: &str) -> Option<(String, String)> {
+        let data = self
+            .catalog_json(
+                self.http
+                    .get("https://openlibrary.org/search/authors.json")
+                    .query(&[("q", name), ("limit", "12")]),
+            )
+            .await
+            .ok()?;
+        let mut exact = data["docs"].as_array()?.iter().filter(|v| {
+            v["name"]
+                .as_str()
+                .is_some_and(|s| s.to_lowercase() == name.to_lowercase())
+        });
+        let key = exact.next()?["key"]
+            .as_str()?
+            .trim_start_matches("/authors/");
+        if exact.next().is_some()
+            || key
+                .strip_prefix("OL")?
+                .strip_suffix('A')?
+                .parse::<u64>()
+                .is_err()
+        {
+            return None;
+        }
+        let url = format!("https://openlibrary.org/authors/{key}");
+        let profile = self
+            .catalog_json(self.http.get(format!("{url}.json")))
+            .await
+            .ok()?;
+        let bio = profile["bio"]
+            .as_str()
+            .or_else(|| profile["bio"]["value"].as_str())?
+            .trim();
+        if bio.is_empty() {
+            return None;
+        }
+        Some((bio.chars().take(2400).collect(), url))
+    }
+}
+
+pub async fn author(
+    Extension(client): Extension<Client>,
+    Query(q): Query<AuthorQuery>,
+) -> Result<Json<AuthorPage>, StatusCode> {
+    let name = q.name.trim();
+    let page = q.page.unwrap_or(1);
+    if !(1..=120).contains(&name.chars().count()) || !(1..=10000).contains(&page) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let data=client.catalog_json(client.http.get("https://openlibrary.org/search.json")
+        .query(&[("author",name),("limit","40"),("page",&page.to_string()),("fields","key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count")])).await?;
+    let docs = data["docs"].as_array().ok_or(StatusCode::BAD_GATEWAY)?;
+    let more = data["numFound"]
+        .as_u64()
+        .map_or(docs.len() == 40, |total| u64::from(page) * 40 < total);
+    let works = docs
+        .iter()
+        .filter_map(|v| serde_json::from_value::<Book>(v.clone()).ok())
+        .filter(|b| {
+            b.key.starts_with("/works/OL")
+                && !b.title.trim().is_empty()
+                && b.author_name
+                    .iter()
+                    .any(|a| a.to_lowercase() == name.to_lowercase())
+        })
+        .collect();
+    let profile = if page == 1 {
+        tokio::time::timeout(Duration::from_secs(6), client.biography(name))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let (biography, source) = profile.unzip();
+    Ok(Json(AuthorPage {
+        works,
+        biography,
+        source,
+        more,
+    }))
 }

@@ -31,7 +31,7 @@ impl Worker {
         }
         let mut tx = self.db.begin().await.map_err(|_| DB)?;
         sqlx::query("UPDATE acquisition_jobs SET state='failed',speed=NULL,managed=0,updated_at=unixepoch() WHERE id=?").bind(j.id).execute(&mut *tx).await.map_err(|_|DB)?;
-        let id=sqlx::query("INSERT INTO acquisition_jobs(request_id,attempt,fallback_from,fingerprint,manual_selection,transfer_key,listing) SELECT request_id,attempt+1,id,?,1,?,? FROM acquisition_jobs WHERE id=?")
+        let id=sqlx::query("INSERT INTO acquisition_jobs(request_id,attempt,fallback_from,fingerprint,manual_selection,transfer_key,listing,one_click) SELECT request_id,attempt+1,id,?,1,?,?,one_click FROM acquisition_jobs WHERE id=?")
             .bind(&next).bind(&key).bind(listing).bind(j.id).execute(&mut *tx).await.map_err(|_|DB)?.last_insert_rowid();
         sqlx::query("INSERT INTO book_alternatives SELECT ?,priority,source_id,listing,transfer_key FROM book_alternatives WHERE job_id=? AND source_id<>?").bind(id).bind(j.id).bind(next).execute(&mut *tx).await.map_err(|_|DB)?;
         tx.commit().await.map_err(|_| DB)?;

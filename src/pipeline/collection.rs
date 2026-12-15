@@ -34,6 +34,7 @@ struct Item {
     title: String,
     author: String,
     reader: String,
+    genres: String,
     series: String,
     description: String,
     seconds: u64,
@@ -110,6 +111,7 @@ fn parse(item: &Value, base: &reqwest::Url) -> Option<Item> {
             .unwrap_or("Untitled")
             .into(),
         author: field("authorName", "authors"),
+        genres: names(&meta["genres"]),
         reader: field("narratorName", "narrators"),
         series,
         description: description.chars().take(6000).collect(),

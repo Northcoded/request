@@ -138,6 +138,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/books/download",
             axum::routing::post(pipeline::soul::download),
         )
+        .route("/api/v1/books/author", get(catalog::author))
         .route("/api/v1/books/browse", get(catalog::browse))
         .route("/api/v1/books/search", get(catalog::search))
         .route("/api/v1/books/{id}", get(catalog::detail))
