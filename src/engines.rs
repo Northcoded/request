@@ -5,7 +5,7 @@ pub struct Engine {
     name: &'static str,
     configured: bool,
     reachable: bool,
-    message: &'static str,
+    message: String,
 }
 pub async fn status() -> Json<Vec<Engine>> {
     let mut tasks = tokio::task::JoinSet::new();
@@ -40,7 +40,7 @@ pub async fn status() -> Json<Vec<Engine>> {
                 name,
                 configured: false,
                 reachable: false,
-                message: "URL and API key required",
+                message: "URL and API key required".into(),
             };
             let (Ok(base), Ok(secret)) = (std::env::var(setting), std::env::var(key)) else {
                 return result;
@@ -51,7 +51,7 @@ pub async fn status() -> Json<Vec<Engine>> {
             result.configured = true;
             let Ok(url) = reqwest::Url::parse(&format!("{}{}", base.trim_end_matches('/'), path))
             else {
-                result.message = "Invalid URL";
+                result.message = "Invalid URL".into();
                 return result;
             };
             if !matches!(url.scheme(), "http" | "https")
@@ -60,7 +60,7 @@ pub async fn status() -> Json<Vec<Engine>> {
                 || url.query().is_some()
                 || url.fragment().is_some()
             {
-                result.message = "Invalid URL";
+                result.message = "Invalid URL".into();
                 return result;
             }
             let Ok(client) = reqwest::Client::builder()
@@ -68,27 +68,60 @@ pub async fn status() -> Json<Vec<Engine>> {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
             else {
-                result.message = "Client initialization failed";
+                result.message = "Client initialization failed".into();
                 return result;
             };
             match client.get(url).header("X-Api-Key", secret).send().await {
                 Ok(r) if name == "slskd" && r.status().is_success() => {
-                    let data = r.json::<serde_json::Value>().await.unwrap_or_default();
+                    let Ok(data) = r.json::<serde_json::Value>().await else {
+                        result.message =
+                            "Expected slskd JSON. Check the base URL and proxy login page.".into();
+                        return result;
+                    };
                     match data["isLoggedIn"].as_bool() {
                         Some(true) => {
                             result.reachable = true;
-                            result.message = "Connected to Soulseek"
+                            result.message = "Connected to Soulseek".into()
                         }
-                        Some(false) => result.message = "slskd reachable · Soulseek disconnected",
-                        None => result.message = "API responded · Soulseek status unknown",
+                        Some(false) => {
+                            result.message = "slskd reachable · Soulseek disconnected".into()
+                        }
+                        None => result.message = "API responded · Soulseek status unknown".into(),
                     }
                 }
                 Ok(r) if r.status().is_success() => {
                     result.reachable = true;
-                    result.message = "API connection verified"
+                    result.message = "API connection verified".into()
                 }
-                Ok(_) => result.message = "API rejected status request",
-                Err(_) => result.message = "Connection failed",
+                Ok(r) if name == "slskd" => {
+                    let code = r.status().as_u16();
+                    let hint = match code {
+                        301..=399 => "Redirected. Check SLSKD_URL and any proxy login page.",
+                        401 => "Authentication rejected. Check SLSKD_API_KEY in Arcane.",
+                        403 => {
+                            "Access denied. Check the API key permissions and proxy access rules."
+                        }
+                        404 | 405 => {
+                            "Status endpoint missing. Use the slskd base URL without /api/v0."
+                        }
+                        429 => "Too many requests. Wait a few minutes and try again.",
+                        500..=599 => "Service unavailable. Check slskd and reverse proxy logs.",
+                        _ => "Status check rejected. Check the slskd logs.",
+                    };
+                    result.message = format!("HTTP {code} · {hint}");
+                }
+                Ok(_) => result.message = "API rejected status request".into(),
+                Err(e) if name == "slskd" => {
+                    result.message = if e.is_timeout() {
+                        "slskd timed out. Check the container network."
+                    } else if e.is_builder() {
+                        "Invalid slskd request. Check the URL and API key formatting."
+                    } else {
+                        "Cannot reach slskd. Check the hostname, port and TLS."
+                    }
+                    .into()
+                }
+                Err(_) => result.message = "Connection failed".into(),
             }
             result
         });

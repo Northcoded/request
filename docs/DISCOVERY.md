@@ -123,3 +123,9 @@ Use a title, “It by Stephen King”, “a scary Stephen King audiobook under 1
 Use the search field from any tab, or select its magnifying glass to browse books. Settings stays behind the gear. The Library groups recordings with matching normalized title and author, prioritizing recent listening. Select **All recordings** in a book preview to choose a different narrator. Filtering can find an alternate narrator directly. Different known authors stay separate. Grouping changes the display only and never deletes underlying files or import history.
 
 Cover images use the synced library where possible, then matching catalog artwork and bundled classic covers. A readable title remains when artwork is missing. Refresh Library to retry previously missing art. Search and shelf reads retry once on temporary outages. Download submissions need an explicit retry.
+
+## Soulseek connection check
+
+Use **Settings → Advanced settings → Server connections → Test Soulseek**. Request checks the configured slskd base URL at `/api/v0/server` using the server-side API key. The check does not start a search or download. It shows the status code when access fails and omits upstream response bodies. A successful API response can still report a disconnected Soulseek account.
+
+For HTTP 401 check that Arcane passes the slskd API key into Request. For HTTP 403 check key permissions and any reverse proxy restrictions. For HTTP 404 verify the base URL excludes the API suffix. If the server responds with HTML, check the proxy and base path. Keep the API key out of browser URLs and shared logs.

@@ -60,6 +60,9 @@ class Fixture(BaseHTTPRequestHandler):
                 media=dict(numAudioFiles=2)) for p in output.glob("*/*") if scans]})
         assert self.headers["X-API-Key"]=="test"
         if self.path=="/api/v0/server":
+            if self.server.status_code!=200:
+                self.send_error(self.server.status_code,"private response")
+                return
             return self.answer(dict(isLoggedIn=True))
         if self.path=="/api/v0/searches/abcd":
             return self.answer(dict(isComplete=True))
@@ -120,6 +123,12 @@ with tempfile.TemporaryDirectory() as directory:
     try:
         time.sleep(.6)
         assert any(e["id"]=="soul-download" for e in api("providers"))
+        for code,hint in [(401,"SLSKD_API_KEY"),(403,"permissions"),(404,"base URL"),(502,"proxy logs")]:
+            fixture.status_code=code
+            result=next(e for e in api("engines") if e["name"]=="slskd")
+            assert not result["reachable"] and f"HTTP {code}" in result["message"] and hint in result["message"],result
+            assert "private response" not in result["message"]
+        fixture.status_code=200
         assert any(e["name"]=="slskd" and e["reachable"] for e in api("engines"))
         folders=api("soulseek?q=Dracula")
         assert len(folders)==71

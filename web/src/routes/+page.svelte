@@ -1597,7 +1597,12 @@
     { name: string; configured: boolean; reachable: boolean; message: string }[]
   >([]);
   let enginesError = $state("");
+  let checkingEngines = $state(false);
+  const soulStatus = $derived(engines.find(e=>e.name==="slskd"));
+  const soulMessage = $derived(checkingEngines ? "Checking connection…" : enginesError || soulStatus?.message || "Status unavailable");
   async function loadEngines() {
+    if(checkingEngines) return;
+    checkingEngines=true;
     try {
       const r = await fetch("/api/v1/engines", {
         signal: AbortSignal.timeout(8000),
@@ -1607,6 +1612,8 @@
       enginesError = "";
     } catch {
       enginesError = "Engine check unavailable";
+    } finally {
+      checkingEngines=false;
     }
   }
   let settingsLoading = $state(false);
@@ -2733,11 +2740,10 @@
           {#if focused}
             <article class="integration-card">
               <strong>Soulseek</strong><small>
-                {engines.find((e) => e.name === "slskd")?.message ??
-                  "Checking connection…"}
+                {soulMessage}
               </small><small>
                 {directSoul
-                  ? "Downloads enabled"
+                  ? soulStatus?.reachable && !enginesError && !checkingEngines ? "Downloads enabled" : "Downloads configured · connection unverified"
                   : "Search only · check the slskd volume and download setting"}
               </small>
             </article>
@@ -2777,15 +2783,17 @@
         </div>
         <h2 id="connections">Server connections</h2>
         <div class="integration-grid">
-          {#each integrations.filter((i) => !focused || ["Audiobookshelf", "qBittorrent", "Soulseek"].includes(i.name)) as integration}<article
+          {#each integrations.filter((i) => !focused || ["Audiobookshelf", "qBittorrent", "Soulseek"].includes(i.name)) as integration}
+            {@const isSoul = integration.setting==="REQUEST_SLSKD_URL"}
+            <article
               class="integration-card"
             >
-              <strong class:configured={integration.configured}>
+              <strong class:configured={isSoul ? !!soulStatus?.reachable && !enginesError && !checkingEngines : integration.configured}>
                 {integration.name}
-              </strong><small>
+              </strong><small aria-live="polite">{#if isSoul}{soulMessage}{:else}
                 {integration.configured
                   ? testResults[integration.setting] ? "Configured" : "Configured · untested"
-                  : "Not configured"}
+                  : "Not configured"}{/if}
               </small><code>
                 {integration.setting}
               </code>{#if integration.setting === "REQUEST_ABS_URL"}<button
@@ -2809,7 +2817,11 @@
                     aria-live="polite"
                   >
                     {testResults[integration.setting]}
-                  </small>{/if}{:else}<small>
+                  </small>{/if}{:else if isSoul}
+                  <button class="primary" disabled={checkingEngines || !integration.configured} onclick={loadEngines}>
+                    {checkingEngines ? "Checking…" : "Test Soulseek"}
+                  </button>
+                {:else}<small>
                   Connection adapter pending
                 </small>{/if}
             </article>{/each}
