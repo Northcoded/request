@@ -43,8 +43,17 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         for width in (1366, 768, 360):
             p.set_viewport_size(dict(width=width, height=880))
             assert p.evaluate("document.documentElement.scrollWidth") <= width
+        assert p.locator("nav").evaluate("n => getComputedStyle(n).backgroundColor") == "rgb(252, 249, 241)"
         p.wait_for_function("document.querySelector('.hero img')?.naturalWidth > 0")
-        assert p.locator('.jacket img').count()==7
+        assert p.locator('.jacket img').count()==6
+        assert p.locator('.excerpt').inner_text().lower().find("left munich") >= 0
+        p.get_by_role("button", name="Save for later").click()
+        p.reload(wait_until="domcontentloaded")
+        p.get_by_role("button", name="My Library").click()
+        p.locator(".card").filter(has_text="Dracula").wait_for()
+        p.get_by_role("button", name="Remove bookmark").click()
+        assert not p.locator(".card").count()
+        p.get_by_role("button", name="Discover", exact=True).click()
         p.get_by_role("button", name="Next spotlight").click()
         p.locator("h1").filter(has_text="The Time Machine").wait_for()
         p.get_by_role("button", name="Previous spotlight").click()
@@ -56,9 +65,9 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("button", name="Follow", exact=True).click()
         p.get_by_role("button", name="Unfollow Jo Snow").click()
         p.get_by_role("button", name="Unfollow Jo Snow").wait_for(state="hidden")
-        q.get_by_role("button", name="Activity").click()
+        q.get_by_role("button", name="Downloads").click()
         q.get_by_text("Live", exact=True).wait_for()
-        p.get_by_text('Preview',exact=True).click()
+        p.get_by_text('Book details',exact=True).click()
         p.locator('dialog').get_by_text('Find recordings').click()
         p.locator('.card').first.click()
         assert p.locator('dialog').bounding_box()['width'] <= 360
@@ -67,13 +76,13 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         q.get_by_text('Retry',exact=True).first.click()
         q.get_by_text('Attempt 2',exact=False).first.wait_for()
         p.keyboard.press('Escape')
-        p.get_by_role('button',name='Activity').click()
+        p.get_by_role('button',name='Downloads').click()
         p.get_by_text('Attempt 2',exact=False).first.wait_for()
         p.get_by_text('Timeline').first.click()
         p.get_by_text('requested ·',exact=False).first.wait_for()
         p.route("**/api/v1/queue/jobs", lambda route: route.fulfill(status=503))
         p.get_by_text("Live",exact=True).click()
-        p.get_by_role("alert").filter(has_text="Activity refresh failed. HTTP 503").wait_for()
+        p.get_by_role("alert").filter(has_text="Downloads refresh failed. HTTP 503").wait_for()
         assert p.get_by_text("Live",exact=True).count()==0
         p.get_by_text("Attempt 2",exact=False).first.wait_for()
         p.unroute("**/api/v1/queue/jobs")
@@ -85,7 +94,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         ctx.route("**/api/v1/sources**", lambda route: route.fulfill(json=dict(
             enabled=True, results=[dict(key="librivox:342", title="Dracula", engine="audiobook-dl"),
                                    dict(key="librivox:987", title="Another reading", engine="local")])))
-        p.get_by_role("button", name="Catalog", exact=True).click()
+        p.get_by_role("button", name="Browse", exact=True).click()
         p.get_by_role("button", name="All sources", exact=True).click()
         p.get_by_text("Open Library unavailable", exact=False).wait_for()
         p.locator(".card").filter(has_text="audiobook-dl").wait_for()
@@ -102,7 +111,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert p.evaluate("document.documentElement.scrollWidth") <= 360
         p.get_by_text("Listing fixture", exact=False).wait_for()
         p.get_by_text("Download via qBittorrent", exact=True).click()
-        p.get_by_text("Follow progress in Activity.", exact=False).wait_for()
+        p.get_by_text("Follow progress in Downloads.", exact=False).wait_for()
         p.get_by_role("button", name="Settings", exact=True).click()
         p.get_by_text("No backup records yet.", exact=True).wait_for()
         ctx.route("**/api/v1/offline", lambda route: route.fulfill(json=dict(enabled=True, records=[
@@ -119,7 +128,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Save preferences", exact=True).click()
         p.get_by_text("Saved on this device.", exact=True).wait_for()
         p.reload(wait_until="domcontentloaded")
-        p.get_by_role("button", name="Catalog", exact=True).click()
+        p.get_by_role("button", name="Browse", exact=True).click()
         p.get_by_label("Search catalog").fill("Dracula")
         p.get_by_label("Search catalog").press("Enter")
         p.locator(".card").filter(has_text="Bram Stoker").wait_for()
@@ -138,7 +147,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("button",name="AudiobookBay",exact=True).click()
         p.once("dialog",lambda d:d.accept())
         p.get_by_text("Download via qBittorrent",exact=True).click()
-        p.locator("h1").filter(has_text="Activity").wait_for()
+        p.locator("h1").filter(has_text="Downloads").wait_for()
         assert selected==[dict(url="https://audiobookbay.lu/fixture",authorized=True)]
         p.route("**/api/v1/providers",lambda r:r.fulfill(json=[
             dict(id=i,discovery=True) for i in ["audiobookbay","bay-download","slskd","soul-download"]]))
@@ -178,13 +187,13 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("button",name="Soulseek",exact=True).click()
         p.once("dialog",lambda d:d.accept())
         p.get_by_text("Download via slskd",exact=True).click()
-        p.locator("h1").filter(has_text="Activity").wait_for()
+        p.locator("h1").filter(has_text="Downloads").wait_for()
         assert calls==["GET","POST"],calls
         p.get_by_role("button",name="Settings",exact=True).click()
         p.get_by_text("Advanced settings",exact=True).click()
         p.get_by_label("Show other sources").check()
         p.get_by_text("Save preferences",exact=True).click()
-        p.get_by_role("button",name="Catalog",exact=True).click()
+        p.get_by_role("button",name="Browse",exact=True).click()
         p.get_by_role("button",name="LibriVox",exact=True).wait_for()
         p.get_by_role("button",name="Settings",exact=True).click()
         p.get_by_label("Show other sources").uncheck()
@@ -218,13 +227,21 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.locator("#browse h2").filter(has_text="First published").wait_for()
         p.locator("#browse .card").first.click()
         p.locator("dialog").get_by_text("Download",exact=True).click()
-        p.locator("h1").filter(has_text="Activity").wait_for()
+        p.locator("h1").filter(has_text="Downloads").wait_for()
         assert requests==[dict(title="It",author="Stephen King",bay=True,soul=True,authorized=True)]
         p.route("**/api/v1/library/matches?*",lambda r:r.fulfill(json=[dict(item_id="item",url="https://abs.test/item/item")]))
         p.get_by_label("Search catalog").fill("It by Stephen King")
         p.get_by_label("Search catalog").press("Enter")
         p.get_by_text("Listen in Audiobookshelf",exact=False).wait_for()
         assert not p.get_by_text("Download",exact=True).count()
+        p.get_by_role("button", name="Discover", exact=True).click()
+        p.locator(".hero").get_by_text("Listen in Audiobookshelf", exact=False).wait_for()
+        assert len(requests) == 1
+        p.route("**/api/v1/library/matches?*",lambda r:r.fulfill(json=[]))
+        p.get_by_role("button", name="Next spotlight").click()
+        p.locator(".hero").get_by_role("button", name="Download", exact=True).click()
+        p.locator("h1").filter(has_text="Downloads").wait_for()
+        assert requests[1] == dict(title="The Time Machine",author="H. G. Wells",bay=True,soul=True,authorized=True)
         assert not errors, errors
         browser.close()
     finally:

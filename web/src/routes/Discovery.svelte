@@ -139,7 +139,7 @@
       await (h.release
         ? request("explore/select", { id: h.release })
         : request("requests", { key: h.key, title: h.title }));
-      note = "Saved to the household queue. See Activity for progress.";
+      note = "Saved to the household queue. See Downloads for progress.";
       await refresh();
     });
   }
@@ -341,8 +341,8 @@
     text-align: left;
     flex: 0 0 min(80%, 245px);
     min-height: 139px;
-    background: #1b1b25;
-    border: 1px solid #ffffff16;
+    background: var(--panel);
+    border: 1px solid var(--line);
     padding: 1rem;
     border-radius: 14px;
     overflow-wrap: anywhere;
@@ -372,7 +372,7 @@
   span,
   details {
     display: block;
-    color: #bdbbc9;
+    color: var(--muted);
     font-size: 0.88rem;
   }
   summary {
@@ -389,9 +389,9 @@
   select,
   input {
     border-radius: 10px;
-    border: 1px solid #464455;
+    border: 1px solid var(--line);
     padding: 10px;
-    background: #191922;
+    background: var(--panel);
     font: inherit;
     color: inherit;
   }

@@ -1,6 +1,6 @@
 # Request
 
-**Request** is a self-hosted, family-friendly media discovery and request platform with an artwork-first cinematic interface.
+**Request** is a self-hosted, family-friendly media discovery and request platform with an cover-led editorial interface.
 
 This development branch supports catalog discovery, a shared request queue and opt-in audiobook acquisition. See [setup and limitations](docs/PIPELINE.md) before enabling transfers. See [Discovery setup](docs/DISCOVERY.md) for release comparison, author and series watches, M4B conversion and Ollama suggestions.
 
@@ -21,7 +21,7 @@ This development branch supports catalog discovery, a shared request queue and o
 - [AGENTS.md](AGENTS.md) — mandatory instructions for Codex
 - [docs/PRODUCT.md](docs/PRODUCT.md) — scope and acceptance criteria
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — boundaries and integration design
-- [docs/DESIGN.md](docs/DESIGN.md) — premium hybrid visual direction
+- [docs/DESIGN.md](docs/DESIGN.md) — editorial visual direction
 - [docs/PROVIDERS.md](docs/PROVIDERS.md) — providers and metadata strategy
 - [docs/SECURITY.md](docs/SECURITY.md) — trust boundaries and safe acquisition
 - [docs/DATABASE.md](docs/DATABASE.md) — proposed entities and job semantics

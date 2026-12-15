@@ -131,7 +131,7 @@
     gap: 6px;
     text-align: center;
     border-radius: 12px;
-    background: #ffab8412;
+    background: #f2e2d5;
     color: var(--accent);
     padding: 16px 6px;
     font-size: 12px;
@@ -146,7 +146,7 @@
     text-align: right;
   }
   .free {
-    color: #82dfbe;
+    color: #21593c;
   }
   summary {
     cursor: pointer;

@@ -1,23 +1,14 @@
-# Request design system — premium hybrid
+# Request design system — Editorial
 
-## Product feel
-Apple TV-level cinematic discovery; Linear-like precise management; Roon-like music exploration. The interface is a household media service, not a Radarr dashboard. Accessible, fast and beautiful even without animation.
-
-## Visual system
-- Default near-black / charcoal OLED-friendly surfaces. Support light and system themes later.
-- Artwork-derived ambient OKLCH accents, with contrast constraints; never apply arbitrary bright accents to primary text.
-- Geist variable sans and Geist Mono (only distribute fonts where license permits).
-- Tailwind v4 design tokens and owned accessible components; semantic HTML first.
-- Rounded cards, refined spacing, thin low-contrast borders, restrained translucent surfaces.
-- Fallback art gradients, BlurHash/ThumbHash placeholders and strong offline states.
-- Image pipeline serves responsive sizes and modern codecs, respects provider caching and credits.
+## Audiobooks
+Use warm ivory paper, dark ink, rust actions and fine rules. Serve Playfair Display for headings, DM Sans for controls and Cormorant Garamond for opening lines locally. Font licenses live alongside the WOFF files. Keep the original cover ratio and use a typeset fallback when art is missing.
 
 ## Layout
-- Desktop: collapsible left rail, prominent unified search, personalized feed, contextual detail/action pane, activity drawer.
-- Mobile: bottom navigation, touch-sized targets, stacked cards, focus-safe drawers and no essential hover-only controls.
-- Media detail: cinematic backdrop, transparent logo when licensed/available, metadata, local availability, Request or Play/Listen CTA.
-- Audiobook detail: book cover, narrator and edition prominently visible; show audiobook vs printed edition clearly.
-- Admin: quiet dense information architecture for connections, queue, logs and approval.
+- Desktop uses a top bar, a manually selected classic, and six other classics. Opening lines are omitted at smaller sizes. Keep the details drawer in context.
+- Mobile uses bottom navigation, touch-sized controls and swipeable shelves. No essential action requires hover.
+- Discover, Browse, My Library and Downloads are primary. Settings stays behind the gear.
+- My Library combines local classic bookmarks with confirmed Audiobookshelf imports in the latest 100 visible request records. It does not enumerate the whole server library.
+- The spotlight checks for a playable library match when downloads are enabled. Show Listen for a match, progress for an existing request, Download for an enabled source, or Find recordings for discovery alone.
 
 ## Interaction
 - Search results stream progressively without shifting the page excessively; display provider/freshness only where helpful.
@@ -31,6 +22,3 @@ Never show simulated ratings, fake trending data, fabricated download progress o
 
 ## Implementation checklist
 Tokens for text, accent, error, muted, overlay; layouts for 360px/768px/1440px; skeletons, empty states, errors; keyboard and screen-reader audits; reduced-motion; screenshot comparisons; performance budgets.
-
-## Initial screens
-Onboarding and sign-in, Home/Discover, Search, Media detail, Audiobook editions, My requests, Activity, Library, Admin integrations, Admin approvals, Preferences.

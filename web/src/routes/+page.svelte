@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    Aperture,
+    AudioLines, LayoutGrid, Library, Download, Bookmark,
     Compass,
     Headphones,
     Activity,
@@ -10,8 +10,6 @@
     ArrowRight,
     ChevronRight,
     ChevronLeft,
-    Pause,
-    Play,
     AlertCircle,
     RefreshCw,
   } from "lucide-svelte";
@@ -22,13 +20,13 @@
     rankBooks,
   } from "./recordings";
   import Discovery from "./Discovery.svelte";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import "../app.css";
   const nav = [
     ["Discover", Compass],
-    ["Catalog", Headphones],
-    ["Activity", Activity],
-    ["Settings", Settings],
+    ["Browse", LayoutGrid],
+    ["My Library", Library],
+    ["Downloads", Download],
   ] as const;
   const picks = [
     [
@@ -90,8 +88,30 @@
   ] as const;
   type PickItem = (typeof picks)[number];
   let feature = $state(0),
-    paused = $state(true),
     spotlight = $derived(picks[(feature + 5) % picks.length]);
+  const excerpts: Record<PickItem[0], string> = {
+    "Dracula": "Left Munich at 8:35 p.m., on 1st May, arriving at Vienna early next morning…",
+    "Moby-Dick": "Call me Ishmael.",
+    "Pride and Prejudice": "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.",
+    "Frankenstein": "You will rejoice to hear that no disaster has accompanied the commencement of an enterprise which you have regarded with such evil forebodings.",
+    "Alice’s Adventures in Wonderland": "Alice was beginning to get very tired of sitting by her sister on the bank…",
+    "Treasure Island": "Squire Trelawney, Dr. Livesey, and the rest of these gentlemen having asked me to write down the whole particulars about Treasure Island…",
+    "The Time Machine": "The Time Traveller (for so it will be convenient to speak of him) was expounding a recondite matter to us.",
+  };
+  const savedKey = "request.savedClassics";
+  let bookmarks = $state<string[]>([]);
+  let saveError = $state("");
+  function toggleBookmark(title: string) {
+    const next = bookmarks.includes(title)
+      ? bookmarks.filter(t => t !== title) : [...bookmarks, title];
+    try {
+      localStorage.setItem(savedKey, JSON.stringify(next));
+      bookmarks = next;
+      saveError = "";
+    } catch {
+      saveError = "Couldn’t save changes in this browser.";
+    }
+  }
   function bookCover(book: Book) {
     if (book.cover_i && book.cover_i > 0)
       return (
@@ -269,11 +289,11 @@
       throw Error(
         res.status === 404
           ? "No confident recording match. Try More options."
-          : "Couldn’t start the download. Check Activity or try again.",
+          : "Couldn’t start the download. Check Downloads or try again.",
       );
     if (!res.ok && path.startsWith("queue/jobs/"))
       throw Error(
-        "Couldn’t verify this transfer. Refresh Activity or check your download client.",
+        "Couldn’t verify this transfer. Refresh Downloads or check your download client.",
       );
     if (!res.ok && (path === "queue" || path.startsWith("queue/jobs")))
       throw Error("HTTP " + res.status + ".");
@@ -345,8 +365,8 @@
           timer = setTimeout(refresh, 200);
         });
       }
-      if (selected === "Activity") {
-        stage = "Activity";
+      if (selected === "Downloads") {
+        stage = "Downloads";
         const rows: Job[] = [];
         let page: Job[];
         do {
@@ -524,8 +544,8 @@
       bayNotice =
         row.state === "completed"
           ? "Already available in Audiobookshelf."
-          : "Saved to the household queue. Follow progress in Activity.";
-      if (direct || simple) navigate("Activity");
+          : "Saved to the household queue. Follow progress in Downloads.";
+      if (direct || simple) navigate("Downloads");
       else await refresh();
     } catch (e) {
       bayNotice = message(e);
@@ -567,7 +587,7 @@
       });
       const cover = bookCover(book);
       if (cover) requestedCovers[row.external_id] = cover;
-      navigate("Activity");
+      navigate("Downloads");
       await refresh();
     } catch (e) {
       downloadError = book.title + " · " + message(e);
@@ -668,7 +688,7 @@
   function toggleOptions() {
     advanced = !advanced;
     mode = "all";
-    if (selected === "Catalog" && submitted) void searchBooks();
+    if (selected === "Browse" && submitted) void searchBooks();
     else changeMode("all");
   }
   function manage(job: Job, command: string) {
@@ -682,7 +702,7 @@
         ? "Restart this transfer?"
         : active
           ? "Cancel this transfer and remove unfinished files where possible? Completed books will be kept."
-          : "Remove this entry from Activity? Library files will be kept.";
+          : "Remove this entry from Downloads? Library files will be kept.";
     if (window.confirm(question))
       void mutate("queue/jobs/" + job.job_id + "/" + command);
   }
@@ -718,7 +738,7 @@
     soulNotice = "";
     try {
       await api("soulseek", { id: f.id, authorized: true });
-      navigate("Activity");
+      navigate("Downloads");
     } catch (e) {
       soulNotice = message(e);
     } finally {
@@ -728,6 +748,12 @@
   let providerLoad: Promise<void> | undefined;
   let bayEnabled = $state(false);
   onMount(() => {
+    try {
+      const list = JSON.parse(localStorage.getItem(savedKey) ?? "[]");
+      if (Array.isArray(list)) bookmarks = list.filter(t => typeof t === "string");
+    } catch {
+      saveError = "Couldn’t load saved books in this browser.";
+    }
     try {
       const stored = JSON.parse(localStorage.getItem(storageKey) ?? "null");
       if (
@@ -754,22 +780,11 @@
       })
       .catch(() => {});
     void refresh();
-    paused = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const rotation = setInterval(() => {
-      if (
-        selected === "Discover" &&
-        !paused &&
-        !preview &&
-        !document.hidden &&
-        !document.querySelector(".hero:focus-within, .hero:hover")
-      )
-        slide(1);
-    }, 12000);
     const poll = setInterval(() => {
       if (selected === "Settings" && queue?.enabled) void loadOffline();
       if (
         !refreshing &&
-        (!live || queueError || (selected === "Activity" && active))
+        (!live || queueError || (selected === "Downloads" && active))
       )
         void refresh();
     }, 4000);
@@ -778,7 +793,7 @@
       source?.close();
       clearTimeout(timer);
       clearInterval(poll);
-      clearInterval(rotation);
+
       endHover();
     };
   });
@@ -873,12 +888,12 @@
     notice = "";
     endHover();
     window.scrollTo(0, 0);
-    if (name === "Activity") {
+    if (name === "Downloads") {
       filter = "All";
       limit = 100;
       void refresh();
     }
-    if (name === "Catalog" && !bookQuery.trim()) field.focus();
+    if (name === "Browse" && !bookQuery.trim()) field.focus();
     if (name === "Settings") {
       draft = { ...prefs };
       saved = "";
@@ -905,7 +920,7 @@
     error = "";
   }
   async function searchBooks() {
-    navigate("Catalog");
+    navigate("Browse");
     submitted = bookQuery.trim();
     const id = ++generation;
     shown = 5;
@@ -1096,6 +1111,16 @@
       }
     >
   >({});
+  const featuredBook = $derived(pick(spotlight));
+  const featuredJob = $derived(queue?.requests.find(j => sameBook(j, featuredBook)));
+  const featuredMatch = $derived(ownership[featuredBook.key]);
+  const imported = $derived(queue?.requests.filter(j => j.state === "completed" && j.item_id) ?? []);
+  $effect(() => {
+    if (selected === "Discover" && queue?.enabled && (canSoul || canBay)) {
+      const book = featuredBook;
+      untrack(() => void checkOwnership(book));
+    }
+  });
   async function checkOwnership(book: Book) {
     if (
       ownership[book.key]?.state === "checking" ||
@@ -1322,14 +1347,14 @@
 />
 <header>
   <button class="brand" onclick={() => navigate("Discover")}>
-    <Aperture size={31} />Request
+    <AudioLines size={34} />Request
   </button>
   <nav>
     {#each nav as [name, Icon]}<button
         aria-current={selected === name ? "page" : undefined}
         onclick={() => navigate(name)}
       >
-        <Icon size={18} />{name}{#if name === "Activity" && active}<b>
+        <Icon size={18} />{name}{#if name === "Downloads" && active}<b>
             {active}
           </b>{/if}
       </button>{/each}
@@ -1352,7 +1377,7 @@
       maxlength="120"
       bind:value={bookQuery}
       oninput={() => (suggesting = true)}
-      placeholder="Search by title or author"
+      placeholder="Search books" title="Search by title or author"
       aria-label="Search catalog"
     /><button aria-label="Search"><ArrowRight size={18} /></button>
     {#if suggesting && suggestions.length}
@@ -1365,6 +1390,9 @@
           </button>{/each}
       </div>{/if}
   </form>
+  <button class="settings-button" aria-label="Settings" title="Settings"
+    aria-current={selected === "Settings" ? "page" : undefined}
+    onclick={() => navigate("Settings")}><Settings size={20}/></button>
 </header>
 {#snippet warning()}
   {#if queueError}<div role="alert" class="warning">
@@ -1393,32 +1421,51 @@
 <main>
   {#if resolving}<p role="status">Finding a recording of “{resolving}”…</p>{/if}
   {#if downloadError}<p role="alert">{downloadError}</p>{/if}
-  {#if selected !== "Activity"}{@render warning()}{/if}
+  {#if selected !== "Downloads"}{@render warning()}{/if}
   {#if selected === "Discover"}
     <section class="hero" aria-label="Featured classics">
       <div class="display-book">
         {@render jacket(spotlight[0], spotlight[5], true)}
       </div>
       <div class="story">
-        <div class="eyebrow"><Headphones size={16} /> Classic spotlight</div>
+        <div class="eyebrow"><Headphones size={16} /> Featured classic</div>
         <h1 class:long={spotlight[0].length > 12}>{spotlight[0]}</h1>
         <strong>
           {spotlight[1]} <span>•</span>
-          {spotlight[3]} <span>•</span>
-          {spotlight[4]}
+          {spotlight[4]} <span>•</span>
+          {spotlight[3]}
         </strong>
         <p>{spotlight[2]}</p>
         <div class="actions">
-          <button class="primary" onclick={() => find(spotlight[0], "audio")}>
-            <Headphones size={18} />Find recordings
-          </button><button
-            class="soft"
-            onclick={() => openPreview(pick(spotlight))}
-          >
-            Preview
+          {#if featuredMatch?.links?.[0]?.url}
+            <a class="primary" href={featuredMatch.links[0].url} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
+          {:else if featuredJob}
+            <button class="primary" onclick={() => navigate("Downloads")}>
+              {featuredJob.state === "completed" ? "View download" : "View progress"}
+            </button>
+          {:else if queue?.enabled && (canSoul || canBay)}
+            <button class="primary" disabled={busy || !featuredMatch || featuredMatch.state === "checking"}
+              onclick={() => downloadBook(featuredBook)}>
+              <Download size={18} />{!featuredMatch || featuredMatch.state === "checking" ? "Checking library…" : "Download"}
+            </button>
+          {:else}
+            <button class="primary" onclick={() => find(spotlight[0], "audio")}>
+              <Headphones size={18} />Find recordings
+            </button>
+          {/if}
+          <button class="soft" onclick={() => openPreview(featuredBook)}>Book details</button>
+          <button class="bookmark" aria-pressed={bookmarks.includes(spotlight[0])}
+            aria-label="Save for later" title="Save for later" onclick={() => toggleBookmark(spotlight[0])}>
+            <Bookmark size={18}/>
           </button>
         </div>
+        {#if canBay && queue?.enabled && !featuredJob && !featuredMatch?.links?.length}
+          <small>Only download authorized recordings. Torrents can also share files.</small>
+        {/if}
+        {#if saveError}<small role="alert">{saveError}</small>{/if}
+        {#if featuredMatch?.state === "Library check unavailable"}<small>Library check unavailable</small>{/if}
       </div>
+      <aside class="excerpt"><div class="eyebrow">Opening lines</div>“{excerpts[spotlight[0]]}”</aside>
       <div class="slider">
         <button aria-label="Previous spotlight" onclick={() => slide(-1)}>
           <ChevronLeft size={18} />
@@ -1427,14 +1474,35 @@
         <button aria-label="Next spotlight" onclick={() => slide(1)}>
           <ChevronRight size={18} />
         </button>
-        <button
-          aria-label={paused ? "Resume rotation" : "Pause rotation"}
-          onclick={() => (paused = !paused)}
-        >
-          {#if paused}<Play size={15} />{:else}<Pause size={15} />{/if}
-        </button>
+
       </div>
     </section>
+    <div class="line">
+      <h2>Classics to explore</h2>
+      <button onclick={() => {
+        bookQuery = "";
+        advanced = false;
+        changeMode("all");
+        navigate("Browse");
+      }}>
+        View all <ChevronRight size={17} />
+      </button>
+    </div>
+    <div class="shelf">
+      {#each picks.filter(p => p !== spotlight) as p}
+        <button
+          class="card"
+          onclick={() => openPreview(pick(p))}
+          onpointerenter={(e) => startHover(pick(p), e)}
+          onpointerleave={endHover}
+        >
+          <div class="jacket">
+            {@render jacket(p[0], p[5])}
+          </div>
+          <strong>{p[0]}</strong><small>{p[1]}</small>
+          {#if hovered === "pick:" + p[0]}<span class="brief">{p[2]}</span>{/if}
+        </button>{/each}
+    </div>
     {#if focused}
       <section id="browse">
         <div class="tabs">
@@ -1474,7 +1542,7 @@
         {:else if !shelfBooks.length}<p>No titles found for this shelf.</p>
         {:else}
           <div class="shelf">
-            {#each shelfBooks.slice(0, shelfName === "author" ? 24 : 7) as book (book.key)}
+            {#each shelfBooks.slice(0, shelfName === "author" ? 24 : 6) as book (book.key)}
               <button class="card" onclick={() => openPreview(book)}>
                 <div class="jacket">
                   {@render jacket(book.title, bookCover(book))}
@@ -1488,27 +1556,6 @@
         {/if}
       </section>
     {/if}
-    <div class="line">
-      <h2>Classics to explore</h2>
-      <button onclick={() => navigate("Catalog")}>
-        Browse catalog <ChevronRight size={17} />
-      </button>
-    </div>
-    <div class="shelf">
-      {#each picks as p}
-        <button
-          class="card"
-          onclick={() => openPreview(pick(p))}
-          onpointerenter={(e) => startHover(pick(p), e)}
-          onpointerleave={endHover}
-        >
-          <div class="jacket">
-            {@render jacket(p[0], p[5])}
-          </div>
-          <strong>{p[0]}</strong><small>{p[1]}</small>
-          {#if hovered === "pick:" + p[0]}<span class="brief">{p[2]}</span>{/if}
-        </button>{/each}
-    </div>
     {#if trending.length}
       <h2>Trending in your household</h2>
       <p>
@@ -1524,9 +1571,38 @@
         find={(q) => find(q, "all")}
         {refresh}
       />{/if}
-  {:else if selected === "Catalog"}
+  {:else if selected === "My Library"}
+    <h1>My Library</h1>
+    <h2>Saved for later</h2>
+    <p>Classics bookmarked in this browser.</p>
+    {#if saveError}<p role="alert">{saveError}</p>{/if}
+    <div class="shelf">
+      {#each picks.filter(p => bookmarks.includes(p[0])) as p}
+        <div>
+          <button class="card" onclick={() => openPreview(pick(p))}>
+            <div class="jacket">{@render jacket(p[0], p[5])}</div>
+            <strong>{p[0]}</strong><small>{p[1]}</small>
+          </button>
+          <button onclick={() => toggleBookmark(p[0])}>Remove bookmark</button>
+        </div>
+      {:else}
+        <button class="soft" onclick={() => navigate("Discover")}>Explore classics</button>
+      {/each}
+    </div>
+    <h2>Added to Audiobookshelf</h2>
+    <p>Confirmed imports from recent Request history.</p>
+    {#each imported as job (job.job_id)}
+      <article class="recording">
+        <div class="spine">{@render jacket(job.title, jobCover(job))}</div>
+        <div><h2>{job.title}</h2><small>{job.book_author ?? ""}</small></div>
+        <a href={"/api/v1/activity/" + job.job_id + "/open"} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
+      </article>
+    {:else}
+      <p>{!queue ? "Waiting for download history…" : "No confirmed imports in recent history."}</p>
+    {/each}
+  {:else if selected === "Browse"}
     <div class="line">
-      <h1>{simple ? "Audiobooks" : "Catalog"}</h1>
+      <h1>{simple ? "Audiobooks" : "Browse"}</h1>
       {#if focused}<button
           class="soft"
           aria-pressed={advanced}
@@ -1605,7 +1681,7 @@
                 </a>
               {:else if existing}<button
                   class="soft"
-                  onclick={() => navigate("Activity")}
+                  onclick={() => navigate("Downloads")}
                 >
                   {existing.state === "completed"
                     ? "In library"
@@ -1775,7 +1851,7 @@
                 >
                   Download via qBittorrent
                 </button>
-                <button onclick={() => navigate("Activity")}>Activity</button>
+                <button onclick={() => navigate("Downloads")}>Downloads</button>
               </div>
             {:else}{#if directBay && queue?.enabled}
                 <div class="actions">
@@ -1796,9 +1872,9 @@
         {/each}
       {/if}
     {/if}
-  {:else if selected === "Activity"}
+  {:else if selected === "Downloads"}
     <div class="line">
-      <h1>Activity</h1>
+      <h1>Downloads</h1>
       <div class="sync">
         {#if lastSync}<small>Last updated {lastSync}</small>{/if}
         <button
@@ -2003,7 +2079,7 @@
             {!activityReady && !queueError
               ? "Loading activity…"
               : queueError
-                ? "Activity unavailable"
+                ? "Downloads unavailable"
                 : filter === "History"
                   ? "No past requests yet"
                   : "No matching activity"}
@@ -2015,7 +2091,7 @@
               View {active} active
             </button>{:else if !active}<button
               class="soft"
-              onclick={() => navigate("Catalog")}
+              onclick={() => navigate("Browse")}
             >
               Browse catalog
             </button>{/if}
@@ -2401,7 +2477,7 @@
             class="primary"
             onclick={() => {
               dialog.close();
-              navigate("Activity");
+              navigate("Downloads");
             }}
           >
             View progress
@@ -2437,7 +2513,7 @@
             class="primary"
             onclick={() => {
               dialog.close();
-              navigate("Activity");
+              navigate("Downloads");
             }}
           >
             {job.state} · View activity
