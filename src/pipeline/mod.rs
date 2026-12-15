@@ -1,5 +1,6 @@
 mod bay;
 mod clients;
+pub mod collection;
 mod convert;
 mod fallback;
 mod media;
@@ -603,11 +604,15 @@ pub async fn cover(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .filter(|s: &String| safe(s))
     .ok_or(StatusCode::NOT_FOUND)?;
-    let mut url = clients::endpoint("ABS", "/api/items")
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    artwork(&item).await
+}
+
+async fn artwork(item: &str) -> std::result::Result<impl axum::response::IntoResponse + use<>, StatusCode> {
+    let mut url =
+        clients::endpoint("ABS", "/api/items").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     url.path_segments_mut()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .push(&item)
+        .push(item)
         .push("cover");
     let token = env("ABS_TOKEN");
     if token.trim().is_empty() {
@@ -628,7 +633,11 @@ pub async fn cover(
         return Err(StatusCode::NOT_FOUND);
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| StatusCode::BAD_GATEWAY)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?
+    {
         if bytes.len() + chunk.len() > 4_000_000 {
             return Err(StatusCode::BAD_GATEWAY);
         }

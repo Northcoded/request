@@ -48,11 +48,12 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert p.locator('.jacket img').count()==6
         assert p.locator('.excerpt').inner_text().lower().find("left munich") >= 0
         p.get_by_role("button", name="Save for later").click()
+        p.locator(".bookmark[aria-pressed=true]").wait_for()
         p.reload(wait_until="domcontentloaded")
         p.get_by_role("button", name="My Library").click()
         p.locator(".card").filter(has_text="Dracula").wait_for()
         p.get_by_role("button", name="Remove bookmark").click()
-        assert not p.locator(".card").count()
+        p.locator(".card").first.wait_for(state="hidden")
         p.get_by_role("button", name="Discover", exact=True).click()
         p.get_by_role("button", name="Next spotlight").click()
         p.locator("h1").filter(has_text="The Time Machine").wait_for()
@@ -203,7 +204,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         def works(r):
             assert "q=It&author=Stephen+King" in r.request.url
             r.fulfill(json=[dict(key="/works/OL2W",title="It",author_name=["Someone Else"]),
-                            dict(key="/works/OL3W",title="It",author_name=["Stephen King"],first_publish_year=1986)])
+                            dict(key="/works/OL3W",title="It",author_name=["Stephen King"],first_publish_year=1986,ratings_average=4.3,ratings_count=75)])
         def download(r):
             requests.append(r.request.post_data_json)
             r.fulfill(json=dict(state="requested",external_id="soul:test"))
@@ -219,6 +220,9 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert not p.get_by_text("Someone Else").count()
         p.get_by_text("Book details",exact=True).click()
         p.get_by_text("Read by Test Narrator").wait_for()
+        p.get_by_text("75 ratings on Open Library",exact=False).wait_for()
+        p.locator("dialog .save-book").click()
+        p.locator("dialog .save-book[aria-pressed=true]").wait_for()
         p.get_by_text("A story in Derry.").wait_for()
         p.get_by_text("2h 2m").wait_for()
         p.locator("dialog").get_by_text("Stephen King",exact=True).click()

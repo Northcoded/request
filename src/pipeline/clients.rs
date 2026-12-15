@@ -29,7 +29,7 @@ async fn send(req: RequestBuilder) -> Result<reqwest::Response> {
     }
     Ok(r)
 }
-async fn read(req: RequestBuilder) -> Result<Value> {
+pub(super) async fn read(req: RequestBuilder) -> Result<Value> {
     let r = send(req).await?;
     decode(r).await
 }

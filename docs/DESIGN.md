@@ -7,7 +7,7 @@ Use warm ivory paper, dark ink, rust actions and fine rules. Serve Playfair Disp
 - Desktop uses a top bar, a manually selected classic, and six other classics. Opening lines are omitted at smaller sizes. Keep the details drawer in context.
 - Mobile uses bottom navigation, touch-sized controls and swipeable shelves. No essential action requires hover.
 - Discover, Browse, My Library and Downloads are primary. Settings stays behind the gear.
-- My Library combines local classic bookmarks with confirmed Audiobookshelf imports in the latest 100 visible request records. It does not enumerate the whole server library.
+- My Library shows the configured Audiobookshelf collection, household bookmarks and recent confirmed imports awaiting sync. Playback opens in Audiobookshelf.
 - The spotlight checks for a playable library match when downloads are enabled. Show Listen for a match, progress for an existing request, Download for an enabled source, or Find recordings for discovery alone.
 
 ## Interaction

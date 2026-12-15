@@ -42,6 +42,8 @@ pub struct Book {
     author_name: Vec<String>,
     first_publish_year: Option<i32>,
     cover_i: Option<i64>,
+    ratings_average: Option<f64>,
+    ratings_count: Option<u64>,
 }
 pub async fn search(
     Extension(client): Extension<Client>,
@@ -75,7 +77,10 @@ pub async fn search(
     let response = request
         .query(&[
             ("limit", "24"),
-            ("fields", "key,title,author_name,first_publish_year,cover_i"),
+            (
+                "fields",
+                "key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count",
+            ),
         ])
         .send()
         .await
@@ -371,7 +376,10 @@ pub async fn browse(
         .http
         .get("https://openlibrary.org/search.json")
         .query(&[
-            ("fields", "key,title,author_name,first_publish_year,cover_i"),
+            (
+                "fields",
+                "key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count",
+            ),
             ("limit", "40"),
         ]);
     let req = match input.shelf.as_str() {

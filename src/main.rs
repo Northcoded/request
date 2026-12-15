@@ -1,5 +1,6 @@
 mod acquisition;
 mod audiobookbay;
+mod bookmarks;
 mod catalog;
 mod discovery;
 mod engines;
@@ -116,6 +117,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/requests/{id}/cancel",
             axum::routing::post(acquisition::cancel),
         )
+        .route(
+            "/api/v1/bookmarks",
+            get(bookmarks::list).post(bookmarks::change),
+        )
+        .route("/api/v1/library/books", get(pipeline::collection::books))
+        .route(
+            "/api/v1/library/books/{id}/cover",
+            get(pipeline::collection::cover),
+        )
+        .layer(axum::Extension(pipeline::collection::Cache::default()))
         .route("/api/v1/library/status", get(library::status))
         .route("/api/v1/library/matches", get(library::matches))
         .route("/api/v1/integrations", get(integrations::status))

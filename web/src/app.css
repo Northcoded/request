@@ -995,3 +995,16 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
   .library-book strong {font-size: 16px}
   .thumb .job-jacket span {display:none}
 }
+
+.collection-item { min-width:0 }
+.collection-item .card {width:100%}
+.album {display:block; position:relative; aspect-ratio:1; margin-bottom:12px}
+.album .binding {position:absolute;inset:0}
+.album .binding:has(img:not([hidden])) {background:transparent}
+.collection-item progress {display:block;height:7px}
+.library-filter {max-width: 510px;padding:12px 16px;margin:20px 0;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.library-filter:focus {outline:2px solid var(--accent)}
+.save-book {color:var(--accent)}
+.save-book[aria-pressed="true"] svg {fill:currentColor}
+.related {text-align:left;justify-content:flex-start;margin-top:12px}
+.related .album {flex:0 0 52px;margin:0}

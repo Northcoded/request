@@ -1,6 +1,18 @@
 # Audiobook discovery on Podman and Arcane
 
-Back up the stopped data volume before upgrading to SQLite schema 11. Run one instance on a trusted LAN. Anyone with queue access can search, manage shared watches and request approved transfers. Keep the unauthenticated service private.
+Back up the stopped data volume before upgrading to SQLite schema 12. Run one instance on a trusted LAN. Anyone with queue access can search, manage shared watches and request approved transfers. Keep the unauthenticated service private.
+
+## My Library and shared bookmarks
+
+With the LAN queue enabled, set `REQUEST_ABS_URL`, `REQUEST_ABS_TOKEN` and `REQUEST_ABS_LIBRARY_ID` on the server. Choose a URL accessible to browsers as well as the container. The same URL powers Listen and Resume. Request reads the configured library without changing Audiobookshelf playback state.
+
+**Household visibility.** Anyone with access to Request can see the configured account’s listening progress, recommendations, library and shared bookmarks. Use a household account on a trusted network. Existing local saves migrate into the household list as each browser connects. With the queue disabled, new bookmarks stay in the browser.
+
+- My Library filters all playable entries by title, author, narrator or series. It displays 48 at a time. Covers load through Request. Recent confirmed imports remain visible while the library catches up.
+- Discover shows unfinished books, recently added titles and unplayed recordings by a shared author or narrator when there is a listening history. For you can also find other titles by that author. Open Library ratings appear only when both an average and a count are available.
+- The server caches a complete snapshot in memory for five minutes. Refresh requests are coalesced for ten seconds. If a page fails, the previous snapshot remains marked stale until a successful sync or server restart. If progress alone is unavailable, browsing still works.
+- GET `/api/v1/library/books` returns the household snapshot. Add `?refresh=true` for manual refresh. GET `/api/v1/library/books/{id}/cover` requires membership in the snapshot. GET `/api/v1/bookmarks` lists saved records. POST to the same path with a book and a boolean save flag to add or remove one.
+- Run `python3 tests/collection_smoke.py` after building the server and web client to exercise pagination, covers, shared bookmarks, filtering and partial outages against a loopback fixture.
 
 ## Soulseek and AudiobookBay
 
@@ -88,7 +100,7 @@ Run `cargo build --locked`, then `python3 tests/discovery_smoke.py` and `python3
 
 ## Book discovery in simple view
 
-- Trending uses Open Library's daily list. New releases selects English works first published this calendar year. These are book discovery shelves. Audio availability and edition dates can differ. Select an author for their catalog. For you suggests other works by the most recent author in the household queue with an active or finished request.
+- Trending uses Open Library's daily list. New releases selects English works first published this calendar year. These are book discovery shelves. Audio availability and edition dates can differ. Select an author for their catalog. For you uses the current listening author, falling back to the household queue.
 - GET `/api/v1/books/browse?shelf=trending`, `?shelf=new` or `?shelf=author&author=Stephen%20King` returns up to 24 works. Successful shelves are cached in memory for 30 minutes. Classics remain available during outages.
 - Book details uses Open Library covers and summaries plus matching editions from enabled metadata providers. Narration, duration and series describe the displayed catalog edition. The selected recording may differ.
 - The simple results check Audiobookshelf for playable matches. One-click jobs deduplicate by normalized title and author across peers and clients. The worker rechecks the configured library before starting a transfer. A missing library connection is not evidence of availability.
