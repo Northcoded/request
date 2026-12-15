@@ -700,7 +700,7 @@ dialog h2 {
 }
 .job {
   display: grid;
-  grid-template-columns: clamp(95px, 10vw, 145px) 1fr;
+  grid-template-columns: clamp(90px, 8vw, 118px) minmax(0, 1fr);
   gap: 24px;
   background: var(--panel);
   padding: 24px;
@@ -709,7 +709,6 @@ dialog h2 {
 .thumb {
   position: relative;
   border-radius: 5px;
-  aspect-ratio: 2/3;
   align-self: start;
   overflow: hidden;
 }
@@ -933,3 +932,66 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
   .hero strong {font-size:11px}
 }
 .lookup input {font-size:14px}
+
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 185px), 1fr));
+  gap: 28px;
+  margin-bottom: 42px;
+}
+.library-book {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.library-book strong {
+  display: block;
+  font: 700 19px/1.3 var(--serif);
+  margin-top: 14px;
+}
+.listen {
+  display: block;
+  margin-top: 8px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+.library-book:hover .listen {text-decoration: underline}
+.job-jacket {
+  display: grid;
+  position: relative;
+  place-items: center;
+  align-content: center;
+  gap: 8%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: #e8dfce;
+  color: #593927;
+  border-radius: 6px;
+  container-type: inline-size;
+  box-shadow: 0 5px 14px #432d1b1f;
+}
+.job-jacket img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  object-fit: contain;
+}
+.job-jacket:has(img) {background: transparent; box-shadow: none}
+.job-jacket span {
+  padding: 0 7%;
+  font: 600 10cqw/1.15 var(--serif);
+  text-align: center;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@media (max-width: 640px) {
+  .library-grid {grid-template-columns: repeat(2,minmax(0,1fr)); gap: 22px 14px}
+  .library-book strong {font-size: 16px}
+  .thumb .job-jacket span {display:none}
+}

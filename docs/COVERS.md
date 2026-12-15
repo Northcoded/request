@@ -13,3 +13,13 @@ The featured books use the actual Standard Ebooks editions, exported from each s
 | [time-machine](../web/static/covers/time-machine.webp) | Paul Cézanne | [Standard Ebooks](https://github.com/standardebooks/h-g-wells_the-time-machine) |
 
 Search results use provider cover IDs when available. A missing image falls back to typography.
+
+## My Library and Downloads
+
+For a completed, visible job, Request loads the Audiobookshelf item cover through `GET /api/v1/activity/{job_id}/cover`. The queue must be enabled. The server resolves the item from the job, uses the configured Audiobookshelf token, rejects redirects and serves JPEG, WebP or PNG images up to 4 MB. The browser can cache that response privately for 15 minutes.
+
+The next choices are a previously selected Open Library cover ID in this browser and a matching bundled classic. Request saves up to 300 cover IDs under `request.coverIds.v1`. It does not send the household download history to a public search service. When no artwork matches, the title remains visible.
+
+My Library shows one tile per confirmed Audiobookshelf item ID. Downloads keeps the separate attempts. Run `python3 tests/ui_smoke.py` after the web build to check the fallback chain and `python3 tests/pipeline_smoke.py` after a Rust build for the authenticated image route.
+
+![My Library with sample confirmed imports](library.jpg)

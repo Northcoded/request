@@ -242,6 +242,34 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.locator(".hero").get_by_role("button", name="Download", exact=True).click()
         p.locator("h1").filter(has_text="Downloads").wait_for()
         assert requests[1] == dict(title="The Time Machine",author="H. G. Wells",bay=True,soul=True,authorized=True)
+        # A fresh tab has no in-memory cover map. Use a local image in place of ABS.
+        def job(n, title, item=None):
+            return dict(job_id=n, title=title, provider="slskd", external_id=f"soul:{n}",
+                        state="completed" if item else "cancelled", item_id=item,
+                        attempt=0, updated_at=1)
+        jobs = [job(11, "Dracula", "x"), job(10, "Dracula", "x"),
+                job(9, "Pride and Prejudice", "y"), job(8, "Frankenstein"),
+                job(7, "Fixture book")]
+        p.route("**/api/v1/queue", lambda r:r.fulfill(json=dict(
+            enabled=True, cursor=0, counts={}, requests=jobs)))
+        p.route("**/api/v1/queue/jobs", lambda r:r.fulfill(json=jobs))
+        p.route("**/api/v1/activity/*/cover", lambda r:
+                r.fulfill(status=404) if "/9/" in r.request.url else
+                r.fulfill(path="web/static/covers/dracula.webp"))
+        p.route("https://covers.openlibrary.org/**", lambda r:
+                r.fulfill(path="web/static/covers/alice.webp"))
+        p.evaluate("""localStorage.setItem('request.coverIds.v1', '{"soul:7":42}')""")
+        p.reload(wait_until="domcontentloaded")
+        p.get_by_role("button", name="My Library").click()
+        p.wait_for_function("""Array.from(document.querySelectorAll('.library-book img'))
+            .filter(i => i.naturalWidth > 0).length === 2""")
+        assert p.locator(".library-book").count() == 2
+        assert p.locator(".library-book img").first.get_attribute("src") == "/api/v1/activity/11/cover"
+        assert p.locator(".library-book img").last.get_attribute("src") == "/covers/pride-and-prejudice.webp"
+        assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        p.get_by_role("button", name="Downloads").click()
+        p.locator(".thumb img[src='/covers/frankenstein.webp']").wait_for()
+        p.locator(".thumb img[src*='/b/id/42-L.jpg']").wait_for()
         assert not errors, errors
         browser.close()
     finally:

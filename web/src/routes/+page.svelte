@@ -122,17 +122,38 @@
     if (book.brief) return picks.find((p) => book.key === "pick:" + p[0])?.[5];
     return undefined;
   }
-  let requestedCovers = $state<Record<string, string>>({});
+  const coverKey = "request.coverIds.v1";
+  let requestedCovers = $state<Record<string, number>>({});
+  let missingCovers = $state<Record<string, boolean>>({});
+
+  function rememberCover(key: string, book: Book) {
+    const id = book.cover_i;
+    if (!id || !Number.isSafeInteger(id) || id < 1) return;
+    requestedCovers[key] = id;
+    try {
+      const entries = Object.entries(requestedCovers).slice(-300);
+      localStorage.setItem(coverKey, JSON.stringify(Object.fromEntries(entries)));
+    } catch {
+      // A browser that blocks storage can still show covers for this session.
+    }
+  }
   function jobCover(job: Job) {
-    return requestedCovers[
-      job.provider === "librivox"
-        ? "librivox:" + job.external_id
-        : job.external_id
+    const key = job.provider === "librivox" ? "librivox:" + job.external_id : job.external_id;
+    const id = requestedCovers[key];
+    const title = normalize(friendlyTitle(job.title));
+    const classic = picks.find(([name, author]) =>
+      (!job.book_author || normalize(job.book_author) === normalize(author)) &&
+      [name, author + " " + name, name + " " + author].some(label => normalize(label) === title)
+    );
+    const sources = [
+      job.state === "completed" && job.item_id && "/api/v1/activity/" + job.job_id + "/cover",
+      Number.isSafeInteger(id) && id > 0 && "https://covers.openlibrary.org/b/id/" + id + "-L.jpg?default=false",
+      classic?.[5],
     ];
+    return sources.find((src): src is string => !!src && !missingCovers[src]);
   }
   function requestBook(book: Book) {
-    const url = bookCover(book);
-    if (url) requestedCovers[book.key] = url;
+    rememberCover(book.key, book);
     return mutate("requests", { key: book.key, title: book.title });
   }
   function slide(step: number) {
@@ -585,8 +606,7 @@
         bay: canBay,
         authorized: true,
       });
-      const cover = bookCover(book);
-      if (cover) requestedCovers[row.external_id] = cover;
+      rememberCover(row.external_id, book);
       navigate("Downloads");
       await refresh();
     } catch (e) {
@@ -748,6 +768,12 @@
   let providerLoad: Promise<void> | undefined;
   let bayEnabled = $state(false);
   onMount(() => {
+    try {
+      const ids = JSON.parse(localStorage.getItem(coverKey) ?? "{}");
+      if (ids && typeof ids === "object" && !Array.isArray(ids)) requestedCovers = ids;
+    } catch {
+      // Ignore unreadable cached artwork IDs.
+    }
     try {
       const list = JSON.parse(localStorage.getItem(savedKey) ?? "[]");
       if (Array.isArray(list)) bookmarks = list.filter(t => typeof t === "string");
@@ -1114,7 +1140,14 @@
   const featuredBook = $derived(pick(spotlight));
   const featuredJob = $derived(queue?.requests.find(j => sameBook(j, featuredBook)));
   const featuredMatch = $derived(ownership[featuredBook.key]);
-  const imported = $derived(queue?.requests.filter(j => j.state === "completed" && j.item_id) ?? []);
+  const imported = $derived.by(() => {
+    const items = new Map<string, Job>();
+    for (const job of queue?.requests ?? []) {
+      if (job.state === "completed" && job.item_id && !items.has(job.item_id))
+        items.set(job.item_id, job);
+    }
+    return [...items.values()];
+  });
   $effect(() => {
     if (selected === "Discover" && queue?.enabled && (canSoul || canBay)) {
       const book = featuredBook;
@@ -1418,6 +1451,20 @@
         />{/key}{/if}
   </span>
 {/snippet}
+{#snippet jobJacket(job: Job)}
+  {@const src = jobCover(job)}
+  <span class="job-jacket" aria-hidden="true">
+    {#if src}
+      {#key src}
+        <img {src} alt="" loading="lazy" referrerpolicy="no-referrer"
+          onerror={() => { missingCovers[src] = true; }} />
+      {/key}
+    {:else}
+      <Headphones size={22} />
+      <span>{friendlyTitle(job.title)}</span>
+    {/if}
+  </span>
+{/snippet}
 <main>
   {#if resolving}<p role="status">Finding a recording of “{resolving}”…</p>{/if}
   {#if downloadError}<p role="alert">{downloadError}</p>{/if}
@@ -1573,6 +1620,25 @@
       />{/if}
   {:else if selected === "My Library"}
     <h1>My Library</h1>
+    {#if imported.length}
+      <div class="line">
+        <h2>Added to Audiobookshelf</h2>
+        <small>Recent imports · {imported.length}</small>
+      </div>
+      <div class="library-grid">
+        {#each imported as job (job.item_id)}
+          <a class="library-book" href={"/api/v1/activity/" + job.job_id + "/open"}
+            target="_blank" rel="noreferrer">
+            {@render jobJacket(job)}
+            <strong>{friendlyTitle(job.title)}</strong>
+            {#if job.book_author}<small>{job.book_author}</small>{/if}
+            <span class="listen">Listen in Audiobookshelf ↗</span>
+          </a>
+        {/each}
+      </div>
+    {:else}
+      <p>{!queue ? "Waiting for download history…" : "No confirmed imports in recent history."}</p>
+    {/if}
     <h2>Saved for later</h2>
     <p>Classics bookmarked in this browser.</p>
     {#if saveError}<p role="alert">{saveError}</p>{/if}
@@ -1589,17 +1655,6 @@
         <button class="soft" onclick={() => navigate("Discover")}>Explore classics</button>
       {/each}
     </div>
-    <h2>Added to Audiobookshelf</h2>
-    <p>Confirmed imports from recent Request history.</p>
-    {#each imported as job (job.job_id)}
-      <article class="recording">
-        <div class="spine">{@render jacket(job.title, jobCover(job))}</div>
-        <div><h2>{job.title}</h2><small>{job.book_author ?? ""}</small></div>
-        <a href={"/api/v1/activity/" + job.job_id + "/open"} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
-      </article>
-    {:else}
-      <p>{!queue ? "Waiting for download history…" : "No confirmed imports in recent history."}</p>
-    {/each}
   {:else if selected === "Browse"}
     <div class="line">
       <h1>{simple ? "Audiobooks" : "Browse"}</h1>
@@ -1906,13 +1961,14 @@
       <p role="status">{notice}</p>
       {#each visible as job (job.job_id)}
         <article class="job">
-          <div class="thumb">{@render jacket(job.title, jobCover(job))}</div>
+          <div class="thumb">{@render jobJacket(job)}</div>
           <div class="info">
             <div class="line">
               <div>
                 <strong>
                   {focused ? friendlyTitle(job.title) : job.title}
                 </strong>
+                {#if job.book_author}<small>{job.book_author}</small>{/if}
                 {#if !focused || history[job.job_id]}<small>
                     {(
                       {

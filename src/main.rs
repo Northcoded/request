@@ -95,6 +95,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/v1/queue/jobs", get(acquisition::activity))
         .route("/api/v1/activity/{id}/open", get(pipeline::open))
+        .route("/api/v1/activity/{id}/cover", get(pipeline::cover))
         .route("/api/v1/activity/{id}/history", get(acquisition::history))
         .route("/api/v1/engines", get(engines::status))
         .route("/api/v1/providers", get(acquisition::providers))

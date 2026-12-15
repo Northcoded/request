@@ -52,6 +52,10 @@ class Fixture(BaseHTTPRequestHandler):
         self.reply({})
 
     def do_GET(self):
+        if self.path.startswith("/api/items/item-"):
+            assert self.headers["Authorization"] == "Bearer test"
+            assert self.path.endswith("/cover?width=480")
+            return self.reply(Path("web/static/covers/dracula.webp").read_bytes())
         if self.path.startswith("/api/v1/search?"):
             return self.reply([dict(title="Book 2",infoHash=torrent,seeders=3)])
         if self.path.startswith("/api/v2/torrents/info?hashes=" + torrent):
@@ -181,6 +185,16 @@ with tempfile.TemporaryDirectory() as temp:
         for i in (1,2,3):
             assert rows[i]["item_id"] and rows[i]["state"]=="completed", rows
             assert (library/f"Book {i} [librivox:{i}]"/"0001.mp3").read_bytes()==audio.read_bytes()
+        def cover_url(i):
+            return f"http://{address}/api/v1/activity/{rows[i]['job_id']}/cover"
+        with urllib.request.urlopen(cover_url(1), timeout=5) as response:
+            assert response.headers["Content-Type"] == "image/webp"
+            assert response.read() == Path("web/static/covers/dracula.webp").read_bytes()
+        try:
+            urllib.request.urlopen(cover_url(8), timeout=5)
+            raise AssertionError("Unconfirmed job exposed artwork")
+        except urllib.error.HTTPError as error:
+            assert error.code == 404
         assert all(rows[i]["state"]=="failed" for i in range(4,8)), rows
         assert rows[8]["state"]=="requested" and not list(stage.iterdir())
         assert not list((library/"Book 6 [librivox:6]").iterdir())

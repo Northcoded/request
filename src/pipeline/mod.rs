@@ -585,3 +585,70 @@ pub async fn open(
         .push(&item);
     Ok(axum::response::Redirect::temporary(base.as_str()))
 }
+
+/// Only fetch artwork for confirmed imports. The browser never supplies an ABS path or token.
+pub async fn cover(
+    axum::extract::State(db): axum::extract::State<SqlitePool>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> std::result::Result<impl axum::response::IntoResponse, StatusCode> {
+    if !crate::acquisition::enabled() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let item: String = sqlx::query_scalar(
+        "SELECT item_id FROM acquisition_jobs WHERE id=? AND removed=0 AND state='completed' AND item_id IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .filter(|s: &String| safe(s))
+    .ok_or(StatusCode::NOT_FOUND)?;
+    let mut url = clients::endpoint("ABS", "/api/items")
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    url.path_segments_mut()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .push(&item)
+        .push("cover");
+    let token = env("ABS_TOKEN");
+    if token.trim().is_empty() {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let mut response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(6))
+        .build()
+        .map_err(|_| StatusCode::BAD_GATEWAY)?
+        .get(url)
+        .query(&[("width", "480")])
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if response.status() != StatusCode::OK {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| StatusCode::BAD_GATEWAY)? {
+        if bytes.len() + chunk.len() > 4_000_000 {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let mime = if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "image/webp"
+    } else {
+        return Err(StatusCode::BAD_GATEWAY);
+    };
+    Ok((
+        [
+            ("content-type", mime),
+            ("cache-control", "private, max-age=900"),
+            ("x-content-type-options", "nosniff"),
+        ],
+        bytes,
+    ))
+}

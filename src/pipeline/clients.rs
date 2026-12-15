@@ -9,7 +9,7 @@ pub(super) struct Clients {
     http: Client,
     sid: Mutex<Option<String>>,
 }
-fn endpoint(service: &str, path: &str) -> Result<Url> {
+pub(super) fn endpoint(service: &str, path: &str) -> Result<Url> {
     let base = env(&format!("{service}_URL"));
     let url = Url::parse(base.trim_end_matches('/')).map_err(|_| "Missing service URL")?;
     if !matches!(url.scheme(), "http" | "https")
