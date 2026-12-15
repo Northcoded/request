@@ -906,3 +906,10 @@ h2[id] {
   .recording button {grid-column:2}
 }
 .recording .spine {position:relative;overflow:hidden;width:100%}.recording .spine .binding {position:absolute;inset:0;font-size:11px}.recording .spine img {height:100%;object-fit:cover}.recording {margin-top:14px}
+
+#browse {scroll-margin-top: 6rem; margin: 2rem 0;}
+#browse .tabs {overflow-x:auto;white-space:nowrap;margin-bottom:1.2rem}
+button.booklink {display:inline; text-align:left; color:inherit; background:none; border:0; padding:0; font:inherit; min-height:0}
+button.booklink:hover {text-decoration:underline}
+button.booklink.writer {display:block; color:#ffb28d; font-size:.93rem; padding:.35rem 0}
+.edition {display:grid;gap:.35rem;margin:1rem 0;padding-left:1rem;border-left:2px solid #ffab82}

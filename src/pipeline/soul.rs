@@ -136,10 +136,11 @@ fn groups(data: &Value, query: &str) -> Result<Vec<Folder>> {
             ]
             .iter()
             .any(|s| context.contains(s));
-            let likely = book
-                || (!music
-                    && (bytes >= 80_000_000 && files.len() == 1
-                        || files.len() >= 3 && bytes >= 150_000_000));
+            let likely = complete_set(&files)
+                && !music
+                && (book
+                    || bytes >= 80_000_000 && files.len() == 1
+                    || files.len() >= 3 && bytes >= 150_000_000);
             let free = peer["hasFreeUploadSlot"].as_bool();
             let score = 100 * i32::from(likely)
                 + 40 * i32::from(book)
@@ -306,6 +307,70 @@ pub struct Download {
     authorized: bool,
 }
 
+// A search response can be a subset of a folder. Reject visible holes and
+// samples for automatic selection. Keep the raw folder available for review.
+pub(super) fn complete_set(files: &[String]) -> bool {
+    let mut indices = Vec::new();
+    for file in files {
+        let stem = file.rsplit_once('.').map_or(file.as_str(), |v| v.0);
+        let label = words(stem);
+        let tokens: Vec<_> = label.split_whitespace().collect();
+        if tokens.iter().any(|v| {
+            matches!(
+                *v,
+                "remix"
+                    | "karaoke"
+                    | "soundtrack"
+                    | "sample"
+                    | "preview"
+                    | "trailer"
+                    | "excerpt"
+                    | "incomplete"
+                    | "instrumental"
+                    | "abridged"
+            )
+        }) || label.contains("dj edit")
+        {
+            return false;
+        }
+        let explicit = tokens
+            .iter()
+            .position(|v| matches!(*v, "chapter" | "track" | "part" | "disc" | "cd"));
+        let offset = explicit.map_or(0, |v| v + 1);
+        if let Some(n) = tokens
+            .get(offset)
+            .and_then(|t| t.parse::<usize>().ok())
+            .filter(|v| *v <= 999)
+        {
+            if tokens.get(offset + 1) == Some(&"of")
+                && tokens
+                    .get(offset + 2)
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .is_some_and(|count| count != files.len())
+            {
+                return false;
+            }
+            if files.len() > 1 || explicit.is_some() {
+                indices.push(n);
+            }
+            if files.len() == 1 && explicit.is_some() {
+                return false;
+            }
+        }
+    }
+    indices.sort_unstable();
+    indices.is_empty() || (indices[0] <= 1 && indices.windows(2).all(|pair| pair[1] == pair[0] + 1))
+}
+#[test]
+fn excludes_samples_and_gaps() {
+    let check = |a: &[&str]| complete_set(&a.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+    assert!(check(&["02.mp3", "01.mp3"]));
+    assert!(check(&["1984.m4b"]));
+    assert!(!check(&["Chapter 1.mp3", "Chapter 3.mp3"]));
+    assert!(!check(&["01 of 30.mp3", "02 of 30.mp3"]));
+    assert!(!check(&["Dracula (Remix).m4b"]));
+    assert!(!check(&["Part 1.mp3"]));
+}
 fn words(value: &str) -> String {
     value
         .to_lowercase()
@@ -320,7 +385,11 @@ fn words(value: &str) -> String {
 fn matches_book(label: &str, author_context: &str, title: &str, author: &str) -> bool {
     let name = format!(" {} ", words(label));
     let writer = format!(" {author} ");
-    if !format!(" {} ", words(author_context)).contains(&writer) && !name.contains(&writer) {
+    let author_near_title = author_context.rsplit(['/', '\\']).take(2).any(|part| {
+        let part = words(part);
+        part == author || part == format!("{author} {title}") || part == format!("{title} {author}")
+    });
+    if !author_near_title && !name.contains(&writer) {
         return false;
     }
     let rest = name.replace(&writer, " ");
@@ -386,52 +455,96 @@ pub async fn download(
                 continue;
             };
             responded = true;
-            let best = folders
+            let mut matches: Vec<_> = folders
                 .iter()
-                .filter(|f| {
-                    let dir = f.directory.rsplit(['/', '\\']).next().unwrap_or_default();
-                    f.likely
-                        && (matches_book(&f.title, &f.directory, &title, &author)
-                            || (f.files.len() > 1
-                                && matches_book(dir, &f.directory, &title, &author)))
-                })
-                .max_by_key(|f| {
-                    (
-                        f.files.len() == 1 && f.files[0].to_lowercase().ends_with(".m4b"),
-                        f.free == Some(true),
-                        f.score,
-                        std::cmp::Reverse(f.queue.unwrap_or(u64::MAX)),
-                        f.speed,
-                    )
-                });
-            if let Some(f) = best {
-                return select(
-                    State(db),
+                .filter(|f| f.likely && matches_book(&f.title, &f.directory, &title, &author))
+                .collect();
+            matches.sort_by_key(|f| {
+                std::cmp::Reverse((
+                    f.files.len() == 1 && f.files[0].to_lowercase().ends_with(".m4b"),
+                    f.free == Some(true),
+                    f.score,
+                    std::cmp::Reverse(f.queue.unwrap_or(u64::MAX)),
+                    f.speed,
+                ))
+            });
+            if let Some(f) = matches.first() {
+                let row = select(
+                    State(db.clone()),
                     Json(Selection {
                         id: f.id.clone(),
                         authorized: true,
                         book,
                     }),
                 )
-                .await;
+                .await?;
+                if env("ENABLE_SOURCE_FALLBACK") == "true" {
+                    let mut peers = std::collections::HashSet::from([&f.peer]);
+                    for (priority, alt) in matches
+                        .iter()
+                        .skip(1)
+                        .filter(|a| peers.insert(&a.peer))
+                        .take(2)
+                        .enumerate()
+                    {
+                        let manifest = cache()
+                            .lock()
+                            .ok()
+                            .and_then(|c| c.get(&alt.id).map(|(_, m)| m.clone()));
+                        if let Some(m) = manifest {
+                            sqlx::query("INSERT OR IGNORE INTO soulseek_selections(source_id,manifest) VALUES (?,?)").bind(&alt.id).bind(m).execute(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+                            sqlx::query("INSERT OR IGNORE INTO book_alternatives(job_id,priority,source_id,transfer_key) SELECT id,?,?,? FROM acquisition_jobs WHERE one_click=1 AND id=? AND fingerprint=? AND state IN ('requested','queued','transferring')")
+                                .bind(priority as i64).bind(&alt.id).bind(&alt.id).bind(row.0.job_id).bind(&f.id).execute(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+                        }
+                    }
+                }
+                return Ok(row);
             }
         }
     }
     if torrent && let Ok(Json(items)) = bay::search(Query(bay::SearchQuery { q: query })).await {
         responded = true;
-        if let Some(item) = items
+        let mut candidates = items
             .into_iter()
-            .find(|i| matches_book(&i.title, "", &title, &author))
-        {
-            return bay::select(
-                State(db),
+            .filter(|i| matches_book(&i.title, "", &title, &author))
+            .take(2);
+        if let Some(item) = candidates.next() {
+            let row = bay::select(
+                State(db.clone()),
                 Json(bay::Select {
                     url: item.url,
                     authorized: true,
-                    book,
+                    book: book.clone(),
                 }),
             )
             .await;
+            if let Some(alt) = candidates.next() {
+                match row {
+                    Err(StatusCode::BAD_GATEWAY | StatusCode::UNPROCESSABLE_ENTITY) => {
+                        return bay::select(
+                            State(db),
+                            Json(bay::Select {
+                                url: alt.url,
+                                authorized: true,
+                                book,
+                            }),
+                        )
+                        .await;
+                    }
+                    Ok(ref job) if env("ENABLE_SOURCE_FALLBACK") == "true" => {
+                        if let Ok(Ok((key, hash))) =
+                            tokio::time::timeout(Duration::from_secs(7), bay::resolve(&alt.url))
+                                .await
+                        {
+                            let fp = format!("bt:{hash}");
+                            sqlx::query("INSERT OR IGNORE INTO book_alternatives(job_id,priority,source_id,listing,transfer_key) SELECT id,0,?,?,? FROM acquisition_jobs WHERE one_click=1 AND id=? AND fingerprint LIKE 'bt:%' AND fingerprint<>? AND fallback_from IS NULL AND state IN ('requested','queued','transferring')")
+                            .bind(&fp).bind(alt.url).bind(key).bind(job.0.job_id).bind(&fp).execute(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return row;
         }
     }
     Err(if responded {
@@ -459,6 +572,12 @@ fn short_book_titles_require_a_distinct_match() {
     ] {
         assert!(!matches_book(candidate, "", "it", "stephen king"));
     }
+    assert!(!matches_book(
+        "It.m4b",
+        "Stephen King/Other Author/It",
+        "it",
+        "stephen king"
+    ));
     assert!(matches_book(
         "It",
         "Books/Stephen King/It",

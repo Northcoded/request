@@ -77,6 +77,8 @@ Only use this directory for helper-generated JSON. An unreadable or invalid upda
 
 ## Library checks and automatic fallback
 
+For one-click books, an exact normalized title and author can also identify a playable copy. See [book recovery](QUEUE.md) for those jobs. The following rules cover approved catalog sources.
+
 Before queueing a matched source, Request checks the configured Audiobookshelf library. It looks for a unique item with audio files and either the exact Request destination folder name or a matching recording ASIN. Add the optional field `"asin": "B012345678"` to a source or pass `--asin B012345678` to the approval helper, replacing the example with the actual audiobook edition ID. Title and author similarity alone never resolves a request automatically. Missing or invalid items are ignored. Ambiguous matches, library errors and incomplete pagination above 10,000 items block the transfer and enter the existing retry cycle.
 
 Set `REQUEST_ENABLE_SOURCE_FALLBACK=true` in the acquisition overlay environment to try another approved source after a definitive transfer failure, size/type mismatch, checksum failure or audio probe failure. Default is false. Request keeps the previous attempt and error in Activity and tries at most three distinct catalog records per chain, including the first. A manual retry begins a new chain.

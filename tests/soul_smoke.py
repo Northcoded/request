@@ -16,6 +16,7 @@ from pathlib import Path
 sent, scans, positions = [], [], []
 deletes=[]
 partial=False
+backup=False
 
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self,*args):
@@ -30,10 +31,10 @@ class Fixture(BaseHTTPRequestHandler):
         assert self.headers["X-API-Key"]=="test"
         if "/incomplete/files/" in self.path:
             name=base64.b64decode(urllib.parse.unquote(self.path.split("/")[-1])).decode()
-            assert name=="reader/Audiobooks/Bram Stoker/Dracula/10.mp3",name
+            assert name=="reader/Audiobooks/Bram Stoker/Dracula/2.mp3",name
             deletes.append("partial")
         else:
-            assert self.path=="/api/v0/transfers/downloads/reader/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?remove=true"
+            assert self.path in ["/api/v0/transfers/downloads/reader/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?remove="+s for s in ("true","false")]
             deletes.append("transfer")
         self.send_response(204)
         self.end_headers()
@@ -46,6 +47,8 @@ class Fixture(BaseHTTPRequestHandler):
         assert self.headers["X-API-Key"]=="test"
         if self.path=="/api/v0/searches":
             return self.answer(dict(id="abcd"))
+        if self.path=="/api/v0/transfers/downloads/backup":
+            return self.answer(dict(directories=[]))
         assert self.path=="/api/v0/transfers/downloads/reader"
         assert json.loads(body)==(tracks[1:] if partial and sent else tracks)
         sent.append(True)
@@ -64,10 +67,12 @@ class Fixture(BaseHTTPRequestHandler):
             noise = [dict(filename=f"Music\\Album{i}\\Remix.mp3",size=1000) for i in range(70)]
             unsafe = dict(filename="Audiobooks\\..\\escape.m4b",size=5)
             return self.answer([dict(username="reader",hasFreeUploadSlot=True,queueLength=2,
-                uploadSpeed=3000,files=noise+[unsafe]+tracks[::-1])])
+                uploadSpeed=3000,files=noise+[unsafe]+tracks[::-1])]+([dict(username="backup",files=tracks)] if backup else []))
         if self.path.endswith("/position"):
             positions.append(True)
             return self.answer(4)
+        if self.path=="/api/v0/transfers/downloads/backup":
+            return self.answer(dict(directories=[]))
         assert self.path=="/api/v0/transfers/downloads/reader"
         if sent and partial:
             return self.answer(dict(directories=[dict(files=[
@@ -85,7 +90,7 @@ with tempfile.TemporaryDirectory() as directory:
     for entry in (inbox,output,stage,soul/"Dracula"):
         entry.mkdir(parents=True)
     tracks=[]
-    for n in (2,10):
+    for n in (1,2):
         path=soul/"Dracula"/f"{n}.mp3"
         subprocess.run(["ffmpeg","-loglevel","error","-f","lavfi","-i",
             f"sine=frequency={n*100}:duration=1",str(path)],check=True)
@@ -99,7 +104,7 @@ with tempfile.TemporaryDirectory() as directory:
     opts=dict(BIND=addr,DATA_DIR=root,ENABLE_LAN_QUEUE="true",ENABLE_ACQUISITION="true",
         ENABLE_SLSKD_DOWNLOADS="true",SLSKD_INBOX=soul,INBOX=inbox,IMPORT_DIR=output,
         STAGING_DIR=stage,SLSKD_URL=upstream,SLSKD_API_KEY="test",ABS_URL=upstream,
-        ABS_TOKEN="test",ABS_LIBRARY_ID="books")
+        ENABLE_SOURCE_FALLBACK="true",ABS_TOKEN="test",ABS_LIBRARY_ID="books")
     env={k:v for k,v in os.environ.items() if not k.startswith("REQUEST_")}
     env.update({"REQUEST_"+k:str(v) for k,v in opts.items()})
     def api(path,data=None,status=200):
@@ -119,7 +124,7 @@ with tempfile.TemporaryDirectory() as directory:
         folders=api("soulseek?q=Dracula")
         assert len(folders)==71
         top=folders[0]
-        assert top["files"]==["2.mp3","10.mp3"] and top["likely"] and top["queue"]==2
+        assert top["files"]==["1.mp3","2.mp3"] and top["likely"] and top["queue"]==2
         api("soulseek",dict(id="unknown",authorized=True),409)
         api("soulseek",dict(id=top["id"],authorized=False),403)
         request=dict(title="Dracula",author="Bram Stoker",authorized=True,soul=True,bay=False)
@@ -154,21 +159,36 @@ with tempfile.TemporaryDirectory() as directory:
         with sqlite3.connect(root/"request.db") as db:
             db.execute("UPDATE acquisition_jobs SET state='cancelled' WHERE removed=1")
         second=api("books/download",request)
-        for command in ("restart","remove"):
+        for command in ("pause","resume","restart","remove"):
             for _ in range(32):
                 time.sleep(.5)
                 row,=api("queue/jobs")
                 if row["state"]=="transferring" and not row["command"]:
                     break
             assert row["state"]=="transferring",row
+            assert row["paused"]==(command=="resume"),row
             api(f"queue/jobs/{second['job_id']}/{command}",{},204)
         for _ in range(15):
             time.sleep(.5)
             if not api("queue/jobs"):
                 break
         assert not api("queue/jobs")
-        assert deletes==["transfer","transfer","partial"],deletes
-        assert len(sent)==2
+        assert deletes==["transfer"]*4+["partial"],deletes
+        assert len(sent)==3
+        backup=True
+        sent.clear()
+        third=api("books/download",request)
+        for _ in range(30):
+            time.sleep(.5)
+            row,=api("queue/jobs")
+            if row["state"]=="transferring": break
+        with sqlite3.connect(root/"request.db") as db:
+            db.execute("UPDATE acquisition_jobs SET progress_at=unixepoch()-901 WHERE id=?",(third["job_id"],))
+        for _ in range(20):
+            time.sleep(.5)
+            jobs=api("queue/jobs")
+            if any(j["fallback_from"]==third["job_id"] for j in jobs): break
+        assert any(j["fallback_from"]==third["job_id"] for j in jobs),jobs
         print("Soulseek grouping, confirmation, restart, transfer and verified import passed")
     finally:
         process.terminate()

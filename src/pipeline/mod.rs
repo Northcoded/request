@@ -341,6 +341,9 @@ pub async fn start(db: SqlitePool) -> Result<Arc<Catalog>> {
             }
         });
     }
+    // A crash between stopping an old transfer and committing its replacement
+    // must never submit both. Ask for an explicit restart instead.
+    sqlx::query("UPDATE acquisition_jobs SET state='failed',error='Source switch interrupted. Check the download client before restarting.' WHERE state='searching' AND managed=1 AND sent=1").execute(&db).await.map_err(|_|DB)?;
     let worker = Worker {
         _lock: lock,
         db,
@@ -362,6 +365,7 @@ pub async fn start(db: SqlitePool) -> Result<Arc<Catalog>> {
 }
 #[derive(sqlx::FromRow)]
 struct Job {
+    transport: Option<String>,
     managed: bool,
     command: Option<String>,
     book_author: Option<String>,
@@ -376,22 +380,59 @@ struct Job {
 }
 impl Worker {
     async fn tick(&self) -> Result<()> {
-        let jobs=sqlx::query_as::<_,Job>("SELECT j.managed,j.command,r.book_author,r.title,j.id, CASE WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.failures,j.peer_position FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND j.next_poll<=unixepoch() ORDER BY j.next_poll,j.id LIMIT 8").fetch_all(&self.db).await.map_err(|_|DB)?;
+        let jobs=sqlx::query_as::<_,Job>("SELECT j.transport,j.managed,j.command,r.book_author,r.title,j.id, CASE WHEN j.transfer_key IS NOT NULL THEN j.transfer_key WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.failures,j.peer_position FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND (j.paused=0 OR j.transport IS NOT NULL OR j.command IS NOT NULL) AND j.next_poll<=unixepoch() ORDER BY j.next_poll,j.id LIMIT 8").fetch_all(&self.db).await.map_err(|_|DB)?;
         let mut shelf = None;
         for j in jobs {
+            if let Some(cmd) = j.transport.as_deref() {
+                let outcome = self
+                    .clients
+                    .stop_transfer(&self.db, &j, cmd == "resume")
+                    .await;
+                let error = outcome.err().map(|why| format!("Could not {cmd}. {why}"));
+                sqlx::query("UPDATE acquisition_jobs SET transport=NULL,paused=CASE WHEN ? THEN ? ELSE paused END,error=?,speed=NULL,updated_at=unixepoch(),next_poll=unixepoch()+3 WHERE id=?")
+                    .bind(error.is_none()).bind(cmd=="pause").bind(error).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
+                continue;
+            }
             if let Some(cmd) = j.command.as_deref() {
                 let restart = cmd == "restart";
                 match self.clients.stop_transfer(&self.db, &j, restart).await {
                     Ok(sent) => {
-                        sqlx::query("UPDATE acquisition_jobs SET state=?,removed=?,command=NULL,sent=?,managed=?,bytes_done=0,speed=NULL,peer_position=NULL,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=?").bind(if restart{"queued"}else{"cancelled"}).bind(!restart).bind(sent).bind(sent).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
+                        sqlx::query("UPDATE acquisition_jobs SET state=?,removed=?,paused=0,command=NULL,sent=?,managed=?,bytes_done=0,speed=NULL,peer_position=NULL,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=?").bind(if restart{"queued"}else{"cancelled"}).bind(!restart).bind(sent).bind(sent).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
                     }
                     Err(reason) => {
-                        sqlx::query("UPDATE acquisition_jobs SET command=NULL,state='failed',error=?,updated_at=unixepoch() WHERE id=?").bind(format!("Could not {cmd}. {reason}")).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
+                        sqlx::query("UPDATE acquisition_jobs SET paused=0,command=NULL,state='failed',error=?,updated_at=unixepoch() WHERE id=?").bind(format!("Could not {cmd}. {reason}")).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
                     }
                 }
                 continue;
             }
-            if let Err(reason) = self.step(&j, &mut shelf).await {
+            let mut result = self.step(&j, &mut shelf).await;
+            if j.managed
+                && matches!(j.state.as_str(), "queued" | "transferring")
+                && (result.is_ok() || result == Err("Transfer failed"))
+            {
+                let stalled=sqlx::query_scalar::<_,bool>("SELECT state='transferring' AND paused=0 AND transport IS NULL AND command IS NULL AND coalesce(progress_at,unixepoch())<=unixepoch()-900 FROM acquisition_jobs WHERE id=?").bind(j.id).fetch_one(&self.db).await.map_err(|_|DB)?;
+                if stalled && result.is_ok() {
+                    result =
+                        Err("No progress for 15 minutes. Restart or search for another recording.");
+                }
+                if let Err(reason) = result
+                    && self.recover_peer(&j, reason).await?
+                {
+                    continue;
+                }
+                if stalled && result != Err("Transfer failed") {
+                    sqlx::query(
+                        "UPDATE acquisition_jobs SET error=? WHERE id=? AND state='transferring'",
+                    )
+                    .bind(result.err())
+                    .bind(j.id)
+                    .execute(&self.db)
+                    .await
+                    .map_err(|_| DB)?;
+                    continue;
+                }
+            }
+            if let Err(reason) = result {
                 if reason == DB {
                     return Err(DB);
                 }
@@ -401,7 +442,7 @@ impl Worker {
                 {
                     continue;
                 }
-                sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=? AND command IS NULL")
+                sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=? AND command IS NULL AND transport IS NULL")
  .bind(reason).bind(j.state=="verifying"||reason=="Source changed"||reason=="Transfer failed").bind(j.id).bind(j.state).execute(&self.db).await.map_err(|_|DB)?;
             }
         }
@@ -482,7 +523,7 @@ impl Worker {
                 }
                 let progress = self.clients.poll(s, &self.db, j).await?;
                 if progress.is_none() && !j.sent {
-                    let changed=sqlx::query("UPDATE acquisition_jobs SET sent=1 WHERE id=? AND sent=0 AND state='queued' AND command IS NULL").bind(id).execute(&self.db).await.map_err(|_|DB)?;
+                    let changed=sqlx::query("UPDATE acquisition_jobs SET sent=1 WHERE id=? AND sent=0 AND state='queued' AND command IS NULL AND transport IS NULL").bind(id).execute(&self.db).await.map_err(|_|DB)?;
                     if changed.rows_affected() == 1 {
                         self.clients.submit(s).await?;
                         sqlx::query("UPDATE acquisition_jobs SET managed=1 WHERE id=?")
@@ -495,7 +536,7 @@ impl Worker {
                 }
                 let (done, speed, complete) =
                     progress.ok_or("Waiting for client acknowledgement")?;
-                sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_done=?,speed=?,sent=1,error=NULL,failures=0,updated_at=unixepoch(),next_poll=unixepoch()+2 WHERE id=? AND command IS NULL AND state IN ('queued','transferring')").bind(if complete{"verifying"}else{"transferring"}).bind(done).bind(speed).bind(id).execute(&self.db).await.map_err(|_|DB)?;
+                sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_done=?,speed=?,sent=1,error=NULL,failures=0,updated_at=unixepoch(),next_poll=unixepoch()+2 WHERE id=? AND command IS NULL AND transport IS NULL AND state IN ('queued','transferring')").bind(if complete{"verifying"}else{"transferring"}).bind(done).bind(speed).bind(id).execute(&self.db).await.map_err(|_|DB)?;
             }
             "verifying" => {
                 if j.key.starts_with("soul:") {

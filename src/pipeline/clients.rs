@@ -86,7 +86,10 @@ impl Clients {
             );
         }
         let url = endpoint("QBIT", &format!("/api/v2/torrents/{action}"))?;
-        let req = if matches!(action, "add" | "delete" | "stop" | "pause") {
+        let req = if matches!(
+            action,
+            "add" | "delete" | "stop" | "pause" | "start" | "resume"
+        ) {
             self.http.post(url)
         } else {
             self.http.get(url)
@@ -327,6 +330,13 @@ impl Clients {
                     continue;
                 }
                 let id = item["id"].as_str().filter(|id| safe(id)).ok_or(INVALID)?;
+                if let Some((title, author)) = crate::library::audio_metadata(item) {
+                    shelf
+                        .books
+                        .entry(crate::library::identity(title, &author))
+                        .or_default()
+                        .push(id.to_owned());
+                }
                 if let Some(name) = item["path"]
                     .as_str()
                     .and_then(|p| Path::new(p).file_name())
@@ -367,6 +377,7 @@ impl Clients {
 }
 #[derive(Default)]
 pub(super) struct Shelf {
+    books: std::collections::HashMap<String, Vec<String>>,
     folders: std::collections::HashMap<String, Vec<String>>,
     asins: std::collections::HashMap<String, Vec<String>>,
 }
@@ -380,6 +391,16 @@ impl Shelf {
     }
     pub(super) fn owned(&self, source: &Source) -> Result<Option<String>> {
         let mut ids = std::collections::HashSet::new();
+        if !source.author.is_empty()
+            && (source.key.starts_with("soul:") || source.key.starts_with("bay:"))
+        {
+            ids.extend(
+                self.books
+                    .get(&crate::library::identity(&source.title, &source.author))
+                    .into_iter()
+                    .flatten(),
+            );
+        }
         if !source.asin.is_empty() {
             ids.extend(
                 self.asins
@@ -436,9 +457,32 @@ impl Clients {
                 }) {
                     return Err("Torrent moved. Manage it in qBittorrent.");
                 }
+                if let Some(cmd) = j.transport.as_deref() {
+                    let (modern, legacy) = if cmd == "pause" {
+                        ("stop", "pause")
+                    } else {
+                        ("start", "resume")
+                    };
+                    let response = self
+                        .qb_api(modern)
+                        .await?
+                        .form(&[("hashes", hash)])
+                        .send()
+                        .await
+                        .map_err(|_| NETWORK)?;
+                    if response.status() == reqwest::StatusCode::NOT_FOUND {
+                        send(self.qb_api(legacy).await?.form(&[("hashes", hash)])).await?;
+                    } else if !response.status().is_success() {
+                        return Err("qBittorrent rejected the command");
+                    }
+                    return Ok(true);
+                }
                 let mut purge = false;
                 let mut mixed = false;
-                if !restart && t["progress"].as_f64().is_some_and(|p| p < 1.0) {
+                if !restart
+                    && j.command.as_deref() == Some("remove")
+                    && t["progress"].as_f64().is_some_and(|p| p < 1.0)
+                {
                     let stop = self
                         .qb_api("stop")
                         .await?
@@ -482,6 +526,9 @@ impl Clients {
                     );
                 }
             }
+            if j.transport.is_some() {
+                return Err("Torrent no longer exists in qBittorrent");
+            }
             return Ok(false);
         }
         let mut s = soul::load(db, j).await?;
@@ -496,6 +543,7 @@ impl Clients {
             .iter()
             .flat_map(|d| d["files"].as_array().into_iter().flatten())
             .collect();
+        let pause = j.transport.as_deref() == Some("pause");
         let mut cleanup_failed = false;
         let mut finished = std::collections::HashSet::new();
         for t in &s.tracks {
@@ -522,10 +570,12 @@ impl Clients {
                 self.http
                     .delete(url)
                     .header("X-API-Key", env("SLSKD_API_KEY"))
-                    .query(&[("remove", "true")]),
+                    .query(&[("remove", if pause { "false" } else { "true" })]),
             )
             .await?;
             if !restart
+                && !pause
+                && j.command.as_deref() == Some("remove")
                 && f["bytesTransferred"]
                     .as_i64()
                     .is_some_and(|n| n > 0 && n < t.bytes)

@@ -20,6 +20,8 @@ sent = []
 scans = []
 partial="c"*40
 mixed="d"*40
+stalled="a"*40
+replacement="f"*40
 stopped=set()
 removed={}
 
@@ -39,14 +41,16 @@ class Fixture(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         if self.path == "/api/v2/auth/login":
             return self.answer(b"Ok.", True)
-        if self.path in ("/api/v2/torrents/stop","/api/v2/torrents/delete"):
+        if self.path in ("/api/v2/torrents/stop","/api/v2/torrents/start","/api/v2/torrents/delete"):
             args=urllib.parse.parse_qs(body.decode())
             h=args["hashes"][0]
-            assert h in (partial,mixed)
+            assert h in (partial,mixed,stalled)
             if self.path.endswith("stop"):
                 stopped.add(h)
+            elif self.path.endswith("start"):
+                stopped.remove(h)
             else:
-                assert h in stopped
+                assert h in stopped or h==stalled
                 removed[h]=args["deleteFiles"][0]
             return self.answer(b"Ok.")
         if self.path == "/api/v2/torrents/add":
@@ -67,7 +71,7 @@ class Fixture(BaseHTTPRequestHandler):
                 for p in output.iterdir() if scans]})
         if self.path.startswith("/api/v2/torrents/info?hashes="):
             h = self.path.split("=")[1]
-            if h in (mixed,partial):
+            if h in (mixed,partial,stalled):
                 return self.answer([dict(hash=h,state="stoppedDL" if h in stopped else "downloading",
                     progress=.5,save_path=save,size=100,amount_left=50)])
             if h == torrent and not sent:
@@ -98,7 +102,7 @@ with tempfile.TemporaryDirectory() as directory:
         sock.bind(("127.0.0.1", 0))
         addr = f"127.0.0.1:{sock.getsockname()[1]}"
     opts = dict(BIND=addr, DATA_DIR=root, ENABLE_LAN_QUEUE="true", ENABLE_ACQUISITION="true",
-                ENABLE_AUDIOBOOKBAY_SEARCH="true", ENABLE_BAY_DOWNLOADS="true", INBOX=inbox,
+                ENABLE_SOURCE_FALLBACK="true",ENABLE_AUDIOBOOKBAY_SEARCH="true", ENABLE_BAY_DOWNLOADS="true", INBOX=inbox,
                 IMPORT_DIR=output, STAGING_DIR=staging, QBIT_URL=upstream, QBIT_SAVE_PATH=save,
                 QBIT_USERNAME="test", QBIT_PASSWORD="test", ABS_URL=upstream, ABS_TOKEN="test",
                 ABS_LIBRARY_ID="books")
@@ -137,13 +141,25 @@ with tempfile.TemporaryDirectory() as directory:
         dest = next(output.iterdir())
         assert [p.read_bytes() for p in sorted(dest.iterdir())] == [(inbox/f"{n}.mp3").read_bytes() for n in (2,10)]
         with sqlite3.connect(root/"request.db") as db:
-            for h in (partial,mixed):
-                rid=db.execute("INSERT INTO media_requests(provider,external_id,title) VALUES('audiobookbay',?,'Fixture')",("bay:"+hashlib.sha256(h.encode()).hexdigest(),)).lastrowid
-                db.execute("INSERT INTO acquisition_jobs(request_id,fingerprint,managed,sent,state,command) VALUES(?,?,1,1,'transferring','remove')",(rid,"bt:"+h))
-        for _ in range(20):
-            if len(removed)==2: break
-            time.sleep(.5)
-        assert removed=={partial:"true",mixed:"false"},removed
+            for h in (partial,mixed,stalled):
+                rid=db.execute("INSERT INTO media_requests(provider,external_id,title,book_author) VALUES('audiobookbay',?,'Fixture','Author')",("bay:"+hashlib.sha256(h.encode()).hexdigest(),)).lastrowid
+                job=db.execute("INSERT INTO acquisition_jobs(request_id,fingerprint,managed,sent,state,command,progress_at,bytes_done) VALUES(?,?,1,1,'transferring',?,unixepoch()-901,50)",(rid,"bt:"+h,"remove" if h==mixed else None)).lastrowid
+                if h==partial: control=job
+                if h==stalled:
+                    db.execute("INSERT INTO book_alternatives VALUES(?,0,?,?,?)",(job,"bt:"+replacement,"https://audiobookbay.lu/fixture","bay:"+hashlib.sha256(replacement.encode()).hexdigest()))
+        for cmd in ("pause","resume","remove"):
+            req=urllib.request.Request(base+f"queue/jobs/{control}/{cmd}",data=b"{}",headers={"Content-Type":"application/json"})
+            with urllib.request.urlopen(req) as r: assert r.status==204
+            for _ in range(20):
+                time.sleep(.5)
+                with urllib.request.urlopen(base+"queue/jobs") as r:
+                    jobs=json.load(r)
+                current=next((j for j in jobs if j["job_id"]==control),None)
+                if current is None or not current["command"]: break
+            if cmd!="remove":
+                assert current["paused"]==(cmd=="pause") and (partial in stopped)==current["paused"],current
+        assert any(j["fallback_from"]==job for j in jobs),jobs
+        assert removed=={partial:"true",mixed:"false",stalled:"false"},removed
         print("Bay transfer and verified import passed")
     finally:
         process.terminate()

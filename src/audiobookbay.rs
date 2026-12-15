@@ -13,7 +13,7 @@ use std::{
 pub struct SearchQuery {
     pub(crate) q: String,
 }
-#[derive(Serialize, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct ResultItem {
     pub(crate) title: String,
     pub(crate) url: String,
@@ -28,8 +28,9 @@ pub fn enabled() -> bool {
 }
 fn parse_results(body: &str) -> Vec<ResultItem> {
     let html = Html::parse_document(body);
-    let post = Selector::parse(".post").expect("selector");
-    let heading = Selector::parse(".postTitle > h2 > a").expect("selector");
+    let post = Selector::parse(".post, article").expect("selector");
+    let heading =
+        Selector::parse(".postTitle h2 a, h2.entry-title a, h2.postTitle a").expect("selector");
     let image = Selector::parse("img").expect("selector");
     let info = Selector::parse(".postInfo").expect("selector");
     let base = reqwest::Url::parse(&format!("https://{SOURCE_HOST}/")).expect("fixed URL");
@@ -84,6 +85,73 @@ fn parse_results(body: &str) -> Vec<ResultItem> {
         })
         .collect()
 }
+type Recent = std::collections::HashMap<String, (Instant, Vec<ResultItem>)>;
+static RECENT: OnceLock<Mutex<Recent>> = OnceLock::new();
+fn client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::custom(|a| {
+            if a.previous().len() <= 2
+                && a.url().scheme() == "https"
+                && a.url().host_str() == Some(SOURCE_HOST)
+                && a.url().port().is_none()
+                && a.url().username().is_empty()
+                && a.url().password().is_none()
+            {
+                a.follow()
+            } else {
+                a.stop()
+            }
+        }))
+        .user_agent("Request/0.1 (+https://github.com/nickmackenzie1/request)")
+        .build()
+}
+fn problem(code: u16) -> &'static str {
+    match code {
+        301..=399 => "AudiobookBay redirected outside the configured site or too many times.",
+        401 | 403 => "AudiobookBay refused access. Check the site from the Request host.",
+        429 => "AudiobookBay is rate limiting searches. Wait a few minutes.",
+        500..=599 => "AudiobookBay reported a server error. Try later.",
+        _ => "AudiobookBay did not return a search page.",
+    }
+}
+fn parse_page(html: &str) -> Result<Vec<ResultItem>, &'static str> {
+    let lower = html.to_lowercase();
+    if lower.contains("cf-chl-")
+        || lower.contains("<title>just a moment")
+        || lower.contains("verify you are human")
+    {
+        return Err("AudiobookBay requires browser verification. Try another source.");
+    }
+    let results = parse_results(html);
+    if results.is_empty()
+        && ![
+            "no results",
+            "not found",
+            "nothing found",
+            "no posts",
+            "no matches",
+            "sorry, but",
+        ]
+        .iter()
+        .any(|phrase| lower.contains(phrase))
+    {
+        return Err("AudiobookBay returned an unfamiliar page. Search results could not be read.");
+    }
+    Ok(results)
+}
+#[test]
+fn separates_empty_blocked_and_changed_pages() {
+    assert!(parse_page("<p>No results</p>").unwrap().is_empty());
+    assert!(parse_page("<title>Just a moment...</title>").is_err());
+    assert!(parse_page("<article>Changed</article>").is_err());
+    assert_eq!(
+        parse_page(r#"<article><h2 class="entry-title"><a href="/book/">Book</a></h2></article>"#)
+            .unwrap()
+            .len(),
+        1
+    );
+}
 pub async fn search(
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<Vec<ResultItem>>, (StatusCode, &'static str)> {
@@ -96,6 +164,17 @@ pub async fn search(
     let q = query.q.trim();
     if !(2..=120).contains(&q.chars().count()) {
         return Err((StatusCode::BAD_REQUEST, "Enter 2–120 characters"));
+    }
+    let cache = RECENT.get_or_init(|| Mutex::new(Recent::new()));
+    let key = q.to_lowercase();
+    if let Some((_, items)) = cache
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&key).cloned())
+        .filter(|(t, _)| t.elapsed() < Duration::from_secs(180))
+    {
+        remember(&items);
+        return Ok(Json(items));
     }
     {
         let lock = LAST.get_or_init(|| Mutex::new(None));
@@ -110,47 +189,48 @@ pub async fn search(
         }
         *last = Some(Instant::now());
     }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent("Request/0.1 (+https://github.com/nickmackenzie1/request)")
-        .build()
-        .map_err(|_| (StatusCode::BAD_GATEWAY, "Search unavailable"))?;
+    let client = client().map_err(|_| (StatusCode::BAD_GATEWAY, "Search unavailable"))?;
     let mut url = reqwest::Url::parse(&format!("https://{SOURCE_HOST}/"))
         .map_err(|_| (StatusCode::BAD_GATEWAY, "Search unavailable"))?;
     url.query_pairs_mut().append_pair("s", q);
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| (StatusCode::BAD_GATEWAY, "AudiobookBay is unavailable"))?;
+    let mut response = client.get(url).send().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            if e.is_timeout() {
+                "AudiobookBay timed out. Try again."
+            } else if e.is_connect() {
+                "Cannot connect to AudiobookBay. Check container DNS, network and TLS."
+            } else {
+                "AudiobookBay connection failed."
+            },
+        )
+    })?;
     if !response.status().is_success() {
-        return Err((
-            StatusCode::BAD_GATEWAY,
-            "AudiobookBay did not return results",
-        ));
+        return Err((StatusCode::BAD_GATEWAY, problem(response.status().as_u16())));
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > 1_500_000)
-    {
-        return Err((
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| {
+        (
             StatusCode::BAD_GATEWAY,
-            "Search response exceeds size limit",
-        ));
+            "AudiobookBay response interrupted.",
+        )
+    })? {
+        if bytes.len() + chunk.len() > 1_500_000 {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                "Search response exceeds size limit",
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| (StatusCode::BAD_GATEWAY, "Search response unreadable"))?;
-    if bytes.len() > 1_500_000 {
-        return Err((
-            StatusCode::BAD_GATEWAY,
-            "Search response exceeds size limit",
-        ));
+    let items =
+        parse_page(&String::from_utf8_lossy(&bytes)).map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    if let Ok(mut m) = cache.lock() {
+        if m.len() >= 32 {
+            m.clear()
+        }
+        m.insert(key, (Instant::now(), items.clone()));
     }
-    let html = String::from_utf8_lossy(&bytes);
-    let items = parse_results(&html);
     remember(&items);
     Ok(Json(items))
 }
@@ -290,26 +370,9 @@ pub struct Select {
     pub(crate) url: String,
     pub(crate) authorized: bool,
 }
-pub async fn select(
-    axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>,
-    Json(input): Json<Select>,
-) -> Result<Json<crate::acquisition::Row>, StatusCode> {
-    if !direct_enabled() || !input.authorized {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let url = canonical(&input.url).ok_or(StatusCode::BAD_REQUEST)?;
-    let title = SEEN
-        .get()
-        .and_then(|m| m.lock().ok()?.get(&url).cloned())
-        .filter(|(_, t)| t.elapsed() < Duration::from_secs(1800))
-        .ok_or(StatusCode::CONFLICT)?
-        .0;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent("Request/0.1 (+https://github.com/nickmackenzie1/request)")
-        .build()
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+pub(crate) async fn resolve(input: &str) -> Result<(String, String), StatusCode> {
+    let url = canonical(input).ok_or(StatusCode::BAD_REQUEST)?;
+    let client = client().map_err(|_| StatusCode::BAD_GATEWAY)?;
     let mut res = client
         .get(format!("{url}/"))
         .send()
@@ -329,6 +392,23 @@ pub async fn select(
         listing_hash(&String::from_utf8_lossy(&bytes)).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     use sha2::{Digest, Sha256};
     let key = format!("bay:{:x}", Sha256::digest(hash.as_bytes()));
+    Ok((key, hash))
+}
+pub async fn select(
+    axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>,
+    Json(input): Json<Select>,
+) -> Result<Json<crate::acquisition::Row>, StatusCode> {
+    if !direct_enabled() || !input.authorized {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let url = canonical(&input.url).ok_or(StatusCode::BAD_REQUEST)?;
+    let title = SEEN
+        .get()
+        .and_then(|m| m.lock().ok()?.get(&url).cloned())
+        .filter(|(_, t)| t.elapsed() < Duration::from_secs(1800))
+        .ok_or(StatusCode::CONFLICT)?
+        .0;
+    let (key, hash) = resolve(&url).await?;
     let title = title
         .replace(['/', '\\'], " - ")
         .replace(char::is_control, " ");

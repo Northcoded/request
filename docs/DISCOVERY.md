@@ -1,6 +1,6 @@
 # Audiobook discovery on Podman and Arcane
 
-Back up the stopped data volume before upgrading to SQLite schema 10. Run one instance on a trusted LAN. Anyone with queue access can search, manage shared watches and request approved transfers. Keep the unauthenticated service private.
+Back up the stopped data volume before upgrading to SQLite schema 11. Run one instance on a trusted LAN. Anyone with queue access can search, manage shared watches and request approved transfers. Keep the unauthenticated service private.
 
 ## Soulseek and AudiobookBay
 
@@ -85,3 +85,13 @@ Request verifies the inputs, then FFmpeg creates `recording.m4b` with 96 kbps AA
 ## Verify locally
 
 Run `cargo build --locked`, then `python3 tests/discovery_smoke.py` and `python3 tests/pipeline_smoke.py`. The tests use local fixtures, FFmpeg and FFprobe. Build the web app and run `python3 tests/ui_smoke.py` with Python Playwright and Chromium for the browser flow. Live provider accounts and a real Audiobookshelf library require separate operator verification.
+
+## Book discovery in simple view
+
+- Trending uses Open Library's daily list. New releases selects English works first published this calendar year. These are book discovery shelves. Audio availability and edition dates can differ. Select an author for their catalog. For you suggests other works by the most recent author in the household queue with an active or finished request.
+- GET `/api/v1/books/browse?shelf=trending`, `?shelf=new` or `?shelf=author&author=Stephen%20King` returns up to 24 works. Successful shelves are cached in memory for 30 minutes. Classics remain available during outages.
+- Book details uses Open Library covers and summaries plus matching editions from enabled metadata providers. Narration, duration and series describe the displayed catalog edition. The selected recording may differ.
+- The simple results check Audiobookshelf for playable matches. One-click jobs deduplicate by normalized title and author across peers and clients. The worker rechecks the configured library before starting a transfer. A missing library connection is not evidence of availability.
+- Automatic selection excludes music indicators, samples, visible chapter gaps and inconsistent numbered totals. A peer can omit unnumbered or trailing chapters without any visible gap. Inspect the file list in More options if completeness matters.
+- AudiobookBay caches successful searches for three minutes. Search diagnostics distinguish connectivity, upstream throttling, blocked pages and unrecognized markup in More options. Only limited same-host HTTPS redirects are followed.
+- See [queue controls](QUEUE.md) for pause, resume and the opt-in automatic recovery policy.

@@ -17,3 +17,11 @@ Run cargo test, cargo build and python3 tests/queue_smoke.py. The smoke test use
 GET /books/search?q=It&author=Stephen%20King returns book records. POST /books/download accepts JSON with title, author, soul and bay booleans for source choices, and authorized=true. It returns the selected request row, 404 if no confident match was found, or an error when providers are unavailable. The simple view displays progress while the server searches. A queued job survives a restart, an unresolved search does not.
 
 POST /queue/jobs/{job_id}/remove and POST /queue/jobs/{job_id}/restart take a JSON object. A 204 can indicate a pending command. Poll the queue for the outcome. A conflict means the state changed or ownership is unverified. The removed flag hides prior activity while preserving deduplication and history. See DISCOVERY.md for cleanup limitations.
+
+## Transfer controls and recovery (schema 11)
+
+POST `/api/v1/queue/jobs/{job_id}/pause` or `/api/v1/queue/jobs/{job_id}/resume` with an empty JSON object. Both require a transferring job managed by Request. A 204 means the command was accepted. Check the row's `command`, `paused` and `error` fields for the outcome. A conflicting command returns 409. Paused jobs stay in the active queue across restarts. Resume resets the stall timer.
+
+qBittorrent uses stop/start with pause/resume compatibility for older clients. slskd cancels unfinished transfers without requesting file deletion. Resume requeues unfinished tracks. Reuse of partial data depends on the client. Restart and Remove remain separate actions.
+
+With `REQUEST_ENABLE_SOURCE_FALLBACK=true`, one-click book selection records up to two other matching Soulseek peers or one other matching AudiobookBay listing from the same search. After a client reports transfer failure or 15 minutes without new bytes, Request attempts to stop its own transfer before switching. A switch keeps partial data, records the previous error and creates a new attempt. It can change the narrator or edition. Select a specific release manually to pin it. Without a suitable alternative a stalled job keeps polling with a warning. A failure to stop the old transfer requires review. No automatic switch on an uncertain client response.

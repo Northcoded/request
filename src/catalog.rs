@@ -34,7 +34,7 @@ pub struct Search {
 struct Response {
     docs: Vec<Book>,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Book {
     key: String,
     title: String,
@@ -53,11 +53,8 @@ pub async fn search(
     }
     {
         let mut last = client.last.lock().await;
-        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                "Please wait before searching again",
-            ));
+        if let Some(t) = *last {
+            tokio::time::sleep(Duration::from_secs(1).saturating_sub(t.elapsed())).await;
         }
         *last = Some(Instant::now());
     }
@@ -278,11 +275,8 @@ pub async fn detail(
     }
     {
         let mut last = client.last.lock().await;
-        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                "Please wait a moment and retry",
-            ));
+        if let Some(t) = *last {
+            tokio::time::sleep(Duration::from_secs(1).saturating_sub(t.elapsed())).await;
         }
         *last = Some(Instant::now());
     }
@@ -330,4 +324,115 @@ mod tests {
         );
         assert_eq!(description(&serde_json::json!({})), None);
     }
+}
+
+#[derive(Deserialize)]
+pub struct Browse {
+    shelf: String,
+    author: Option<String>,
+}
+type ShelfCache = std::collections::HashMap<String, (Instant, Vec<Book>)>;
+static SHELVES: std::sync::OnceLock<Mutex<ShelfCache>> = std::sync::OnceLock::new();
+pub async fn browse(
+    Extension(client): Extension<Client>,
+    axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>,
+    Query(input): Query<Browse>,
+) -> Result<Json<Vec<Book>>, StatusCode> {
+    let name = input.author.as_deref().unwrap_or("").trim();
+    let key = match input.shelf.as_str() {
+        "author" if (1..=120).contains(&name.chars().count()) => {
+            format!("author:{}", name.to_lowercase())
+        }
+        "trending" | "new" => input.shelf.clone(),
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let cache = SHELVES.get_or_init(|| Mutex::new(ShelfCache::new()));
+    if let Some((_, books)) = cache
+        .lock()
+        .await
+        .get(&key)
+        .filter(|(at, _)| at.elapsed() < Duration::from_secs(1800))
+    {
+        return Ok(Json(books.clone()));
+    }
+    // Space background catalog requests without refusing an interactive search.
+    {
+        let mut last = client.last.lock().await;
+        if let Some(t) = *last {
+            tokio::time::sleep(Duration::from_secs(1).saturating_sub(t.elapsed())).await;
+        }
+        *last = Some(Instant::now());
+    }
+    let year: String = sqlx::query_scalar("SELECT strftime('%Y','now')")
+        .fetch_one(&db)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let search = client
+        .http
+        .get("https://openlibrary.org/search.json")
+        .query(&[
+            ("fields", "key,title,author_name,first_publish_year,cover_i"),
+            ("limit", "40"),
+        ]);
+    let req = match input.shelf.as_str() {
+        "trending" => client
+            .http
+            .get("https://openlibrary.org/trending/daily.json")
+            .query(&[("limit", "24")]),
+        "new" => search.query(&[
+            (
+                "q",
+                format!("first_publish_year:{year} language:eng cover_i:[1 TO *]"),
+            ),
+            ("sort", "new".to_owned()),
+        ]),
+        _ => search.query(&[("author", name)]),
+    };
+    let mut response = req
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?
+    {
+        if bytes.len() + chunk.len() > 3_000_000 {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let data: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let rows = data
+        .get("works")
+        .or_else(|| data.get("docs"))
+        .and_then(|d| d.as_array())
+        .ok_or(StatusCode::BAD_GATEWAY)?;
+    let mut seen = std::collections::HashSet::new();
+    let books: Vec<Book> = rows
+        .iter()
+        .filter_map(|v| serde_json::from_value::<Book>(v.clone()).ok())
+        .filter(|b| {
+            b.key.starts_with("/works/OL")
+                && !b.title.trim().is_empty()
+                && !b.author_name.is_empty()
+                && (input.shelf != "author"
+                    || b.author_name
+                        .iter()
+                        .any(|a| a.to_lowercase() == name.to_lowercase()))
+                && (input.shelf != "new"
+                    || b.first_publish_year.is_some_and(|y| y.to_string() == year))
+                && seen.insert(b.key.clone())
+        })
+        .take(24)
+        .collect();
+    let mut cache = cache.lock().await;
+    if cache.len() >= 64 {
+        cache.clear()
+    }
+    cache.insert(key, (Instant::now(), books.clone()));
+    Ok(Json(books))
 }

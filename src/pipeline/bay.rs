@@ -172,11 +172,21 @@ impl Worker {
                     && t["progress"].as_f64() == Some(1.)
                     && !state.starts_with("checking")
                     && state != "moving";
-                sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_total=?,bytes_done=?,speed=?,sent=1,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=? AND command IS NULL")
+                sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_total=?,bytes_done=?,speed=?,sent=1,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=? AND command IS NULL AND transport IS NULL")
                 .bind(if done{"verifying"}else{"transferring"}).bind(total).bind(total-left).bind(t["dlspeed"].as_i64()).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
             }
             "verifying" => {
                 s.tracks = files(&self.clients.qb_data("files", hash).await?)?;
+                if j.book_author.is_some()
+                    && !soul::complete_set(
+                        &s.tracks
+                            .iter()
+                            .map(|t| t.path.rsplit('/').next().unwrap_or_default().to_owned())
+                            .collect::<Vec<_>>(),
+                    )
+                {
+                    return Err("Possible sample or missing chapters. Check the torrent file list.");
+                }
                 for track in &mut s.tracks {
                     let file = self.inbox.join(&track.path);
                     track.sha256 =

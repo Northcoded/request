@@ -150,6 +150,7 @@
     authors: { first_name: string; last_name: string }[];
   };
   type Job = {
+    paused?: boolean;
     managed?: boolean;
     command?: string;
     book_author?: string;
@@ -260,6 +261,10 @@
           }
         : {}),
     });
+    if (!res.ok && path.startsWith("audiobooks/audiobookbay?"))
+      throw Error(
+        (await res.text()).slice(0, 180) || "AudiobookBay is unavailable.",
+      );
     if (!res.ok && path === "books/download")
       throw Error(
         res.status === 404
@@ -548,6 +553,7 @@
   const canBay = $derived(prefs.bay && directBay);
   async function downloadBook(book: Book) {
     if (busy) return;
+    if (dialog.open) dialog.close();
     busy = true;
     resolving = book.title;
     downloadError = "";
@@ -561,7 +567,7 @@
       });
       const cover = bookCover(book);
       if (cover) requestedCovers[row.external_id] = cover;
-      if (selected === "Catalog") navigate("Activity");
+      navigate("Activity");
       await refresh();
     } catch (e) {
       downloadError = book.title + " · " + message(e);
@@ -569,6 +575,95 @@
       busy = false;
       resolving = "";
     }
+  }
+  let shelfName = $state("trending"),
+    shelfAuthor = $state(""),
+    shelfBusy = $state(false),
+    shelfError = $state(""),
+    shelfBooks = $state<Book[]>([]);
+  let shelfVersion = 0;
+  let suggestedAuthor = $derived(
+    queue?.requests.find(
+      (j) => j.book_author && !["failed", "cancelled"].includes(j.state),
+    )?.book_author,
+  );
+  async function browse(name: string, author = "") {
+    const n = ++shelfVersion;
+    shelfName = name;
+    shelfAuthor = author;
+    shelfBusy = true;
+    shelfError = "";
+    shelfBooks = [];
+    const params = new URLSearchParams({ shelf: author ? "author" : name });
+    if (author) params.set("author", author);
+    try {
+      const results: Book[] = await api("books/browse?" + params);
+      if (n !== shelfVersion) return;
+      shelfBooks = results.filter(
+        (b) =>
+          name !== "suggested" || !queue?.requests.some((j) => sameBook(j, b)),
+      );
+    } catch {
+      if (n === shelfVersion)
+        shelfError =
+          "This shelf couldn’t load. You can still search or browse the classics.";
+    } finally {
+      if (n === shelfVersion) shelfBusy = false;
+    }
+  }
+  function viewAuthor(author: string) {
+    dialog.close();
+    navigate("Discover");
+    void browse("author", author);
+    requestAnimationFrame(() =>
+      document.getElementById("browse")?.scrollIntoView({ block: "start" }),
+    );
+  }
+  function sameBook(j: Job, b: Book) {
+    return (
+      !!j.book_author &&
+      normalize(j.book_author) === normalize(b.author_name[0] ?? "") &&
+      normalize(j.title) === normalize(b.title) &&
+      !["failed", "cancelled"].includes(j.state)
+    );
+  }
+  type Edition = {
+    provider: string;
+    title: string;
+    author: string;
+    reader: string;
+    series: string;
+    position: string;
+    minutes?: number;
+    details: string;
+  };
+  let editions = $state<Record<string, Edition[]>>({});
+  async function loadEditions(book: Book) {
+    if (editions[book.key] || !book.author_name[0]) return;
+    const q = encodeURIComponent(
+      (book.title + " " + book.author_name[0]).slice(0, 120),
+    );
+    try {
+      const data: { hits: Edition[] } = await api(
+        "explore?metadata_only=true&q=" + q,
+      );
+      editions[book.key] = data.hits.filter(
+        (h) =>
+          normalize(h.title) === normalize(book.title) &&
+          normalize(h.author) === normalize(book.author_name[0]),
+      );
+    } catch {
+      /* Work descriptions and library checks are independent. */
+    }
+  }
+  function explain(job: Job) {
+    if (job.error === "Transfer failed")
+      return "The download client reported a failed transfer. Restart it or search for a different recording.";
+    if (job.error === "Client connection failed")
+      return "Request lost contact with the service. Check its address and network connection.";
+    if (job.error === "Audio verification failed")
+      return "A track could not be read. Check the files or try another recording.";
+    return job.error;
   }
   function toggleOptions() {
     advanced = !advanced;
@@ -655,6 +750,7 @@
         directSoul = items.some((i) => i.id === "soul-download" && i.discovery);
         bayEnabled = items.some((i) => i.id === "audiobookbay" && i.discovery);
         directBay = items.some((i) => i.id === "bay-download" && i.discovery);
+        if (soulEnabled && !prefs.extras && selected === "Discover") void browse("trending");
       })
       .catch(() => {});
     void refresh();
@@ -702,7 +798,11 @@
               ? "Removal requested."
               : path.endsWith("restart")
                 ? "Restart requested."
-                : "Request cancelled.";
+                : path.endsWith("/pause")
+                  ? "Pause requested."
+                  : path.endsWith("/resume")
+                    ? "Resume requested."
+                    : "Request cancelled.";
     } catch (e) {
       notice = message(e);
     } finally {
@@ -833,7 +933,10 @@
       if (author) params.set("author", author);
       try {
         const found: Book[] = await api("books/search?" + params);
-        if (generation === id) books = rankBooks(input, found);
+        if (generation === id) {
+          books = rankBooks(input, found);
+          for (const book of books.slice(0, shown)) void checkOwnership(book);
+        }
       } catch {
         if (generation === id)
           error = "Book search is unavailable. Try again or open More options.";
@@ -856,15 +959,19 @@
           a.title.localeCompare(b.title) ||
           a.key.localeCompare(b.key),
       );
-      error = failed.length
-        ? failed.join(", ") + " unavailable. Try again shortly."
-        : "";
+      error = failed.length ? failed.join(" · ") : "";
     }
     function search(label: string, path: string, accept: (data: any) => void) {
       searches.push(
         api(path + "?q=" + query)
           .then(accept)
-          .catch(() => failed.push(label))
+          .catch((e) =>
+            failed.push(
+              label === "AudiobookBay"
+                ? message(e)
+                : label + " unavailable. Try again shortly.",
+            ),
+          )
           .then(update),
       );
     }
@@ -1090,7 +1197,8 @@
   }
   function openPreview(book: Book) {
     sources = undefined;
-    if (!book.brief && queue?.enabled)
+    if (simple) void loadEditions(book);
+    if (!simple && !book.brief && queue?.enabled)
       void api("sources?key=" + encodeURIComponent(book.key))
         .then((data) => {
           if (preview?.key === book.key) sources = data;
@@ -1327,6 +1435,59 @@
         </button>
       </div>
     </section>
+    {#if focused}
+      <section id="browse">
+        <div class="tabs">
+          <button
+            aria-pressed={shelfName === "trending"}
+            onclick={() => browse("trending")}
+          >
+            Trending
+          </button>
+          <button
+            aria-pressed={shelfName === "new"}
+            onclick={() => browse("new")}
+          >
+            New releases
+          </button>
+          {#if suggestedAuthor}<button
+              aria-pressed={shelfName === "suggested"}
+              onclick={() => browse("suggested", suggestedAuthor)}
+            >
+              For you
+            </button>{/if}
+        </div>
+        <h2>
+          {shelfName === "author"
+            ? shelfAuthor
+            : shelfName === "suggested"
+              ? "More by " + shelfAuthor
+              : shelfName === "new"
+                ? "First published this year"
+                : "Trending on Open Library"}
+        </h2>
+        {#if shelfBusy}<p role="status">Loading books…</p>
+        {:else if shelfError}<p role="status">{shelfError}</p>
+          <button class="soft" onclick={() => browse(shelfName, shelfAuthor)}>
+            Retry shelf
+          </button>
+        {:else if !shelfBooks.length}<p>No titles found for this shelf.</p>
+        {:else}
+          <div class="shelf">
+            {#each shelfBooks.slice(0, shelfName === "author" ? 24 : 7) as book (book.key)}
+              <button class="card" onclick={() => openPreview(book)}>
+                <div class="jacket">
+                  {@render jacket(book.title, bookCover(book))}
+                </div>
+                <strong>{book.title}</strong><small>
+                  {book.author_name.join(", ")}
+                </small>
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </section>
+    {/if}
     <div class="line">
       <h2>Classics to explore</h2>
       <button onclick={() => navigate("Catalog")}>
@@ -1405,25 +1566,44 @@
               : ""}
           </small>
           {#each books.slice(0, shown) as book (book.key)}
-            {@const existing = queue?.requests.find(
-              (j) =>
-                j.book_author &&
-                normalize(j.book_author) ===
-                  normalize(book.author_name[0] ?? "") &&
-                normalize(j.title) === normalize(book.title) &&
-                !["failed", "cancelled"].includes(j.state),
-            )}
+            {@const existing = queue?.requests.find((j) => sameBook(j, book))}
+            {@const owned = ownership[book.key]?.links?.[0]}
             <article class="recording">
               <div class="spine">
                 {@render jacket(book.title, bookCover(book))}
               </div>
               <div>
-                <h2>{book.title}</h2>
-                <span>
-                  {book.author_name.join(", ") || "Unknown author"}
-                </span><small>{book.first_publish_year ?? ""}</small>
+                <h2>
+                  <button class="booklink" onclick={() => openPreview(book)}>
+                    {book.title}
+                  </button>
+                </h2>
+                {#if book.author_name.length}<button
+                    class="booklink writer"
+                    onclick={() => viewAuthor(book.author_name[0])}
+                  >
+                    {book.author_name.join(", ")}
+                  </button>{:else}Unknown author{/if}
+                <small>{book.first_publish_year ?? ""}</small>
+                <button
+                  class="booklink writer"
+                  onclick={() => openPreview(book)}
+                >
+                  Book details
+                </button>
+                {#if ownership[book.key]?.state === "Library check unavailable"}<small>
+                    Library check unavailable
+                  </small>{/if}
               </div>
-              {#if existing}<button
+              {#if owned}<a
+                  class="primary"
+                  href={owned.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Listen in Audiobookshelf ↗
+                </a>
+              {:else if existing}<button
                   class="soft"
                   onclick={() => navigate("Activity")}
                 >
@@ -1444,7 +1624,11 @@
           {/each}
           {#if books.length > shown}<button
               class="soft"
-              onclick={() => (shown += 5)}
+              onclick={() => {
+                for (const b of books.slice(shown, shown + 5))
+                  void checkOwnership(b);
+                shown += 5;
+              }}
             >
               Show more books
             </button>{/if}
@@ -1551,6 +1735,11 @@
               {#if current(book)}<small>{current(book)?.state}</small>{/if}
               {#if hovered === book.key}<span class="brief">
                   {summaries[book.key]?.text ??
+                    editions[book.key]?.find(
+                      (h) =>
+                        ["Google Books", "Hardcover"].includes(h.provider) &&
+                        h.details,
+                    )?.details ??
                     summaries[book.key]?.error ??
                     (summaries[book.key]
                       ? "No description available."
@@ -1669,17 +1858,19 @@
                 class:failed={job.state === "failed"}
                 class:done={job.state === "completed"}
               >
-                {focused
-                  ? ((
-                      {
-                        transferring: "Downloading",
-                        verifying: "Checking audio",
-                        importing: "Adding to library",
-                        completed: "Ready",
-                        requested: "Requested",
-                      } as Record<string, string>
-                    )[job.state] ?? job.state.replaceAll("_", " "))
-                  : job.state.replaceAll("_", " ")}
+                {job.paused
+                  ? "Paused"
+                  : focused
+                    ? ((
+                        {
+                          transferring: "Downloading",
+                          verifying: "Checking audio",
+                          importing: "Adding to library",
+                          completed: "Ready",
+                          requested: "Requested",
+                        } as Record<string, string>
+                      )[job.state] ?? job.state.replaceAll("_", " "))
+                    : job.state.replaceAll("_", " ")}
               </b>
             </div>
             {#if !focused || history[job.job_id]}{#if job.listing}<a
@@ -1720,7 +1911,7 @@
                   )} s left{/if}
               </small>
             {/if}
-            {#if job.error}<small role="status">{job.error}</small>{/if}
+            {#if job.error}<small role="status">{explain(job)}</small>{/if}
             {#if job.item_id}<a
                 href={"/api/v1/activity/" + job.job_id + "/open"}
                 target="_blank"
@@ -1736,9 +1927,28 @@
                 Timeline
               </button>
               {#if job.command}<small>
-                  {job.command === "remove" ? "Removing…" : "Restarting…"}
+                  {job.command === "pause"
+                    ? "Pausing…"
+                    : job.command === "resume"
+                      ? "Resuming…"
+                      : job.command === "remove"
+                        ? "Removing…"
+                        : "Restarting…"}
                 </small>
               {:else}
+                {#if job.managed && job.state === "transferring" && ["slskd", "audiobookbay"].includes(job.provider)}
+                  <button
+                    disabled={busy}
+                    onclick={() =>
+                      mutate(
+                        "queue/jobs/" +
+                          job.job_id +
+                          (job.paused ? "/resume" : "/pause"),
+                      )}
+                  >
+                    {job.paused ? "Resume" : "Pause"}
+                  </button>
+                {/if}
                 <button onclick={() => searchAgain(job)}>Search again</button>
                 {#if ["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider)}
                   <button
@@ -2104,7 +2314,30 @@
           : providerLabel(book) + " entry"}
     </div>
     <h2 id="title">{book.title}</h2>
-    <strong>{book.author_name.join(", ")}</strong>
+    {#if simple && book.author_name.length}<button
+        class="booklink writer"
+        onclick={() => viewAuthor(book.author_name[0])}
+      >
+        {book.author_name.join(", ")}
+      </button>
+    {:else}<strong>{book.author_name.join(", ")}</strong>{/if}
+    {@const edition = editions[book.key]?.find(
+      (h) => h.reader || h.minutes || h.series,
+    )}
+    {#if edition}
+      <div class="edition">
+        <small>{edition.provider} edition</small>
+        {#if edition.reader}<strong>Read by {edition.reader}</strong>{/if}
+        {#if edition.minutes}<span>
+            {Math.floor(edition.minutes / 60)}h {edition.minutes % 60}m
+          </span>{/if}
+        {#if edition.series}<span>
+            {edition.series}
+            {edition.position ? " · Book " + edition.position : ""}
+          </span>{/if}
+        <small>The available recording may differ.</small>
+      </div>
+    {/if}
     {#if book.audio}
       <small>
         {book.recording}{book.audio.sections
@@ -2139,6 +2372,10 @@
       </a>{/if}
     <p class="summary">
       {summaries[book.key]?.text ??
+        editions[book.key]?.find(
+          (h) =>
+            ["Google Books", "Hardcover"].includes(h.provider) && h.details,
+        )?.details ??
         summaries[book.key]?.error ??
         (summaries[book.key]
           ? "No description available."
@@ -2156,7 +2393,37 @@
           Open in Audiobookshelf ↗
         </a>{/if}{/each}
     <div class="actions">
-      {#if book.brief}
+      {#if simple}
+        {#if ownership[book.key]?.links?.length}
+          <small>Already in your library</small>
+        {:else if queue?.requests.some((j) => sameBook(j, book))}
+          <button
+            class="primary"
+            onclick={() => {
+              dialog.close();
+              navigate("Activity");
+            }}
+          >
+            View progress
+          </button>
+        {:else}
+          <button
+            class="primary"
+            disabled={busy ||
+              !queue?.enabled ||
+              !book.author_name[0] ||
+              (!canSoul && !canBay)}
+            onclick={() => downloadBook(book)}
+          >
+            Download
+          </button>
+          <small>
+            Only download recordings you have permission to use.{canBay
+              ? " Torrents can also share files."
+              : ""}
+          </small>
+        {/if}
+      {:else if book.brief}
         <button class="primary" onclick={() => find(book.title, "audio")}>
           Find recordings
         </button>{#if !focused}<button
@@ -2194,7 +2461,7 @@
           </button>{/if}
       {/if}
     </div>
-    {#if !book.brief}<small>
+    {#if !simple && !book.brief}<small>
         {#if sources?.enabled}
           {#each sources.results as candidate, i}
             <span>
