@@ -31,3 +31,13 @@ With `REQUEST_ENABLE_SOURCE_FALLBACK=true`, one-click book selection records up 
 Downloads groups earlier failed and cancelled attempts under History. Live transfers remain visible in All. When a client has no total size yet, the progress indicator shows that Request is waiting. Queue rows include optional client_state, seed_count and progress_at. Seed counts reflect connected seeds reported by qBittorrent.
 
 POST /queue/history/clear accepts a JSON object with an ids array of 1 to 1000 positive job IDs. It returns the IDs actually hidden from household history. Only completed, failed or cancelled attempts without pending commands qualify. Active transfers, client files and imported books stay in place. Use Remove on an active download to request cancellation and cleanup.
+
+## Recovery and import checks (schema 14)
+
+With source fallback enabled, an original, managed one-click AudiobookBay transfer with no saved alternatives gets one more lookup after 15 minutes without progress. This also covers existing active jobs upgraded from schema 12. The search uses the title and still requires a matching author and title. It checks at most three candidate listings within 45 seconds and skips torrents already seen in the queue. A fresh progress check protects transfers that resumed during the lookup. Checking, allocating, moving and stopped client states are excluded from stall detection.
+
+The queue exposes one_click, alternatives (number saved) and recovery_lookup (null before the lookup, Unix start time during the lookup, zero after it finishes). Interrupted lookups are not repeated. If no usable match is saved, the original transfer keeps polling. Manual release selections never trigger this search.
+
+To check an import, open Downloads, expand Manage download on a completed item and select Verify in Audiobookshelf. Request checks the item ID in a refreshed library snapshot and the verification and import events in the attempt history. A stale or older snapshot cannot confirm a match. This check reads metadata and does not test playback, rescan folders or modify files.
+
+Run python3 tests/bay_smoke.py after cargo build to exercise a simulated stall, automatic switch, byte comparison of generated audio and Audiobookshelf item confirmation using local fixtures.

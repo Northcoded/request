@@ -412,7 +412,7 @@ impl Worker {
                 && matches!(j.state.as_str(), "queued" | "transferring")
                 && (result.is_ok() || result == Err("Transfer failed"))
             {
-                let stalled=sqlx::query_scalar::<_,bool>("SELECT state='transferring' AND paused=0 AND transport IS NULL AND command IS NULL AND coalesce(progress_at,unixepoch())<=unixepoch()-900 FROM acquisition_jobs WHERE id=?").bind(j.id).fetch_one(&self.db).await.map_err(|_|DB)?;
+                let stalled=sqlx::query_scalar::<_,bool>("SELECT state='transferring' AND paused=0 AND transport IS NULL AND command IS NULL AND coalesce(client_state,'') NOT IN ('checking','moving','allocating','stopped') AND coalesce(progress_at,unixepoch())<=unixepoch()-900 FROM acquisition_jobs WHERE id=?").bind(j.id).fetch_one(&self.db).await.map_err(|_|DB)?;
                 if stalled && result.is_ok() {
                     result =
                         Err("No progress for 15 minutes. Restart or search for another recording.");

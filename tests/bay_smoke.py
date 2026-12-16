@@ -64,9 +64,10 @@ class Fixture(BaseHTTPRequestHandler):
             return self.answer(b"Ok.")
         if self.path == "/api/v2/torrents/add":
             assert self.headers["Cookie"] == "QBT_SID_8080=test2"
-            assert ("magnet:?xt=urn:btih:" + torrent).encode() in body
+            h = replacement if replacement.encode() in body else torrent
+            assert ("magnet:?xt=urn:btih:" + h).encode() in body
             assert save.encode() in body and b'autoTMM' in body
-            sent.append(True)
+            sent.append(h)
             return self.answer(b"Ok.")
         assert self.path == "/api/libraries/books/scan"
         scans.append(True)
@@ -79,8 +80,10 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path.startswith("/api/libraries/books/items?"):
             assert self.headers["Authorization"] == "Bearer test"
             return self.answer({"results": [
-                dict(id="added", path=str(p), mediaType="book", media=dict(numAudioFiles=2))
-                for p in output.iterdir() if scans]})
+                dict(id="recovered" if p.name=="Fixture" else "added", path=str(p), mediaType="book",
+                     media=dict(numAudioFiles=2,metadata=dict(title=p.name)))
+                for p in (output.glob("Fixture *") if len(scans)<2 else
+                          [*output.glob("Fixture *"),output/"Author"/"Fixture"]) if scans]})
         if self.path.startswith("/api/v2/torrents/info?hashes="):
             if len(logins)==1:
                 assert self.headers["Cookie"]=="QBT_SID_8080=test1"
@@ -92,17 +95,17 @@ class Fixture(BaseHTTPRequestHandler):
             if h in (mixed,partial,stalled):
                 return self.answer([dict(hash=h,state="stoppedDL" if h in stopped else "downloading",
                     progress=.5,save_path=save,size=100,amount_left=50)])
-            if h == torrent and not sent:
+            if h in (torrent,replacement) and h not in sent:
                 return self.answer([])
             if h == torrent and not metadata:
                 metadata.append(True)
                 return self.answer([dict(hash=h,size=0,state="metaDL",progress=0,amount_left=0,
                                          num_seeds=0,save_path=save)])
             return self.answer([dict(hash=h, size=total, state="uploading", progress=1,
-                amount_left=0, save_path=save if h == torrent else "/data/unrelated")])
+                amount_left=0, save_path=save if h in (torrent,replacement) else "/data/unrelated")])
         if self.path.endswith(partial) or self.path.endswith(mixed):
             return self.answer([dict(progress=.5),dict(progress=1 if self.path.endswith(mixed) else .4)])
-        assert self.path == "/api/v2/torrents/files?hash=" + torrent
+        assert self.path in ["/api/v2/torrents/files?hash=" + h for h in (torrent,replacement)]
         self.answer([dict(name=p.name, size=p.stat().st_size, progress=1, priority=1)
                      for p in inbox.iterdir()])
 
@@ -171,6 +174,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert len(sent)==len(scans)==len(list(output.iterdir()))==1
         dest = next(output.iterdir())
         assert [p.read_bytes() for p in sorted(dest.iterdir())] == [(inbox/f"{n}.mp3").read_bytes() for n in (2,10)]
+        (inbox/"10.mp3").rename(inbox/"1.mp3")
         with sqlite3.connect(root/"request.db") as db:
             for h in (partial,mixed,stalled):
                 rid=db.execute("INSERT INTO media_requests(provider,external_id,title,book_author) VALUES('audiobookbay',?,'Fixture','Author')",("bay:"+hashlib.sha256(h.encode()).hexdigest(),)).lastrowid
@@ -192,7 +196,20 @@ with tempfile.TemporaryDirectory() as directory:
         assert any(j["fallback_from"]==job for j in jobs),jobs
         assert removed=={partial:"true",mixed:"false",stalled:"false"},removed
         assert len(logins)==2
-        print("Bay transfer and verified import passed")
+        for _ in range(60):
+            with urllib.request.urlopen(base+"queue/jobs") as r:
+                rows=json.load(r)
+            retry=next(j for j in rows if j["fallback_from"]==job)
+            if retry["state"] in ("completed","failed"): break
+            time.sleep(.5)
+        assert retry["state"]=="completed" and retry["item_id"]=="recovered", retry
+        assert sent==[torrent,replacement] and len(scans)==2
+        recovered=output/"Author"/"Fixture"
+        assert [p.read_bytes() for p in sorted(recovered.iterdir())]==[(inbox/f"{n}.mp3").read_bytes() for n in (1,2)]
+        with urllib.request.urlopen(base+f"activity/{retry['job_id']}/history") as r:
+            states=[event["state"] for event in reversed(json.load(r))]
+        assert states==["requested","queued","verifying","importing","completed"], states
+        print("Bay transfer, automatic stall recovery and verified import passed")
     finally:
         process.terminate()
         process.wait()

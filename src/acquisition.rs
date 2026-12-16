@@ -196,6 +196,9 @@ pub struct Row {
     progress_at: Option<i64>,
     client_state: Option<String>,
     seed_count: Option<i64>,
+    recovery_lookup: Option<i64>,
+    alternatives: i64,
+    one_click: bool,
     error: Option<String>,
     item_id: Option<String>,
     fallback_from: Option<i64>,
@@ -210,7 +213,7 @@ pub struct Row {
     attempt: i64,
     updated_at: i64,
 }
-const ROWS: &str = "SELECT j.paused,j.managed,coalesce(j.command,j.transport) AS command,r.book_author,r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.peer_position,j.progress_at,j.client_state,j.seed_count,j.error,j.item_id,j.fallback_from,j.listing FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
+const ROWS: &str = "SELECT j.paused,j.managed,coalesce(j.command,j.transport) AS command,r.book_author,r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.peer_position,j.progress_at,j.client_state,j.seed_count,j.recovery_lookup,j.one_click,(SELECT count(*) FROM book_alternatives a WHERE a.job_id=j.id) AS alternatives,j.error,j.item_id,j.fallback_from,j.listing FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
 
 pub async fn create(State(db): State<SqlitePool>, Json(input): Json<NewRequest>) -> Api<Row> {
     guard()?;

@@ -170,6 +170,7 @@
       collection = next;
       if(force) missingCovers={};
       syncIssue = next.stale ? "Sync failed. Showing the last available library." : "";
+      return next;
     } catch {
       syncIssue = collection ? "Sync failed. Showing the last available library." : "Audiobookshelf is unavailable.";
     } finally { syncing = false; }
@@ -324,6 +325,9 @@
     progress_at?: number | null;
     client_state?: string | null;
     seed_count?: number | null;
+    recovery_lookup?: number | null;
+    alternatives?: number;
+    one_click?: boolean;
     error: string | null;
     item_id: string | null;
     fallback_from: number | null;
@@ -942,10 +946,17 @@
       /* Work descriptions and library checks are independent. */
     }
   }
+  function lookingAgain(job:Job) {
+    return job.state==="transferring" && !!job.recovery_lookup && job.recovery_lookup>0 &&
+      job.updated_at-job.recovery_lookup<50 && !job.alternatives && !!job.progress_at &&
+      job.updated_at-job.progress_at>=900;
+  }
   function phase(job: Job) {
     if(job.command) return ({pause:"Pausing",resume:"Resuming",restart:"Restarting",remove:"Removing"} as Record<string,string>)[job.command] ?? "Updating";
     if(job.paused) return "Paused";
     if(job.state==="transferring") {
+      if (lookingAgain(job)) return "Looking for another recording";
+      if (job.error?.startsWith("No progress")) return "Stalled";
       const label=({metadata:"Getting file details",queued:"Queued",stalled:"Stalled",stopped:"Stopped in qBittorrent",
         checking:"Checking files",moving:"Moving files",allocating:"Preparing storage"} as Record<string,string>)[job.client_state??""];
       if(label)return label;
@@ -974,12 +985,19 @@
       parts.push(size(j.speed)+"/s");
       if(j.bytes_total && j.bytes_done!=null && j.bytes_total>j.bytes_done)
         parts.push("about "+durationLabel((j.bytes_total-j.bytes_done)/j.speed)+" left");
-    } else if(!j.paused && j.progress_at && j.updated_at-j.progress_at>=30 && !["checking","moving","stopped"].includes(j.client_state??"")) {
+    } else if(!j.paused && j.progress_at && j.updated_at-j.progress_at>=30 && !["checking","moving","allocating","stopped"].includes(j.client_state??"")) {
       parts.push("No new data for "+durationLabel(j.updated_at-j.progress_at));
+      if (j.one_click && j.managed && j.alternatives!=null && !lookingAgain(j)) {
+        parts.push(j.alternatives ? j.alternatives+" backup recording"+(j.alternatives===1?"":"s")+" saved" : "No backup recording saved");
+      }
     }
     return parts.join(" · ");
   }
   function explain(job: Job) {
+    if (job.error?.startsWith("No progress") && lookingAgain(job))
+      return "Keeping this transfer open while checking for a different match.";
+    if (job.error?.startsWith("No progress") && job.recovery_lookup!=null && !job.alternatives)
+      return "Couldn’t find another matching recording. You can keep waiting or search again.";
     if(job.error==="qBittorrent login failed")return "qBittorrent couldn’t sign in on this attempt. Check Test login in Settings.";
     if (job.error === "Transfer failed")
       return "The download client reported a failed transfer. Restart it or search for a different recording.";
@@ -1151,6 +1169,42 @@
       await refresh();
       busy = false;
     }
+  }
+  let checkingJob = $state<number>();
+  let libraryChecks = $state<Record<number,string>>({});
+  async function verifyImport(job: Job) {
+    if (syncing || checkingJob != null || !job.item_id) return;
+    checkingJob = job.job_id;
+    try {
+      const snapshot = await refreshCollection(true);
+      if (!snapshot || snapshot.stale || snapshot.synced < job.updated_at) {
+        libraryChecks[job.job_id] = "Couldn’t get a current library list. Try again in a moment.";
+        return;
+      }
+      const item = snapshot.items.find(book=>book.id===job.item_id);
+      const checked = new Date(snapshot.synced*1000).toLocaleString();
+      if (!item) {
+        libraryChecks[job.job_id] = "This item wasn’t in Audiobookshelf at " + checked + ". Check the library folder and rescan.";
+        return;
+      }
+      const parts = ["Found in Audiobookshelf at " + checked, item.title];
+      if (item.seconds>0) parts.push(durationLabel(item.seconds));
+      if (job.source==="Audiobookshelf") parts.push("Already in your library");
+      else {
+        try {
+          const events: {state:string}[] = await api("activity/"+job.job_id+"/history");
+          const states = events.map(event=>event.state).reverse();
+          const verify = states.lastIndexOf("verifying");
+          const imported = states.lastIndexOf("importing");
+          if (verify>=0 && imported>verify && states.at(-1)==="completed") {
+            parts.push("File checks and import completed");
+            if (job.bytes_done) parts.push(size(job.bytes_done));
+          } else parts.push("Transfer history incomplete");
+        } catch { parts.push("Transfer history unavailable"); }
+      }
+      if (job.fallback_from) parts.push("Automatic retry succeeded");
+      libraryChecks[job.job_id] = parts.join(" · ");
+    } finally { checkingJob = undefined; }
   }
   async function showHistory(id: number) {
     if (history[id]) {
@@ -2564,6 +2618,11 @@
               ontoggle={event=>expandedJobs[job.job_id]=event.currentTarget.open}>
               <summary>Manage download</summary>
             <div class="actions">
+              {#if job.state==="completed" && job.item_id}
+                <button disabled={syncing || checkingJob!=null} onclick={()=>verifyImport(job)}>
+                  {checkingJob===job.job_id ? "Checking library…" : "Verify in Audiobookshelf"}
+                </button>
+              {/if}
               <button
                 aria-expanded={!!history[job.job_id]}
                 onclick={() => showHistory(job.job_id)}
@@ -2634,6 +2693,9 @@
                     {focused ? "Restart" : "Retry"}
                   </button>{/if}{/if}
             </div>
+            {#if libraryChecks[job.job_id] && checkingJob!==job.job_id}
+              <p role="status">{libraryChecks[job.job_id]}</p>
+            {/if}
             {#if history[job.job_id]}<ol class="timeline">
                 {#each [...history[job.job_id]].reverse() as event}<li>
                     {event.state.replaceAll("_", " ")} · {new Date(

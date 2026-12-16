@@ -13,6 +13,35 @@ impl Worker {
         let next=sqlx::query_as::<_,(String,String,Option<String>)>("SELECT source_id,transfer_key,listing FROM book_alternatives a WHERE job_id=? AND NOT EXISTS (SELECT 1 FROM acquisition_jobs b WHERE b.fingerprint=a.source_id AND b.state NOT IN ('failed','cancelled')) ORDER BY priority LIMIT 1")
             .bind(j.id).fetch_optional(&self.db).await.map_err(|_|DB)?;
         let Some((next, key, listing)) = next else {
+            if j.key.starts_with("bay:")
+                && reason.starts_with("No progress")
+                && crate::audiobookbay::direct_enabled()
+            {
+                let claimed = sqlx::query(CLAIM_LOOKUP)
+                    .bind(j.id)
+                    .execute(&self.db)
+                    .await
+                    .map_err(|_| DB)?;
+                if claimed.rows_affected() == 1 {
+                    let db = self.db.clone();
+                    let id = j.id;
+                    let title = soul::words(&j.title);
+                    let author = soul::words(j.book_author.as_deref().unwrap_or_default());
+                    // Never hold up other downloads or stop the original during a search.
+                    tokio::spawn(async move {
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(45),
+                            lookup(&db, id, &title, &author),
+                        )
+                        .await;
+                        let _ =
+                            sqlx::query("UPDATE acquisition_jobs SET recovery_lookup=0 WHERE id=?")
+                                .bind(id)
+                                .execute(&db)
+                                .await;
+                    });
+                }
+            }
             return Ok(false);
         };
         let claim=sqlx::query("UPDATE acquisition_jobs SET state='searching',error=? WHERE id=? AND state IN ('transferring','queued') AND paused=0 AND transport IS NULL AND command IS NULL")
@@ -122,6 +151,59 @@ fn compatible(current: &Source, next: &Source) -> bool {
         && (current.key.starts_with("librivox:") || !current.asin.is_empty())
 }
 
+// Only the initial one-click attempt can trigger a new lookup. The timestamp
+// doubles as a lease so an interrupted search cannot appear to run forever.
+const CLAIM_LOOKUP: &str = "UPDATE acquisition_jobs SET recovery_lookup=unixepoch()
+ WHERE id=? AND one_click=1 AND managed=1 AND fallback_from IS NULL
+ AND recovery_lookup IS NULL AND state='transferring' AND paused=0
+ AND command IS NULL AND transport IS NULL AND progress_at<=unixepoch()-900
+ AND NOT EXISTS (SELECT 1 FROM book_alternatives WHERE job_id=acquisition_jobs.id)";
+
+const SAVE_LOOKUP: &str =
+    "INSERT OR IGNORE INTO book_alternatives(job_id,priority,source_id,listing,transfer_key)
+ SELECT id,0,?1,?2,?3 FROM acquisition_jobs WHERE id=?4 AND state='transferring'
+ AND managed=1 AND one_click=1 AND paused=0 AND transport IS NULL AND command IS NULL
+ AND progress_at<=unixepoch()-900 AND recovery_lookup>0
+ AND NOT EXISTS (SELECT 1 FROM acquisition_jobs WHERE fingerprint=?1)";
+
+async fn lookup(db: &SqlitePool, id: i64, title: &str, author: &str) -> Result<()> {
+    use crate::audiobookbay as abb;
+    if title.is_empty() || author.is_empty() {
+        return Ok(());
+    }
+    // The initial search used author + title. Widen discovery only, keeping
+    // the same strict title, author and recording checks before selection.
+    let q = if title.chars().count() >= 3 {
+        title.to_owned()
+    } else {
+        format!("{title} {author}")
+    };
+    let Json(items) = abb::search(Query(abb::SearchQuery { q }))
+        .await
+        .map_err(|_| "Search unavailable")?;
+    for item in items
+        .into_iter()
+        .filter(|i| i.recording_candidate() && soul::matches_book(&i.title, "", title, author))
+        .take(3)
+    {
+        let Ok((key, hash)) = abb::resolve(&item.url).await else {
+            continue;
+        };
+        let saved = sqlx::query(SAVE_LOOKUP)
+            .bind(format!("bt:{hash}"))
+            .bind(item.url)
+            .bind(key)
+            .bind(id)
+            .execute(db)
+            .await
+            .map_err(|_| DB)?;
+        if saved.rows_affected() == 1 {
+            break;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +228,43 @@ mod tests {
             &source("librivox:1", ""),
             &source("librivox:2", "")
         ));
+    }
+
+    #[tokio::test]
+    async fn lookup_once_rechecks_progress_and_rejects_already_tried_hashes() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!().run(&db).await.unwrap();
+        sqlx::query("INSERT INTO media_requests(provider,external_id,title) VALUES('audiobookbay','bay:test','Example')").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO acquisition_jobs(request_id,managed,one_click,fingerprint,state,progress_at) VALUES(1,1,1,'bt:old','transferring',unixepoch()-905)").execute(&db).await.unwrap();
+        for expected in [1, 0] {
+            assert_eq!(
+                sqlx::query(CLAIM_LOOKUP)
+                    .bind(1)
+                    .execute(&db)
+                    .await
+                    .unwrap()
+                    .rows_affected(),
+                expected
+            );
+        }
+        for (age, hash, expected) in [(901, "bt:old", 0), (5, "bt:new", 0), (901, "bt:new", 1)] {
+            sqlx::query("UPDATE acquisition_jobs SET progress_at=unixepoch()-?")
+                .bind(age)
+                .execute(&db)
+                .await
+                .unwrap();
+            assert_eq!(
+                sqlx::query(SAVE_LOOKUP)
+                    .bind(hash)
+                    .bind("listing")
+                    .bind("bay:new")
+                    .bind(1)
+                    .execute(&db)
+                    .await
+                    .unwrap()
+                    .rows_affected(),
+                expected
+            );
+        }
     }
 }

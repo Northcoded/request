@@ -324,6 +324,21 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         first.get_by_text("Manage download",exact=True).click()
         first.get_by_text("Timeline",exact=True).wait_for()
         assert first.get_by_text("Remove from history",exact=True).is_visible()
+        library_snapshot = dict(stale=False, synced=100, progress_available=False, items=[
+            dict(id="x",title="Dracula",author="Bram Stoker",reader="",series="",seconds=7200,
+                 added=1,description="",url="https://abs.test/item/x",progress=None,finished=False,last_played=0)])
+        p.route("**/api/v1/library/books?refresh=true",lambda r:r.fulfill(json=library_snapshot))
+        p.route("**/api/v1/activity/11/history",lambda r:r.fulfill(json=[
+            dict(state=state,created_at=1) for state in ("completed","importing","verifying","transferring")]))
+        verify = first.get_by_text("Verify in Audiobookshelf",exact=True)
+        verify.click()
+        first.get_by_text("File checks and import completed",exact=False).wait_for()
+        library_snapshot["stale"] = True
+        verify.click()
+        first.get_by_text("Couldn’t get a current library list",exact=False).wait_for()
+        library_snapshot.update(stale=False,items=[])
+        verify.click()
+        first.get_by_text("This item wasn’t in Audiobookshelf",exact=False).wait_for()
         jobs[:] = [dict(job(n, "Holidays on Ice"), provider="audiobookbay",
                         book_author="David Sedaris", state="failed", error="qBittorrent login failed")
                    for n in (33, 32, 31)]
@@ -342,7 +357,14 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         if not first.locator("details.manage[open]").count():
             first.get_by_text("Manage download",exact=True).click()
         first.locator("details.manage[open]").wait_for()
-        jobs[0].update(client_state="transfer",bytes_total=1024,bytes_done=512,speed=32)
+        jobs[0].update(one_click=True,progress_at=100,updated_at=798,alternatives=0)
+        p.locator(".sync button").click()
+        first.get_by_text("No backup recording saved",exact=False).wait_for()
+        jobs[0].update(recovery_lookup=1001,updated_at=1002,error="No progress for 15 minutes.")
+        p.locator(".sync button").click()
+        first.get_by_text("Looking for another recording",exact=True).wait_for()
+        jobs[0].update(client_state="transfer",bytes_total=1024,bytes_done=512,speed=32,
+                       progress_at=1003,updated_at=1003,error=None)
         p.locator(".sync button").click()
         first.get_by_text("50% ·",exact=False).wait_for()
         assert first.locator("details.manage[open]").count() == 1

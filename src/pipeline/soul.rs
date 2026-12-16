@@ -429,7 +429,7 @@ fn excludes_samples_and_gaps() {
         "bram stoker"
     ));
 }
-fn words(value: &str) -> String {
+pub(super) fn words(value: &str) -> String {
     value
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -440,7 +440,7 @@ fn words(value: &str) -> String {
 
 // Require a full title phrase and the author. In particular "It" must not
 // select "It Ends With Us", "Bit" or a collection by the same author.
-fn matches_book(label: &str, author_context: &str, title: &str, author: &str) -> bool {
+pub(super) fn matches_book(label: &str, author_context: &str, title: &str, author: &str) -> bool {
     let name = format!(" {} ", words(label));
     let context = words(author_context);
     if context.split_whitespace().any(|t| {

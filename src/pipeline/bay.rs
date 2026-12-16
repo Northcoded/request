@@ -197,7 +197,9 @@ impl Worker {
                             .collect::<Vec<_>>(),
                     )
                 {
-                    return Err("Possible sample or missing chapters. Check the torrent file list.");
+                    return Err(
+                        "Possible sample or missing chapters. Check the torrent file list.",
+                    );
                 }
                 for track in &mut s.tracks {
                     let file = self.inbox.join(&track.path);
