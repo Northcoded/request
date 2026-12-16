@@ -1057,3 +1057,38 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
   @keyframes turn {to {transform:rotate(360deg)}}
   @keyframes appear {from {opacity:0} to {opacity:1}}
 }
+
+.transfer-note {
+  position:fixed;z-index:10;bottom:24px;left:50%;transform:translateX(-50%);
+  width:min(580px,calc(100vw - 32px));display:flex;flex-wrap:wrap;align-items:center;
+  padding:14px 18px;gap:8px 16px;border-radius:14px;background:#27281f;color:#fff9ee;
+  box-shadow:0 8px 28px #39231230;overflow-wrap:anywhere;
+}
+.transfer-note div,.transfer-note span {flex:1 1 190px;min-width:0}
+.transfer-note strong,.transfer-note small {display:block;color:inherit}
+.transfer-note strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.transfer-note small {color:#ebe0cf}
+.transfer-note button {color:#ffc8a9;font-weight:bold;min-height:40px}
+.transfer-note progress {margin:0;accent-color:#ffc8a9;height:6px}
+.queue-tools {display:flex;align-items:center;flex-wrap:wrap;min-height:46px;gap:0 18px}
+.queue-tools span {flex:1;min-width:0}
+.queue-tools button,.clear-entry {font-size:.9rem;color:var(--accent);min-height:44px;font-weight:bold}
+.queue-tools button:hover,.clear-entry:hover {text-decoration:underline}
+.transfer-progress {min-height:64px;font-variant-numeric:tabular-nums}
+.transfer-progress progress {display:block;height:12px;margin:14px 0 8px}
+.transfer-progress small {display:block}
+.job .info .line {align-items:flex-start}
+.job .info .line b {white-space:normal;text-align:center}
+.job .thumb {aspect-ratio:1;align-self:start}
+.job .thumb img {object-fit:contain}
+.job .info {overflow-wrap:anywhere}
+.job .info .clear-entry {margin:0 10px}
+@media(max-width:970px){
+  .transfer-note {bottom:calc(88px + env(safe-area-inset-bottom))}
+}
+@media(max-width:640px){
+  .queue-tools {gap:0 12px}
+  .queue-tools span:empty {display:none}
+  .job .info .clear-entry {margin:0}
+}
+main:has(.transfer-note) {padding-bottom:260px}

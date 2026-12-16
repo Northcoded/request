@@ -271,7 +271,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.locator("#browse h2").filter(has_text="First published").wait_for()
         p.locator("#browse .card").first.click()
         p.locator("dialog").get_by_text("Download",exact=True).click()
-        p.locator("h1").filter(has_text="Downloads").wait_for()
+        p.get_by_role("button",name="View downloads",exact=True).wait_for()
+        p.locator("#browse h2").filter(has_text="First published").wait_for()
         assert requests==[dict(title="It",author="Stephen King",bay=True,soul=True,authorized=True)]
         p.route("**/api/v1/library/matches?*",lambda r:r.fulfill(json=[dict(item_id="item",url="https://abs.test/item/item")]))
         p.get_by_label("Search catalog").fill("It by Stephen King")
@@ -284,6 +285,9 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.route("**/api/v1/library/matches?*",lambda r:r.fulfill(json=[]))
         p.get_by_role("button", name="Next spotlight").click()
         p.locator(".hero").get_by_role("button", name="Download", exact=True).click()
+        p.get_by_role("button",name="View downloads",exact=True).wait_for()
+        p.locator(".hero").wait_for()
+        p.get_by_role("button",name="View downloads",exact=True).click()
         p.locator("h1").filter(has_text="Downloads").wait_for()
         assert requests[1] == dict(title="The Time Machine",author="H. G. Wells",bay=True,soul=True,authorized=True)
         # A fresh tab has no in-memory cover map. Use a local image in place of ABS.
@@ -318,7 +322,36 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         first = p.locator(".job").first
         assert not first.get_by_text("Remove",exact=True).is_visible()
         first.get_by_text("Manage download",exact=True).click()
-        first.get_by_text("Remove",exact=True).wait_for()
+        first.get_by_text("Timeline",exact=True).wait_for()
+        assert first.get_by_text("Remove from history",exact=True).is_visible()
+        jobs[:] = [dict(job(n, "Holidays on Ice"), provider="audiobookbay",
+                        book_author="David Sedaris", state="failed", error="qBittorrent login failed")
+                   for n in (33, 32, 31)]
+        jobs[0].update(state="transferring", error=None, client_state="metadata",
+                       seed_count=0, bytes_total=0, bytes_done=0, managed=True)
+        def clear(route):
+            ids = route.request.post_data_json["ids"]
+            assert 33 not in ids
+            jobs[:] = [j for j in jobs if j["job_id"] not in ids]
+            route.fulfill(json=ids)
+        p.route("**/api/v1/queue/history/clear", clear)
+        p.locator(".sync button").click()
+        first.get_by_text("Getting file details").wait_for()
+        first.get_by_text("0 connected seeds", exact=False).wait_for()
+        assert p.locator(".job").count() == 1
+        if not first.locator("details.manage[open]").count():
+            first.get_by_text("Manage download",exact=True).click()
+        first.locator("details.manage[open]").wait_for()
+        jobs[0].update(client_state="transfer",bytes_total=1024,bytes_done=512,speed=32)
+        p.locator(".sync button").click()
+        first.get_by_text("50% ·",exact=False).wait_for()
+        assert first.locator("details.manage[open]").count() == 1
+        p.get_by_text("Earlier attempts (2)").click()
+        first.get_by_text("Remove from history",exact=True).click()
+        p.get_by_text("Removed from history.").wait_for()
+        p.get_by_text("Clear failed and cancelled (1)").click()
+        p.get_by_text("No past requests yet",exact=False).wait_for()
+        assert [j["job_id"] for j in jobs] == [33]
         assert not errors, errors
         browser.close()
     finally:

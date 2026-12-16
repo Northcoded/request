@@ -321,6 +321,9 @@
     bytes_total: number | null;
     speed: number | null;
     peer_position?: number | null;
+    progress_at?: number | null;
+    client_state?: string | null;
+    seed_count?: number | null;
     error: string | null;
     item_id: string | null;
     fallback_from: number | null;
@@ -392,15 +395,46 @@
       .sort((a, b) => b.count - a.count)
       .slice(0, 7);
   });
+  let expandedJobs=$state<Record<number, boolean>>({});
+  function attemptKey(job:Job) {
+    return workKey(job.title,job.book_author??"",job.provider+":"+job.external_id);
+  }
+  const past = $derived(activity.filter(j=>terminal.includes(j.state) && !j.command));
+  const unsuccessful = $derived(past.filter(j=>j.state!=="completed"));
+  const previousAttempts = $derived.by(()=>{
+    const seen=new Set<string>(), previous=new Set<number>();
+    // Activity is newest first. Never hide a live transfer.
+    for(const j of activity) {
+      const key=attemptKey(j);
+      if(seen.has(key) && ["cancelled","failed"].includes(j.state)) previous.add(j.job_id);
+      seen.add(key);
+    }
+    return previous;
+  });
+  async function dismissHistory(rows:Job[]) {
+    if(busy || !rows.length) return;
+    const ids=rows.slice(0,1000).map(j=>j.job_id);
+    if(ids.length>1 && !window.confirm("Clear "+ids.length+" entries from household history? Active downloads and all files will stay in place."))return;
+    busy=true;
+    try {
+      const cleared:number[]=await api("queue/history/clear",{ids});
+      const removed=new Set(cleared);
+      activity=activity.filter(j=>!removed.has(j.job_id));
+      notice=cleared.length===1?"Removed from history.":cleared.length+" entries cleared. Files kept.";
+      await refresh();
+    } catch {
+      notice="Couldn’t clear history. Refresh Downloads and try again.";
+    } finally {busy=false;}
+  }
   let visible = $derived(
     activity.filter(
       (j) =>
-        filter === "All" ||
+        (filter === "All" && !previousAttempts.has(j.job_id)) ||
         (filter === "Active"
           ? !terminal.includes(j.state)
           : filter === "Transfers"
             ? j.state === "transferring"
-            : terminal.includes(j.state)),
+            : filter === "History" && terminal.includes(j.state)),
     ),
   );
   function current(book: Book) {
@@ -736,6 +770,16 @@
   let submitted = $state("");
   let listings = $state<Listing[]>([]);
   let failedBook=$state<Book>();
+  let recent = $state<Job>();
+  let elapsed=$state(0);
+  const tracked=$derived.by(()=>{
+    if (!recent?.job_id || !queue) return recent;
+    let row=queue.requests.find(j=>j.job_id===recent?.job_id) ?? recent;
+    for (const job of [...queue.requests].reverse()) {
+      if (job.fallback_from===row.job_id) row=job;
+    }
+    return row;
+  });
   let resolving = $state(""),
     downloadError = $state("");
   const canSoul = $derived(prefs.soul && directSoul);
@@ -745,7 +789,11 @@
     if (dialog.open) dialog.close();
     busy = true;
     failedBook=undefined;
+    recent=undefined;
     resolving = book.title;
+    const started=Date.now();
+    elapsed=0;
+    const tick=setInterval(()=>elapsed=Math.floor((Date.now()-started)/1000),1000);
     downloadError = "";
     try {
       const row: Job = await api("books/download", {
@@ -756,13 +804,14 @@
         authorized: true,
       });
       rememberCover(row.external_id, book);
-      navigate("Downloads");
+      if(selected!=="Downloads") recent={...row,title:row.title||book.title};
       await refresh();
     } catch (e) {
       failedBook=book;
       downloadError = book.title + " · " + message(e);
     } finally {
       busy = false;
+      clearInterval(tick);
       resolving = "";
     }
   }
@@ -893,7 +942,45 @@
       /* Work descriptions and library checks are independent. */
     }
   }
+  function phase(job: Job) {
+    if(job.command) return ({pause:"Pausing",resume:"Resuming",restart:"Restarting",remove:"Removing"} as Record<string,string>)[job.command] ?? "Updating";
+    if(job.paused) return "Paused";
+    if(job.state==="transferring") {
+      const label=({metadata:"Getting file details",queued:"Queued",stalled:"Stalled",stopped:"Stopped in qBittorrent",
+        checking:"Checking files",moving:"Moving files",allocating:"Preparing storage"} as Record<string,string>)[job.client_state??""];
+      if(label)return label;
+      if(job.peer_position!=null && !job.speed)return "Waiting in line";
+      if(!job.bytes_total || job.bytes_done==null)return "Waiting for progress";
+      if(!job.speed && !job.bytes_done)return "Waiting for data";
+      return "Downloading";
+    }
+    return ({requested:"Requested",searching:"Searching",awaiting_selection:"Choose a recording",queued:"Queued",
+      verifying:"Checking audio",importing:"Adding to library",completed:"Ready",failed:"Failed",cancelled:"Cancelled"} as Record<string,string>)[job.state] ?? job.state;
+  }
+  function durationLabel(seconds:number) {
+    if(seconds<60)return Math.max(1,Math.ceil(seconds))+" sec";
+    if(seconds<3600)return Math.ceil(seconds/60)+" min";
+    return Math.floor(seconds/3600)+" hr "+Math.floor(seconds%3600/60)+" min";
+  }
+  function transferSummary(j: Job) {
+    const parts:string[]=[];
+    if(j.bytes_total && j.bytes_total>0 && j.bytes_done!=null){
+      parts.push(Math.min(100,Math.floor(j.bytes_done*100/j.bytes_total))+"%",size(j.bytes_done)+" of "+size(j.bytes_total));
+    } else if(j.client_state==="metadata")parts.push("Waiting for qBittorrent to report the file size");
+    else parts.push(j.bytes_done ? size(j.bytes_done)+" received" : "The download client hasn’t reported a size yet");
+    if(j.peer_position!=null)parts.push("Queue position "+j.peer_position);
+    if(j.seed_count!=null)parts.push(j.seed_count+" connected seed"+(j.seed_count===1?"":"s"));
+    if(!j.paused && j.speed && j.speed>0) {
+      parts.push(size(j.speed)+"/s");
+      if(j.bytes_total && j.bytes_done!=null && j.bytes_total>j.bytes_done)
+        parts.push("about "+durationLabel((j.bytes_total-j.bytes_done)/j.speed)+" left");
+    } else if(!j.paused && j.progress_at && j.updated_at-j.progress_at>=30 && !["checking","moving","stopped"].includes(j.client_state??"")) {
+      parts.push("No new data for "+durationLabel(j.updated_at-j.progress_at));
+    }
+    return parts.join(" · ");
+  }
   function explain(job: Job) {
+    if(job.error==="qBittorrent login failed")return "qBittorrent couldn’t sign in on this attempt. Check Test login in Settings.";
     if (job.error === "Transfer failed")
       return "The download client reported a failed transfer. Restart it or search for a different recording.";
     if (job.error === "Client connection failed")
@@ -1016,11 +1103,13 @@
     const bookmarkTimer = setInterval(() => {
       if (!document.hidden) void readBookmarks();
     }, 30000);
+    let polls = 0;
     const poll = setInterval(() => {
+      polls++;
       if (selected === "Settings" && queue?.enabled) void loadOffline();
       if (
         !refreshing &&
-        (!live || queueError || (selected === "Downloads" && active))
+        (!live || queueError || (selected === "Downloads" && (active || polls%5===0)) || (tracked && active))
       )
         void refresh();
     }, 4000);
@@ -1042,7 +1131,6 @@
     notice = "";
     try {
       await api(path, body);
-      history = {};
       notice =
         path === "requests"
           ? "Saved to the household queue."
@@ -1135,6 +1223,7 @@
       void refreshCollection();
     }
     if (name === "Downloads") {
+      recent=undefined;
       filter = "All";
       limit = 100;
       void refresh();
@@ -1764,8 +1853,21 @@
   </div>
 {/snippet}
 <main>
-  {#if resolving}{@render loadingStatus("Finding a recording of “"+resolving+"”…")}{/if}
-  {#if downloadError}<div class="warning" role="alert"><span>{downloadError}</span>
+  {#if resolving}
+    <aside class="transfer-note" role="status">
+      <div><strong>{resolving}</strong><small>Looking for a complete recording · {elapsed}s</small></div>
+      <progress aria-label="Finding a recording"></progress>
+    </aside>
+  {:else if tracked && selected!=="Downloads"}
+    <aside class="transfer-note">
+      <div role="status"><strong>{tracked.title}</strong>
+        <small>{phase(tracked)}{tracked.state==="transferring"?" · "+transferSummary(tracked):""}</small>
+      </div>
+      <button onclick={()=>navigate("Downloads")}>View downloads</button>
+      <button aria-label="Dismiss download update" onclick={()=>recent=undefined}><X size={18}/></button>
+    </aside>
+  {/if}
+  {#if downloadError}<div class="transfer-note" role="alert"><span>{downloadError}</span>
     {#if failedBook}<button disabled={busy} onclick={()=>failedBook && downloadBook(failedBook)}>Try again</button>{/if}
     <button onclick={()=>{downloadError="";failedBook=undefined;}}>Dismiss</button>
   </div>{/if}
@@ -1811,7 +1913,7 @@
           {:else if queue?.enabled && (canSoul || canBay)}
             <button class="primary" disabled={busy || !featuredMatch || featuredMatch.state === "checking"}
               onclick={() => downloadBook(featuredBook)}>
-              <Download size={18} />{!featuredMatch || featuredMatch.state === "checking" ? "Checking library…" : "Download"}
+              <Download size={18} />{resolving===featuredBook.title ? "Finding recording…" : !featuredMatch || featuredMatch.state === "checking" ? "Checking library…" : "Download"}
             </button>
           {:else}
             <button class="primary" onclick={() => find(spotlight[0], "audio")}>
@@ -2152,7 +2254,7 @@
                   disabled={busy || !queue?.enabled}
                   onclick={() => downloadBook(book)}
                 >
-                  {resolving === book.title ? "Finding recording…" : "Download"}
+                  {resolving === book.title ? "Finding…" : "Download"}
                 </button>{/if}
             </article>
           {/each}
@@ -2362,7 +2464,18 @@
             {f}{#if f === "Active"}<b>{active}</b>{/if}
           </button>{/each}
       </div>
-      <p role="status">{notice}</p>
+      <div class="queue-tools">
+        <span role="status">{notice}</span>
+        {#if filter==="All" && previousAttempts.size}
+          <button onclick={()=>filter="History"}>Earlier attempts ({previousAttempts.size})</button>
+        {/if}
+        {#if (filter==="All" || filter==="History") && unsuccessful.length}
+          <button disabled={busy} onclick={()=>dismissHistory(unsuccessful)}>Clear failed and cancelled ({Math.min(1000,unsuccessful.length)})</button>
+        {/if}
+        {#if filter==="History" && past.length}
+          <button disabled={busy} onclick={()=>dismissHistory(past)}>Clear history ({Math.min(1000,past.length)})</button>
+        {/if}
+      </div>
       {#each visible as job (job.job_id)}
         <article class="job">
           <div class="thumb">{@render jobJacket(job)}</div>
@@ -2395,19 +2508,7 @@
                 class:failed={job.state === "failed"}
                 class:done={job.state === "completed"}
               >
-                {job.paused
-                  ? "Paused"
-                  : focused
-                    ? ((
-                        {
-                          transferring: "Downloading",
-                          verifying: "Checking audio",
-                          importing: "Adding to library",
-                          completed: "Ready",
-                          requested: "Requested",
-                        } as Record<string, string>
-                      )[job.state] ?? job.state.replaceAll("_", " "))
-                    : job.state.replaceAll("_", " ")}
+                {phase(job)}
               </b>
             </div>
             {#if !focused || history[job.job_id]}{#if job.listing}<a
@@ -2424,27 +2525,20 @@
               {:else if job.source}<small>
                   Source · {job.source}
                 </small>{/if}{/if}
-            {#if job.state === "transferring" && job.bytes_total && job.bytes_done !== null}
-              {#if (!focused || history[job.job_id]) && job.peer_position != null}<small>
-                  Next file · peer queue position {job.peer_position}
-                </small>{/if}
-              <progress
-                aria-label="Transferred bytes"
-                value={job.bytes_done}
-                max={job.bytes_total}
-              ></progress>
-              <small>
-                {Math.floor(
-                  (job.bytes_done * 100) / job.bytes_total,
-                )}%{#if !focused || history[job.job_id]}
-                  · {size(job.bytes_done)} of {size(job.bytes_total)}
-                  {#if job.speed !== null}
-                    · {size(job.speed)}/s{/if}{/if}
-                {#if job.speed && job.speed > 0}
-                  · about {Math.ceil(
-                    (job.bytes_total - job.bytes_done) / job.speed,
-                  )} s left{/if}
-              </small>
+            {#if job.state==="transferring"}
+              <div class="transfer-progress">
+                {#if job.bytes_total && job.bytes_total>0 && job.bytes_done!=null}
+                  <progress aria-label="Transferred bytes" max={job.bytes_total} value={job.bytes_done}></progress>
+                {:else if !job.paused && job.client_state!=="stopped"}
+                  <progress aria-label="Waiting for download details"></progress>
+                {/if}
+                <small>{transferSummary(job)}</small>
+              </div>
+            {:else if ["queued","searching","verifying","importing"].includes(job.state) && !job.command}
+              <div class="transfer-progress">
+                <progress aria-label={phase(job)}></progress>
+                <small>{job.state==="verifying"?"Checking file integrity and audio playback.":job.state==="importing"?"Waiting for Audiobookshelf to index the book.":job.state==="queued"?"Waiting for the download client.":"Looking for a recording."}</small>
+              </div>
             {/if}
             {#if job.error}<small role="status">{explain(job)}</small>{/if}
             {#if job.item_id}<a class="primary"
@@ -2458,12 +2552,16 @@
               <small role="status">Updating download…</small>
             {:else if focused && ["requested","awaiting_selection"].includes(job.state)}
               <button class="primary" onclick={()=>searchAgain(job)}>Find a recording</button>
-            {:else if focused && job.state==="failed"}
+            {:else if focused && job.state==="failed" && !previousAttempts.has(job.job_id)}
               <button class="primary" onclick={()=>searchAgain(job)}>Find another recording</button>
             {:else if focused && job.paused && job.managed && job.state==="transferring" && ["slskd","audiobookbay"].includes(job.provider)}
               <button class="primary" disabled={busy} onclick={()=>mutate("queue/jobs/"+job.job_id+"/resume")}>Resume</button>
             {/if}
-            <details class="manage" open={!focused}>
+            {#if terminal.includes(job.state) && !job.command}
+              <button class="clear-entry" disabled={busy} onclick={()=>dismissHistory([job])}>Remove from history</button>
+            {/if}
+            <details class="manage" open={expandedJobs[job.job_id] ?? !focused}
+              ontoggle={event=>expandedJobs[job.job_id]=event.currentTarget.open}>
               <summary>Manage download</summary>
             <div class="actions">
               <button
@@ -2506,9 +2604,9 @@
                     Restart
                   </button>
                 {/if}
-                {#if terminal.includes(job.state) || job.state === "requested" || (["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider))}
+                {#if (job.state==="failed" && job.managed && !previousAttempts.has(job.job_id) && !job.error?.startsWith("Could not remove.")) || job.state === "requested" || (["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider))}
                   <button disabled={busy} onclick={() => manage(job, "remove")}>
-                    Remove
+                    {job.state==="failed" ? "Clean up unfinished files" : "Remove"}
                   </button>
                 {/if}
                 {#if !focused && ["requested", "awaiting_selection"].includes(job.state)}<button

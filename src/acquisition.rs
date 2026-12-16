@@ -193,6 +193,9 @@ pub struct Row {
     bytes_total: Option<i64>,
     speed: Option<i64>,
     peer_position: Option<i64>,
+    progress_at: Option<i64>,
+    client_state: Option<String>,
+    seed_count: Option<i64>,
     error: Option<String>,
     item_id: Option<String>,
     fallback_from: Option<i64>,
@@ -207,7 +210,7 @@ pub struct Row {
     attempt: i64,
     updated_at: i64,
 }
-const ROWS: &str = "SELECT j.paused,j.managed,coalesce(j.command,j.transport) AS command,r.book_author,r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.peer_position,j.error,j.item_id,j.fallback_from,j.listing FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
+const ROWS: &str = "SELECT j.paused,j.managed,coalesce(j.command,j.transport) AS command,r.book_author,r.id,r.id AS request_id,j.id AS job_id,r.title,r.provider,r.external_id,j.state,j.attempt,j.updated_at,j.source,j.bytes_done,j.bytes_total,j.speed,j.peer_position,j.progress_at,j.client_state,j.seed_count,j.error,j.item_id,j.fallback_from,j.listing FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id";
 
 pub async fn create(State(db): State<SqlitePool>, Json(input): Json<NewRequest>) -> Api<Row> {
     guard()?;
@@ -614,6 +617,37 @@ mod tests {
         assert_eq!(next.id, first.id);
         assert!(replay(&db, missed[1].id).await.unwrap().is_empty());
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClearHistory {
+    ids: Vec<i64>,
+}
+
+// History dismissal never issues a client command or changes an attempt's state.
+// Recheck at write time in case another device restarted a transfer.
+pub async fn clear_history(
+    State(db): State<SqlitePool>,
+    Json(input): Json<ClearHistory>,
+) -> Api<Vec<i64>> {
+    guard()?;
+    if input.ids.is_empty() || input.ids.len() > 1000 || input.ids.iter().any(|id| *id <= 0) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let ids = serde_json::to_string(&input.ids).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let cleared = sqlx::query_scalar::<_, i64>(
+        "UPDATE acquisition_jobs SET removed=1
+         WHERE removed=0 AND state IN ('failed','cancelled','completed')
+           AND command IS NULL AND transport IS NULL
+           AND id IN (SELECT value FROM json_each(?))
+         RETURNING id",
+    )
+    .bind(ids)
+    .fetch_all(&db)
+    .await
+    .map_err(internal)?;
+    Ok(Json(cleared))
 }
 
 pub async fn manage(

@@ -25,3 +25,9 @@ POST `/api/v1/queue/jobs/{job_id}/pause` or `/api/v1/queue/jobs/{job_id}/resume`
 qBittorrent uses stop/start with pause/resume compatibility for older clients. slskd cancels unfinished transfers without requesting file deletion. Resume requeues unfinished tracks. Reuse of partial data depends on the client. Restart and Remove remain separate actions.
 
 With `REQUEST_ENABLE_SOURCE_FALLBACK=true`, one-click book selection records up to two other matching Soulseek peers or one other matching AudiobookBay listing from the same search. After a client reports transfer failure or 15 minutes without new bytes, Request attempts to stop its own transfer before switching. A switch keeps partial data, records the previous error and creates a new attempt. It can change the narrator or edition. Select a specific release manually to pin it. Without a suitable alternative a stalled job keeps polling with a warning. A failure to stop the old transfer requires review. No automatic switch on an uncertain client response.
+
+## Download feedback and history (schema 13)
+
+Downloads groups earlier failed and cancelled attempts under History. Live transfers remain visible in All. When a client has no total size yet, the progress indicator shows that Request is waiting. Queue rows include optional client_state, seed_count and progress_at. Seed counts reflect connected seeds reported by qBittorrent.
+
+POST /queue/history/clear accepts a JSON object with an ids array of 1 to 1000 positive job IDs. It returns the IDs actually hidden from household history. Only completed, failed or cancelled attempts without pending commands qualify. Active transfers, client files and imported books stay in place. Use Remove on an active download to request cancellation and cleanup.

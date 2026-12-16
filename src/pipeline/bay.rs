@@ -172,7 +172,19 @@ impl Worker {
                     && t["progress"].as_f64() == Some(1.)
                     && !state.starts_with("checking")
                     && state != "moving";
-                sqlx::query("UPDATE acquisition_jobs SET state=?,bytes_total=?,bytes_done=?,speed=?,sent=1,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=? AND command IS NULL AND transport IS NULL")
+                let phase = match state {
+                    "metaDL" | "forcedMetaDL" => "metadata",
+                    "queuedDL" => "queued",
+                    "stalledDL" => "stalled",
+                    "pausedDL" | "stoppedDL" => "stopped",
+                    "moving" => "moving",
+                    "checkingDL" | "checkingUP" | "checkingResumeData" => "checking",
+                    "allocating" => "allocating",
+                    _ if total == 0 => "metadata",
+                    _ => "transfer",
+                };
+                sqlx::query("UPDATE acquisition_jobs SET client_state=?,seed_count=?,state=?,bytes_total=?,bytes_done=?,speed=?,sent=1,failures=0,error=NULL,next_poll=unixepoch()+2,updated_at=unixepoch() WHERE id=? AND command IS NULL AND transport IS NULL")
+                .bind(phase).bind(t["num_seeds"].as_i64().filter(|n| *n >= 0))
                 .bind(if done{"verifying"}else{"transferring"}).bind(total).bind(total-left).bind(t["dlspeed"].as_i64()).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
             }
             "verifying" => {

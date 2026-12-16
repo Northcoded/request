@@ -95,6 +95,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             axum::routing::post(acquisition::manage),
         )
         .route("/api/v1/queue/jobs", get(acquisition::activity))
+        .route(
+            "/api/v1/queue/history/clear",
+            axum::routing::post(acquisition::clear_history),
+        )
         .route("/api/v1/activity/{id}/open", get(pipeline::open))
         .route("/api/v1/activity/{id}/cover", get(pipeline::cover))
         .route("/api/v1/activity/{id}/history", get(acquisition::history))

@@ -66,7 +66,17 @@ with tempfile.TemporaryDirectory() as directory:
         assert len(page) == 100
         assert len(call("activity?before=%d" % page[-1]["job_id"])) == 3
         assert call("queue")["counts"] == {"requested": 102}
+        clear = "queue/history/clear"
+        old = jobs[0]["job_id"]
+        current = page[0]["job_id"]
+        assert call(clear, {"ids":[old, old, current]}) == [old]
+        assert call(clear, {"ids":[old]}) == []
+        call(clear, {"ids":[]},400)
+        assert call("queue")["counts"] == {"requested":102}
+    with server(directory, True) as base:
+        assert len(call("activity?before=%d" % page[-1]["job_id"])) == 2
     with server(directory, False) as base:
+        call(clear, {"ids":[current]},403)
         assert call("queue") == dict(enabled=False, cursor=0, counts={}, requests=[])
         call("events", status=403)
         call("requests", book, 403)

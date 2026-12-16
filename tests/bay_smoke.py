@@ -18,6 +18,7 @@ other = "b" * 40
 save = "/data/request-audio"
 sent = []
 logins = []
+metadata = []
 scans = []
 partial="c"*40
 mixed="d"*40
@@ -93,6 +94,10 @@ class Fixture(BaseHTTPRequestHandler):
                     progress=.5,save_path=save,size=100,amount_left=50)])
             if h == torrent and not sent:
                 return self.answer([])
+            if h == torrent and not metadata:
+                metadata.append(True)
+                return self.answer([dict(hash=h,size=0,state="metaDL",progress=0,amount_left=0,
+                                         num_seeds=0,save_path=save)])
             return self.answer([dict(hash=h, size=total, state="uploading", progress=1,
                 amount_left=0, save_path=save if h == torrent else "/data/unrelated")])
         if self.path.endswith(partial) or self.path.endswith(mixed):
@@ -150,12 +155,17 @@ with tempfile.TemporaryDirectory() as directory:
                 key = "bay:"+hashlib.sha256(h.encode()).hexdigest()
                 rid = db.execute("INSERT INTO media_requests(provider,external_id,title) VALUES('audiobookbay',?,'Fixture')",(key,)).lastrowid
                 db.execute("INSERT INTO acquisition_jobs(request_id,fingerprint,manual_selection) VALUES(?,?,1)",(rid,"bt:"+h))
-        for _ in range(50):
+        saw_metadata=False
+        for _ in range(60):
             with urllib.request.urlopen(base+"queue/jobs") as r:
                 wrong, right = json.load(r)
+            if right["state"]=="transferring" and right["client_state"]=="metadata":
+                saw_metadata=True
+                assert right["seed_count"]==0 and right["bytes_total"]==0
             if right["state"]=="completed":
                 break
             time.sleep(.5)
+        assert saw_metadata
         assert right["item_id"]=="added" and right["bytes_done"]==total, right
         assert "save path" in wrong["error"], wrong
         assert len(sent)==len(scans)==len(list(output.iterdir()))==1
