@@ -13,6 +13,7 @@
     AlertCircle,
     RefreshCw,
   } from "lucide-svelte";
+  import SoulSearch from "./SoulSearch.svelte";
   import Soulseek, { type Folder } from "./Soulseek.svelte";
   import {
     friendlyTitle,
@@ -1037,6 +1038,55 @@
       "all",
     );
   }
+  let soulTarget=$state<{title:string;author:string;job?:Job}>();
+  function trySoul(title:string,author="",job?:Job) {
+    endHover();
+    soulTarget={title,author,job};
+  }
+  async function searchSoul(query:string):Promise<Folder[]> {
+    try {return await api("soulseek?q="+encodeURIComponent(query));}
+    catch(e) {throw Error(message(e));}
+  }
+  async function chooseSoul(folder:Folder) {
+    const target=soulTarget;
+    if (!target || busy) return;
+    const original=target.job;
+    const activeTorrent=original && !terminal.includes(original.state);
+    const prompt=activeTorrent ? "Request will pause the current torrent before starting Soulseek. Its files will stay in place. " : "";
+    if (!window.confirm(prompt+"Download “"+folder.title+"” from "+folder.peer+"? Confirm you have permission to use this recording.")) return;
+    busy=true;
+    let paused=false;
+    try {
+      if (activeTorrent) {
+        const read=async()=>((await api("queue/jobs")) as Job[]).find(j=>j.job_id===original.job_id);
+        let row=await read();
+        if (!row || row.state!=="transferring" || row.command || row.provider!=="audiobookbay")
+          throw Error("The transfer changed. Check Downloads before switching.");
+        if (!row.paused && row.client_state!=="stopped") {
+          if (!row.managed) throw Error("Stop this torrent in qBittorrent before choosing a recording.");
+          await api("queue/jobs/"+row.job_id+"/pause",{});
+          for(let n=0;n<15;n++) {
+            await new Promise(resolve=>setTimeout(resolve,700));
+            row=await read();
+            if (!row?.command) break;
+          }
+          if (!row?.paused || row.command || row.state!=="transferring")
+            throw Error("Couldn’t confirm the pause. Check Downloads before switching.");
+          paused=true;
+        }
+      }
+      const queued:Job=await api("soulseek",{id:folder.id,authorized:true});
+      const book=books.find(b=>b.title===target.title && b.author_name[0]===target.author);
+      if(book && queued.external_id) rememberCover(queued.external_id,book);
+      soulTarget=undefined;
+      recent=undefined;
+      downloadError="";
+      navigate("Downloads");
+      notice=paused ? "Soulseek queued. The torrent is paused and its files were kept." : "Soulseek recording selected.";
+    } catch(e) {
+      throw Error(message(e)+(paused ? " Your torrent is paused. You can resume it in Downloads." : ""));
+    } finally {busy=false;}
+  }
   async function downloadFolder(f: Folder) {
     if (
       busy ||
@@ -1906,6 +1956,11 @@
     {/each}
   </div>
 {/snippet}
+{#if soulTarget}
+  <SoulSearch title={soulTarget.title} author={soulTarget.author} direct={directSoul}
+    torrent={!!soulTarget.job && !terminal.includes(soulTarget.job.state)}
+    search={searchSoul} select={chooseSoul} close={()=>soulTarget=undefined} {size}/>
+{/if}
 <main>
   {#if resolving}
     <aside class="transfer-note" role="status">
@@ -1922,6 +1977,7 @@
     </aside>
   {/if}
   {#if downloadError}<div class="transfer-note" role="alert"><span>{downloadError}</span>
+    {#if failedBook && prefs.soul && soulEnabled}<button onclick={()=>failedBook && trySoul(failedBook.title,failedBook.author_name[0])}>Search Soulseek</button>{/if}
     {#if failedBook}<button disabled={busy} onclick={()=>failedBook && downloadBook(failedBook)}>Try again</button>{/if}
     <button onclick={()=>{downloadError="";failedBook=undefined;}}>Dismiss</button>
   </div>{/if}
@@ -2240,6 +2296,9 @@
             {smart ? "No verified match. Try removing a filter or searching by title." : error ||
               "No books found. Try a shorter title or check the author’s spelling."}
           </p>
+          {#if soulEnabled && prefs.soul}
+            <button class="soft" onclick={()=>trySoul(parseBook(submitted).title,parseBook(submitted).author)}>Search Soulseek</button>
+          {/if}
           {#if error}<button class="soft" onclick={searchBooks}>
               Try again
             </button>{/if}
@@ -2279,6 +2338,9 @@
                 >
                   Book details
                 </button>
+                {#if soulEnabled && prefs.soul && !owned && (!existing || existing.provider==="audiobookbay" && existing.state==="transferring")}
+                  <button class="booklink writer" onclick={()=>trySoul(book.title,book.author_name[0],existing)}>Search Soulseek</button>
+                {/if}
                 {#if ownership[book.key]?.state === "Library check unavailable"}<small>
                     Library check unavailable
                   </small>{/if}
@@ -2602,6 +2664,9 @@
               >
                 Listen in Audiobookshelf ↗
               </a>{/if}
+            {#if soulEnabled && prefs.soul && job.provider==="audiobookbay" && !job.command && !previousAttempts.has(job.job_id) && ["failed","transferring","cancelled"].includes(job.state)}
+              <button class="soft" disabled={busy} onclick={()=>trySoul(job.title,job.book_author,job)}>Search Soulseek</button>
+            {/if}
             {#if focused && job.command}
               <small role="status">Updating download…</small>
             {:else if focused && ["requested","awaiting_selection"].includes(job.state)}

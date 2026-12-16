@@ -21,6 +21,7 @@
     save,
     size,
     notice,
+    compact=false,
   }: {
     folders: Folder[];
     direct: boolean;
@@ -28,6 +29,7 @@
     save: (f: Folder) => void;
     size: (b: number) => string;
     notice: string;
+    compact?:boolean;
   } = $props();
   let others = $state(false),
     limit = $state(5);
@@ -42,7 +44,7 @@
 
 <section aria-label="Soulseek results">
   <div class="line">
-    <h2>Soulseek</h2>
+    <h2>{compact ? "Recordings" : "Soulseek"}</h2>
     <small>{likely.length} likely audiobooks · {folders.length} folders</small>
   </div>
   {#if !folders.length}<p>
@@ -94,7 +96,7 @@
               disabled={busy}
               onclick={() => save(f)}
             >
-              <Download size={16} />Download via slskd
+              <Download size={16} />{compact ? "Choose recording" : "Download via slskd"}
             </button>{/if}
         </div>
       </article>

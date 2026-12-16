@@ -41,3 +41,9 @@ The queue exposes one_click, alternatives (number saved) and recovery_lookup (nu
 To check an import, open Downloads, expand Manage download on a completed item and select Verify in Audiobookshelf. Request checks the item ID in a refreshed library snapshot and the verification and import events in the attempt history. A stale or older snapshot cannot confirm a match. This check reads metadata and does not test playback, rescan folders or modify files.
 
 Run python3 tests/bay_smoke.py after cargo build to exercise a simulated stall, automatic switch, byte comparison of generated audio and Audiobookshelf item confirmation using local fixtures.
+
+## Looking for a different recording
+
+With Soulseek enabled in search preferences, choose Search Soulseek on a book result or a transferring, failed or cancelled AudiobookBay download. An empty book search also offers a direct search. The drawer tries the title and author with “audiobook” when it fits, then broadens the search if no likely recordings are found. Edit the words or try the title alone. M4B only and Available now filter the returned folders locally. A free upload slot can change after the search.
+
+Opening the drawer never changes a transfer. Choosing a folder asks for confirmation. Request checks the active torrent again and waits for a managed transfer to pause before submitting the selected folder. A stopped torrent stays stopped. If the pause cannot be confirmed, the folder is not queued. A failed Soulseek submission can leave the torrent paused. Resume it from Downloads if needed. Manual folder selections use the selected folder's metadata and remain separate from the torrent. No files are deleted by switching.

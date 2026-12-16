@@ -1,6 +1,7 @@
 """Run after cargo build and web build with Python Playwright and Chromium."""
 import os
 import socket
+from urllib.parse import parse_qs, urlparse
 import subprocess
 import tempfile
 from playwright.sync_api import sync_playwright
@@ -93,8 +94,9 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("alert").filter(has_text="Downloads refresh failed. HTTP 503").wait_for()
         assert p.get_by_text("Live",exact=True).count()==0
         p.get_by_text("Attempt 2",exact=False).first.wait_for()
+        retry_button=p.get_by_role("alert").get_by_text("Retry")
+        retry_button.click()
         p.unroute("**/api/v1/queue/jobs")
-        p.get_by_role("alert").get_by_text("Retry").click()
         p.get_by_text("Live",exact=True).wait_for()
         assert not p.get_by_role("alert").count()
         assert p.evaluate("document.documentElement.scrollWidth") <= 360
@@ -180,7 +182,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             r.fulfill(json=[row,dict(row,id="song",title="DJ Edit",likely=False)])
         p.route("**/api/v1/soulseek**",soul)
         p.route("**/api/v1/books/search**",lambda r:r.fulfill(json=[dict(key="/works/OL1W",title="Dracula",author_name=["Bram Stoker"])]))
-        p.reload(wait_until="networkidle")
+        with p.expect_response("**/api/v1/providers"):
+            p.reload(wait_until="domcontentloaded")
         p.get_by_label("Search catalog").fill("Dracula")
         p.get_by_label("Search catalog").press("Enter")
         p.get_by_role("button",name="More options").wait_for()
@@ -190,6 +193,17 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert not p.get_by_text("Slot available").count()
         assert p.evaluate("document.documentElement.scrollWidth") <= 360
         assert not calls
+        p.locator(".recording").get_by_text("Search Soulseek",exact=True).click()
+        drawer=p.get_by_role("dialog",name="Search Soulseek")
+        drawer.get_by_text("Choose recording").wait_for()
+        assert drawer.get_by_label("Soulseek search terms").input_value()=="Dracula Bram Stoker audiobook"
+        assert drawer.evaluate("el=>el.scrollWidth<=el.clientWidth")
+        drawer.get_by_label("M4B only").check()
+        drawer.get_by_text("Clear filters").click()
+        p.keyboard.press("Escape")
+        drawer.wait_for(state="hidden")
+        assert calls==["GET"]
+        calls.clear()
         p.get_by_role("button",name="More options").click()
         p.get_by_text("Slot available").wait_for()
         assert not p.get_by_text("DJ Edit").count()
@@ -374,6 +388,52 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Clear failed and cancelled (1)").click()
         p.get_by_text("No past requests yet",exact=False).wait_for()
         assert [j["job_id"] for j in jobs] == [33]
+        queries, actions = [], []
+        def alternative(route):
+            if route.request.method=="POST":
+                assert route.request.post_data_json==dict(id="alternate",authorized=True)
+                actions.append("select")
+                return route.fulfill(json=job(34,"Holidays on Ice"))
+            term=parse_qs(urlparse(route.request.url).query)["q"][0]
+            queries.append(term)
+            alt=dict(id="alternate",title="Holidays on Ice",peer="reader",free=True,
+                     queue=0,speed=5000000,bytes=250000000,files=["Holidays.m4b"],likely=True)
+            route.fulfill(json=[] if term.endswith(" audiobook") else [alt])
+        def pause(route):
+            actions.append("pause")
+            jobs[0].update(paused=True)
+            route.fulfill(status=204)
+        p.route("**/api/v1/soulseek**",alternative)
+        p.route("**/api/v1/queue/jobs/33/pause",pause)
+        p.get_by_role("button",name="All",exact=True).click()
+        first.get_by_text("Search Soulseek",exact=True).click()
+        drawer.get_by_text("Choose recording").wait_for()
+        assert queries==["Holidays on Ice David Sedaris audiobook","Holidays on Ice David Sedaris"]
+        drawer.get_by_text("Title only",exact=True).click()
+        drawer.get_by_text("Choose recording").wait_for()
+        assert queries[-1]=="Holidays on Ice"
+        p.once("dialog",lambda d:d.dismiss())
+        drawer.get_by_text("Choose recording").click()
+        assert actions==[]
+        p.once("dialog",lambda d:d.accept())
+        drawer.get_by_text("Choose recording").click()
+        drawer.wait_for(state="hidden")
+        assert actions==["pause","select"],actions
+        jobs[0].update(client_state="stopped",paused=False,speed=0,bytes_done=0,bytes_total=0)
+        p.locator(".sync button").click()
+        first.get_by_text("Stopped in qBittorrent").wait_for()
+        first.get_by_text("Search Soulseek",exact=True).click()
+        p.once("dialog",lambda d:d.accept())
+        drawer.get_by_text("Choose recording").click()
+        drawer.wait_for(state="hidden")
+        assert actions==["pause","select","select"],actions
+        jobs[0].update(state="failed",error="qBittorrent login failed")
+        p.locator(".sync button").click()
+        first.get_by_text("Failed",exact=True).wait_for()
+        first.get_by_text("Search Soulseek",exact=True).click()
+        drawer.get_by_text("Choose recording").wait_for()
+        drawer.get_by_label("Close Soulseek search").click()
+        assert actions==["pause","select","select"]
         assert not errors, errors
         browser.close()
     finally:
