@@ -5,6 +5,7 @@ mod convert;
 mod fallback;
 mod media;
 pub mod offline;
+mod patience;
 pub mod soul;
 use axum::{Extension, Json, extract::Query, http::StatusCode};
 use clients::Clients;
@@ -17,6 +18,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::task::JoinHandle;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const DB: &str = "Queue storage unavailable";
@@ -141,18 +143,35 @@ impl Source {
 #[derive(Default)]
 pub struct Catalog {
     entries: std::sync::RwLock<Arc<Vec<Source>>>,
-    enabled: bool,
+    enabled: std::sync::atomic::AtomicBool,
+}
+// Why downloads are unavailable. Names settings, never their values.
+static PROBLEM: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+pub(crate) fn problem() -> Option<String> {
+    PROBLEM.read().ok()?.clone()
+}
+fn set_problem(reason: Option<String>) {
+    if problem() != reason {
+        match &reason {
+            Some(why) => eprintln!("Downloads are off: {why}. Retrying every 30 seconds."),
+            None => eprintln!("Downloads are available again."),
+        }
+    }
+    if let Ok(mut slot) = PROBLEM.write() {
+        *slot = reason;
+    }
 }
 fn load_sources() -> Result<Vec<Source>> {
     let mut sources = Vec::new();
     if !env("SOURCES").is_empty() {
-        let bytes = std::fs::read(env("SOURCES")).map_err(|_| "Cannot read source catalog")?;
-        sources =
-            serde_json::from_slice::<Vec<Source>>(&bytes).map_err(|_| "Invalid source JSON")?;
+        let bytes =
+            std::fs::read(env("SOURCES")).map_err(|_| "Cannot read the REQUEST_SOURCES file")?;
+        sources = serde_json::from_slice::<Vec<Source>>(&bytes)
+            .map_err(|_| "REQUEST_SOURCES is not a valid source list")?;
     }
     if !env("EXPORT_INDEX").is_empty() {
         let mut files = std::fs::read_dir(env("EXPORT_INDEX"))
-            .map_err(|_| "Cannot read export index")?
+            .map_err(|_| "Cannot read the REQUEST_EXPORT_INDEX folder")?
             .collect::<std::io::Result<Vec<_>>>()
             .map_err(|_| "Invalid directory entry")?;
         files.sort_by_key(|f| f.file_name());
@@ -173,8 +192,11 @@ fn load_sources() -> Result<Vec<Source>> {
             }
             sources.push(s);
         }
-    } else if sources.is_empty() && !crate::audiobookbay::direct_enabled() && !soul::enabled() {
-        return Err("Missing source configuration");
+    } else if sources.is_empty() && !crate::audiobookbay::direct_configured() && !soul::configured()
+    {
+        return Err(
+            "No download source is set up. Set REQUEST_SOURCES or enable a download client",
+        );
     }
     if !sources.iter().all(Source::valid) {
         return Err("Invalid approved source");
@@ -280,9 +302,11 @@ pub async fn search(
     let q = query.q.unwrap_or_default().to_lowercase();
     let hits:Vec<_>=c.snapshot().iter().filter(|s|query.key.as_ref().is_none_or(|k|*k==s.key)&&matches_query(&s.title,&q)).take(100).map(|s|serde_json::json!({"key":s.key,"title":s.title,"engine":s.engine,"priority":s.priority,"tracks":s.tracks.len(),"bytes":s.size(),"m4b":s.rank().2})).collect();
     Ok(Json(
-        serde_json::json!({"enabled":c.enabled,"results":hits}),
+        serde_json::json!({"enabled":c.enabled.load(std::sync::atomic::Ordering::Relaxed),"results":hits}),
     ))
 }
+const LIGHT: &str = "j.state<>'verifying'";
+const HEAVY: &str = "j.state='verifying'";
 struct Worker {
     _lock: std::fs::File,
     db: SqlitePool,
@@ -292,79 +316,58 @@ struct Worker {
     stage: PathBuf,
     library: PathBuf,
 }
-pub async fn start(db: SqlitePool) -> Result<Arc<Catalog>> {
+pub type Stop = tokio::sync::watch::Receiver<bool>;
+
+/// A bad download setting never stops the rest of the app. Keep trying, because
+/// a folder can be mounted after the container starts.
+pub async fn start(db: SqlitePool, mut stop: Stop) -> (Arc<Catalog>, Option<JoinHandle<()>>) {
+    let catalog = Arc::<Catalog>::default();
     if env("ENABLE_ACQUISITION") != "true" || !crate::acquisition::enabled() {
-        return Ok(Arc::default());
+        return (catalog, None);
     }
-    let catalog = Arc::new(Catalog {
-        entries: std::sync::RwLock::new(Arc::new(load_sources()?)),
-        enabled: true,
-    });
-    let root = |name: &str| -> Result<PathBuf> {
-        let path = PathBuf::from(env(name));
-        if !path.is_absolute() || !path.is_dir() || path.canonicalize().ok().as_ref() != Some(&path)
-        {
-            return Err("Expected canonical mounted directories");
-        }
-        Ok(path)
-    };
-    let inbox = root("INBOX")?;
-    let stage = root("STAGING_DIR")?;
-    let library = root("IMPORT_DIR")?;
-    use std::os::unix::fs::MetadataExt;
-    for (a, b) in [(&inbox, &stage), (&inbox, &library), (&stage, &library)] {
-        if a.starts_with(b) || b.starts_with(a) {
-            return Err("Overlapping acquisition directories");
-        }
-    }
-    if stage.metadata().map_err(|_| "Invalid staging")?.dev()
-        != library.metadata().map_err(|_| "Invalid library")?.dev()
-    {
-        return Err("Import requires same filesystem");
-    }
-    let lock = std::fs::File::open(&stage).map_err(|_| "Cannot open staging root")?;
-    lock.try_lock()
-        .map_err(|_| "Acquisition staging already in use")?;
-    if !env("EXPORT_INDEX").is_empty() {
-        let index = root("EXPORT_INDEX")?;
-        for path in [&inbox, &stage, &library] {
-            if index.starts_with(path) || path.starts_with(&index) {
-                return Err("Use a separate private export index");
-            }
-        }
-        let shared = catalog.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(10)).await;
-                match tokio::task::spawn_blocking(load_sources).await {
-                    Ok(Ok(entries)) => *shared.entries.write().unwrap() = Arc::new(entries),
-                    _ => eprintln!("Invalid export update, retaining last valid catalog"),
+    let mut worker = Worker::launch(&db, &catalog).await;
+    set_problem(worker.as_ref().err().cloned());
+    let shared = catalog.clone();
+    let task = tokio::spawn(async move {
+        let worker = loop {
+            match worker {
+                Ok(ready) => break Arc::new(ready),
+                Err(_) => {
+                    tokio::select! {
+                        _ = stop.wait_for(|v| *v) => return,
+                        _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                    }
+                    worker = Worker::launch(&db, &shared).await;
+                    set_problem(worker.as_ref().err().cloned());
                 }
             }
-        });
-    }
-    // A crash between stopping an old transfer and committing its replacement
-    // must never submit both. Ask for an explicit restart instead.
-    sqlx::query("UPDATE acquisition_jobs SET state='failed',error='Source switch interrupted. Check the download client before restarting.' WHERE state='searching' AND managed=1 AND sent=1").execute(&db).await.map_err(|_|DB)?;
-    let worker = Worker {
-        _lock: lock,
-        db,
-        catalog: catalog.clone(),
-        clients: Clients::new()?,
-        inbox,
-        stage,
-        library,
-    };
-    tokio::spawn(async move {
-        loop {
-            if let Err(reason) = worker.tick().await {
-                eprintln!("Acquisition paused: {reason}")
+        };
+        // Hashing and conversion can take hours. They get their own lane so
+        // progress, pause and cancel keep working for every other download.
+        let heavy = worker.clone();
+        let mut heavy_stop = stop.clone();
+        let checks = tokio::spawn(async move {
+            // Safe to drop midway. An unfinished import stays in private staging
+            // and starts over. Dropping also ends a running conversion.
+            tokio::select! {
+                _ = heavy_stop.wait_for(|v| *v) => {}
+                _ = heavy.run(HEAVY) => {}
             }
-            tokio::time::sleep(Duration::from_secs(2)).await
+        });
+        // Finish the current pass. A client command must not be cut off before
+        // its result is saved.
+        while !*stop.borrow() {
+            worker.pass(LIGHT).await;
+            tokio::select! {
+                _ = stop.wait_for(|v| *v) => break,
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+            }
         }
+        let _ = checks.await;
     });
-    Ok(catalog)
+    (catalog, Some(task))
 }
+
 #[derive(sqlx::FromRow)]
 struct Job {
     transport: Option<String>,
@@ -377,12 +380,105 @@ struct Job {
     state: String,
     fingerprint: Option<String>,
     sent: bool,
-    failures: i64,
     peer_position: Option<i64>,
+    waits: i64,
 }
 impl Worker {
-    async fn tick(&self) -> Result<()> {
-        let jobs=sqlx::query_as::<_,Job>("SELECT j.transport,j.managed,j.command,r.book_author,r.title,j.id, CASE WHEN j.transfer_key IS NOT NULL THEN j.transfer_key WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.failures,j.peer_position FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND (j.paused=0 OR j.transport IS NOT NULL OR j.command IS NOT NULL) AND j.next_poll<=unixepoch() ORDER BY j.next_poll,j.id LIMIT 8").fetch_all(&self.db).await.map_err(|_|DB)?;
+    async fn launch(db: &SqlitePool, catalog: &Arc<Catalog>) -> std::result::Result<Self, String> {
+        let entries = load_sources()?;
+        let root = |name: &str| -> std::result::Result<PathBuf, String> {
+            let path = PathBuf::from(env(name));
+            if path.as_os_str().is_empty() {
+                return Err(format!("REQUEST_{name} is not set"));
+            }
+            if !path.is_dir() {
+                return Err(format!(
+                    "The REQUEST_{name} folder is missing or unreadable"
+                ));
+            }
+            if !path.is_absolute() || path.canonicalize().ok().as_ref() != Some(&path) {
+                return Err(format!(
+                    "REQUEST_{name} must be a full path without symlinks"
+                ));
+            }
+            Ok(path)
+        };
+        let names = ["INBOX", "STAGING_DIR", "IMPORT_DIR"];
+        let [inbox, stage, library] = [root(names[0])?, root(names[1])?, root(names[2])?];
+        use std::os::unix::fs::MetadataExt;
+        let roots = [&inbox, &stage, &library];
+        for (i, k) in [(0, 1), (0, 2), (1, 2)] {
+            if roots[i].starts_with(roots[k]) || roots[k].starts_with(roots[i]) {
+                return Err(format!(
+                    "REQUEST_{} and REQUEST_{} must be separate folders",
+                    names[i], names[k]
+                ));
+            }
+        }
+        if stage.metadata().map_err(|_| "Cannot read staging")?.dev()
+            != library.metadata().map_err(|_| "Cannot read library")?.dev()
+        {
+            return Err(
+                "REQUEST_STAGING_DIR and REQUEST_IMPORT_DIR must be on the same filesystem".into(),
+            );
+        }
+        let export = !env("EXPORT_INDEX").is_empty();
+        if export {
+            let index = root("EXPORT_INDEX")?;
+            for (path, name) in roots.iter().zip(names) {
+                if index.starts_with(path) || path.starts_with(&index) {
+                    return Err(format!(
+                        "REQUEST_EXPORT_INDEX and REQUEST_{name} must be separate folders"
+                    ));
+                }
+            }
+        }
+        let clients = Clients::new()?;
+        let lock = std::fs::File::open(&stage).map_err(|_| "Cannot open REQUEST_STAGING_DIR")?;
+        lock.try_lock()
+            .map_err(|_| "Another Request instance is using REQUEST_STAGING_DIR")?;
+        // A crash between stopping an old transfer and committing its replacement
+        // must never submit both. Ask for an explicit restart instead.
+        sqlx::query("UPDATE acquisition_jobs SET state='failed',error='Source switch interrupted. Check the download client before restarting.' WHERE state='searching' AND managed=1 AND sent=1").execute(db).await.map_err(|_|DB)?;
+        *catalog.entries.write().unwrap() = Arc::new(entries);
+        catalog
+            .enabled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if export {
+            let shared = catalog.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    match tokio::task::spawn_blocking(load_sources).await {
+                        Ok(Ok(entries)) => *shared.entries.write().unwrap() = Arc::new(entries),
+                        _ => eprintln!("Invalid export update, retaining last valid catalog"),
+                    }
+                }
+            });
+        }
+        Ok(Worker {
+            _lock: lock,
+            db: db.clone(),
+            catalog: catalog.clone(),
+            clients,
+            inbox,
+            stage,
+            library,
+        })
+    }
+    async fn pass(&self, lane: &str) {
+        if let Err(reason) = self.tick(lane).await {
+            eprintln!("Acquisition paused: {reason}")
+        }
+    }
+    async fn run(&self, lane: &str) {
+        loop {
+            self.pass(lane).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+    async fn tick(&self, lane: &str) -> Result<()> {
+        let jobs=sqlx::query_as::<_,Job>(&format!("SELECT j.transport,j.managed,j.command,r.book_author,r.title,j.id, CASE WHEN j.transfer_key IS NOT NULL THEN j.transfer_key WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.peer_position,j.waits FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND (j.paused=0 OR j.transport IS NOT NULL OR j.command IS NOT NULL) AND j.next_poll<=unixepoch() AND {lane} ORDER BY j.next_poll,j.id LIMIT 8")).fetch_all(&self.db).await.map_err(|_|DB)?;
         let mut shelf = None;
         for j in jobs {
             if let Some(cmd) = j.transport.as_deref() {
@@ -408,6 +504,9 @@ impl Worker {
                 continue;
             }
             let mut result = self.step(&j, &mut shelf).await;
+            if result.is_ok() && j.waits > 0 {
+                patience::resume(&self.db, j.id).await?;
+            }
             if j.managed
                 && matches!(j.state.as_str(), "queued" | "transferring")
                 && (result.is_ok() || result == Err("Transfer failed"))
@@ -442,6 +541,10 @@ impl Worker {
                     && !j.key.starts_with("soul:")
                     && self.fallback(&j, reason).await?
                 {
+                    continue;
+                }
+                if let Some(window) = patience::window(reason) {
+                    patience::wait(&self.db, &j, reason, window).await?;
                     continue;
                 }
                 sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=? AND command IS NULL AND transport IS NULL")
@@ -523,7 +626,16 @@ impl Worker {
                     self.advance(id, "verifying").await?;
                     return Ok(());
                 }
-                let progress = self.clients.poll(s, &self.db, j).await?;
+                let mut progress = self.clients.poll(s, &self.db, j).await?;
+                // slskd keeps history after its files are cleaned up. Old history
+                // must not stand in for a new download of a deleted book.
+                if j.key.starts_with("soul:")
+                    && !j.sent
+                    && matches!(progress, Some((_, _, true)))
+                    && !soul::on_disk(s)
+                {
+                    progress = None;
+                }
                 if progress.is_none() && !j.sent {
                     let changed=sqlx::query("UPDATE acquisition_jobs SET sent=1 WHERE id=? AND sent=0 AND state='queued' AND command IS NULL AND transport IS NULL").bind(id).execute(&self.db).await.map_err(|_|DB)?;
                     if changed.rows_affected() == 1 {
@@ -550,15 +662,46 @@ impl Worker {
                 self.advance(id, "importing").await?;
             }
             "importing" => {
-                let item = self
-                    .clients
-                    .scan(&dest, j.failures == 0 || j.failures == 2)
-                    .await?;
+                let item = self.clients.scan(&dest, patience::rescan(j)).await?;
                 sqlx::query("UPDATE acquisition_jobs SET state='completed',item_id=?,error=NULL,updated_at=unixepoch() WHERE id=?").bind(item).bind(id).execute(&self.db).await.map_err(|_|DB)?;
             }
             _ => return Err("Unsupported job state"),
         }
         Ok(())
+    }
+}
+
+/// True only when Audiobookshelf clearly reports the item missing or removed.
+pub(crate) async fn item_deleted(item: &str) -> bool {
+    if !safe(item) || env("ABS_TOKEN").is_empty() {
+        return false;
+    }
+    let Ok(mut url) = clients::endpoint("ABS", "/api/items") else {
+        return false;
+    };
+    if url
+        .path_segments_mut()
+        .map(|mut p| {
+            p.push(item);
+        })
+        .is_err()
+    {
+        return false;
+    }
+    let Ok(client) = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(6))
+        .build()
+    else {
+        return false;
+    };
+    match client.get(url).bearer_auth(env("ABS_TOKEN")).send().await {
+        Ok(r) if r.status() == StatusCode::NOT_FOUND => true,
+        Ok(r) if r.status() == StatusCode::OK => r
+            .json::<serde_json::Value>()
+            .await
+            .is_ok_and(|v| v["isMissing"] == true),
+        _ => false,
     }
 }
 

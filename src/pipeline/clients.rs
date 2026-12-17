@@ -3,7 +3,9 @@ use reqwest::{Client, RequestBuilder, Url};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-const NETWORK: &str = "Client connection failed";
+pub(super) const NETWORK: &str = "Client connection failed";
+pub(super) const REJECTED: &str = "Service rejected request";
+pub(super) const INDEXING: &str = "Awaiting Audiobookshelf indexing";
 const INVALID: &str = "Unexpected client response";
 pub(super) const LOGIN_DENIED: &str = "qBittorrent rejected the Web UI username or password. Check QBIT_USERNAME and QBIT_PASSWORD in Arcane.";
 pub(super) const LOGIN_BLOCKED: &str = "qBittorrent blocked login. Wait for the Web UI lockout to expire and check its access settings.";
@@ -69,7 +71,7 @@ pub(super) fn endpoint(service: &str, path: &str) -> Result<Url> {
 async fn send(req: RequestBuilder) -> Result<reqwest::Response> {
     let r = req.send().await.map_err(|_| NETWORK)?;
     if !r.status().is_success() {
-        return Err("Service rejected request");
+        return Err(REJECTED);
     }
     Ok(r)
 }
@@ -89,9 +91,12 @@ async fn decode(mut r: reqwest::Response) -> Result<Value> {
 }
 impl Clients {
     pub(super) fn new() -> Result<Self> {
-        endpoint("ABS", "")?;
-        if env("ABS_TOKEN").is_empty() || !safe(&env("ABS_LIBRARY_ID")) {
-            return Err("Missing Audiobookshelf settings");
+        endpoint("ABS", "").map_err(|_| "REQUEST_ABS_URL is missing or not a valid address")?;
+        if env("ABS_TOKEN").is_empty() {
+            return Err("REQUEST_ABS_TOKEN is not set");
+        }
+        if !safe(&env("ABS_LIBRARY_ID")) {
+            return Err("REQUEST_ABS_LIBRARY_ID is missing or not a valid ID");
         }
         Self::client()
     }
@@ -198,7 +203,7 @@ impl Clients {
                 return Err(LOGIN_BLOCKED);
             }
             if !r.status().is_success() {
-                return Err("Service rejected request");
+                return Err(REJECTED);
             }
             return decode(r).await;
         }
@@ -480,7 +485,7 @@ impl Shelf {
         match self.folders.get(dest).map(Vec::as_slice) {
             Some([id]) => Ok(id.clone()),
             Some(_) => Err("Multiple library matches"),
-            None => Err("Awaiting Audiobookshelf indexing"),
+            None => Err(INDEXING),
         }
     }
     pub(super) fn owned(&self, source: &Source) -> Result<Option<String>> {

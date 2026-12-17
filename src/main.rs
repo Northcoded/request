@@ -7,6 +7,8 @@ mod engines;
 mod integrations;
 mod library;
 mod pipeline;
+use std::future::IntoFuture;
+
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde::Serialize;
 use sqlx::{
@@ -38,6 +40,10 @@ async fn ready(State(db): State<SqlitePool>) -> StatusCode {
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Inside a container Request is process 1, which ignores stop signals
+    // unless it handles them.
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let (stop, stopping) = tokio::sync::watch::channel(false);
     let data = std::path::PathBuf::from(
         std::env::var("REQUEST_DATA_DIR").unwrap_or_else(|_| "data".into()),
     );
@@ -51,8 +57,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
     sqlx::migrate!().run(&db).await?;
-    pipeline::offline::start(db.clone(), &data).await?;
-    let pipeline = pipeline::start(db.clone()).await?;
+    if let Err(why) = pipeline::offline::start(db.clone(), &data).await {
+        eprintln!("Offline backups are off: {why}. Restart Request after fixing this.");
+    }
+    let (pipeline, worker) = pipeline::start(db.clone(), stopping.clone()).await;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
     let app = Router::new()
         .route(
@@ -158,11 +166,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Router::new().fallback(|| async { StatusCode::NOT_FOUND }),
         )
         .fallback_service(ServeDir::new("web/build"))
-        .with_state(db);
+        .with_state(db.clone());
     let listener = tokio::net::TcpListener::bind(
         std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into()),
     )
     .await?;
-    axum::serve(listener, app).await?;
-    Ok(())
+    let mut server_stop = stopping.clone();
+    let mut server = tokio::spawn(
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let _ = server_stop.wait_for(|v| *v).await;
+            })
+            .into_future(),
+    );
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+        ended = &mut server => {
+            ended??;
+            return Err("Web server stopped".into());
+        }
+    }
+    eprintln!("Stopping Request");
+    let _ = stop.send(true);
+    // Podman allows ten seconds. Live progress streams never end by themselves,
+    // so give requests a moment and then let the worker finish its pass.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), &mut server).await;
+    if let Some(worker) = worker
+        && tokio::time::timeout(std::time::Duration::from_secs(5), worker)
+            .await
+            .is_err()
+    {
+        eprintln!("Stopped during a file check. It starts over next time.");
+    }
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), db.close()).await;
+    // Do not wait for a file check on a blocked thread.
+    std::process::exit(0)
 }

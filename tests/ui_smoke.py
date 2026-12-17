@@ -284,6 +284,17 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("New releases",exact=True).click()
         p.locator("#browse h2").filter(has_text="First published").wait_for()
         p.locator("#browse .card").first.click()
+        # Saying no to the permission prompt sends nothing.
+        prompts=[]
+        def decide(yes):
+            def handle(d):
+                prompts.append(d.message)
+                d.accept() if yes else d.dismiss()
+            p.once("dialog",handle)
+        decide(False)
+        p.locator("dialog").get_by_text("Download",exact=True).click()
+        assert requests==[] and "permission" in prompts[0] and "share the files" in prompts[0]
+        decide(True)
         p.locator("dialog").get_by_text("Download",exact=True).click()
         p.get_by_role("button",name="View downloads",exact=True).wait_for()
         p.locator("#browse h2").filter(has_text="First published").wait_for()
@@ -298,6 +309,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert len(requests) == 1
         p.route("**/api/v1/library/matches?*",lambda r:r.fulfill(json=[]))
         p.get_by_role("button", name="Next spotlight").click()
+        decide(True)
         p.locator(".hero").get_by_role("button", name="Download", exact=True).click()
         p.get_by_role("button",name="View downloads",exact=True).wait_for()
         p.locator(".hero").wait_for()
@@ -353,6 +365,25 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         library_snapshot.update(stale=False,items=[])
         verify.click()
         first.get_by_text("This item wasn’t in Audiobookshelf",exact=False).wait_for()
+        retries=[]
+        def again(r):
+            retries.append(r.request.url)
+            r.fulfill(status=409 if len(retries)==1 else 204)
+        p.route("**/api/v1/activity/11/retry",again)
+        decide(True)
+        first.get_by_text("Download again",exact=True).click()
+        first.get_by_text("Audiobookshelf still lists this book",exact=False).wait_for()
+        decide(True)
+        first.get_by_text("Download again",exact=True).click()
+        p.get_by_text("Requested again.",exact=True).wait_for()
+        assert len(retries)==2
+        p.route("**/api/v1/queue", lambda r:r.fulfill(json=dict(
+            enabled=True, problem="REQUEST_INBOX is not set", cursor=0, counts={}, requests=jobs)))
+        p.locator(".sync button").click()
+        p.get_by_text("Downloads are off. REQUEST_INBOX is not set.",exact=False).wait_for()
+        assert p.evaluate("document.documentElement.scrollWidth") <= 360
+        p.route("**/api/v1/queue", lambda r:r.fulfill(json=dict(
+            enabled=True, cursor=0, counts={}, requests=jobs)))
         jobs[:] = [dict(job(n, "Holidays on Ice"), provider="audiobookbay",
                         book_author="David Sedaris", state="failed", error="qBittorrent login failed")
                    for n in (33, 32, 31)]

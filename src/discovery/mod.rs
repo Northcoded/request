@@ -327,7 +327,7 @@ pub async fn home(State(db): State<SqlitePool>) -> Api<Value> {
     .fetch_all(&db)
     .await
     .map_err(db_error)?;
-    let imported=sqlx::query_as::<_,(i64,String)>("SELECT j.id,r.title FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id WHERE j.state='completed' AND j.item_id IS NOT NULL ORDER BY j.updated_at DESC LIMIT 12").fetch_all(&db).await.map_err(db_error)?;
+    let imported=sqlx::query_as::<_,(i64,String)>("SELECT j.id,r.title FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id WHERE j.state='completed' AND j.removed=0 AND j.item_id IS NOT NULL ORDER BY j.updated_at DESC LIMIT 12").fetch_all(&db).await.map_err(db_error)?;
     Ok(Json(
         json!({"providers":providers::configured(),"enabled":env("ENABLE_WATCHES")=="true","ai":ai_enabled(),"watches":watches,"recent":recent(&db).await?,"imported":imported}),
     ))

@@ -10,6 +10,9 @@ use std::{
 };
 
 pub fn enabled() -> bool {
+    configured() && problem().is_none()
+}
+pub(super) fn configured() -> bool {
     let root = PathBuf::from(env("SLSKD_INBOX"));
     acquisition::enabled()
         && env("ENABLE_ACQUISITION") == "true"
@@ -23,6 +26,10 @@ pub fn enabled() -> bool {
             let other = PathBuf::from(env(k));
             !other.starts_with(&root) && !root.starts_with(other)
         })
+}
+pub(super) fn on_disk(s: &Source) -> bool {
+    let inbox = PathBuf::from(env("SLSKD_INBOX"));
+    s.tracks.iter().all(|t| inbox.join(&t.path).is_file())
 }
 #[derive(Deserialize)]
 pub struct Search {

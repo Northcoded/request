@@ -85,27 +85,20 @@ pub async fn start(db: SqlitePool, data: &Path) -> Result<()> {
             }
         }
     });
-    let inputs = if enabled() {
-        let root = |name: &str| -> Result<PathBuf> {
-            let p = PathBuf::from(env(name));
-            if !p.is_absolute() || !p.is_dir() || p.canonicalize().ok().as_ref() != Some(&p) {
-                return Err("Invalid offline input directory");
-            }
-            Ok(p)
-        };
-        let inbox = root("OFFLINE_INBOX")?;
-        let index = root("OFFLINE_INDEX")?;
-        for (a, b) in [(&index, &inbox), (&index, &store.dir), (&inbox, &store.dir)] {
-            if a.starts_with(b) || b.starts_with(a) {
-                return Err("Offline directories must be separate");
-            }
-        }
-        Some((inbox, index))
-    } else {
-        None
-    };
     tokio::spawn(async move {
+        let mut last = None;
         loop {
+            // Saved copies are still checked and expired while a folder is missing.
+            let (inputs, problem) = match inputs(&store.dir) {
+                Ok(found) => (found, None),
+                Err(why) => (None, Some(why)),
+            };
+            if problem != last
+                && let Some(why) = &problem
+            {
+                eprintln!("Offline copies paused: {why}")
+            }
+            last = problem;
             if let Some((_, index)) = &inputs
                 && let Err(e) = store.enroll(index).await
             {
@@ -121,6 +114,35 @@ pub async fn start(db: SqlitePool, data: &Path) -> Result<()> {
         }
     });
     Ok(())
+}
+fn inputs(store: &Path) -> std::result::Result<Option<(PathBuf, PathBuf)>, String> {
+    if !enabled() {
+        return Ok(None);
+    }
+    let root = |name: &str| {
+        let p = PathBuf::from(env(name));
+        if !p.is_absolute() || !p.is_dir() || p.canonicalize().ok().as_ref() != Some(&p) {
+            return Err(format!(
+                "REQUEST_{name} must be an existing folder, as a full path without symlinks"
+            ));
+        }
+        Ok(p)
+    };
+    let inbox = root("OFFLINE_INBOX")?;
+    let index = root("OFFLINE_INDEX")?;
+    for (a, b) in [
+        (index.as_path(), inbox.as_path()),
+        (&index, store),
+        (&inbox, store),
+    ] {
+        if a.starts_with(b) || b.starts_with(a) {
+            return Err(
+                "REQUEST_OFFLINE_INBOX, REQUEST_OFFLINE_INDEX and the data folder must be separate"
+                    .into(),
+            );
+        }
+    }
+    Ok(Some((inbox, index)))
 }
 impl Backup {
     fn files(&self, root: &Path) -> Result<Vec<(Track, PathBuf)>> {

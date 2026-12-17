@@ -81,13 +81,35 @@ pub struct MatchResult {
 }
 
 pub(crate) fn identity(title: &str, author: &str) -> String {
-    format!("{}\0{}", normalize(title), normalize(author))
+    format!("{}\0{}", normalize(title), initials(&normalize(author)))
 }
 fn normalize(s: &str) -> String {
-    s.to_lowercase()
-        .split_whitespace()
+    let lower = s.to_lowercase();
+    let text = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    // Keep titles made only of symbols distinct.
+    if text.is_empty() {
+        lower.trim().to_owned()
+    } else {
+        text
+    }
+}
+// "J.R.R. Tolkien", "J. R. R. Tolkien" and "JRR Tolkien" are one author.
+fn initials(name: &str) -> String {
+    let mut out = String::new();
+    let mut single = false;
+    for word in name.split(' ') {
+        let initial = word.chars().count() == 1;
+        if !out.is_empty() && !(single && initial) {
+            out.push(' ');
+        }
+        out.push_str(word);
+        single = initial;
+    }
+    out
 }
 
 pub(crate) fn audio_metadata(item: &serde_json::Value) -> Option<(&str, String)> {
@@ -231,6 +253,29 @@ mod match_tests {
     #[test]
     fn normalizes_case_and_whitespace() {
         assert_eq!(super::normalize("  Stephen   KING "), "stephen king");
+    }
+    #[test]
+    fn matches_author_punctuation_without_merging_people() {
+        let id = |a: &str| super::identity("The Hobbit", a);
+        for same in [
+            "J. R. R. Tolkien",
+            "J R R Tolkien",
+            "JRR Tolkien",
+            "j.r.r. tolkien",
+        ] {
+            assert_eq!(id("J.R.R. Tolkien"), id(same), "{same}");
+        }
+        for other in [
+            "Christopher Tolkien",
+            "J. Tolkien",
+            "J.R.R. Tolkien, Alan Lee",
+        ] {
+            assert_ne!(id("J.R.R. Tolkien"), id(other), "{other}");
+        }
+        let title = |t: &str| super::identity(t, "A B");
+        assert_eq!(title("Alice’s Adventures"), title("Alice's Adventures"));
+        assert_ne!(title("It"), title("It Ends With Us"));
+        assert_ne!(title("???"), title("!!!"));
     }
 }
 

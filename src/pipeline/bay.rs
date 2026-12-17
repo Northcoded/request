@@ -210,10 +210,7 @@ impl Worker {
                 self.advance(j.id, "importing").await?;
             }
             "importing" => {
-                let item = self
-                    .clients
-                    .scan(&dest, j.failures == 0 || j.failures == 2)
-                    .await?;
+                let item = self.clients.scan(&dest, patience::rescan(j)).await?;
                 sqlx::query("UPDATE acquisition_jobs SET state='completed',item_id=?,error=NULL,updated_at=unixepoch() WHERE id=?").bind(item).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
             }
             _ => return Err(BAD),
