@@ -18,3 +18,5 @@ libc = "0.2"
 scraper = "0.24"
 roxmltree = "0.20"
 base64 = "0.22"
+jsonwebtoken = { version = "9", default-features = false }
+ring = "0.17"

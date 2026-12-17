@@ -37,7 +37,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), WebUI) as web:
                 sock.bind(("127.0.0.1", 0))
                 address = "127.0.0.1:%d" % sock.getsockname()[1]
             env = {k:v for k,v in os.environ.items() if not k.startswith("REQUEST_")}
-            env.update(REQUEST_DATA_DIR=directory, REQUEST_BIND=address,
+            env.update(REQUEST_AUTH="off", REQUEST_DATA_DIR=directory, REQUEST_BIND=address,
                        REQUEST_ENABLE_LAN_QUEUE="true",
                        REQUEST_QBIT_URL=f"http://127.0.0.1:{web.server_port}",
                        REQUEST_QBIT_USERNAME="fixture", REQUEST_QBIT_PASSWORD="never-return-this")

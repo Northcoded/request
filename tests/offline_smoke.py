@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as temp:
 
     def start(enabled):
         env = {k:v for k,v in os.environ.items() if not k.startswith("REQUEST_")}
-        env.update(REQUEST_BIND=address, REQUEST_DATA_DIR=str(data), REQUEST_ENABLE_LAN_QUEUE="true",
+        env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=str(data), REQUEST_ENABLE_LAN_QUEUE="true",
                    REQUEST_ENABLE_OFFLINE=str(enabled).lower(), REQUEST_OFFLINE_INBOX=str(inbox),
                    REQUEST_OFFLINE_INDEX=str(index))
         return subprocess.Popen(["target/debug/request"], env=env)

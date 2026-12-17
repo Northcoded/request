@@ -1,6 +1,6 @@
-# Audiobook acquisition on a trusted LAN
+# Audiobook acquisition
 
-This opt-in worker handles recordings you own or have permission to download and share. Every device with queue access can trigger approved transfers, including seeding by qBittorrent. Review pending requests before enabling it. Do not publish the unauthenticated queue. Run one Request instance per database.
+This opt-in worker handles recordings you own or have permission to download and share. Everyone who can [sign in](POCKET-ID.md) can trigger approved transfers, including seeding by qBittorrent. Review pending requests before enabling it. Run one Request instance per database.
 
 ## Try a personal recording first
 

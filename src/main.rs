@@ -1,5 +1,6 @@
 mod acquisition;
 mod audiobookbay;
+mod auth;
 mod bookmarks;
 mod catalog;
 mod discovery;
@@ -62,7 +63,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (pipeline, worker) = pipeline::start(db.clone(), stopping.clone()).await;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
+    let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
+    let auth = auth::Auth::start(db.clone(), &bind);
     let app = Router::new()
+        .route("/api/v1/me", get(auth::me))
         .route(
             "/api/v1/soulseek",
             get(pipeline::soul::search).post(pipeline::soul::select),
@@ -166,11 +170,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Router::new().fallback(|| async { StatusCode::NOT_FOUND }),
         )
         .fallback_service(ServeDir::new("web/build"))
-        .with_state(db.clone());
-    let listener = tokio::net::TcpListener::bind(
-        std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into()),
-    )
-    .await?;
+        .with_state(db.clone())
+        .merge(auth::routes().with_state(auth.clone()))
+        .layer(axum::Extension(auth.clone()))
+        // Last, so it covers every route, file and unknown path above.
+        .layer(axum::middleware::from_fn_with_state(auth, auth::gate));
+    let listener = tokio::net::TcpListener::bind(&bind).await?;
     let mut server_stop = stopping.clone();
     let mut server = tokio::spawn(
         axum::serve(listener, app)

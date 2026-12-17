@@ -132,7 +132,7 @@ with tempfile.TemporaryDirectory() as directory:
                 QBIT_USERNAME="test", QBIT_PASSWORD="test", ABS_URL=upstream, ABS_TOKEN="test",
                 ABS_LIBRARY_ID="books")
     env = {k:v for k,v in os.environ.items() if not k.startswith("REQUEST_")}
-    env.update({"REQUEST_"+k:str(v) for k,v in opts.items()})
+    env.update({"REQUEST_"+k:str(v) for k,v in opts.items()}, REQUEST_AUTH="off")
     process = subprocess.Popen(["target/debug/request"], env=env)
     base = f"http://{addr}/api/v1/"
     try:

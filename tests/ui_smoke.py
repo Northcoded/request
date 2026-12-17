@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         address = "127.0.0.1:%d" % sock.getsockname()[1]
-    env = dict(os.environ, REQUEST_BIND=address, REQUEST_DATA_DIR=directory,
+    env = dict(os.environ, REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=directory,
                REQUEST_ENABLE_LAN_QUEUE="true", REQUEST_ENABLE_WATCHES="true", REQUEST_ENABLE_AUDIBLE="true", REQUEST_AUDIBLE_URL="http://127.0.0.1:1")
     for key in list(env):
         if key.startswith("REQUEST_ABS_"):

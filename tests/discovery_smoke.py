@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory() as root:
         opts[service+"_URL"] = base + ("/"+service.lower() if service.endswith("ZNAB") else "")
         opts[service+"_API_KEY"] = "fixture"
     env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
-    env.update({"REQUEST_"+k: v for k, v in opts.items()})
+    env.update({"REQUEST_"+k: v for k, v in opts.items()}, REQUEST_AUTH="off")
     proc = subprocess.Popen(["target/debug/request"], env=env)
 
     def api(path, data=None, method=None, status=200):

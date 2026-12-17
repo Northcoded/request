@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appFetch } from "./session";
   import { onMount } from "svelte";
   type Hit = {
     title: string;
@@ -62,7 +63,7 @@
     body?: object,
     method = body ? "POST" : "GET",
   ) {
-    const res = await fetch("/api/v1/" + path, {
+    const res = await appFetch("/api/v1/" + path, {
       method,
       signal: AbortSignal.timeout(path.endsWith("recommend") ? 65000 : 16000),
       headers: { "Content-Type": "application/json" },

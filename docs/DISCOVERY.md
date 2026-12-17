@@ -1,6 +1,6 @@
 # Audiobook discovery on Podman and Arcane
 
-Back up the stopped data volume before upgrading to SQLite schema 12. Run one instance on a trusted LAN. Anyone with queue access can search, manage shared watches and request approved transfers. Keep the unauthenticated service private.
+Back up the stopped data volume before upgrading to SQLite schema 12. Run one instance. Everyone who can [sign in](POCKET-ID.md) can search, manage shared watches and request approved transfers.
 
 ## My Library and shared bookmarks
 

@@ -6,7 +6,7 @@ This mode stores local copies of authorized recordings on the Request server. It
 
 1. Preserve the existing Compose project and persistent Request data volume. Back up the stopped SQLite database before upgrading. Keep the server clock synchronized. Reserve space for the recordings under the data volume. Use a separate physical disk from the originals if you want protection against drive failure.
 2. Create two separate private host directories outside the repository, the app data directory and any acquisition or library mounts. The input contains completed recordings. Only trusted operators should write approval records. Give the mapped container UID 10001 read and directory traversal permissions on both. Files created by the helper are private by default. Check ACLs and SELinux permissions on Bazzite.
-3. Set these values in the private stack environment, substituting actual paths. The LAN queue flag enables the read-only dashboard for everyone who can reach the service. The backup worker runs independently of that flag.
+3. Set these values in the private stack environment, substituting actual paths. The LAN queue flag enables the read-only dashboard for everyone who can sign in. The backup worker runs independently of that flag.
 
 ```dotenv
 HOST_OFFLINE_INBOX=/srv/request-offline/input
@@ -40,7 +40,7 @@ Set LOAN_DUE to the actual future deadline with UTC offset, such as `2030-01-15T
 
 ## Check and recover
 
-Open **Settings → Offline backups**. The list shows verified bytes, latest check, status and local deadline. The dashboard is visible to the trusted LAN, so the titles and deadlines are shared. Under **Locate on server**, the prefix identifies numbered files inside REQUEST_DATA_DIR/offline (normally /data/offline in the container). Copy verified owned tracks in numeric order to a separate restore destination. Never add unrelated files to this app-private folder. The app reserves every generated filename, including .partial files.
+Open **Settings → Offline backups**. The list shows verified bytes, latest check, status and local deadline. The dashboard is visible to everyone who can sign in, so the titles and deadlines are shared. Under **Locate on server**, the prefix identifies numbered files inside REQUEST_DATA_DIR/offline (normally /data/offline in the container). Copy verified owned tracks in numeric order to a separate restore destination. Never add unrelated files to this app-private folder. The app reserves every generated filename, including .partial files.
 
 New copies are staged, checked against the approved byte count and SHA-256, inspected with FFprobe, then published without overwriting another file. Verification repeats about daily, with five-minute retries for failures. Existing corrupt copies are flagged and preserved for investigation. After confirming the original matches the original approval, move the damaged owned copy outside the store while Request is stopped. With inputs enabled the next due check can recreate missing tracks. A failed check does not certify any part of that recording.
 

@@ -543,6 +543,10 @@ impl Worker {
                 {
                     continue;
                 }
+                // A database hiccup says nothing about the download. Try again.
+                if reason == DB {
+                    return Err(DB);
+                }
                 if let Some(window) = patience::window(reason) {
                     patience::wait(&self.db, &j, reason, window).await?;
                     continue;

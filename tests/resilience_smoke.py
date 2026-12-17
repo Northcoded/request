@@ -23,7 +23,7 @@ save = "/data/request-audio"
 down = set()
 indexed = False
 done, added, scans = set(), [], []
-OUTAGE, SLOW, BUSY = "a" * 40, "b" * 40, "c" * 40
+OUTAGE, SLOW, BUSY, HUGE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -43,7 +43,7 @@ class Fixture(BaseHTTPRequestHandler):
             if "qbit" in down:
                 return self.answer(b"", 502)
             if self.path.endswith("/add"):
-                added.extend(h for h in (OUTAGE, SLOW, BUSY) if h.encode() in body)
+                added.extend(h for h in (OUTAGE, SLOW, BUSY, HUGE) if h.encode() in body)
             return self.answer(b"Ok.", cookie=self.path.endswith("/login"))
         assert self.path == "/api/libraries/books/scan"
         scans.append(time.time())
@@ -57,11 +57,13 @@ class Fixture(BaseHTTPRequestHandler):
             if h not in added:
                 return self.answer([])
             full = h in done
+            size = files[h].stat().st_size
             return self.answer([dict(hash=h, size=size, state="uploading" if full else "downloading",
                                      progress=1 if full else .5, amount_left=0 if full else size // 2,
                                      save_path=save)])
         if "/torrents/files" in self.path:
-            return self.answer([dict(name="1.mp3", size=size, progress=1, priority=1)])
+            part = files[self.path.split("=")[1]]
+            return self.answer([dict(name=part.name, size=part.stat().st_size, progress=1, priority=1)])
         books = {"-".join(p.relative_to(output).parts): p for p in output.glob("*/*")}
         if self.path.startswith("/api/libraries/books/items?"):
             return self.answer({"results": [
@@ -115,17 +117,12 @@ def insert(h, title):
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory).resolve()
-    inbox, output, staging, tools = [root / n for n in ["inbox", "books", "stage", "bin"]]
-    for entry in (output, staging, tools):
+    inbox, output, staging = [root / n for n in ["inbox", "books", "stage"]]
+    for entry in (output, staging):
         entry.mkdir()
     audio = root / "1.mp3"
     subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1", str(audio)], check=True)
-    size = audio.stat().st_size
-    # Stand in for a long file check without needing a huge file.
-    slow = root / "slow"
-    probe = tools / "ffprobe"
-    probe.write_text(f"#!/bin/sh\nif [ -e '{slow}' ]; then sleep 20; fi\nexec {shutil.which('ffprobe')} \"$@\"\n")
-    probe.chmod(0o755)
+    files = {h: audio for h in (OUTAGE, SLOW, BUSY)}
     fixture = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
     threading.Thread(target=fixture.serve_forever, daemon=True).start()
     upstream = f"http://127.0.0.1:{fixture.server_port}"
@@ -138,7 +135,7 @@ with tempfile.TemporaryDirectory() as directory:
                 QBIT_USERNAME="test", QBIT_PASSWORD="test", ABS_URL=upstream, ABS_TOKEN="private-token",
                 ABS_LIBRARY_ID="books")
     env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
-    env.update({"REQUEST_" + k: str(v) for k, v in opts.items()}, PATH=f"{tools}:{os.environ['PATH']}")
+    env.update({"REQUEST_" + k: str(v) for k, v in opts.items()}, REQUEST_AUTH="off")
     process = subprocess.Popen(["target/debug/request"], env=env)
     base = f"http://{addr}/api/v1/"
     try:
@@ -180,26 +177,33 @@ with tempfile.TemporaryDirectory() as directory:
         assert again["attempt"] == 1 and (output / "Author" / "Outage").is_dir()
         assert not any(j["job_id"] == one for j in rows())
 
-        # A long check must not hold up commands for another download.
+        # A long check must not hold up commands for another download. A real
+        # large file, mostly empty space on disk, keeps the checksum busy.
         three = insert(BUSY, "Busy")
         reaches(three, "transferring")
-        shutil.rmtree(output / "Author" / "Slow scan")
-        slow.touch()
-        assert call(f"activity/{two}/retry", {})[0] == 204
-        checking = until(lambda: next((j for j in rows() if j["state"] == "verifying"), None))
+        files[HUGE] = inbox / "2.mp3"
+        shutil.copy(audio, files[HUGE])
+        os.truncate(files[HUGE], 3_000_000_000)
+        done.add(HUGE)
+        four = insert(HUGE, "Huge")
+        reaches(four, "verifying")
+        time.sleep(3)
         assert call(f"queue/jobs/{three}/pause", {})[0] == 204
         until(lambda: job(three)["paused"], 8)
-        assert job(checking["job_id"])["state"] == "verifying"
+        assert job(four)["state"] == "verifying", job(four)
 
         # Stop promptly during that check, then finish it after a restart.
         started = time.time()
         process.send_signal(signal.SIGTERM)
-        assert process.wait(timeout=9) == 0 and time.time() - started < 9
-        assert not (output / "Author" / "Slow scan").exists()
-        slow.unlink()
+        assert process.wait(timeout=9) == 0
+        print("Stopped in %.1f seconds during a file check" % (time.time() - started))
+        assert not (output / "Author" / "Huge").exists()
+        with sqlite3.connect(root / "request.db", timeout=10) as db:
+            assert db.execute("SELECT state FROM acquisition_jobs WHERE id=?", (four,)).fetchone() == ("verifying",)
+        os.truncate(files[HUGE], audio.stat().st_size)
         process = subprocess.Popen(["target/debug/request"], env=env)
         time.sleep(1)
-        reaches(checking["job_id"], "completed")
+        reaches(four, "completed")
         assert not list(staging.iterdir())
         print("Outage, slow scan, deletion, missing folder, parallel check and shutdown passed")
     finally:

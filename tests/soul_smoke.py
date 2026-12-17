@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory() as directory:
         STAGING_DIR=stage,SLSKD_URL=upstream,SLSKD_API_KEY="test",ABS_URL=upstream,
         ENABLE_SOURCE_FALLBACK="true",ABS_TOKEN="test",ABS_LIBRARY_ID="books")
     env={k:v for k,v in os.environ.items() if not k.startswith("REQUEST_")}
-    env.update({"REQUEST_"+k:str(v) for k,v in opts.items()})
+    env.update({"REQUEST_"+k:str(v) for k,v in opts.items()}, REQUEST_AUTH="off")
     def api(path,data=None,status=200):
         req=urllib.request.Request(f"http://{addr}/api/v1/"+path,
             data=json.dumps(data).encode() if data is not None else None,headers={"Content-Type":"application/json"})

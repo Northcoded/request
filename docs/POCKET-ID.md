@@ -1,9 +1,43 @@
-# Pocket ID deployment
+# Sign in with Pocket ID
 
-Use deploy/pocket-id.compose.yaml in the existing Arcane project to retain its named database volume. Remove the direct Request host port. Only oauth2-proxy is published. Do not attach untrusted containers to the project network. This is an authentication gateway, not per-user authorization: all admitted users share the queue and integration access.
+Nothing in Request opens without signing in: pages, API, covers and unknown addresses. Sign-in is built in, so reaching port 8787 directly does not get around it. Until the settings below are complete, Request stays locked and names what is missing. Downloads already in progress continue.
 
-Create a confidential OIDC client in Pocket ID with callback https://YOUR-REQUEST-HOST/oauth2/callback. Restrict the client to intended family users or groups in Pocket ID. Configure Caddy with HTTPS and reverse_proxy to the gateway host port. The issuer must be the actual HTTPS Pocket ID issuer, reachable by both browsers and the gateway. Keep TLS verification enabled.
+The only exceptions are `/healthz` and `/readyz`, which report only that the app is running, and the app name and icon files that phones load when adding Request to the home screen.
 
-Set REQUEST_PORT=8787, REQUEST_PUBLIC_URL=https://YOUR-REQUEST-HOST, REQUEST_OIDC_ISSUER=https://YOUR-POCKET-ID-HOST, REQUEST_OIDC_CLIENT_ID, REQUEST_OIDC_CLIENT_SECRET, REQUEST_COOKIE_SECRET (32 random bytes encoded as base64), REQUEST_ABS_URL, REQUEST_ABS_TOKEN, REQUEST_OLLAMA_URL.
+## Set up
 
-Verify unauthenticated /api/v1/activity cannot return queue data, login works, logout at /oauth2/sign_out clears the gateway session, and the old backend port is no longer independently accessible. Pocket ID SSO may still be active after gateway logout. Do not expose the deployment publicly until verified. Native account roles and acquisition workers remain pending.
+1. **Address.** In Caddy, point an HTTPS name such as `request.example.com` at Request's port, like your other apps. Pass the Host header unchanged, which is Caddy's default.
+2. **Pocket ID.** Open **Administration → OIDC Clients → Add**. Use the name Request and the callback `https://YOUR-REQUEST-HOST/auth/callback`. Leave it a confidential client, not public, and turn PKCE on. Choose which user groups may use it. Copy the client ID and secret.
+3. **Arcane.** Add these to the stack's private environment:
+
+```dotenv
+REQUEST_HOST=request.example.com
+POCKET_ID_HOST=id.example.com
+OIDC_CLIENT_ID=
+OIDC_CLIENT_SECRET=
+# Optional, comma-separated
+OIDC_ALLOWED_EMAILS=
+```
+
+4. Use the updated [torrent](../deploy/arcane-bay.compose.yaml) or [torrent and Soulseek](../deploy/arcane-soulseek.compose.yaml) stack. Keep the existing project name and `request-data` volume. For another setup, pass `REQUEST_PUBLIC_URL`, `REQUEST_OIDC_ISSUER`, `REQUEST_OIDC_CLIENT_ID` and `REQUEST_OIDC_CLIENT_SECRET` to the container. The two addresses start with `https://`.
+5. Redeploy and open `https://YOUR-REQUEST-HOST`.
+
+The container must reach Pocket ID itself. The stacks map `POCKET_ID_HOST` to the machine running the container, where Caddy listens. If Pocket ID runs elsewhere, replace `host-gateway` in `extra_hosts` with that machine's address. "Can't reach Pocket ID" means this step failed, and the container log has the reason.
+
+## Who gets in
+
+Anyone Pocket ID allows to use the client. Everyone who signs in shares the queue and settings. There are no separate roles yet. `OIDC_ALLOWED_EMAILS` narrows the list and applies to existing sessions after a restart. Prefer Pocket ID groups if people can edit their own email there.
+
+A session lasts 30 days on that device. **Settings → Sign out** ends it. Removing someone in Pocket ID stops new sign-ins but does not end a session already open. To end every session, change the client ID, or stop Request and delete the rows in the `sessions` table.
+
+## How it works
+
+OpenID Connect authorization code flow with PKCE. Request checks the ID token's signature, issuer, audience, expiry and nonce. Only a hash of the session token is stored. Cookies are HttpOnly, SameSite and, over HTTPS, Secure and tied to this exact host. Changes need an Origin header matching `REQUEST_PUBLIC_URL`, so other sites and other apps on the same domain cannot act for a signed-in person. Forwarded headers are never trusted.
+
+This replaces the earlier oauth2-proxy stack. Its `request-auth` service and `REQUEST_COOKIE_SECRET` are no longer used.
+
+## Development
+
+`REQUEST_AUTH=off` turns sign-in off only when `REQUEST_BIND` is a loopback address. A container listens on every address, so the setting has no effect there. Do not put a proxy in front of an instance running this way.
+
+Run `python3 tests/auth_smoke.py` after both builds. It uses a fake Pocket ID and checks that every route is locked.
