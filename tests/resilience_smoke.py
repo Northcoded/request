@@ -151,7 +151,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert not bay() and call("bookmarks")[0] == 200
         inbox.mkdir()
         shutil.copy(audio, inbox / "1.mp3")
-        until(lambda: call("queue")[1]["problem"] is None, 45)
+        until(lambda: "problem" not in call("queue")[1], 45)
         assert bay()
 
         # qBittorrent and the library index both stay away past the old limit.
