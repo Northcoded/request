@@ -1,12 +1,15 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Bell, Smartphone } from "lucide-svelte";
+  import { Bell, Smartphone, UserRound } from "lucide-svelte";
+  import { whoami, type Person } from "./session";
   type Prompt = Event & {prompt(): Promise<void>};
   let install = $state<Prompt>();
   let secure = $state(false), supported = $state(false), installed = $state(false);
   let { shown, alerts = $bindable(false) }: {shown:boolean; alerts: boolean} = $props();
   let note = $state("");
+  let person = $state<Person | null>(null);
   onMount(() => {
+    void whoami().then(found => person=found).catch(() => {});
     secure = window.isSecureContext;
     installed = matchMedia("(display-mode: standalone)").matches;
     supported = secure && "Notification" in window && "serviceWorker" in navigator;
@@ -33,6 +36,12 @@
 
 <section hidden={!shown}>
   <h2>This device</h2>
+  {#if person}<div class="device-row">
+    <UserRound size={20}/>
+    <div><strong>{person.name || person.email || "Signed in"}</strong>
+      <small>Signed in with Pocket ID{person.name && person.email ? " as " + person.email : ""}.</small></div>
+    <form method="POST" action="/auth/logout"><button class="soft">Sign out</button></form>
+  </div>{/if}
   <div class="device-row">
     <Smartphone size={20}/>
     <div><strong>{installed ? "Request is installed" : "Home screen"}</strong>

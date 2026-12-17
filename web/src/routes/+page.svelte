@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appFetch } from "./session";
   import {
     AudioLines, Library, Download, Bookmark,
     Compass,
@@ -160,7 +161,7 @@
     if (syncing) return;
     syncing = true;
     try {
-      const res = await fetch("/api/v1/library/books" + (force ? "?refresh=true" : ""),
+      const res = await appFetch("/api/v1/library/books" + (force ? "?refresh=true" : ""),
         {signal: AbortSignal.timeout(95000)});
       if (res.status === 503) {
         syncIssue = "Connect Audiobookshelf in Settings to see your full library.";
@@ -453,7 +454,7 @@
     );
   }
   async function api(path: string, body?: object) {
-    const send = () => fetch("/api/v1/" + path, {
+    const send = () => appFetch("/api/v1/" + path, {
       keepalive: path === "bookmarks" && !!body,
       signal: AbortSignal.timeout(path === "books/download" ? 105000 : path.startsWith("audiobooks/audiobookbay?") ? 48000 : 16000),
       ...(body
@@ -1661,7 +1662,7 @@
         title: book.title,
         author: book.author_name.join(", "),
       });
-      const response = await fetch("/api/v1/library/matches?" + params, {
+      const response = await appFetch("/api/v1/library/matches?" + params, {
         signal: AbortSignal.timeout(20000),
       });
       if (!response.ok) throw new Error("Library check unavailable");
@@ -1700,7 +1701,7 @@
     pending.add(book.key);
     delete summaries[book.key];
     try {
-      const response = await fetch("/api/v1/books/" + id, {
+      const response = await appFetch("/api/v1/books/" + id, {
         signal: AbortSignal.timeout(15000),
       });
       if (!response.ok) throw new Error(await response.text());
@@ -1774,7 +1775,7 @@
     libraryTesting = true;
     libraryStatus = "";
     try {
-      const response = await fetch("/api/v1/library/status", {
+      const response = await appFetch("/api/v1/library/status", {
         signal: AbortSignal.timeout(8000),
       });
       if (!response.ok) throw new Error("Library check unavailable");
@@ -1802,7 +1803,7 @@
   async function testConnection(setting: string) {
     testing[setting] = true;
     try {
-      const response = await fetch(
+      const response = await appFetch(
         "/api/v1/integrations/" + setting + "/test",
         { method: "POST", signal: AbortSignal.timeout(15000) },
       );
@@ -1828,7 +1829,7 @@
     if(checkingEngines) return;
     checkingEngines=true;
     try {
-      const r = await fetch("/api/v1/engines", {
+      const r = await appFetch("/api/v1/engines", {
         signal: AbortSignal.timeout(8000),
       });
       if (!r.ok) throw new Error("Engine check failed");
@@ -1847,7 +1848,7 @@
     try {
       const responses = await Promise.all(
         ["/api/v1/integrations", "/api/v1/providers"].map((url) =>
-          fetch(url, { signal: AbortSignal.timeout(5000) }),
+          appFetch(url, { signal: AbortSignal.timeout(5000) }),
         ),
       );
       if (responses.some((r) => !r.ok))

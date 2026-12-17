@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
         sock.bind(("127.0.0.1",0))
         address = "127.0.0.1:%d" % sock.getsockname()[1]
     env = {k:v for k,v in os.environ.items() if not k.startswith("REQUEST_")}
-    env.update(REQUEST_BIND=address, REQUEST_DATA_DIR=d, REQUEST_ENABLE_LAN_QUEUE="true",
+    env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=d, REQUEST_ENABLE_LAN_QUEUE="true",
                REQUEST_ABS_URL="http://127.0.0.1:%d" % server.server_port,
                REQUEST_ABS_TOKEN="private-test-token", REQUEST_ABS_LIBRARY_ID="home")
     proc = subprocess.Popen(["target/debug/request"],env=env)

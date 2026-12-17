@@ -2,7 +2,7 @@
 
 ## Choose a recording in Request
 
-The [standalone Arcane stack](../deploy/arcane-bay.compose.yaml) opts into confirmed transfers without a prewritten source catalog. Only use it on a trusted LAN. Anyone who can reach the shared queue can authorize transfers and seeding. Only choose recordings you have permission to download and share. Keep server credentials in Arcane.
+The [standalone Arcane stack](../deploy/arcane-bay.compose.yaml) opts into confirmed transfers without a prewritten source catalog. It requires [Pocket ID sign-in](POCKET-ID.md). Everyone who can sign in can authorize transfers and seeding. Only choose recordings you have permission to download and share. Keep server credentials in Arcane.
 
 1. Keep the existing Compose project and data volume. Back up the stopped database before upgrading. The example assumes qBittorrent already mounts `/srv/downloads` as `/data` and Audiobookshelf mounts `/srv/audiobooks` as `/audiobooks`. Create the dedicated folders on the host first.
 

@@ -514,6 +514,8 @@ async fn replay(db: &SqlitePool, cursor: i64) -> Result<Vec<Change>, sqlx::Error
 pub async fn events(
     State(db): State<SqlitePool>,
     Query(page): Query<Page>,
+    axum::Extension(auth): axum::Extension<crate::auth::Auth>,
+    axum::Extension(person): axum::Extension<Option<crate::auth::Person>>,
     headers: HeaderMap,
 ) -> Result<
     Sse<impl futures_core::Stream<Item = Result<Event, std::convert::Infallible>>>,
@@ -532,7 +534,12 @@ pub async fn events(
         return Err(StatusCode::BAD_REQUEST);
     }
     let stream = async_stream::stream! {
+    let mut checked=std::time::Instant::now();
     while let Ok(batch)=replay(&db,cursor).await{
+    if checked.elapsed().as_secs()>=10{
+    if !auth.active(&person).await{return;}
+    checked=std::time::Instant::now();
+    }
     let wait=batch.len()<100;
     for change in batch{
     cursor=change.id;

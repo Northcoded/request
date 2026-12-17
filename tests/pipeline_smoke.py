@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory() as temp:
                     QBIT_PASSWORD="test", SLSKD_URL=upstream, SLSKD_API_KEY="test")
     def start():
         return subprocess.Popen(["target/debug/request"], env=dict(os.environ, **{
-            "REQUEST_"+k: str(v) for k,v in settings.items()}))
+            "REQUEST_"+k: str(v) for k,v in dict(settings, AUTH="off").items()}))
     def call(path, data=None):
         request = urllib.request.Request("http://"+address+"/api/v1/"+path,
             data=json.dumps(data).encode() if data else None, headers={"Content-Type":"application/json"})

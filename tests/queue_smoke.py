@@ -15,7 +15,7 @@ def server(directory, enabled):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         address = "127.0.0.1:%d" % sock.getsockname()[1]
-    env = dict(os.environ, REQUEST_BIND=address, REQUEST_DATA_DIR=directory,
+    env = dict(os.environ, REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=directory,
                REQUEST_ENABLE_LAN_QUEUE=str(enabled).lower())
     process = subprocess.Popen(["target/debug/request"], env=env)
     try:
