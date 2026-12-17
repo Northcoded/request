@@ -436,6 +436,9 @@ pub async fn approved(
 static SEEN: OnceLock<Mutex<std::collections::HashMap<String, (String, Instant)>>> =
     OnceLock::new();
 pub fn direct_enabled() -> bool {
+    direct_configured() && crate::pipeline::problem().is_none()
+}
+pub(crate) fn direct_configured() -> bool {
     enabled()
         && crate::acquisition::enabled()
         && ["REQUEST_ENABLE_ACQUISITION", "REQUEST_ENABLE_BAY_DOWNLOADS"]

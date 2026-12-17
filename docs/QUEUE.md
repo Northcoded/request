@@ -47,3 +47,17 @@ Run python3 tests/bay_smoke.py after cargo build to exercise a simulated stall, 
 With Soulseek enabled in search preferences, choose Search Soulseek on a book result or a transferring, failed or cancelled AudiobookBay download. An empty book search also offers a direct search. The drawer tries the title and author with “audiobook” when it fits, then broadens the search if no likely recordings are found. Edit the words or try the title alone. M4B only and Available now filter the returned folders locally. A free upload slot can change after the search.
 
 Opening the drawer never changes a transfer. Choosing a folder asks for confirmation. Request checks the active torrent again and waits for a managed transfer to pause before submitting the selected folder. A stopped torrent stays stopped. If the pause cannot be confirmed, the folder is not queued. A failed Soulseek submission can leave the torrent paused. Resume it from Downloads if needed. Manual folder selections use the selected folder's metadata and remain separate from the torrent. No files are deleted by switching.
+
+## Waiting for services (schema 15)
+
+An unreachable service is not a failed download. Connection errors and rejected requests keep the job in its current state for up to 24 hours. Audiobookshelf indexing gets six hours. A transfer that its client no longer lists gets ten minutes. Request retries after 5 seconds at first, then settles at once a minute, and the row's `error` shows the reason. Waiting does not count toward the stalled transfer limit. Other errors still fail after four tries, and definite failures such as a bad checksum fail at once.
+
+GET /queue includes `problem` when a setting has turned downloads off. It names the setting and never its value.
+
+## Requesting a deleted book again
+
+A completed request normally returns the existing job. On a new request, or POST /activity/{job_id}/retry, Request asks Audiobookshelf about the imported item. Only a clear answer that the item is missing or removed allows a new attempt. The old entry leaves Downloads and its history stays in the database. If the library is unreachable or still lists the item, retry returns 409. Use **Manage download → Download again** in Downloads.
+
+Title and author matching ignores case, punctuation and spacing between initials. J.R.R. Tolkien, J. R. R. Tolkien and JRR Tolkien are one author. A different list of authors remains a different identity.
+
+Run python3 tests/resilience_smoke.py after cargo build to check these behaviors with local fixtures.

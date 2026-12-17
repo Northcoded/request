@@ -343,6 +343,7 @@
   };
   type Snapshot = {
     enabled: boolean;
+    problem?: string | null;
     cursor: number;
     counts: Record<string, number>;
     requests: Job[];
@@ -553,7 +554,9 @@
             {body:j.title,tag:"request-"+j.job_id,icon:"/request-192.png"}).catch(()=>{});
         }
       }
+      const restored = !!queue?.problem && !data.problem;
       queue = data;
+      if (restored) providerLoad = loadProviders();
       if (initialize) void startShelves();
       if (!data.enabled) {
         source?.close();
@@ -791,6 +794,8 @@
   const canBay = $derived(prefs.bay && directBay);
   async function downloadBook(book: Book) {
     if (busy) return;
+    if (!window.confirm("Download “" + book.title + "”? Confirm you have permission to download this recording." +
+      (canBay ? " If a torrent is used, it can also share the files from your internet connection." : ""))) return;
     if (dialog.open) dialog.close();
     busy = true;
     failedBook=undefined;
@@ -1002,8 +1007,14 @@
     if(job.error==="qBittorrent login failed")return "qBittorrent couldn’t sign in on this attempt. Check Test login in Settings.";
     if (job.error === "Transfer failed")
       return "The download client reported a failed transfer. Restart it or search for a different recording.";
-    if (job.error === "Client connection failed")
-      return "Request lost contact with the service. Check its address and network connection.";
+    if (["Client connection failed","qBittorrent connection failed","Service rejected request","slskd rejected transfer lookup"].includes(job.error ?? ""))
+      return job.state === "failed"
+        ? "A service was unavailable for too long. Check its address and network connection, then restart."
+        : "A service isn’t responding. Request will keep trying for up to a day.";
+    if (job.error === "Awaiting Audiobookshelf indexing")
+      return job.state === "failed"
+        ? "Audiobookshelf never listed this book. The files are saved. Check its library folder, then restart."
+        : "Audiobookshelf hasn’t listed this book yet. Request will keep checking for up to six hours.";
     if (job.error === "Audio verification failed")
       return "A track could not be read. Check the files or try another recording.";
     return job.error;
@@ -1028,6 +1039,23 @@
           : "Remove this entry from Downloads? Library files will be kept.";
     if (window.confirm(question))
       void mutate("queue/jobs/" + job.job_id + "/" + command);
+  }
+  async function downloadAgain(job: Job) {
+    if (busy || !window.confirm("Download “" + job.title + "” again? This only works if the book was deleted from Audiobookshelf. Confirm you have permission to download this recording.")) return;
+    busy = true;
+    notice = "";
+    try {
+      await api("activity/" + job.job_id + "/retry", {});
+      delete libraryChecks[job.job_id];
+      notice = "Requested again.";
+    } catch (e) {
+      libraryChecks[job.job_id] = e instanceof Error && e.message.startsWith("This request has changed")
+        ? "Audiobookshelf still lists this book, or couldn’t be checked. Delete it there first."
+        : message(e);
+    } finally {
+      await refresh();
+      busy = false;
+    }
   }
   function searchAgain(job: Job) {
     advanced = false;
@@ -1118,6 +1146,17 @@
     }
   }
   let providerLoad: Promise<void> | undefined;
+  function loadProviders() {
+    return api("providers")
+      .then((items: { id: string; discovery: boolean }[]) => {
+        soulEnabled = items.some((i) => i.id === "slskd" && i.discovery);
+        directSoul = items.some((i) => i.id === "soul-download" && i.discovery);
+        bayEnabled = items.some((i) => i.id === "audiobookbay" && i.discovery);
+        directBay = items.some((i) => i.id === "bay-download" && i.discovery);
+        if (selected === "Home" && !shelfVersion) void browse("trending");
+      })
+      .catch(() => {});
+  }
   let bayEnabled = $state(false);
   let alerts = $state(false);
   let worker: ServiceWorkerRegistration | undefined;
@@ -1155,15 +1194,7 @@
     } catch {
       saved = "Using default providers.";
     }
-    providerLoad = api("providers")
-      .then((items: { id: string; discovery: boolean }[]) => {
-        soulEnabled = items.some((i) => i.id === "slskd" && i.discovery);
-        directSoul = items.some((i) => i.id === "soul-download" && i.discovery);
-        bayEnabled = items.some((i) => i.id === "audiobookbay" && i.discovery);
-        directBay = items.some((i) => i.id === "bay-download" && i.discovery);
-        if (selected === "Home" && !shelfVersion) void browse("trending");
-      })
-      .catch(() => {});
+    providerLoad = loadProviders();
     void refresh();
     const syncTimer = setInterval(() => {
       if (!document.hidden && queue?.enabled) void refreshCollection();
@@ -1900,6 +1931,9 @@
   <div class="waiting" role="status"><RefreshCw size={18}/>{label}</div>
 {/snippet}
 {#snippet warning()}
+  {#if queue?.problem}<div role="status" class="warning">
+      <AlertCircle size={19} /><span>Downloads are off. {queue.problem}. Everything else still works.</span>
+    </div>{/if}
   {#if queueError}<div role="alert" class="warning">
       <AlertCircle size={19} /><span>
         {queueError}
@@ -2687,6 +2721,7 @@
                 <button disabled={syncing || checkingJob!=null} onclick={()=>verifyImport(job)}>
                   {checkingJob===job.job_id ? "Checking library…" : "Verify in Audiobookshelf"}
                 </button>
+                <button disabled={busy} onclick={()=>downloadAgain(job)}>Download again</button>
               {/if}
               <button
                 aria-expanded={!!history[job.job_id]}

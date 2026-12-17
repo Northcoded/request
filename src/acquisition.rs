@@ -277,8 +277,9 @@ pub(crate) async fn insert_book(
     if title.is_empty() || title.len() > 500 {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = db.begin().await.map_err(internal)?;
     let identity = author.as_ref().map(|a| crate::library::identity(title, a));
+    release_deleted(db, provider, key, identity.as_deref()).await?;
+    let mut tx = db.begin().await.map_err(internal)?;
     // Serialize concurrent selections before looking for an active copy on another peer.
     sqlx::query("INSERT INTO media_requests(provider,external_id,title,book_author,book_identity) VALUES (?,?,?,?,?) ON CONFLICT(provider,external_id) DO NOTHING")
  .bind(provider).bind(key).bind(title).bind(&author).bind(&identity).execute(&mut *tx).await.map_err(internal)?;
@@ -287,7 +288,7 @@ pub(crate) async fn insert_book(
         return Ok(Json(existing));
     }
     if let Some(identity) = identity {
-        let rows=sqlx::query_as::<_,Row>(&format!("{ROWS} WHERE r.book_author IS NOT NULL AND (r.book_identity=? OR r.book_identity IS NULL) AND j.state NOT IN ('failed','cancelled') ORDER BY j.id DESC"))
+        let rows=sqlx::query_as::<_,Row>(&format!("{ROWS} WHERE r.book_author IS NOT NULL AND (r.book_identity=? OR r.book_identity IS NULL) AND j.state NOT IN ('failed','cancelled') AND j.gone=0 ORDER BY j.id DESC"))
             .bind(&identity).fetch_all(&mut *tx).await.map_err(internal)?;
         if let Some(existing) = rows.into_iter().find(|r| {
             crate::library::identity(&r.title, r.book_author.as_deref().unwrap_or_default())
@@ -311,13 +312,15 @@ pub(crate) async fn insert_book(
             .map_err(internal)?;
     sqlx::query("INSERT INTO acquisition_jobs(request_id,attempt,fingerprint,listing,manual_selection,one_click)
  SELECT ?,(SELECT count(*) FROM acquisition_jobs WHERE request_id=?),?,?,?,?
- WHERE NOT EXISTS (SELECT 1 FROM acquisition_jobs WHERE request_id=? AND state NOT IN ('cancelled','failed'))")
+ WHERE NOT EXISTS (SELECT 1 FROM acquisition_jobs WHERE request_id=? AND state NOT IN ('cancelled','failed') AND gone=0)")
  .bind(id).bind(id).bind(pin.as_ref().map(|p|&p.0)).bind(pin.as_ref().map(|p|&p.1).filter(|u|!u.is_empty())).bind(pin.is_some()).bind(author.is_some()).bind(id).execute(&mut *tx).await.map_err(internal)?;
-    sqlx::query("UPDATE acquisition_jobs SET removed=0 WHERE request_id=? AND state='completed'")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
+    sqlx::query(
+        "UPDATE acquisition_jobs SET removed=0 WHERE request_id=? AND state='completed' AND gone=0",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
     let row = sqlx::query_as::<_, Row>(&format!("{ROWS} WHERE r.id=? ORDER BY j.id DESC LIMIT 1"))
         .bind(id)
         .fetch_one(&mut *tx)
@@ -341,11 +344,36 @@ pub(crate) async fn insert_book(
     Ok(Json(row))
 }
 
+/// A finished book blocks new copies only while Audiobookshelf still has it.
+/// Keep the block when the library cannot give a clear answer.
+async fn release_deleted(
+    db: &SqlitePool,
+    provider: &str,
+    key: &str,
+    identity: Option<&str>,
+) -> Result<(), StatusCode> {
+    let finished: Vec<(i64, String, String, Option<String>, bool)> = sqlx::query_as("SELECT j.id,j.item_id,r.title,r.book_author,r.provider=? AND r.external_id=? FROM acquisition_jobs j JOIN media_requests r ON r.id=j.request_id WHERE j.state='completed' AND j.gone=0 AND j.item_id IS NOT NULL")
+        .bind(provider).bind(key).fetch_all(db).await.map_err(internal)?;
+    for (id, item, title, author, same) in finished {
+        let matching = same
+            || author
+                .is_some_and(|a| Some(crate::library::identity(&title, &a).as_str()) == identity);
+        if matching && crate::pipeline::item_deleted(&item).await {
+            sqlx::query("UPDATE acquisition_jobs SET gone=1,removed=1 WHERE id=?")
+                .bind(id)
+                .execute(db)
+                .await
+                .map_err(internal)?;
+        }
+    }
+    Ok(())
+}
+
 const RETRY:&str="INSERT INTO acquisition_jobs(request_id,attempt,fingerprint,listing,manual_selection,transfer_key)
  SELECT request_id,(SELECT count(*) FROM acquisition_jobs WHERE request_id=j.request_id),CASE WHEN manual_selection THEN fingerprint END,listing,manual_selection,transfer_key
- FROM acquisition_jobs j WHERE id=? AND state IN ('cancelled','failed')
+ FROM acquisition_jobs j WHERE id=? AND (state IN ('cancelled','failed') OR state='completed' AND gone=1)
  AND id=(SELECT max(id) FROM acquisition_jobs WHERE request_id=j.request_id)
- AND NOT EXISTS(SELECT 1 FROM acquisition_jobs WHERE request_id=j.request_id AND state='completed')";
+ AND NOT EXISTS(SELECT 1 FROM acquisition_jobs WHERE request_id=j.request_id AND state='completed' AND gone=0)";
 const CANCEL: &str = "UPDATE acquisition_jobs SET state='cancelled',updated_at=unixepoch() WHERE id=? AND state='requested'";
 async fn change(db: &SqlitePool, sql: &str, id: i64) -> StatusCode {
     match sqlx::query(sql).bind(id).execute(db).await {
@@ -359,6 +387,11 @@ pub async fn retry(
     Path(id): Path<i64>,
 ) -> Result<StatusCode, StatusCode> {
     guard()?;
+    let target: Option<(String, String)> = sqlx::query_as("SELECT r.provider,r.external_id FROM media_requests r JOIN acquisition_jobs j ON j.request_id=r.id WHERE j.id=?")
+        .bind(id).fetch_optional(&db).await.map_err(internal)?;
+    if let Some((provider, key)) = target {
+        release_deleted(&db, &provider, &key, None).await?;
+    }
     Ok(change(&db, RETRY, id).await)
 }
 pub async fn cancel_job(
@@ -413,6 +446,8 @@ pub async fn activity(State(db): State<SqlitePool>, Query(page): Query<Page>) ->
 #[derive(Serialize)]
 pub struct Snapshot {
     enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    problem: Option<String>,
     cursor: i64,
     counts: std::collections::BTreeMap<String, i64>,
     requests: Vec<Row>,
@@ -421,6 +456,7 @@ pub async fn snapshot(State(db): State<SqlitePool>) -> Api<Snapshot> {
     if !enabled() {
         return Ok(Json(Snapshot {
             enabled: false,
+            problem: None,
             cursor: 0,
             counts: Default::default(),
             requests: vec![],
@@ -436,6 +472,7 @@ pub async fn snapshot(State(db): State<SqlitePool>) -> Api<Snapshot> {
     tx.commit().await.map_err(internal)?;
     Ok(Json(Snapshot {
         enabled: true,
+        problem: crate::pipeline::problem(),
         cursor,
         counts,
         requests,
@@ -578,6 +615,27 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(pinned, "chosen");
+    }
+    #[tokio::test]
+    async fn only_a_deleted_book_can_be_requested_again() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!().run(&db).await.unwrap();
+        let first = enqueue(&db, book()).await.unwrap().0.job_id;
+        sqlx::query("UPDATE acquisition_jobs SET state='completed',item_id='x'")
+            .execute(&db)
+            .await
+            .unwrap();
+        // No Audiobookshelf address here, so there is no proof of deletion.
+        assert_eq!(enqueue(&db, book()).await.unwrap().0.job_id, first);
+        assert_eq!(change(&db, RETRY, first).await, StatusCode::CONFLICT);
+        sqlx::query("UPDATE acquisition_jobs SET gone=1")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(change(&db, RETRY, first).await, StatusCode::NO_CONTENT);
+        let next = enqueue(&db, book()).await.unwrap().0;
+        assert_eq!((next.state.as_str(), next.attempt), ("requested", 1));
+        assert_ne!(next.job_id, first);
     }
     #[tokio::test]
     async fn preserves_attempts_and_replays_only_missed_events() {
