@@ -25,6 +25,11 @@ Keep the server's address, hardware, published ports and folder layout out of th
 ## Required operational features
 Readiness /readyz, liveness /healthz, graceful shutdown, migration backup before irreversible upgrades, export/restore with documented integrity checks, per-integration test buttons, bounded worker concurrency and logging. Image contains only needed runtime dependencies (FFprobe/FFmpeg if enabled). Health endpoint does not imply providers are healthy.
 
+### Startup and shutdown
+A wrong or missing download setting turns downloads off and leaves browsing, the queue and the library available. The app and the container log name the setting to fix, without its value. Request checks again every 30 seconds, so a folder mounted late needs no restart. A changed environment variable still needs the container recreated. The web port, data folder and database remain required.
+
+On SIGTERM Request finishes its current download pass and exits within about eight seconds. An unfinished file check or conversion starts over from private staging on the next start.
+
 ## Environment variables (draft)
 REQUEST_BASE_URL, REQUEST_BIND, REQUEST_DATA_DIR, REQUEST_CACHE_DIR, REQUEST_STAGING_DIR, REQUEST_DATABASE_URL, REQUEST_OIDC_ISSUER, REQUEST_OIDC_CLIENT_ID, REQUEST_OIDC_CLIENT_SECRET, REQUEST_COOKIE_SECRET, REQUEST_TRUSTED_PROXY_CIDRS, REQUEST_LOG_LEVEL, REQUEST_AI_ENABLED, REQUEST_OLLAMA_URL, REQUEST_OLLAMA_MODEL. Provider credentials should be configured through admin-only encrypted secret storage or secrets files, not checked-in Compose.
 
