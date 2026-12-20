@@ -168,8 +168,9 @@ pub(crate) struct NewTransfer {
     rights: String,
     authorized: bool,
 }
+type TransferRow = (i64, String, String, String, String, Option<i64>, Option<String>);
 async fn transfer(db: &SqlitePool, id: i64) -> Result<Value, StatusCode> {
-    let row: Option<(i64, String, String, String, String, Option<i64>, Option<String>)> =
+    let row: Option<TransferRow> =
         sqlx::query_as("SELECT id,title,media_type,fingerprint,state,remote_id,error FROM debrid_transfers WHERE id=?")
         .bind(id).fetch_optional(db).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
