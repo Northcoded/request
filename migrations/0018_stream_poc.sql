@@ -12,9 +12,14 @@ CREATE TABLE stream_movies (
     state TEXT NOT NULL CHECK(state IN ('preparing','available','repairing','failed','removed')),
     jellyfin_item_id TEXT,
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-    updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
-    UNIQUE(transfer_id,file_id),
-    UNIQUE(title_key,release_year)
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
+-- Removal must not permanently prevent a legitimate re-request.
+CREATE UNIQUE INDEX stream_movies_active_source
+    ON stream_movies(transfer_id,file_id)
+    WHERE state NOT IN ('removed','failed');
+CREATE UNIQUE INDEX stream_movies_active_title
+    ON stream_movies(title_key,release_year)
+    WHERE state NOT IN ('removed','failed');
 CREATE INDEX stream_movies_state ON stream_movies(state,updated_at);
 UPDATE app_metadata SET value='18' WHERE key='schema_generation';

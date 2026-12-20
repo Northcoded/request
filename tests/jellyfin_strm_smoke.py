@@ -172,6 +172,12 @@ with tempfile.TemporaryDirectory() as temp:
         assert unrelated.read_text() == "leave unchanged"
         redirect(bind,parsed.path,expected=404)
         assert api(base,publish + "/%d" % added["id"],status=410) is None
+        # A removed entry must not block a subsequent authorized re-request.
+        again = api(base,publish,"POST",movie,201)
+        assert again["id"] != added["id"]
+        assert len(list(movies.rglob("*.strm"))) == 1
+        api(base,publish + "/%d" % again["id"],"DELETE",status=204)
+        assert unrelated.read_text() == "leave unchanged"
         print("STRM POC smoke passed: matching, dedupe, file scope, redirect, refresh, Jellyfin match, removal")
     finally:
         process.terminate()
