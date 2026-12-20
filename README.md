@@ -8,6 +8,10 @@ This development branch supports catalog discovery, a shared request queue and o
 
 [Arcane download setup](docs/AUDIOBOOKBAY.md) · [Cover credits](docs/COVERS.md)
 
+## TorBox experiment
+
+The disabled-by-default TorBox transfer API is an experimental building block, not yet a Jellyfin or Audiobookshelf integration. See [docs/DEBRID.md](docs/DEBRID.md).
+
 ## Product direction
 
 - Discover and request films, television, audiobooks and music in one place.

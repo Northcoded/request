@@ -50,6 +50,12 @@ pub async fn providers(
             acquisition: c.has("local"),
         },
         Provider {
+            id: "torbox",
+            name: "TorBox remote transfers (experimental)",
+            discovery: false,
+            acquisition: crate::debrid::configured(),
+        },
+        Provider {
             id: "qbittorrent",
             name: "qBittorrent",
             discovery: c.has("qbittorrent"),

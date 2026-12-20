@@ -4,6 +4,7 @@ mod auth;
 mod bookmarks;
 mod catalog;
 mod discovery;
+mod debrid;
 mod engines;
 mod integrations;
 mod library;
@@ -116,6 +117,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/activity/{id}/history", get(acquisition::history))
         .route("/api/v1/engines", get(engines::status))
         .route("/api/v1/providers", get(acquisition::providers))
+        .route("/api/v1/debrid/capabilities", get(debrid::capabilities))
+        .route("/api/v1/debrid/transfers", get(debrid::list).post(debrid::create))
+        .route("/api/v1/debrid/transfers/{id}", get(debrid::inspect))
+        .route("/api/v1/debrid/transfers/{id}/files/{file}", get(debrid::resolve))
+        .route("/api/v1/debrid/transfers/{id}/delete", axum::routing::post(debrid::delete))
         .route(
             "/api/v1/audiobooks/audiobookbay/approved",
             get(audiobookbay::approved).post(acquisition::download_listing),
