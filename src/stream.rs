@@ -101,14 +101,13 @@ fn scoped_network_base(setting: &str) -> Result<Url, StatusCode> {
 fn playback_base() -> Result<Url, StatusCode> {
     scoped_network_base("REQUEST_STREAM_BASE_URL")
 }
-fn jellyfin_path(root: &Path) -> Result<PathBuf, StatusCode> {
+fn jellyfin_path(_root: &Path) -> Result<PathBuf, StatusCode> {
     let raw = std::env::var("REQUEST_JELLYFIN_MOVIES_PATH")
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let path = PathBuf::from(raw);
     if !path.is_absolute() || path == Path::new("/") {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
-    let _ = root;
     Ok(path)
 }
 struct Jellyfin {
@@ -256,26 +255,42 @@ pub(crate) async fn status(
     RoutePath(id): RoutePath<i64>,
 ) -> Result<Json<Value>, StatusCode> {
     guard()?;
-    let entry = record(&db,id).await?;
+    let entry = record(&db, id).await?;
     if entry["state"] == "removed" { return Err(StatusCode::GONE); }
-    if entry["state"] != "failed" {
-        let path: String = sqlx::query_scalar("SELECT file_path FROM stream_movies WHERE id=?")
+    if entry["state"] == "failed" { return Ok(Json(entry)); }
+    let info: (String, i64) =
+        sqlx::query_as("SELECT file_path,file_id FROM stream_movies WHERE id=?")
             .bind(id).fetch_one(&db).await.map_err(|_| DB)?;
-        if !path.is_empty() {
-            let local = PathBuf::from(path);
-            let movies = root("REQUEST_STREAM_MOVIES_DIR")?;
-            if local.starts_with(&movies) && local.is_file() {
-                if let Ok(jellyfin) = Jellyfin::new(&movies) {
-                    if let Ok(Some(jellyfin_id)) = jellyfin.find(&local,&movies).await {
-                        sqlx::query("UPDATE stream_movies SET state='available',jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed')")
-                            .bind(jellyfin_id).bind(id).execute(&db).await.map_err(|_| DB)?;
-                    }
-                }
-            } else {
-                sqlx::query("UPDATE stream_movies SET state='repairing',updated_at=unixepoch() WHERE id=? AND state!='removed'")
-                    .bind(id).execute(&db).await.map_err(|_| DB)?;
+    let (file_path, file_id) = info;
+    if !file_path.is_empty() {
+        let local = PathBuf::from(file_path);
+        let movies = root("REQUEST_STREAM_MOVIES_DIR")?;
+        let found = if local.parent().and_then(Path::parent) == Some(movies.as_path())
+            && local.symlink_metadata().is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+            && local.parent().and_then(|p| p.canonicalize().ok()).as_deref() == local.parent()
+        {
+            match Jellyfin::new(&movies) {
+                Ok(jellyfin) => jellyfin.find(&local,&movies).await,
+                Err(error) => Err(error),
             }
-        }
+        } else {
+            Err(StatusCode::CONFLICT)
+        };
+        let (next, jellyfin_id) = match found {
+            Ok(Some(id_in_jellyfin)) => {
+                if crate::debrid::video_file_name(&db,entry["transfer_id"].as_i64()
+                    .ok_or(DB)?,file_id).await.is_ok() {
+                    ("available", Some(id_in_jellyfin))
+                } else {
+                    ("repairing", None)
+                }
+            }
+            Ok(None) if entry["state"] == "preparing" => ("preparing", None),
+            Ok(None) | Err(_) => ("repairing", None),
+        };
+        sqlx::query("UPDATE stream_movies SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed')")
+            .bind(next).bind(jellyfin_id).bind(id)
+            .execute(&db).await.map_err(|_| DB)?;
     }
     Ok(Json(record(&db,id).await?))
 }
@@ -332,9 +347,12 @@ pub(crate) async fn remove(
     let dir = root("REQUEST_STREAM_MOVIES_DIR")?;
     let path = PathBuf::from(file_path);
     let parent = path.parent().ok_or(StatusCode::CONFLICT)?;
+    let parent_meta = parent.symlink_metadata().map_err(|_| StatusCode::CONFLICT)?;
+    let file_meta = path.symlink_metadata().map_err(|_| StatusCode::CONFLICT)?;
     if parent.parent() != Some(dir.as_path())
-        || path.symlink_metadata().map_err(|_| StatusCode::CONFLICT)?
-            .file_type().is_symlink()
+        || !parent_meta.is_dir() || parent_meta.file_type().is_symlink()
+        || parent.canonicalize().ok().as_deref() != Some(parent)
+        || !file_meta.is_file() || file_meta.file_type().is_symlink()
     {
         return Err(StatusCode::CONFLICT);
     }
