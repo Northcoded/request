@@ -105,11 +105,10 @@ fn jellyfin_path(root: &Path) -> Result<PathBuf, StatusCode> {
     let raw = std::env::var("REQUEST_JELLYFIN_MOVIES_PATH")
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let path = PathBuf::from(raw);
-    if !path.is_absolute() || path == Path::new("/") || path == root {
-        // A shared identical path is valid, but must still be absolute.
-        if path == root { return Ok(path); }
+    if !path.is_absolute() || path == Path::new("/") {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
+    let _ = root;
     Ok(path)
 }
 struct Jellyfin {
@@ -134,7 +133,7 @@ impl Jellyfin {
     async fn refresh(&self) -> Result<(), StatusCode> {
         let url = self.base.join("Library/Refresh").map_err(|_| BAD_UPSTREAM)?;
         let response = self.http.post(url)
-            .header("X-Emby-Token", &self.key)
+            .header("X-Emby-Token", self.key.as_str())
             .send().await.map_err(|_| BAD_UPSTREAM)?;
         if !response.status().is_success() { return Err(BAD_UPSTREAM); }
         Ok(())
@@ -158,7 +157,7 @@ impl Jellyfin {
             let data: Value = response.json().await.map_err(|_| BAD_UPSTREAM)?;
             let items = data["Items"].as_array().ok_or(BAD_UPSTREAM)?;
             for item in items {
-                if item["Path"].as_str() == Some(&expected) {
+                if item["Path"].as_str() == Some(expected.as_str()) {
                     return item["Id"].as_str().map(ToOwned::to_owned)
                         .map(Some).ok_or(BAD_UPSTREAM);
                 }
@@ -177,8 +176,9 @@ pub(crate) struct PublishMovie {
     year: i64,
     authorized: bool,
 }
+type MovieRow = (i64, i64, String, i64, String, Option<String>);
 async fn record(db: &SqlitePool, id: i64) -> Result<Value, StatusCode> {
-    let value: Option<(i64, i64, String, i64, String, Option<String>)> = sqlx::query_as(
+    let value: Option<MovieRow> = sqlx::query_as(
         "SELECT id,transfer_id,title,release_year,state,jellyfin_item_id FROM stream_movies WHERE id=?"
     ).bind(id).fetch_optional(db).await.map_err(|_| DB)?;
     let (id,transfer_id,title,year,state,jellyfin_item_id) =
@@ -361,8 +361,7 @@ mod tests {
     #[test]
     fn token_scope_and_names() {
         assert!(!is_capability_path("/stream/abc"));
-        assert!(!is_capability_path("/stream/".to_owned().as_str()));
-        assert!(!is_capability_path("/stream/".to_owned().as_str()));
+        assert!(!is_capability_path("/stream/"));
         assert!(is_capability_path(&format!("/stream/{}", "a".repeat(43))));
         assert_eq!(safe_name("../movie"),None);
         assert_eq!(safe_name("A/B"),Some("A_B".into()));
