@@ -45,6 +45,10 @@ jobs:
           npm ci --no-audit --no-fund
           npm run check
           npm run build
+      - name: Audiobook fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
       - name: Browser test dependencies
         run: |
           python3 -m pip install playwright
