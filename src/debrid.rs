@@ -22,30 +22,36 @@ pub(crate) fn configured() -> bool {
     enabled() && std::env::var("REQUEST_TORBOX_API_KEY").is_ok_and(|s| !s.trim().is_empty())
 }
 fn guard() -> Result<(), StatusCode> {
-    if enabled() { Ok(()) } else { Err(StatusCode::FORBIDDEN) }
+    if enabled() {
+        Ok(())
+    } else {
+        Err(StatusCode::FORBIDDEN)
+    }
 }
 fn valid_text(s: &str, max: usize) -> bool {
     !s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control)
 }
 fn info_hash(s: &str) -> Option<String> {
-    (s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| s.to_ascii_lowercase())
+    (s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())).then(|| s.to_ascii_lowercase())
 }
 fn api_url() -> Result<Url, StatusCode> {
     let raw = std::env::var("REQUEST_TORBOX_API_URL").unwrap_or_else(|_| API.into());
     let url = Url::parse(&raw).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     if raw != API {
         let bind = std::env::var("REQUEST_BIND").unwrap_or_default();
-        let loopback = bind.starts_with("127.0.0.1:")
-            && std::env::var("REQUEST_AUTH").as_deref() == Ok("off");
-        let local = url.host_str().is_some_and(|h|
-            h.parse::<IpAddr>().ok().is_some_and(|ip| ip.is_loopback()));
+        let loopback =
+            bind.starts_with("127.0.0.1:") && std::env::var("REQUEST_AUTH").as_deref() == Ok("off");
+        let local = url
+            .host_str()
+            .is_some_and(|h| h.parse::<IpAddr>().ok().is_some_and(|ip| ip.is_loopback()));
         if !loopback || !local || url.scheme() != "http" || url.path() != "/" {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
     }
-    if url.query().is_some() || url.fragment().is_some()
-        || !url.username().is_empty() || url.password().is_some()
+    if url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
     {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
@@ -59,8 +65,8 @@ struct TorBox {
 impl TorBox {
     fn new() -> Result<Self, StatusCode> {
         guard()?;
-        let key = std::env::var("REQUEST_TORBOX_API_KEY")
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let key =
+            std::env::var("REQUEST_TORBOX_API_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         if key.is_empty() || key.len() > 1024 {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
@@ -68,7 +74,8 @@ impl TorBox {
             http: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(20))
-                .build().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                .build()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             base: api_url()?,
             key,
         })
@@ -101,9 +108,13 @@ impl TorBox {
         if status.is_server_error() {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
-        if !status.is_success() { return Err(UPSTREAM); }
+        if !status.is_success() {
+            return Err(UPSTREAM);
+        }
         let value: Value = serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?;
-        if value["success"] != true { return Err(UPSTREAM); }
+        if value["success"] != true {
+            return Err(UPSTREAM);
+        }
         Ok(value["data"].clone())
     }
     async fn submit(&self, hash: &str) -> Result<i64, StatusCode> {
@@ -112,37 +123,55 @@ impl TorBox {
             .text("seed", "3")
             .text("add_only_if_cached", "true")
             .text("details", "true");
-        let response = self.http
+        let response = self
+            .http
             .post(self.endpoint("v1/api/torrents/createtorrent")?)
-            .bearer_auth(&self.key).multipart(form)
-            .send().await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
+            .bearer_auth(&self.key)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
         let data = Self::decode(response).await?;
-        data["torrent_id"].as_i64()
+        data["torrent_id"]
+            .as_i64()
             .or_else(|| data["details"]["id"].as_i64())
-            .filter(|id| *id > 0).ok_or(UPSTREAM)
+            .filter(|id| *id > 0)
+            .ok_or(UPSTREAM)
     }
     async fn item(&self, id: i64) -> Result<Value, StatusCode> {
-        let response = self.http
+        let response = self
+            .http
             .get(self.endpoint("v1/api/torrents/myitem")?)
             .bearer_auth(&self.key)
             .query(&[("id", id.to_string()), ("bypass_cache", "true".into())])
-            .send().await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
+            .send()
+            .await
+            .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
         let item = Self::decode(response).await?;
-        if item.is_null() { return Err(StatusCode::NOT_FOUND); }
-        if item["id"].as_i64() != Some(id) { return Err(UPSTREAM); }
+        if item.is_null() {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        if item["id"].as_i64() != Some(id) {
+            return Err(UPSTREAM);
+        }
         Ok(item)
     }
     async fn file_link(&self, id: i64, file: i64) -> Result<String, StatusCode> {
-        let response = self.http
+        let response = self
+            .http
             .get(self.endpoint("v1/api/torrents/requestdl")?)
             .bearer_auth(&self.key)
             .query(&[("torrent_id", id), ("file_id", file)])
-            .send().await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
+            .send()
+            .await
+            .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
         let data = Self::decode(response).await?;
         let raw = data.as_str().ok_or(UPSTREAM)?;
         let url = Url::parse(raw).map_err(|_| UPSTREAM)?;
-        if url.scheme() != "https" || url.host_str().is_none()
-            || !url.username().is_empty() || url.password().is_some()
+        if url.scheme() != "https"
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
             || url.host_str().is_some_and(|h| h.parse::<IpAddr>().is_ok())
             || raw.contains(&self.key)
         {
@@ -151,11 +180,14 @@ impl TorBox {
         Ok(raw.into())
     }
     async fn remove(&self, id: i64) -> Result<(), StatusCode> {
-        let response = self.http
+        let response = self
+            .http
             .post(self.endpoint("v1/api/torrents/controltorrent")?)
             .bearer_auth(&self.key)
             .json(&json!({"torrent_id":id,"operation":"delete"}))
-            .send().await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
+            .send()
+            .await
+            .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
         Self::decode(response).await?;
         Ok(())
     }
@@ -169,27 +201,44 @@ pub(crate) struct NewTransfer {
     rights: String,
     authorized: bool,
 }
-type TransferRow = (i64, String, String, String, String, Option<i64>, Option<String>);
+type TransferRow = (
+    i64,
+    String,
+    String,
+    String,
+    String,
+    Option<i64>,
+    Option<String>,
+);
 async fn transfer(db: &SqlitePool, id: i64) -> Result<Value, StatusCode> {
     let row: Option<TransferRow> =
         sqlx::query_as("SELECT id,title,media_type,fingerprint,state,remote_id,error FROM debrid_transfers WHERE id=?")
         .bind(id).fetch_optional(db).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let (id,title,media_type,fingerprint,state,remote_id,error) = row.ok_or(StatusCode::NOT_FOUND)?;
-    Ok(json!({"id":id,"title":title,"media_type":media_type,"fingerprint":fingerprint,
-        "state":state,"remote_id":remote_id,"error":error}))
+    let (id, title, media_type, fingerprint, state, remote_id, error) =
+        row.ok_or(StatusCode::NOT_FOUND)?;
+    Ok(
+        json!({"id":id,"title":title,"media_type":media_type,"fingerprint":fingerprint,
+        "state":state,"remote_id":remote_id,"error":error}),
+    )
 }
 pub(crate) async fn capabilities() -> Json<Value> {
-    Json(json!({"provider":"torbox","enabled":enabled(),"configured":configured(),
-        "torrents":configured(),"usenet":false,"playback":false}))
+    Json(
+        json!({"provider":"torbox","enabled":enabled(),"configured":configured(),
+        "torrents":configured(),"usenet":false,"playback":false}),
+    )
 }
 pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>>, StatusCode> {
     guard()?;
-    let ids: Vec<i64> = sqlx::query_scalar(
-        "SELECT id FROM debrid_transfers ORDER BY id DESC LIMIT 100"
-    ).fetch_all(&db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let ids: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM debrid_transfers ORDER BY id DESC LIMIT 100")
+            .fetch_all(&db)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut result = Vec::with_capacity(ids.len());
-    for id in ids { result.push(transfer(&db, id).await?); }
+    for id in ids {
+        result.push(transfer(&db, id).await?);
+    }
     Ok(Json(result))
 }
 pub(crate) async fn create(
@@ -197,9 +246,12 @@ pub(crate) async fn create(
     Json(input): Json<NewTransfer>,
 ) -> Result<(StatusCode, Json<Value>), StatusCode> {
     guard()?;
-    if !input.authorized { return Err(StatusCode::FORBIDDEN); }
+    if !input.authorized {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let hash = info_hash(&input.hash).ok_or(StatusCode::BAD_REQUEST)?;
-    if !valid_text(&input.title, 300) || !valid_text(&input.rights, 500)
+    if !valid_text(&input.title, 300)
+        || !valid_text(&input.rights, 500)
         || !matches!(input.media_type.as_str(), "audiobook" | "movie" | "tv")
     {
         return Err(StatusCode::BAD_REQUEST);
@@ -209,47 +261,80 @@ pub(crate) async fn create(
     // Claim first. If submission times out, never send the magnet twice.
     let inserted = sqlx::query(
         "INSERT INTO debrid_transfers(title,media_type,fingerprint,rights,state)
-         VALUES(?,?,?,?,'submitting') ON CONFLICT(fingerprint) DO NOTHING"
+         VALUES(?,?,?,?,'submitting') ON CONFLICT(fingerprint) DO NOTHING",
     )
-    .bind(&input.title).bind(&input.media_type)
-    .bind(&fingerprint).bind(&input.rights)
-    .execute(&db).await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if inserted.rows_affected() == 0 { return Err(StatusCode::CONFLICT); }
+    .bind(&input.title)
+    .bind(&input.media_type)
+    .bind(&fingerprint)
+    .bind(&input.rights)
+    .execute(&db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if inserted.rows_affected() == 0 {
+        return Err(StatusCode::CONFLICT);
+    }
     let id = inserted.last_insert_rowid();
     match client.submit(&hash).await {
         Ok(remote) => {
             sqlx::query("UPDATE debrid_transfers SET state='queued',remote_id=?,updated_at=unixepoch() WHERE id=?")
                 .bind(remote).bind(id).execute(&db).await
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        },
+        }
         Err(status) => {
             let state = if status == StatusCode::GATEWAY_TIMEOUT
-                || status == StatusCode::SERVICE_UNAVAILABLE || status == UPSTREAM
-            { "uncertain" } else { "failed" };
-            sqlx::query("UPDATE debrid_transfers SET state=?,error=?,updated_at=unixepoch() WHERE id=?")
-                .bind(state).bind(status.as_str()).bind(id).execute(&db).await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                || status == StatusCode::SERVICE_UNAVAILABLE
+                || status == UPSTREAM
+            {
+                "uncertain"
+            } else {
+                "failed"
+            };
+            sqlx::query(
+                "UPDATE debrid_transfers SET state=?,error=?,updated_at=unixepoch() WHERE id=?",
+            )
+            .bind(state)
+            .bind(status.as_str())
+            .bind(id)
+            .execute(&db)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             return Err(status);
         }
     }
-    Ok((StatusCode::CREATED, Json(transfer(&db,id).await?)))
+    Ok((StatusCode::CREATED, Json(transfer(&db, id).await?)))
 }
 pub(crate) async fn inspect(
-    State(db): State<SqlitePool>, Path(id): Path<i64>,
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
 ) -> Result<Json<Value>, StatusCode> {
     guard()?;
-    let row = transfer(&db,id).await?;
-    if row["state"] == "deleted" { return Err(StatusCode::GONE); }
+    let row = transfer(&db, id).await?;
+    if row["state"] == "deleted" {
+        return Err(StatusCode::GONE);
+    }
     let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
     let item = TorBox::new()?.item(remote).await?;
-    let files: Vec<Value> = item["files"].as_array().into_iter().flatten()
+    let files: Vec<Value> = item["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(|file| {
-            Some(json!({"id":file["id"].as_i64()?, "name":file["name"].as_str()?,
-                "size":file["size"].as_u64()?}))
-        }).collect();
-    let state = if item["download_present"] == true && !files.is_empty() { "ready" }
-        else if item["download_state"].as_str().is_some_and(|s| s.starts_with("failed"))
-        { "failed" } else { "transferring" };
+            Some(
+                json!({"id":file["id"].as_i64()?, "name":file["name"].as_str()?,
+                "size":file["size"].as_u64()?}),
+            )
+        })
+        .collect();
+    let state = if item["download_present"] == true && !files.is_empty() {
+        "ready"
+    } else if item["download_state"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("failed"))
+    {
+        "failed"
+    } else {
+        "transferring"
+    };
     sqlx::query("UPDATE debrid_transfers SET state=?,updated_at=unixepoch() WHERE id=? AND state!='deleted'")
         .bind(state).bind(id).execute(&db).await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -258,44 +343,60 @@ pub(crate) async fn inspect(
 }
 pub(crate) async fn resolve(
     State(db): State<SqlitePool>,
-    Path((id,file)): Path<(i64,i64)>,
+    Path((id, file)): Path<(i64, i64)>,
 ) -> Result<Redirect, StatusCode> {
     guard()?;
-    if file < 0 { return Err(StatusCode::BAD_REQUEST); }
-    let row = transfer(&db,id).await?;
-    if row["state"] != "ready" { return Err(StatusCode::CONFLICT); }
+    if file < 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let row = transfer(&db, id).await?;
+    if row["state"] != "ready" {
+        return Err(StatusCode::CONFLICT);
+    }
     let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
     let client = TorBox::new()?;
     let item = client.item(remote).await?;
     let known = item["download_present"] == true
-        && item["files"].as_array().is_some_and(|fs|
-            fs.iter().any(|f| f["id"].as_i64() == Some(file)));
-    if !known { return Err(StatusCode::NOT_FOUND); }
-    Ok(Redirect::temporary(&client.file_link(remote,file).await?))
+        && item["files"]
+            .as_array()
+            .is_some_and(|fs| fs.iter().any(|f| f["id"].as_i64() == Some(file)));
+    if !known {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(Redirect::temporary(&client.file_link(remote, file).await?))
 }
 pub(crate) async fn delete(
-    State(db): State<SqlitePool>, Path(id): Path<i64>,
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
 ) -> Result<StatusCode, StatusCode> {
     guard()?;
-    let row = transfer(&db,id).await?;
-    if row["state"] == "deleted" { return Ok(StatusCode::NO_CONTENT); }
+    let row = transfer(&db, id).await?;
+    if row["state"] == "deleted" {
+        return Ok(StatusCode::NO_CONTENT);
+    }
     if row["state"] == "submitting" || row["state"] == "uncertain" {
         return Err(StatusCode::CONFLICT);
     }
     let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
     TorBox::new()?.remove(remote).await?;
     sqlx::query("UPDATE debrid_transfers SET state='deleted',updated_at=unixepoch() WHERE id=?")
-        .bind(id).execute(&db).await
+        .bind(id)
+        .execute(&db)
+        .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::NO_CONTENT)
 }
 /// Validate a manually selected movie file against a ready, Request-owned TorBox item.
 /// This POC deliberately does not guess between multiple similarly named video files.
 pub(crate) async fn video_file_name(
-    db: &SqlitePool, transfer_id: i64, file_id: i64
+    db: &SqlitePool,
+    transfer_id: i64,
+    file_id: i64,
 ) -> Result<String, StatusCode> {
-    if file_id < 0 { return Err(StatusCode::BAD_REQUEST); }
-    let row = transfer(db,transfer_id).await?;
+    if file_id < 0 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let row = transfer(db, transfer_id).await?;
     if row["media_type"] != "movie" || row["state"] != "ready" {
         return Err(StatusCode::CONFLICT);
     }
@@ -305,10 +406,13 @@ pub(crate) async fn video_file_name(
         return Err(StatusCode::CONFLICT);
     }
     let entries = item["files"].as_array().ok_or(UPSTREAM)?;
-    let file = entries.iter().find(|f| f["id"].as_i64() == Some(file_id))
+    let file = entries
+        .iter()
+        .find(|f| f["id"].as_i64() == Some(file_id))
         .ok_or(StatusCode::NOT_FOUND)?;
     let name = file["name"].as_str().ok_or(UPSTREAM)?;
-    if name.len() > 500 || name.chars().any(char::is_control)
+    if name.len() > 500
+        || name.chars().any(char::is_control)
         || file["size"].as_u64().is_none_or(|size| size < 10_000_000)
     {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
@@ -327,8 +431,8 @@ mod tests {
     }
     #[test]
     fn metadata_is_bounded() {
-        assert!(!valid_text("new\nline",300));
-        assert!(!valid_text("",300));
-        assert!(valid_text("Owned recording",300));
+        assert!(!valid_text("new\nline", 300));
+        assert!(!valid_text("", 300));
+        assert!(valid_text("Owned recording", 300));
     }
 }

@@ -422,7 +422,10 @@ pub async fn gate(State(auth): State<Auth>, mut request: Request, next: Next) ->
         headers.insert(name, HeaderValue::from_static(value));
     }
     if crate::stream::is_capability_path(&path) {
-        headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+        headers.insert(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        );
     }
     response
 }

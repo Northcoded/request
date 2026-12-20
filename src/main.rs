@@ -3,8 +3,8 @@ mod audiobookbay;
 mod auth;
 mod bookmarks;
 mod catalog;
-mod discovery;
 mod debrid;
+mod discovery;
 mod engines;
 mod integrations;
 mod library;
@@ -119,14 +119,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/engines", get(engines::status))
         .route("/api/v1/providers", get(acquisition::providers))
         .route("/api/v1/debrid/capabilities", get(debrid::capabilities))
-        .route("/api/v1/stream-poc/movies", axum::routing::post(stream::create))
-        .route("/api/v1/stream-poc/movies/{id}", get(stream::status).delete(stream::remove))
-        .route("/api/v1/stream-poc/movies/{id}/refresh", axum::routing::post(stream::refresh))
+        .route(
+            "/api/v1/stream-poc/movies",
+            axum::routing::post(stream::create),
+        )
+        .route(
+            "/api/v1/stream-poc/movies/{id}",
+            get(stream::status).delete(stream::remove),
+        )
+        .route(
+            "/api/v1/stream-poc/movies/{id}/refresh",
+            axum::routing::post(stream::refresh),
+        )
         .route("/stream/{token}", get(stream::playback))
-        .route("/api/v1/debrid/transfers", get(debrid::list).post(debrid::create))
+        .route(
+            "/api/v1/debrid/transfers",
+            get(debrid::list).post(debrid::create),
+        )
         .route("/api/v1/debrid/transfers/{id}", get(debrid::inspect))
-        .route("/api/v1/debrid/transfers/{id}/files/{file}", get(debrid::resolve))
-        .route("/api/v1/debrid/transfers/{id}/delete", axum::routing::post(debrid::delete))
+        .route(
+            "/api/v1/debrid/transfers/{id}/files/{file}",
+            get(debrid::resolve),
+        )
+        .route(
+            "/api/v1/debrid/transfers/{id}/delete",
+            axum::routing::post(debrid::delete),
+        )
         .route(
             "/api/v1/audiobooks/audiobookbay/approved",
             get(audiobookbay::approved).post(acquisition::download_listing),
