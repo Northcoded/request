@@ -42,6 +42,40 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             tab.goto("http://" + address, wait_until="domcontentloaded")
             tab.wait_for_function("document.querySelector('input') !== null")
         assert p.locator("nav button").all_inner_texts()==["Home","Library","Downloads"]
+        # Exercise the isolated movie panel in a fresh tab before other settings mocks.
+        movie_page = ctx.new_page()
+        movie_page.set_default_timeout(7000)
+        movie_page.on("pageerror", lambda exc: errors.append(exc))
+        movie_page.goto("http://" + address, wait_until="domcontentloaded")
+        movie_page.locator(".bookmark:enabled").wait_for()
+        # Explicit opt-in. No real provider requests, keys, or media.
+        movie_page.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True}))
+        movie_page.route("**/api/v1/debrid/transfers", lambda r:r.fulfill(json=[
+            dict(id=12,title="Sample Movie",media_type="movie",state="ready",remote_id=22)]))
+        movie_page.route("**/api/v1/debrid/transfers/12", lambda r:r.fulfill(json=dict(
+            transfer=dict(state="ready"),files=[dict(id=0,name="Sample.Movie.2024.mp4",size=12000000)])))
+        def publish_fixture(route):
+            if route.request.method == "GET":
+                return route.fulfill(json=[])
+            assert route.request.post_data_json == dict(transfer_id=12,file_id=0,title="Sample Movie",
+                                                       year=2024,authorized=True)
+            route.fulfill(status=201,json=dict(id=8,title="Sample Movie",year=2024,state="preparing"))
+        movie_page.route("**/api/v1/stream-poc/movies",publish_fixture)
+        movie_page.route("**/api/v1/stream-poc/movies/8", lambda r:r.fulfill(json=dict(
+            id=8,title="Sample Movie",year=2024,state="available")))
+        movie_page.get_by_role("button",name="Settings",exact=True).click()
+        panel=movie_page.locator(".stream-test")
+        panel.locator("summary").click()
+        panel.get_by_text("Check files",exact=True).click()
+        panel.get_by_label("Release year").fill("2024")
+        panel.locator("select").select_option(index=1)
+        add=panel.get_by_text("Add to Jellyfin",exact=True)
+        assert add.is_disabled()
+        panel.get_by_role("checkbox").check()
+        add.click()
+        panel.get_by_text("Check library",exact=True).click()
+        panel.get_by_text("Found in Jellyfin.",exact=False).wait_for()
+        movie_page.close()
         def check_cover(selector):
             img=p.locator(selector).first
             img.scroll_into_view_if_needed()
@@ -149,6 +183,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Save preferences", exact=True).click()
         p.get_by_text("Saved on this device.", exact=True).wait_for()
         p.reload(wait_until="domcontentloaded")
+        p.locator(".bookmark:enabled").wait_for()
         p.get_by_role("button", name="Browse books", exact=True).click()
         p.get_by_label("Search catalog").fill("Dracula")
         p.get_by_label("Search catalog").press("Enter")
@@ -336,7 +371,9 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
                 r.fulfill(path="web/static/covers/alice.webp"))
         p.evaluate("""localStorage.setItem('request.coverIds.v1', '{"soul:7":42}')""")
         p.reload(wait_until="domcontentloaded")
+        p.locator(".bookmark:enabled").wait_for()
         p.get_by_role("button", name="Library",exact=True).click()
+        p.locator(".library-book").nth(1).scroll_into_view_if_needed()
         p.wait_for_function("""Array.from(document.querySelectorAll('.library-book img'))
             .filter(i => i.naturalWidth > 0).length === 2""")
         assert p.locator(".library-book").count() == 2
@@ -467,33 +504,6 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         drawer.get_by_text("Choose recording").wait_for()
         drawer.get_by_label("Close Soulseek search").click()
         assert actions==["pause","select","select"]
-        # Explicit opt-in. No real provider requests, keys, or media.
-        p.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True}))
-        p.route("**/api/v1/debrid/transfers", lambda r:r.fulfill(json=[
-            dict(id=12,title="Sample Movie",media_type="movie",state="ready",remote_id=22)]))
-        p.route("**/api/v1/debrid/transfers/12", lambda r:r.fulfill(json=dict(
-            transfer=dict(state="ready"),files=[dict(id=0,name="Sample.Movie.2024.mp4",size=12000000)])))
-        def publish_fixture(route):
-            if route.request.method == "GET":
-                return route.fulfill(json=[])
-            assert route.request.post_data_json == dict(transfer_id=12,file_id=0,title="Sample Movie",
-                                                       year=2024,authorized=True)
-            route.fulfill(status=201,json=dict(id=8,title="Sample Movie",year=2024,state="preparing"))
-        p.route("**/api/v1/stream-poc/movies",publish_fixture)
-        p.route("**/api/v1/stream-poc/movies/8", lambda r:r.fulfill(json=dict(
-            id=8,title="Sample Movie",year=2024,state="available")))
-        p.get_by_role("button",name="Settings",exact=True).click()
-        panel=p.locator(".stream-test")
-        panel.locator("summary").click()
-        panel.get_by_text("Check files",exact=True).click()
-        panel.get_by_label("Release year").fill("2024")
-        panel.locator("select").select_option(index=1)
-        add=panel.get_by_text("Add to Jellyfin",exact=True)
-        assert add.is_disabled()
-        panel.get_by_role("checkbox").check()
-        add.click()
-        panel.get_by_text("Check library",exact=True).click()
-        panel.get_by_text("Found in Jellyfin.",exact=False).wait_for()
         assert not errors, errors
         browser.close()
     finally:
