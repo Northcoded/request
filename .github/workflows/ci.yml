@@ -48,7 +48,7 @@ jobs:
           load: true
           tags: request:ci
           labels: |
-            org.opencontainers.image.source=https://github.com/nickmackenzie1/request
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -76,7 +76,8 @@ jobs:
       - name: Publish tested image without rebuilding
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
-          docker tag request:ci ghcr.io/nickmackenzie1/request:sha-${GITHUB_SHA}
-          docker tag request:ci ghcr.io/nickmackenzie1/request:stable
-          docker push ghcr.io/nickmackenzie1/request:sha-${GITHUB_SHA}
-          docker push ghcr.io/nickmackenzie1/request:stable
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker tag request:ci "$image:sha-${GITHUB_SHA}"
+          docker tag request:ci "$image:stable"
+          docker push "$image:sha-${GITHUB_SHA}"
+          docker push "$image:stable"
