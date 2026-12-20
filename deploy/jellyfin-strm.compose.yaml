@@ -1,0 +1,15 @@
+# Opt-in one-movie STRM POC overlay for the existing Arcane Request stack.
+# Keep this private environment separate from the public repository.
+services:
+  request:
+    environment:
+      REQUEST_ENABLE_TORBOX: "${ENABLE_TORBOX:-false}"
+      REQUEST_TORBOX_API_KEY: "${TORBOX_API_KEY:-}"
+      REQUEST_ENABLE_STREAM_POC: "${ENABLE_STREAM_POC:-false}"
+      REQUEST_STREAM_BASE_URL: "${STREAM_BASE_URL:-}"
+      REQUEST_STREAM_MOVIES_DIR: /streams/movies
+      REQUEST_JELLYFIN_URL: "${JELLYFIN_URL:-}"
+      REQUEST_JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:-}"
+      REQUEST_JELLYFIN_MOVIES_PATH: "${JELLYFIN_MOVIES_PATH:-/streams/movies}"
+    volumes:
+      - "${HOST_REQUEST_MOVIES:?Set a dedicated subfolder inside an existing Jellyfin Movies library}:/streams/movies:rw,z"

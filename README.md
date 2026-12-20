@@ -12,6 +12,10 @@ This development branch supports catalog discovery, a shared request queue and o
 
 The disabled-by-default TorBox transfer API is an experimental building block, not yet a Jellyfin or Audiobookshelf integration. See [docs/DEBRID.md](docs/DEBRID.md).
 
+## Jellyfin streaming experiment
+
+A disabled-by-default, one-movie TorBox/Jellyfin STRM proof of concept is on the feature branch. This is not complete movie/TV support; see [docs/JELLYFIN-STRM.md](docs/JELLYFIN-STRM.md) for environment, test procedures and known playback limitations.
+
 ## Product direction
 
 - Discover and request films, television, audiobooks and music in one place.
