@@ -1,6 +1,6 @@
 # Sign in with Pocket ID
 
-Nothing in Request opens without signing in: pages, API, covers and unknown addresses. Sign-in is built in, so reaching port 8787 directly does not get around it. Until the settings below are complete, Request stays locked and names what is missing. Downloads already in progress continue.
+By default, nothing in Request opens without signing in: pages, API, covers and unknown addresses. Sign-in is built in, so reaching port 8787 directly does not get around it. Until the settings below are complete, Request stays locked and names what is missing. Downloads already in progress continue.
 
 The ordinary exceptions are `/healthz` and `/readyz`, which report only that the app is running, and the app name and icon files that phones load when adding Request to the home screen.
 
@@ -37,6 +37,14 @@ A session lasts 30 days on that device. **Settings → Sign out** ends it. Remov
 OpenID Connect authorization code flow with PKCE. Request checks the ID token's signature, issuer, audience, expiry and nonce. Only a hash of the session token is stored. Cookies are HttpOnly, SameSite and, over HTTPS, Secure and tied to this exact host. Changes need an Origin header matching `REQUEST_PUBLIC_URL`, so other sites and other apps on the same domain cannot act for a signed-in person. Forwarded headers are never trusted.
 
 This replaces the earlier oauth2-proxy stack. Its `request-auth` service and `REQUEST_COOKIE_SECRET` are no longer used.
+
+## Temporary shared LAN access
+
+For a trusted home network only, keep the OIDC settings in place. Set `REQUEST_AUTH=lan` and `REQUEST_LAN_HOST=192.168.1.2:8787` using your own private IPv4 address and published port. Bind the published port to that address, for example `192.168.1.2:8787:8787`. Use the direct HTTP URL with that exact host and port. Recreate the container after changes.
+
+Everyone who reaches this port can use all household controls, including transfer management. Allow only trusted clients at the host firewall. Never forward this port from the internet or proxy this mode. Container forwarding may rewrite the source IP. Request checks the socket peer, Host and Origin, rejects proxy headers and requires matching Origin for changes. Health checks, public icons and individually authorized playback URLs retain their existing exceptions. Invalid LAN configuration locks the app. The loopback-only off setting is unchanged.
+
+Remove both LAN settings and recreate the container to restore Pocket ID. No data migration or credential deletion is required.
 
 ## Development
 

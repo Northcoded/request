@@ -1,8 +1,8 @@
-//! Sign-in with Pocket ID. Every page, file and API call needs a session.
+//! Sign-in with Pocket ID. Default to sessions unless explicitly configured for local access.
 //! OpenID Connect code flow with PKCE, the same pattern as the other House apps.
 use axum::{
     Extension, Json, Router,
-    extract::{Query, Request, State},
+    extract::{ConnectInfo, Query, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::Next,
     response::{Html, IntoResponse, Redirect, Response},
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::{
+    net::{SocketAddr, SocketAddrV4},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -41,6 +42,7 @@ pub struct Config {
 enum Mode {
     /// Local development only. See `start`.
     Open,
+    Lan(String),
     /// Locked for everyone, with the settings to fix.
     Missing(String),
     Ready(Box<Config>),
@@ -347,13 +349,49 @@ fn page(status: StatusCode, title: &str, body: &str) -> Response {
 }
 const AGAIN: &str = r#"</p><a href="/auth/login">Sign in</a><p>"#;
 
+fn lan_mode(host: &str) -> Mode {
+    if let Ok(addr) = host.parse::<SocketAddrV4>()
+        && addr.ip().is_private()
+        && addr.port() != 0
+        && addr.to_string() == host
+    {
+        eprintln!("Sign-in disabled for direct LAN access at {host}. All users share control.");
+        return Mode::Lan(host.to_owned());
+    }
+    Mode::Missing("Set REQUEST_LAN_HOST to a private IPv4 address and port.".into())
+}
+
+fn lan_allowed(host: &str, request: &Request) -> bool {
+    let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
+        return false;
+    };
+    let SocketAddr::V4(peer) = peer else {
+        return false;
+    };
+    let headers = request.headers();
+    let origin = format!("http://{host}");
+    (peer.ip().is_private() || peer.ip().is_loopback())
+        && headers.get(header::HOST).is_some_and(|h| h == host)
+        && !headers.keys().any(|h| {
+            matches!(h.as_str(), "forwarded" | "x-real-ip" | "via")
+                || h.as_str().starts_with("x-forwarded-")
+        })
+        && headers.get_all(header::ORIGIN).iter().count() <= 1
+        && match headers.get(header::ORIGIN) {
+            Some(value) => value == origin.as_str(),
+            None => matches!(*request.method(), Method::GET | Method::HEAD),
+        }
+}
+
 impl Auth {
     pub fn start(db: SqlitePool, bind: &str) -> Self {
         let loopback = bind
             .parse::<std::net::SocketAddr>()
             .is_ok_and(|a| a.ip().is_loopback());
-        // A container listens on every address, so it can never run open.
-        let mode = if env("AUTH") == "off" && loopback {
+        let setting = env("AUTH");
+        let mode = if setting == "lan" {
+            lan_mode(&env("LAN_HOST"))
+        } else if setting == "off" && loopback {
             eprintln!("Sign-in is off. Only this computer can open Request.");
             Mode::Open
         } else {
@@ -380,7 +418,7 @@ impl Auth {
     /// Long-lived streams check this, so signing out also ends them.
     pub async fn active(&self, person: &Option<Person>) -> bool {
         match person {
-            None => matches!(*self.mode, Mode::Open),
+            None => matches!(*self.mode, Mode::Open | Mode::Lan(_)),
             Some(p) => sqlx::query_scalar::<_, i64>(
                 "SELECT 1 FROM sessions WHERE id_hash=? AND expires_at>unixepoch()",
             )
@@ -446,6 +484,13 @@ async fn admit(auth: &Auth, request: &mut Request) -> Result<(), Response> {
         return Ok(());
     }
     let config = match &*auth.mode {
+        Mode::Lan(host) => {
+            if !lan_allowed(host, request) {
+                return Err(StatusCode::FORBIDDEN.into_response());
+            }
+            request.extensions_mut().insert(None::<Person>);
+            return Ok(());
+        }
         Mode::Open => {
             let local = text("origin")
                 .is_none_or(|o| text("host").is_some_and(|h| o.strip_prefix("http://") == Some(h)));
@@ -507,7 +552,7 @@ pub fn routes() -> Router<Auth> {
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
 }
-/// Who is signed in. Null in local development.
+/// Who is signed in. Null in local development or shared LAN mode.
 pub async fn me(Extension(person): Extension<Option<Person>>) -> Json<Option<Person>> {
     Json(person)
 }
@@ -692,6 +737,35 @@ async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lan_access_is_explicit_and_direct() {
+        let host = "192.168.1.2:8787";
+        assert!(matches!(lan_mode(host), Mode::Lan(_)));
+        for bad in ["", "example.org", "8.8.8.8:8080", "0.0.0.0:0", "10.1.2.3"] {
+            assert!(matches!(lan_mode(bad), Mode::Missing(_)));
+        }
+        let mut req = Request::new(axum::body::Body::empty());
+        req.headers_mut().insert(header::HOST, host.parse().unwrap());
+        assert!(!lan_allowed(host, &req));
+        let local: SocketAddr = "10.0.0.2:1234".parse().unwrap();
+        let remote: SocketAddr = "203.0.113.5:1234".parse().unwrap();
+        req.extensions_mut().insert(ConnectInfo(remote));
+        assert!(!lan_allowed(host, &req));
+        req.extensions_mut().insert(ConnectInfo(local));
+        assert!(lan_allowed(host, &req));
+        assert!(!lan_allowed("10.0.0.1:8787", &req));
+        *req.method_mut() = Method::POST;
+        assert!(!lan_allowed(host, &req));
+        let other = "http://other.example".parse().unwrap();
+        req.headers_mut().insert(header::ORIGIN, other);
+        assert!(!lan_allowed(host, &req));
+        let same = format!("http://{host}").parse().unwrap();
+        req.headers_mut().insert(header::ORIGIN, same);
+        assert!(lan_allowed(host, &req));
+        let spoof = "10.1.1.1".parse().unwrap();
+        req.headers_mut().insert("x-forwarded-for", spoof);
+        assert!(!lan_allowed(host, &req));
+    }
     #[test]
     fn only_returns_to_request() {
         for good in ["/", "/?view=downloads", "/api/v1/activity/3/open"] {
