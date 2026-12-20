@@ -150,6 +150,8 @@ with tempfile.TemporaryDirectory() as temp:
         ready = api(base,path + "/%d" % transfer["id"])
         assert ready["transfer"]["state"] == "ready"
         publish = "/api/v1/stream-poc/movies"
+        assert api(base,"/api/v1/debrid/capabilities")["stream_poc"]
+        assert api(base,publish) == []
         movie = dict(transfer_id=transfer["id"],file_id=7,title="Sample Movie",
                      year=2024,authorized=True)
         api(base,publish,"POST",dict(movie,authorized=False),403)
@@ -169,8 +171,10 @@ with tempfile.TemporaryDirectory() as temp:
         assert first != second and calls["resolved"] >= 2
         status = api(base,publish + "/%d" % added["id"])
         assert status["state"] == "available" and status["jellyfin_item_id"] == "fixture-movie"
+        assert api(base,publish) == [dict(id=added["id"],title="Sample Movie",year=2024,state="available")]
         assert calls["refreshed"] >= 1
         api(base,publish + "/%d" % added["id"],"DELETE",status=204)
+        assert api(base,publish) == []
         assert not list(movies.rglob("*.strm"))
         assert unrelated.read_text() == "leave unchanged"
         redirect(bind,parsed.path,expected=404)

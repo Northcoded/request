@@ -121,7 +121,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/debrid/capabilities", get(debrid::capabilities))
         .route(
             "/api/v1/stream-poc/movies",
-            axum::routing::post(stream::create),
+            get(stream::list).post(stream::create),
         )
         .route(
             "/api/v1/stream-poc/movies/{id}",

@@ -227,7 +227,8 @@ async fn transfer(db: &SqlitePool, id: i64) -> Result<Value, StatusCode> {
 pub(crate) async fn capabilities() -> Json<Value> {
     Json(
         json!({"provider":"torbox","enabled":enabled(),"configured":configured(),
-        "torrents":configured(),"usenet":false,"playback":false}),
+        "torrents":configured(),"usenet":false,"playback":false,
+        "stream_poc":configured() && crate::stream::enabled()}),
     )
 }
 pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>>, StatusCode> {

@@ -11,6 +11,12 @@ This is an isolated, **opt-in one-movie test**. It does not auto-search indexers
 5. The `STREAM_BASE_URL` is the URL that Jellyfin's container can reach Request through. HTTPS through your Caddy reverse proxy is recommended; for an explicitly private LAN, `http://<private-server-IP>:8787/` is accepted. This is **not** necessarily the Pocket ID `REQUEST_PUBLIC_URL`.
 6. `JELLYFIN_MOVIES_PATH` must be the **path inside the Jellyfin container** where the same movie directory appears. It can differ from `/streams/movies`, which is the path inside Request.
 
+## Publish from Settings
+
+Open **Settings → Jellyfin · Test a cached TorBox movie** after enabling both flags and configuring TorBox. Any signed-in household user with access to Request can use this experiment. Use an isolated instance if access should be narrower.
+
+For a previous movie transfer, choose **Check files**. Otherwise enter a title, the 40-character info hash and your permission details, confirm authorization and choose **Add cached torrent to TorBox**. This submits a remote transfer. If it is still preparing, check its files again later. Select the full movie, verify the year, then choose **Add to Jellyfin**. **Check library** verifies indexing. Only use **Rescan Jellyfin** if a refresh is necessary. Reloading lists returns up to 100 recent transfers and 50 published or attempted movies without playback credentials.
+
 ## API workflow
 
 - Submit one authorized 40-hex infohash via `POST /api/v1/debrid/transfers`: `{"title":"My test movie","media_type":"movie","hash":"<40-hex-infohash>","rights":"Authorized test media","authorized":true}`. The adapter asks TorBox for a cached-only download, with `seed=3` to avoid remote seeding.
@@ -46,7 +52,7 @@ Using one authorized movie, first verify the file appears as a Movie in Jellyfin
 
 - This branch only proves single-file STRM publication and the *server-side* redirect contract in fake tests. Real Jellyfin playback, HTTP 206 byte-range delivery after CDN redirects, seeking and resume are **unverified**.
 - Status values are `preparing`, `available`, `repairing`, `failed` and `removed`. `repairing` flags a missing or unavailable stream; automatic alternative-release search is not implemented.
-- Torrent cache-only acquisition is implemented. NZB/Usenet, complete seasons, richer movie matching, scheduled health repair, automatic offline downloads and video UI are not implemented.
+- Torrent cache-only acquisition is implemented. NZB/Usenet, complete seasons, richer movie matching, scheduled health repair, automatic offline downloads and full video catalog browsing are not implemented.
 - Removing a `.strm` never removes the TorBox remote file. Remote transfer deletion remains an explicit separate operation.
 - Existing audiobook pipeline, Pocket ID routes and primary Jellyfin libraries are not modified.
 

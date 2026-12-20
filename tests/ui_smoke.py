@@ -467,6 +467,33 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         drawer.get_by_text("Choose recording").wait_for()
         drawer.get_by_label("Close Soulseek search").click()
         assert actions==["pause","select","select"]
+        # Explicit opt-in. No real provider requests, keys, or media.
+        p.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True}))
+        p.route("**/api/v1/debrid/transfers", lambda r:r.fulfill(json=[
+            dict(id=12,title="Sample Movie",media_type="movie",state="ready",remote_id=22)]))
+        p.route("**/api/v1/debrid/transfers/12", lambda r:r.fulfill(json=dict(
+            transfer=dict(state="ready"),files=[dict(id=0,name="Sample.Movie.2024.mp4",size=12000000)])))
+        def publish_fixture(route):
+            if route.request.method == "GET":
+                return route.fulfill(json=[])
+            assert route.request.post_data_json == dict(transfer_id=12,file_id=0,title="Sample Movie",
+                                                       year=2024,authorized=True)
+            route.fulfill(status=201,json=dict(id=8,title="Sample Movie",year=2024,state="preparing"))
+        p.route("**/api/v1/stream-poc/movies",publish_fixture)
+        p.route("**/api/v1/stream-poc/movies/8", lambda r:r.fulfill(json=dict(
+            id=8,title="Sample Movie",year=2024,state="available")))
+        p.get_by_role("button",name="Settings",exact=True).click()
+        panel=p.locator(".stream-test")
+        panel.locator("summary").click()
+        panel.get_by_text("Check files",exact=True).click()
+        panel.get_by_label("Release year").fill("2024")
+        panel.locator("select").select_option(index=1)
+        add=panel.get_by_text("Add to Jellyfin",exact=True)
+        assert add.is_disabled()
+        panel.get_by_role("checkbox").check()
+        add.click()
+        panel.get_by_text("Check library",exact=True).click()
+        panel.get_by_text("Found in Jellyfin.",exact=False).wait_for()
         assert not errors, errors
         browser.close()
     finally:

@@ -234,6 +234,23 @@ async fn record(db: &SqlitePool, id: i64) -> Result<Value, StatusCode> {
         "state":state,"jellyfin_item_id":jellyfin_item_id}),
     )
 }
+pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>>, StatusCode> {
+    guard()?;
+    let rows: Vec<MovieRow> = sqlx::query_as(
+        "SELECT id,transfer_id,title,release_year,state,jellyfin_item_id FROM stream_movies
+         WHERE state != 'removed' ORDER BY id DESC LIMIT 50",
+    )
+    .fetch_all(&db)
+    .await
+    .map_err(|_| DB)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, _, title, year, state, _)| {
+                json!({"id":id,"title":title,"year":year,"state":state})
+            })
+            .collect(),
+    ))
+}
 pub(crate) async fn create(
     State(db): State<SqlitePool>,
     Json(input): Json<PublishMovie>,
