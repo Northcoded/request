@@ -1,0 +1,551 @@
+//! Opt-in single-movie STRM proof of concept.
+//! A path capability authorizes one previously approved Request-owned file.
+//! Browser sessions are not required on the narrowly scoped /stream/:token route.
+use axum::{
+    Json,
+    extract::{Path as RoutePath, State},
+    http::StatusCode,
+    response::Redirect,
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use reqwest::{Client, Url};
+use ring::rand::SecureRandom;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::SqlitePool;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Write,
+    net::IpAddr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+const DB: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
+const BAD_UPSTREAM: StatusCode = StatusCode::BAD_GATEWAY;
+
+pub(crate) fn enabled() -> bool {
+    std::env::var("REQUEST_ENABLE_STREAM_POC").as_deref() == Ok("true")
+}
+fn guard() -> Result<(), StatusCode> {
+    if enabled() {
+        Ok(())
+    } else {
+        Err(StatusCode::FORBIDDEN)
+    }
+}
+pub(crate) fn is_capability_path(path: &str) -> bool {
+    path.strip_prefix("/stream/").is_some_and(|token| {
+        token.len() == 43
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+fn token_hash(token: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
+}
+fn new_token() -> Result<String, StatusCode> {
+    let mut random = [0u8; 32];
+    ring::rand::SystemRandom::new()
+        .fill(&mut random)
+        .map_err(|_| DB)?;
+    Ok(URL_SAFE_NO_PAD.encode(random))
+}
+fn safe_name(title: &str) -> Option<String> {
+    if title.is_empty() || title.len() > 160 || title.starts_with('.') {
+        return None;
+    }
+    let result: String = title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '\'' | '&') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let result = result.trim_matches([' ', '.']).to_owned();
+    (!result.is_empty() && result != "." && result != "..").then_some(result)
+}
+fn movie_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+fn movie_filename_matches(name: &str, title: &str, year: i64) -> bool {
+    let normalized = movie_key(name);
+    let wanted = movie_key(title);
+    let name_lower = name.to_ascii_lowercase();
+    wanted.len() >= 3
+        && normalized.contains(&wanted)
+        && name_lower.contains(&year.to_string())
+        && [".mkv", ".mp4", ".m4v", ".avi", ".webm", ".ts"]
+            .iter()
+            .any(|ext| name_lower.ends_with(ext))
+}
+fn root(setting: &str) -> Result<PathBuf, StatusCode> {
+    let raw = std::env::var(setting).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() || !path.is_dir() || path.canonicalize().ok().as_ref() != Some(&path) {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    Ok(path)
+}
+fn scoped_network_base(setting: &str) -> Result<Url, StatusCode> {
+    let raw = std::env::var(setting).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let url = Url::parse(&raw).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let local = url
+        .host_str()
+        .and_then(|h| h.parse::<IpAddr>().ok())
+        .is_some_and(|ip| match ip {
+            IpAddr::V4(a) => a.is_private() || a.is_loopback(),
+            IpAddr::V6(a) => a.is_unique_local() || a.is_loopback(),
+        });
+    if (url.scheme() != "https" && !(url.scheme() == "http" && local))
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    Ok(url)
+}
+fn playback_base() -> Result<Url, StatusCode> {
+    scoped_network_base("REQUEST_STREAM_BASE_URL")
+}
+fn jellyfin_path(_root: &Path) -> Result<PathBuf, StatusCode> {
+    let raw = std::env::var("REQUEST_JELLYFIN_MOVIES_PATH")
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() || path == Path::new("/") {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    Ok(path)
+}
+struct Jellyfin {
+    http: Client,
+    base: Url,
+    key: String,
+    mapped_root: PathBuf,
+}
+impl Jellyfin {
+    fn new(request_root: &Path) -> Result<Self, StatusCode> {
+        let key = std::env::var("REQUEST_JELLYFIN_API_KEY")
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if key.trim().is_empty() {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        Ok(Self {
+            http: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(12))
+                .build()
+                .map_err(|_| DB)?,
+            base: scoped_network_base("REQUEST_JELLYFIN_URL")?,
+            key,
+            mapped_root: jellyfin_path(request_root)?,
+        })
+    }
+    async fn refresh(&self) -> Result<(), StatusCode> {
+        let url = self
+            .base
+            .join("Library/Refresh")
+            .map_err(|_| BAD_UPSTREAM)?;
+        let response = self
+            .http
+            .post(url)
+            .header("X-Emby-Token", self.key.as_str())
+            .send()
+            .await
+            .map_err(|_| BAD_UPSTREAM)?;
+        if !response.status().is_success() {
+            return Err(BAD_UPSTREAM);
+        }
+        Ok(())
+    }
+    async fn find(&self, local_path: &Path, root: &Path) -> Result<Option<String>, StatusCode> {
+        let relative = local_path.strip_prefix(root).map_err(|_| DB)?;
+        let expected = self
+            .mapped_root
+            .join(relative)
+            .to_string_lossy()
+            .to_string();
+        let url = self.base.join("Items").map_err(|_| BAD_UPSTREAM)?;
+        for page in 0..20usize {
+            let response = self
+                .http
+                .get(url.clone())
+                .header("X-Emby-Token", &self.key)
+                .query(&[
+                    ("Recursive", "true".to_owned()),
+                    ("IncludeItemTypes", "Movie".to_owned()),
+                    ("Fields", "Path".to_owned()),
+                    ("StartIndex", (page * 100).to_string()),
+                    ("Limit", "100".to_owned()),
+                ])
+                .send()
+                .await
+                .map_err(|_| BAD_UPSTREAM)?;
+            if !response.status().is_success() {
+                return Err(BAD_UPSTREAM);
+            }
+            let data: Value = response.json().await.map_err(|_| BAD_UPSTREAM)?;
+            let items = data["Items"].as_array().ok_or(BAD_UPSTREAM)?;
+            for item in items {
+                if item["Path"].as_str() == Some(expected.as_str()) {
+                    return item["Id"]
+                        .as_str()
+                        .map(ToOwned::to_owned)
+                        .map(Some)
+                        .ok_or(BAD_UPSTREAM);
+                }
+            }
+            if items.len() < 100 {
+                return Ok(None);
+            }
+        }
+        Err(BAD_UPSTREAM)
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PublishMovie {
+    transfer_id: i64,
+    file_id: i64,
+    title: String,
+    year: i64,
+    authorized: bool,
+}
+type MovieRow = (i64, i64, String, i64, String, Option<String>);
+async fn record(db: &SqlitePool, id: i64) -> Result<Value, StatusCode> {
+    let value: Option<MovieRow> = sqlx::query_as(
+        "SELECT id,transfer_id,title,release_year,state,jellyfin_item_id FROM stream_movies WHERE id=?"
+    ).bind(id).fetch_optional(db).await.map_err(|_| DB)?;
+    let (id, transfer_id, title, year, state, jellyfin_item_id) =
+        value.ok_or(StatusCode::NOT_FOUND)?;
+    Ok(
+        json!({"id":id,"transfer_id":transfer_id,"title":title,"year":year,
+        "state":state,"jellyfin_item_id":jellyfin_item_id}),
+    )
+}
+pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>>, StatusCode> {
+    guard()?;
+    let rows: Vec<MovieRow> = sqlx::query_as(
+        "SELECT id,transfer_id,title,release_year,state,jellyfin_item_id FROM stream_movies
+         WHERE state != 'removed' ORDER BY id DESC LIMIT 50",
+    )
+    .fetch_all(&db)
+    .await
+    .map_err(|_| DB)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, _, title, year, state, _)| {
+                json!({"id":id,"title":title,"year":year,"state":state})
+            })
+            .collect(),
+    ))
+}
+pub(crate) async fn create(
+    State(db): State<SqlitePool>,
+    Json(input): Json<PublishMovie>,
+) -> Result<(StatusCode, Json<Value>), StatusCode> {
+    guard()?;
+    if !input.authorized {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if input.transfer_id <= 0 || input.file_id < 0 || !(1900..=2100).contains(&input.year) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let name = safe_name(&input.title).ok_or(StatusCode::BAD_REQUEST)?;
+    if name != input.title {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let files_root = root("REQUEST_STREAM_MOVIES_DIR")?;
+    let base = playback_base()?;
+    let jellyfin = Jellyfin::new(&files_root)?;
+    let movie_key = movie_key(&input.title);
+    let filename = crate::debrid::video_file_name(&db, input.transfer_id, input.file_id).await?;
+    if !movie_filename_matches(&filename, &input.title, input.year) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let token = new_token()?;
+    let hash = token_hash(&token);
+    let result = sqlx::query(
+        "INSERT INTO stream_movies(transfer_id,file_id,title,title_key,release_year,token_hash,state)
+         VALUES(?,?,?,?,?,?,'preparing')"
+    ).bind(input.transfer_id).bind(input.file_id)
+        .bind(&input.title).bind(movie_key).bind(input.year).bind(hash)
+        .execute(&db).await;
+    let id = match result {
+        Ok(value) => value.last_insert_rowid(),
+        Err(sqlx::Error::Database(ref err)) if err.is_unique_violation() => {
+            return Err(StatusCode::CONFLICT);
+        }
+        Err(_) => return Err(DB),
+    };
+    // An isolated directory prevents ever overwriting an existing user's media.
+    let folder = files_root.join(format!("{} ({}) [Request-{}]", name, input.year, id));
+    let full = folder.join(format!("{} ({}).strm", name, input.year));
+    let url = base
+        .join(&format!("stream/{token}"))
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let saved = (|| -> Result<(), StatusCode> {
+        fs::create_dir(&folder).map_err(|_| StatusCode::CONFLICT)?;
+        if folder
+            .symlink_metadata()
+            .map_err(|_| DB)?
+            .file_type()
+            .is_symlink()
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&full)
+            .map_err(|_| StatusCode::CONFLICT)?;
+        file.write_all(format!("{url}\n").as_bytes())
+            .map_err(|_| DB)?;
+        file.sync_all().map_err(|_| DB)?;
+        File::open(&folder)
+            .and_then(|f| f.sync_all())
+            .map_err(|_| DB)?;
+        Ok(())
+    })();
+    if let Err(status) = saved {
+        sqlx::query("UPDATE stream_movies SET state='failed' WHERE id=?")
+            .bind(id)
+            .execute(&db)
+            .await
+            .map_err(|_| DB)?;
+        return Err(status);
+    }
+    sqlx::query("UPDATE stream_movies SET file_path=?,updated_at=unixepoch() WHERE id=?")
+        .bind(full.to_string_lossy().to_string())
+        .bind(id)
+        .execute(&db)
+        .await
+        .map_err(|_| DB)?;
+    // A scan can be asynchronous; 'available' requires a later exact path match.
+    if jellyfin.refresh().await.is_err() {
+        sqlx::query("UPDATE stream_movies SET state='repairing' WHERE id=?")
+            .bind(id)
+            .execute(&db)
+            .await
+            .map_err(|_| DB)?;
+    }
+    Ok((StatusCode::CREATED, Json(record(&db, id).await?)))
+}
+pub(crate) async fn status(
+    State(db): State<SqlitePool>,
+    RoutePath(id): RoutePath<i64>,
+) -> Result<Json<Value>, StatusCode> {
+    guard()?;
+    let entry = record(&db, id).await?;
+    if entry["state"] == "removed" {
+        return Err(StatusCode::GONE);
+    }
+    if entry["state"] == "failed" {
+        return Ok(Json(entry));
+    }
+    let info: (String, i64) =
+        sqlx::query_as("SELECT file_path,file_id FROM stream_movies WHERE id=?")
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .map_err(|_| DB)?;
+    let (file_path, file_id) = info;
+    if !file_path.is_empty() {
+        let local = PathBuf::from(file_path);
+        let movies = root("REQUEST_STREAM_MOVIES_DIR")?;
+        let found = if local.parent().and_then(Path::parent) == Some(movies.as_path())
+            && local
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+            && local
+                .parent()
+                .and_then(|p| p.canonicalize().ok())
+                .as_deref()
+                == local.parent()
+        {
+            match Jellyfin::new(&movies) {
+                Ok(jellyfin) => jellyfin.find(&local, &movies).await,
+                Err(error) => Err(error),
+            }
+        } else {
+            Err(StatusCode::CONFLICT)
+        };
+        let (next, jellyfin_id) = match found {
+            Ok(Some(id_in_jellyfin)) => {
+                if crate::debrid::video_file_name(
+                    &db,
+                    entry["transfer_id"].as_i64().ok_or(DB)?,
+                    file_id,
+                )
+                .await
+                .is_ok()
+                {
+                    ("available", Some(id_in_jellyfin))
+                } else {
+                    ("repairing", None)
+                }
+            }
+            Ok(None) if entry["state"] == "preparing" => ("preparing", None),
+            Ok(None) | Err(_) => ("repairing", None),
+        };
+        sqlx::query("UPDATE stream_movies SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed')")
+            .bind(next).bind(jellyfin_id).bind(id)
+            .execute(&db).await.map_err(|_| DB)?;
+    }
+    Ok(Json(record(&db, id).await?))
+}
+pub(crate) async fn refresh(
+    State(db): State<SqlitePool>,
+    RoutePath(id): RoutePath<i64>,
+) -> Result<Json<Value>, StatusCode> {
+    guard()?;
+    let entry = record(&db, id).await?;
+    if entry["state"] == "removed" {
+        return Err(StatusCode::GONE);
+    }
+    if entry["state"] == "failed" {
+        return Err(StatusCode::CONFLICT);
+    }
+    let root = root("REQUEST_STREAM_MOVIES_DIR")?;
+    Jellyfin::new(&root)?.refresh().await?;
+    status(State(db), RoutePath(id)).await
+}
+pub(crate) async fn playback(
+    State(db): State<SqlitePool>,
+    RoutePath(token): RoutePath<String>,
+) -> Result<Redirect, StatusCode> {
+    guard()?;
+    if !is_capability_path(&format!("/stream/{token}")) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let record: Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT id,transfer_id,file_id FROM stream_movies
+         WHERE token_hash=? AND state IN ('preparing','available','repairing')",
+    )
+    .bind(token_hash(&token))
+    .fetch_optional(&db)
+    .await
+    .map_err(|_| DB)?;
+    let (id, transfer_id, file_id) = record.ok_or(StatusCode::NOT_FOUND)?;
+    // A new TorBox CDN link is obtained on every playback. GET and HEAD
+    // return 307; the client chooses whether to forward its Range header.
+    match crate::debrid::resolve(State(db.clone()), RoutePath((transfer_id, file_id))).await {
+        Ok(link) => Ok(link),
+        Err(error) => {
+            sqlx::query(
+                "UPDATE stream_movies SET state='repairing',updated_at=unixepoch() WHERE id=?",
+            )
+            .bind(id)
+            .execute(&db)
+            .await
+            .map_err(|_| DB)?;
+            Err(
+                if error == StatusCode::NOT_FOUND || error == StatusCode::CONFLICT {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    error
+                },
+            )
+        }
+    }
+}
+pub(crate) async fn remove(
+    State(db): State<SqlitePool>,
+    RoutePath(id): RoutePath<i64>,
+) -> Result<StatusCode, StatusCode> {
+    guard()?;
+    let entry = record(&db, id).await?;
+    if entry["state"] == "removed" {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let data: (String, String) =
+        sqlx::query_as("SELECT file_path,token_hash FROM stream_movies WHERE id=?")
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .map_err(|_| DB)?;
+    let (file_path, hash) = data;
+    if file_path.is_empty() {
+        return Err(StatusCode::CONFLICT);
+    }
+    let dir = root("REQUEST_STREAM_MOVIES_DIR")?;
+    let path = PathBuf::from(file_path);
+    let parent = path.parent().ok_or(StatusCode::CONFLICT)?;
+    let parent_meta = parent
+        .symlink_metadata()
+        .map_err(|_| StatusCode::CONFLICT)?;
+    let file_meta = path.symlink_metadata().map_err(|_| StatusCode::CONFLICT)?;
+    if parent.parent() != Some(dir.as_path())
+        || !parent_meta.is_dir()
+        || parent_meta.file_type().is_symlink()
+        || parent.canonicalize().ok().as_deref() != Some(parent)
+        || !file_meta.is_file()
+        || file_meta.file_type().is_symlink()
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let strm = fs::read_to_string(&path).map_err(|_| StatusCode::CONFLICT)?;
+    if strm.len() > 1024 {
+        return Err(StatusCode::CONFLICT);
+    }
+    let token = strm.trim().rsplit('/').next().ok_or(StatusCode::CONFLICT)?;
+    if !is_capability_path(&format!("/stream/{token}")) || token_hash(token) != hash {
+        return Err(StatusCode::CONFLICT);
+    }
+    fs::remove_file(&path).map_err(|_| DB)?;
+    // Only remove our own, newly created empty directory. Never touch siblings.
+    let _ = fs::remove_dir(parent);
+    sqlx::query("UPDATE stream_movies SET state='removed',token_hash=NULL,jellyfin_item_id=NULL,updated_at=unixepoch() WHERE id=?")
+        .bind(id).execute(&db).await.map_err(|_| DB)?;
+    // A failed scan does not undo the safe removal.
+    if let Ok(jellyfin) = Jellyfin::new(&dir) {
+        let _ = jellyfin.refresh().await;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn token_scope_and_names() {
+        assert!(!is_capability_path("/stream/abc"));
+        assert!(!is_capability_path("/stream/"));
+        assert!(is_capability_path(&format!("/stream/{}", "a".repeat(43))));
+        assert_eq!(safe_name("../movie"), None);
+        assert_eq!(safe_name("A/B"), Some("A_B".into()));
+    }
+    #[test]
+    fn explicit_movie_match() {
+        assert!(movie_filename_matches(
+            "Project.Hail.Mary.2026.1080p.mkv",
+            "Project Hail Mary",
+            2026
+        ));
+        assert!(!movie_filename_matches(
+            "Wrong.Movie.2026.mkv",
+            "Project Hail Mary",
+            2026
+        ));
+        assert!(!movie_filename_matches(
+            "Project.Hail.Mary.2027.mkv",
+            "Project Hail Mary",
+            2026
+        ));
+        assert!(!movie_filename_matches(
+            "Project.Hail.Mary.2026.txt",
+            "Project Hail Mary",
+            2026
+        ));
+    }
+}

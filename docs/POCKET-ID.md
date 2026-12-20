@@ -2,7 +2,9 @@
 
 Nothing in Request opens without signing in: pages, API, covers and unknown addresses. Sign-in is built in, so reaching port 8787 directly does not get around it. Until the settings below are complete, Request stays locked and names what is missing. Downloads already in progress continue.
 
-The only exceptions are `/healthz` and `/readyz`, which report only that the app is running, and the app name and icon files that phones load when adding Request to the home screen.
+The ordinary exceptions are `/healthz` and `/readyz`, which report only that the app is running, and the app name and icon files that phones load when adding Request to the home screen.
+
+**Experimental streaming exception (opt-in):** When `REQUEST_ENABLE_STREAM_POC=true`, Jellyfin may access `GET` or `HEAD /stream/<43-character-random-token>` without a Pocket ID cookie. Each randomly generated token grants access to **one** recorded Request-managed remote file only. The route hashes and verifies the token against SQLite, is read-only, and does not open any other page, API or media item. Removing the movie revokes the token. Treat STRM files and proxy access logs containing tokens as secrets. See [Jellyfin STRM](JELLYFIN-STRM.md).
 
 ## Set up
 

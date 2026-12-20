@@ -26,3 +26,7 @@ No credentials in prompts, no automatic privileged actions from model output, bo
 
 ## Verification
 CI: dependency/license scan, secret scan, Rust lint/test, web typecheck, auth state/CSRF tests, path containment tests, SSRF tests including rebinding and IPv6, malformed media fixtures and integration mocks. No production credentials in test fixtures.
+
+## Opt-in remote streaming capabilities
+
+The experimental Jellyfin STRM flow uses randomly generated 256-bit path tokens for GET/HEAD only. Only SHA-256 token digests are stored in SQLite; the original bearer capability is kept in the Request-owned `.strm` file. The route identifies exactly one Request-owned TorBox file, and must never expose TorBox API credentials or arbitrary URLs. Deleting a Request-managed movie revokes its token. Keep Request's video output writable only by Request and readable only by Jellyfin; use TLS outside a trusted LAN and avoid logging full `/stream/<token>` paths. The underlying redirect preserves methods, but client Range forwarding, seeking and resume need testing on real Jellyfin clients. Do not claim that redirects proxy byte ranges.

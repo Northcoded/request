@@ -406,7 +406,10 @@ pub async fn gate(State(auth): State<Auth>, mut request: Request, next: Next) ->
         let rule = if path.starts_with("/_app/immutable/") && headers.contains_key("last-modified")
         {
             "private, max-age=31536000, immutable"
-        } else if path.starts_with("/api/") || path.starts_with("/auth/") {
+        } else if path.starts_with("/api/")
+            || path.starts_with("/auth/")
+            || crate::stream::is_capability_path(&path)
+        {
             "no-store"
         } else {
             "private, no-cache"
@@ -421,6 +424,12 @@ pub async fn gate(State(auth): State<Auth>, mut request: Request, next: Next) ->
     ] {
         headers.insert(name, HeaderValue::from_static(value));
     }
+    if crate::stream::is_capability_path(&path) {
+        headers.insert(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        );
+    }
     response
 }
 async fn admit(auth: &Auth, request: &mut Request) -> Result<(), Response> {
@@ -428,6 +437,11 @@ async fn admit(auth: &Auth, request: &mut Request) -> Result<(), Response> {
     let reading = matches!(*request.method(), Method::GET | Method::HEAD);
     let headers = request.headers();
     let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    // A random, per-file, revocable playback capability is the sole exception
+    // to Pocket ID sessions. The handler verifies its SHA-256 against SQLite.
+    if reading && crate::stream::is_capability_path(path) {
+        return Ok(());
+    }
     if reading && (matches!(path, "/healthz" | "/readyz") || PUBLIC.contains(&path)) {
         return Ok(());
     }

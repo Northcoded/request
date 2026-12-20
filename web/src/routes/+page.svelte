@@ -14,6 +14,7 @@
     AlertCircle,
     RefreshCw,
   } from "lucide-svelte";
+  import MovieStream from "./MovieStream.svelte";
   import SoulSearch from "./SoulSearch.svelte";
   import Soulseek, { type Folder } from "./Soulseek.svelte";
   import {
@@ -2840,6 +2841,7 @@
           Load older activity
         </button>{/if}{/if}
   {:else if selected === "Settings"}
+    <MovieStream />
     {#if focused}
       <article class="recording">
         <div class="spine"><Headphones size={25} /></div>
