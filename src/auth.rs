@@ -406,7 +406,10 @@ pub async fn gate(State(auth): State<Auth>, mut request: Request, next: Next) ->
         let rule = if path.starts_with("/_app/immutable/") && headers.contains_key("last-modified")
         {
             "private, max-age=31536000, immutable"
-        } else if path.starts_with("/api/") || path.starts_with("/auth/") {
+        } else if path.starts_with("/api/")
+            || path.starts_with("/auth/")
+            || crate::stream::is_capability_path(&path)
+        {
             "no-store"
         } else {
             "private, no-cache"
