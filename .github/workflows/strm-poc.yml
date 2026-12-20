@@ -1,0 +1,50 @@
+name: STRM proof regression gate
+
+on:
+  push:
+    branches:
+      - feat/jellyfin-strm-poc
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Rust build
+        run: cargo build --locked
+      - name: Rust unit tests
+        run: cargo test --locked
+      - name: Rust strict lint
+        run: cargo clippy --locked -- -D warnings
+      - name: Web dependencies, typecheck and build
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm run build
+      - name: Browser test dependencies
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+      - name: All isolated smoke tests
+        run: |
+          set -e
+          for script in tests/*_smoke.py; do
+            echo "::group::$script"
+            python3 "$script"
+            echo "::endgroup::"
+          done
