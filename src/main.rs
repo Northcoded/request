@@ -207,7 +207,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     let mut server_stop = stopping.clone();
     let mut server = tokio::spawn(
-        axum::serve(listener, app)
+        let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        axum::serve(listener, service)
             .with_graceful_shutdown(async move {
                 let _ = server_stop.wait_for(|v| *v).await;
             })
