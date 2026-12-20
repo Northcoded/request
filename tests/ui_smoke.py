@@ -56,6 +56,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("button", name="Save for later").click()
         p.locator(".bookmark[aria-pressed=true]").wait_for()
         p.reload(wait_until="domcontentloaded")
+        # Wait for hydration and persisted bookmarks before using the SSR navigation.
+        p.locator(".bookmark[aria-pressed=true]").wait_for()
         p.get_by_role("button", name="Library",exact=True).click()
         p.locator(".card").filter(has_text="Dracula").wait_for()
         check_cover(".collection-item .jacket img")
