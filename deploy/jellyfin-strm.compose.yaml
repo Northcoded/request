@@ -10,6 +10,6 @@ services:
       REQUEST_STREAM_MOVIES_DIR: /streams/movies
       REQUEST_JELLYFIN_URL: "${JELLYFIN_URL:-}"
       REQUEST_JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:-}"
-      REQUEST_JELLYFIN_MOVIES_PATH: "${JELLYFIN_MOVIES_PATH:-/streams/movies}"
+      REQUEST_JELLYFIN_MOVIES_PATH: "${JELLYFIN_MOVIES_PATH:?Set the matching directory as seen by Jellyfin}"
     volumes:
-      - "${HOST_REQUEST_MOVIES:?Set a dedicated subfolder inside an existing Jellyfin Movies library}:/streams/movies:rw,z"
+      - "${HOST_REQUEST_MOVIES:?Set a dedicated host directory registered as an additional Movies folder}:/streams/movies:rw,z"

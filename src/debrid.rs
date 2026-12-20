@@ -141,7 +141,7 @@ impl TorBox {
     async fn item(&self, id: i64) -> Result<Value, StatusCode> {
         let response = self
             .http
-            .get(self.endpoint("v1/api/torrents/myitem")?)
+            .get(self.endpoint("v1/api/torrents/mylist")?)
             .bearer_auth(&self.key)
             .query(&[("id", id.to_string()), ("bypass_cache", "true".into())])
             .send()
@@ -160,7 +160,8 @@ impl TorBox {
         let response = self
             .http
             .get(self.endpoint("v1/api/torrents/requestdl")?)
-            .bearer_auth(&self.key)
+            // Only requestdl uses query authentication. Never log this request URL.
+            .query(&[("token", &self.key)])
             .query(&[("torrent_id", id), ("file_id", file)])
             .send()
             .await
@@ -174,6 +175,7 @@ impl TorBox {
             || url.password().is_some()
             || url.host_str().is_some_and(|h| h.parse::<IpAddr>().is_ok())
             || raw.contains(&self.key)
+            || url.query_pairs().any(|(_, v)| v.contains(&self.key))
         {
             return Err(UPSTREAM);
         }

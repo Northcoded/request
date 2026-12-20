@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 HASH = "a" * 40
 calls = {"created": 0, "resolved": 0, "refreshed": 0}
@@ -39,8 +39,9 @@ class TorBox(BaseHTTPRequestHandler):
         return self.reply({"torrent_id": 42})
 
     def do_GET(self):
-        assert self.headers["Authorization"] == "Bearer fixture-torbox"
-        if self.path.startswith("/v1/api/torrents/myitem?"):
+        if self.path.startswith("/v1/api/torrents/mylist?"):
+            assert self.headers["Authorization"] == "Bearer fixture-torbox"
+            assert "token=" not in self.path
             return self.reply({
                 "id": 42, "download_state": "cached", "download_present": True,
                 "progress": 1,
@@ -48,6 +49,8 @@ class TorBox(BaseHTTPRequestHandler):
                            "size": 11_000_000}]
             })
         assert self.path.startswith("/v1/api/torrents/requestdl?")
+        assert "Authorization" not in self.headers
+        assert parse_qs(urlparse(self.path).query)["token"] == ["fixture-torbox"]
         assert "torrent_id=42" in self.path and "file_id=7" in self.path
         calls["resolved"] += 1
         return self.reply("https://cdn.torbox.app/sample.mp4?sig=fictional-%d" % calls["resolved"])
@@ -68,7 +71,7 @@ class Jellyfin(BaseHTTPRequestHandler):
         assert self.headers["X-Emby-Token"] == "fixture-jellyfin"
         assert self.path.startswith("/Items?"), self.path
         matches = list(self.server.movies.rglob("*.strm"))
-        items = ([{"Id": "fixture-movie", "Path": str(matches[0])}]
+        items = ([{"Id": "fixture-movie", "Path": str(Path("/data/media/streams/movies") / matches[0].relative_to(self.server.movies))}]
                  if matches and calls["refreshed"] > 0 else [])
         body = json.dumps({"Items": items, "TotalRecordCount": len(items)}).encode()
         self.send_response(200)
@@ -125,7 +128,7 @@ with tempfile.TemporaryDirectory() as temp:
         REQUEST_STREAM_BASE_URL=base + "/",
         REQUEST_JELLYFIN_URL="http://127.0.0.1:%d/" % jellyfin.server_port,
         REQUEST_JELLYFIN_API_KEY="fixture-jellyfin",
-        REQUEST_JELLYFIN_MOVIES_PATH=str(movies))
+        REQUEST_JELLYFIN_MOVIES_PATH="/data/media/streams/movies")
     process = subprocess.Popen(["target/debug/request"],env=env,
         stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
     try:

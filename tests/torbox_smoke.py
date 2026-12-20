@@ -50,16 +50,19 @@ class FakeTorBox(BaseHTTPRequestHandler):
         return self.answer({"success": True, "data": "deleted"})
 
     def do_GET(self):
-        assert self.headers["Authorization"] == "Bearer fixture-secret"
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
-        if parsed.path == "/v1/api/torrents/myitem":
+        if parsed.path == "/v1/api/torrents/mylist":
+            assert self.headers["Authorization"] == "Bearer fixture-secret"
+            assert "token=" not in self.path
             assert query["id"] == ["42"]
             return self.answer({"success": True, "data": {
                 "id": 42, "download_present": True, "download_state": "completed",
                 "progress": 1, "files": [{"id": 7, "name": "recording.mp3", "size": 12345}]
             }})
         assert parsed.path == "/v1/api/torrents/requestdl", parsed.path
+        assert "Authorization" not in self.headers
+        assert parse_qs(urlparse(self.path).query)["token"] == ["fixture-secret"]
         assert query["torrent_id"] == ["42"] and query["file_id"] == ["7"]
         return self.answer({"success": True, "data": "https://cdn.torbox.app/fixture-file?signature=fictional"})
 

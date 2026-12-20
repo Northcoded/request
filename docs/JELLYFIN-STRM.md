@@ -5,7 +5,7 @@ This is an isolated, **opt-in one-movie test**. It does not auto-search indexers
 ## Preparation
 
 1. Back up the Request SQLite data volume. Keep the current Request deployment on its stable image until the branch passes CI and you approve a merge.
-2. Create a *dedicated empty subdirectory* inside a Jellyfin Movies library. Mount it read/write as `/streams/movies` in Request, and read-only under an existing Jellyfin movie library. Do not give Request write access to your unrelated movie collection.
+2. Create a dedicated empty movie directory outside the existing Movies and Shows roots. For example, if Jellyfin already sees a read-only media parent at `/data/media`, create `streams/movies` under that parent on the host and add `/data/media/streams/movies` as a second folder in the existing Movies library. Keep the original folder. Set `HOST_REQUEST_MOVIES` to the host directory and `JELLYFIN_MOVIES_PATH` to the Jellyfin directory. Only Request mounts that directory read/write as `/streams/movies`. Never insert a grouping directory called Request under Shows. Jellyfin may identify it as a series. Leave TV publishing disabled.
 3. In Arcane's private environment configure `TORBOX_API_KEY`, `JELLYFIN_API_KEY`, `JELLYFIN_URL`, `STREAM_BASE_URL`, `HOST_REQUEST_MOVIES`, `JELLYFIN_MOVIES_PATH`. The Jellyfin API key must permit library refresh and item lookup.
 4. Set `ENABLE_TORBOX=true` and `ENABLE_STREAM_POC=true` only after reviewing the experimental permissions. Start with a small self-produced or otherwise explicitly authorized movie torrent known to be cached in TorBox.
 5. The `STREAM_BASE_URL` is the URL that Jellyfin's container can reach Request through. HTTPS through your Caddy reverse proxy is recommended; for an explicitly private LAN, `http://<private-server-IP>:8787/` is accepted. This is **not** necessarily the Pocket ID `REQUEST_PUBLIC_URL`.
@@ -25,6 +25,18 @@ This is an isolated, **opt-in one-movie test**. It does not auto-search indexers
 Jellyfin requests `GET` or `HEAD /stream/<43-character-token>` without a Pocket ID cookie. Request hashes the token and verifies it authorizes *exactly one* stored file ID. It looks up the matching Request-owned TorBox item, obtains a **new HTTPS CDN URL**, and responds with 307 Temporary Redirect. No TorBox API key is embedded in the link. The token can be revoked by removing the movie.
 
 Jellyfin or its player must forward `Range` headers on redirects to support seeking. Request's POC does not proxy video bytes. This is a known client compatibility risk; keep the ordinary local media path as fallback if seeking fails. The raw token is a bearer capability; protect `.strm` files and access logs. Prefer HTTPS when playback crosses a trusted LAN boundary.
+
+## Check the redirect and byte ranges
+
+Request uses [TorBox's single-item lookup](https://api-docs.torbox.app/docs/torrents) with `mylist?id=…` and passes the key only on the server-side download request as a query parameter. Keep outbound URL logging off. Do not paste signed links into support tickets.
+
+After publishing one movie, run this on a trusted host with access to its file. Use the same base address as the private Arcane setting.
+
+```sh
+python3 deploy/check_stream.py "$STREAM_BASE_URL" "/path/to/published/movie.strm"
+```
+
+The check obtains two fresh redirects and requests the first and last KiB. It requires HTTP 206 and matching byte offsets and size. It only follows HTTPS destinations under torbox.app on port 443. Other CDN domains stop the check pending review. It prints neither playback tokens nor signed links. A successful test covers host connectivity and byte serving. It cannot verify a particular player's redirect handling or saved progress. A static MP4 test file will be rejected.
 
 ## Actual Jellyfin acceptance test (manual, not completed by CI)
 
