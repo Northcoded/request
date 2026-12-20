@@ -110,6 +110,7 @@ impl TorBox {
         let form = reqwest::multipart::Form::new()
             .text("magnet", format!("magnet:?xt=urn:btih:{hash}"))
             .text("seed", "3")
+            .text("add_only_if_cached", "true")
             .text("details", "true");
         let response = self.http
             .post(self.endpoint("v1/api/torrents/createtorrent")?)
@@ -143,7 +144,7 @@ impl TorBox {
         if url.scheme() != "https" || url.host_str().is_none()
             || !url.username().is_empty() || url.password().is_some()
             || url.host_str().is_some_and(|h| h.parse::<IpAddr>().is_ok())
-            || url.query_pairs().any(|(k, _)| k == "token" || k == "api_key")
+            || raw.contains(&self.key)
         {
             return Err(UPSTREAM);
         }
@@ -288,6 +289,33 @@ pub(crate) async fn delete(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::NO_CONTENT)
 }
+/// Validate a manually selected movie file against a ready, Request-owned TorBox item.
+/// This POC deliberately does not guess between multiple similarly named video files.
+pub(crate) async fn video_file_name(
+    db: &SqlitePool, transfer_id: i64, file_id: i64
+) -> Result<String, StatusCode> {
+    if file_id < 0 { return Err(StatusCode::BAD_REQUEST); }
+    let row = transfer(db,transfer_id).await?;
+    if row["media_type"] != "movie" || row["state"] != "ready" {
+        return Err(StatusCode::CONFLICT);
+    }
+    let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
+    let item = TorBox::new()?.item(remote).await?;
+    if item["download_present"] != true {
+        return Err(StatusCode::CONFLICT);
+    }
+    let entries = item["files"].as_array().ok_or(UPSTREAM)?;
+    let file = entries.iter().find(|f| f["id"].as_i64() == Some(file_id))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let name = file["name"].as_str().ok_or(UPSTREAM)?;
+    if name.len() > 500 || name.chars().any(char::is_control)
+        || file["size"].as_u64().is_none_or(|size| size < 10_000_000)
+    {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    Ok(name.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
