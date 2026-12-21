@@ -1,0 +1,184 @@
+//! Read-only household discovery. Never forward server keys to a player.
+use axum::{
+    Json,
+    body::Bytes,
+    extract::{Path, Query},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use reqwest::{Client, Url};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const BAD: StatusCode = StatusCode::BAD_GATEWAY;
+const OFF: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
+
+fn secret(name: &str) -> Result<String, StatusCode> {
+    std::env::var(name)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or(OFF)
+}
+
+fn client() -> Result<Client, StatusCode> {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|_| BAD)
+}
+
+async fn bounded(request: reqwest::RequestBuilder, limit: usize) -> Result<Bytes, StatusCode> {
+    let mut response = request.send().await.map_err(|_| BAD)?;
+    if !response.status().is_success() {
+        return Err(BAD);
+    }
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| BAD)? {
+        if chunk.len() > limit - data.len() {
+            return Err(BAD);
+        }
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data.into())
+}
+
+fn valid(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn jelly() -> Result<(Url, String), StatusCode> {
+    if std::env::var("REQUEST_ENABLE_CINEMA").as_deref() != Ok("true") {
+        return Err(OFF);
+    }
+    Ok((
+        crate::stream::scoped_network_base("REQUEST_JELLYFIN_URL")?,
+        secret("REQUEST_JELLYFIN_API_KEY")?,
+    ))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Search {
+    q: String,
+    page: u32,
+}
+
+pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, StatusCode> {
+    let (base, key) = jelly()?;
+    let offset = search.page.min(9999) * 100;
+    let mut req = client()?
+        .get(base.join("Items").map_err(|_| OFF)?)
+        .header("X-Emby-Token", key)
+        .query(&[
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "Movie,Series"),
+            ("Fields", "Overview,Genres,ProviderIds"),
+            ("SortBy", "DateCreated,SortName"),
+            ("SortOrder", "Descending"),
+            ("Limit", "100"),
+            ("StartIndex", &offset.to_string()),
+        ]);
+    if !search.q.trim().is_empty() {
+        req = req.query(&[("SearchTerm", search.q.chars().take(120).collect::<String>())]);
+    }
+    let bytes = bounded(req, 4_000_000).await?;
+    let data: Value = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
+    let mut items = Vec::new();
+    for row in data["Items"].as_array().ok_or(BAD)? {
+        let id = row["Id"].as_str().unwrap_or_default();
+        if !valid(id) || !matches!(row["Type"].as_str(), Some("Movie" | "Series")) {
+            continue;
+        }
+        let kind = if row["Type"] == "Series" { "tv" } else { "movie" };
+        let poster = row["ImageTags"]["Primary"].is_string();
+        let backdrop = row["BackdropImageTags"][0].is_string();
+        items.push(json!({
+            "id": format!("jf:{id}"), "title":row["Name"], "kind":kind,
+            "year":row["ProductionYear"], "overview":row["Overview"], "genres":row["Genres"],
+            "minutes":row["RunTimeTicks"].as_u64().map(|v|v/600_000_000),
+            "tmdb":row["ProviderIds"]["Tmdb"], "imdb":row["ProviderIds"]["Imdb"],
+            "poster":poster.then(||format!("/api/v1/cinema/art/{id}/Primary")),
+            "backdrop":backdrop.then(||format!("/api/v1/cinema/art/{id}/Backdrop")),
+            "link":format!("{base}web/index.html#!/details?id={id}")
+        }));
+    }
+    Ok(Json(json!({"items":items,"total":data["TotalRecordCount"]})))
+}
+
+pub async fn image(Path((id, kind)): Path<(String, String)>) -> Result<Response, StatusCode> {
+    let (base, key) = jelly()?;
+    if !valid(&id) || !matches!(kind.as_str(), "Primary" | "Backdrop") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let width = if kind == "Primary" { 450 } else { 1440 };
+    let url = base
+        .join(&format!("Items/{id}/Images/{kind}?format=Jpg&maxWidth={width}"))
+        .map_err(|_| OFF)?;
+    let req = client()?.get(url).header("X-Emby-Token", key);
+    let bytes = bounded(req, 6_000_000).await?;
+    if !bytes.starts_with(&[255, 216, 255]) {
+        return Err(BAD);
+    }
+    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=3600")], bytes).into_response())
+}
+
+pub async fn discover(
+    Path(shelf): Path<String>,
+    Query(search): Query<Search>,
+) -> Result<Json<Value>, StatusCode> {
+    let token = secret("REQUEST_TMDB_TOKEN")?;
+    let path = match shelf.as_str() {
+        "movies" => "trending/movie/week",
+        "series" => "trending/tv/week",
+        "comedy" => "discover/movie?with_genres=35&with_runtime.lte=100&vote_count.gte=100",
+        "classics" => "discover/movie?primary_release_date.lte=1960-12-31&vote_count.gte=200",
+        "search" if (2..=120).contains(&search.q.chars().count()) => "search/multi",
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let mut req = client()?
+        .get(format!("https://api.themoviedb.org/3/{path}"))
+        .bearer_auth(token.trim())
+        .query(&[("language","en-CA"),("include_adult","false")]);
+    if shelf == "search" {
+        req = req.query(&[("query", search.q)]);
+    }
+    let data: Value = serde_json::from_slice(&bounded(req, 1_000_000).await?).map_err(|_| BAD)?;
+    let mut items = Vec::new();
+    for row in data["results"].as_array().ok_or(BAD)?.iter().take(40) {
+        let Some(id) = row["id"].as_u64() else { continue };
+        let kind = row["media_type"].as_str().unwrap_or("movie");
+        if row["adult"] == true || !matches!(kind,"tv"|"movie") {
+            continue;
+        }
+        let (title,date) = if kind=="tv" { ("name","first_air_date") } else { ("title","release_date") };
+        items.push(json!({
+            "id":format!("tmdb:{kind}:{id}"),"tmdb":id.to_string(),"kind":kind,
+            "title":row[title],"overview":row["overview"],
+            "year":row[date].as_str().and_then(|s|s.get(..4)) .and_then(|y|y.parse::<u32>().ok()),
+            "poster":art(&row["poster_path"],"w500"),"backdrop":art(&row["backdrop_path"],"w1280"),
+            "genreIds":row["genre_ids"]
+        }));
+    }
+    Ok(Json(json!(items)))
+}
+
+fn art(path: &Value, size: &str) -> Option<String> {
+    let p=path.as_str()?.strip_prefix('/')?;
+    (p.ends_with(".jpg") && p.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'.'))
+        .then(||format!("https://image.tmdb.org/t/p/{size}/{p}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_art_sources() {
+        assert!(valid(&"a".repeat(32)));
+        assert!(!valid("../Items"));
+        assert!(art(&json!("//host/x.jpg"),"w500").is_none());
+        assert!(art(&json!("/abc.jpg"),"w500").is_some());
+    }
+}

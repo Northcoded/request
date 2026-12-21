@@ -95,7 +95,7 @@ fn root(setting: &str) -> Result<PathBuf, StatusCode> {
     }
     Ok(path)
 }
-fn scoped_network_base(setting: &str) -> Result<Url, StatusCode> {
+pub(crate) fn scoped_network_base(setting: &str) -> Result<Url, StatusCode> {
     let raw = std::env::var(setting).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let url = Url::parse(&raw).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let local = url

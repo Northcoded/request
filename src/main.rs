@@ -3,6 +3,7 @@ mod audiobookbay;
 mod auth;
 mod bookmarks;
 mod catalog;
+mod cinema;
 mod debrid;
 mod discovery;
 mod engines;
@@ -68,6 +69,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
     let app = Router::new()
+        .route("/api/v1/cinema/library", get(cinema::library))
+        .route("/api/v1/cinema/art/{id}/{kind}", get(cinema::image))
+        .route("/api/v1/cinema/discover/{shelf}", get(cinema::discover))
+        .route_service(
+            "/api/v1/cinema/local",
+            tower_http::services::ServeFile::new("/catalog/titles.json"),
+        )
         .route("/api/v1/me", get(auth::me))
         .route(
             "/api/v1/soulseek",
