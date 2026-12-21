@@ -31,8 +31,22 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run check
       - run: npm run build
+  cinema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 tests/catalog_smoke.py
+      - run: cargo build --locked
+      - run: cd web && npm install --no-audit --no-fund && npm run build
+      - run: python3 -m pip install playwright && python3 -m playwright install chromium
+      - run: python3 tests/cinema_smoke.py
+      - run: python3 tests/ui_smoke.py
   container:
-    needs: [backend, frontend]
+    needs: [backend, frontend, cinema]
     runs-on: ubuntu-latest
     permissions:
       contents: read

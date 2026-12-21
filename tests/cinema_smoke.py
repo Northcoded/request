@@ -1,0 +1,99 @@
+"""Isolated Friday Night browser test. Run from the repository root after both builds."""
+import json
+import os
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.request import urlopen
+
+from playwright.sync_api import sync_playwright
+
+
+class Jelly(BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.headers["X-Emby-Token"] == "fixture-secret"
+        assert self.path.startswith("/Items?")
+        rows = [] if "SearchTerm=" in self.path else [
+            dict(Id="a"*32, Type="Movie", Name="Local film", ProviderIds={"Tmdb": "7"}),
+            dict(Id="bad", Type="Movie", Name="Invalid id"),
+        ]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(dict(Items=rows, TotalRecordCount=len(rows))).encode())
+
+
+def fixture(route):
+    series = "series" in route.request.url
+    kind = "tv" if series else "movie"
+    route.fulfill(json=[dict(id="tmdb:"+kind+":7", tmdb="7", kind=kind,
+                             title="New series" if series else "Local film"),
+                        dict(id="tmdb:"+kind+":9", tmdb="9", kind=kind, title="Friday special")])
+
+
+with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTTPServer(("127.0.0.1", 0), Jelly) as jf:
+    threading.Thread(target=jf.serve_forever, daemon=True).start()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        addr = "127.0.0.1:%d" % sock.getsockname()[1]
+    env = {k:v for k,v in os.environ.items() if not k.startswith("REQUEST_")}
+    env.update(REQUEST_BIND=addr, REQUEST_AUTH="off", REQUEST_DATA_DIR=tmp,
+               REQUEST_ENABLE_CINEMA="true", REQUEST_JELLYFIN_API_KEY="fixture-secret",
+               REQUEST_JELLYFIN_URL="http://127.0.0.1:%d" % jf.server_port)
+    app = subprocess.Popen(["target/debug/request"], env=env)
+    try:
+        base = "http://"+addr
+        for _ in range(80):
+            try:
+                with urlopen(base+"/api/v1/cinema/library", timeout=2) as r:
+                    raw = r.read()
+                break
+            except OSError:
+                time.sleep(.1)
+        else:
+            raise RuntimeError("Cinema did not start")
+        assert b"fixture-secret" not in raw and len(json.loads(raw)["items"]) == 1
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers="block")
+        page.set_default_timeout(6000)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/v1/cinema/discover/**", fixture)
+        page.route("https://**", lambda route: route.abort())
+        page.goto(base, wait_until="domcontentloaded")
+        ui = page.locator(".fn")
+        def click(label):
+            ui.get_by_role("button", name=label, exact=True).first.click()
+        link = ui.get_by_role("link", name="Open in Jellyfin")
+        link.wait_for()
+        assert link.get_attribute("href").endswith("id="+"a"*32)
+        click("TV Shows")
+        ui.get_by_role("heading", name="New series", exact=True).wait_for()
+        assert link.count()==0
+        click("Video Store")
+        click("Random rental")
+        ui.locator("#friday-title").wait_for()
+        click("Search everything")
+        ui.get_by_label("Find a title").fill("Friday special")
+        ui.locator(".fntile").first.click()
+        ui.locator(".fnoutline").click()
+        page.reload(wait_until="domcontentloaded")
+        link.wait_for()
+        click("My list")
+        ui.get_by_text("Saved on this device").wait_for()
+        assert ui.locator("h1").inner_text()=="Friday special"
+        page.set_viewport_size(dict(width=375,height=800))
+        click("Audiobooks")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        click("Browse audiobooks →")
+        page.get_by_text("← Discover", exact=True).click()
+        click("Settings")
+        page.locator("main").wait_for()
+        assert not errors, errors
+        browser.close()
+    finally:
+        app.terminate()
+        app.wait(timeout=10)
+        jf.shutdown()

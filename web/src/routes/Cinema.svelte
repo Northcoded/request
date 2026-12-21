@@ -11,7 +11,7 @@
     books:Book[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number)=>void;streaming:boolean;problem:string
   }=$props();
   const tabs=['Home','Movies','TV Shows','Audiobooks','Video Store'];
-  let tab=$state('Home'), query=$state(''), showSearch=$state(false), focused=$state<Item>(), input:HTMLInputElement;
+  let tab=$state('Home'), query=$state(''), showSearch=$state(false), focused=$state<Item>(), input=$state<HTMLInputElement>();
   let loading=$state(true), searching=$state(false), warning=$state(''), persisted=$state(true);
   let results=$state.raw<Item[]>([]), library=$state.raw<Item[]>([]), local=$state.raw<Item[]>([]);
   let online=$state.raw<Record<string,Item[]>>({}), saved=$state<Record<string,Item>>({});
@@ -190,7 +190,7 @@
         <img class="fnscene" src="/friday-night.webp" alt=""/>
       {:else if i.backdrop||i.poster}
         {#key i.id}
-          <img class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin="anonymous" alt="" referrerpolicy="no-referrer" onload={e=>tint(e.currentTarget)} onerror={e=>e.currentTarget.hidden=true}/>
+          <img class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin="anonymous" alt="" referrerpolicy="no-referrer" onload={e=>tint(e.currentTarget as HTMLImageElement)} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
         {/key}
       {/if}
       <div class="fncopy">
@@ -250,7 +250,7 @@
           {@const src=row.wide?card.backdrop||card.poster:card.poster}
           <button class="fntile" onclick={()=>detail(card)}>
             <span class="fnart">{card.title}
-              {#if src}{#key src}<img src={src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.hidden=true}/>{/key}{/if}
+              {#if src}{#key src}<img src={src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/key}{/if}
               {#if card.book?.progress&&!card.book.finished}<span class="fnprogress" style="width:{card.book.progress*100}%"></span>{/if}
             </span>
             <strong>{card.title}</strong>
