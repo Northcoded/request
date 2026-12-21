@@ -75,8 +75,8 @@
     {name:'New this year',items:newBooks},
     {name:'Modern favourites',items:staff},
   ]);
-  const bookPool=$derived(distinctBooks([...listening,...fresh,...newBooks,...staff,...audio,...classics]));
   const listening=$derived(audio.filter(i=>i.book?.progress&&!i.book.finished).sort((a,b)=>(b.book?.last_played||0)-(a.book?.last_played||0)));
+  const bookPool=$derived(distinctBooks([...listening,...fresh,...newBooks,...staff,...audio,...classics]));
   const movies=$derived(unique([...(online.movies||[]).map(enrich),...library.filter(i=>i.kind==='movie'),...local.filter(i=>i.kind==='movie').slice(0,70)]));
   const shows=$derived(unique([...(online.series||[]).map(enrich),...library.filter(i=>i.kind==='tv'),...local.filter(i=>i.kind==='tv').slice(0,70)]));
   const comedies=$derived(unique([...(online.comedy||[]).map(enrich),...movies.filter(i=>i.genreIds?.includes(35)||i.genres?.includes('Comedy'))]));
