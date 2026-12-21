@@ -16,7 +16,7 @@
   let results=$state.raw<Item[]>([]), library=$state.raw<Item[]>([]), local=$state.raw<Item[]>([]);
   let online=$state.raw<Record<string,Item[]>>({}), saved=$state<Record<string,Item>>({});
   let hasTmdb=$state(false), hasJelly=$state(false), more=$state(false), page=0, paging=$state(false);
-  let storageKey='request.shelf.v1';
+  const storageKey='request.shelf.v1';
   const url='/api/v1/cinema/';
   const words=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   const hits=(i:Item,q:string)=>words([i.title,i.year,i.book?.author,i.book?.reader,...(i.genres||[])].join(' ')).includes(words(q));
@@ -48,11 +48,13 @@
   const tapes=$derived(unique([...movies,...comedies,...vintage]));
   const watchlist=$derived(Object.values(saved).map(enrich).reverse());
   const inventory=$derived([...library,...audio,...classics,...movies,...shows,...tapes,...local]);
-  const searchItems=$derived(query.trim()?unique([...results.map(enrich),...inventory.filter(i=>hits(i,query.trim()))],120):[]);
+  const searchItems=$derived(query.trim()?unique([
+    ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim()))
+  ],120):[]);
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   const pool=$derived(reading?[...listening,...audio,...classics]:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
   const spotlight=$derived(focused || pool[0]);
-  const short=(i:Item)=>!!i.minutes&&i.minutes<=90;
+  const short=(i:Item)=>!!i.minutes&&i.minutes<90;
   const late=new Date().getHours()>=21;
   const shelves=$derived.by(()=>{
     let rows:Shelf[]=[];
@@ -119,7 +121,9 @@
   }
   function toggle(i:Item){
     const found=keys(i).find(k=>saved[k]);
-    if(found)delete saved[found];
+    if(found) {
+      for(const key of keys(i))delete saved[key];
+    }
     else {
       const {book,link,...data}=i;
       saved[i.tmdb?i.kind+':tmdb:'+i.tmdb:i.id]=data;
@@ -128,7 +132,8 @@
   }
   let trouble=$state(false);
   $effect(()=>{
-    const q=query.trim();results=[];searching=false;trouble=false;
+    const q=query.trim();
+    results=[];searching=false;trouble=false;
     if(q.length<2||(!hasJelly&&!hasTmdb))return;
     const paths=[...(hasTmdb?['discover/search']:[]),...(hasJelly?['library']:[])];
     const ctrl=new AbortController();searching=true;
@@ -158,8 +163,8 @@
   function goSearch(){showSearch=true;void tick().then(()=>input?.focus())}
   function move(el:HTMLElement,n:number){const rail=el.parentElement?.nextElementSibling;rail?.scrollBy({left:n*rail.clientWidth*.83})}
 </script>
-<div class="fn" class:reading class:store style="--tone:{shade}">
-  <div class="fnbar">
+<div class="fn" class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} style="--tone:{shade}">
+  <div class="fnbar" role="navigation" aria-label="Discovery">
     <button class="fnlogo" onclick={()=>switchTo('Home')}><AudioLines/>Request</button>
     <div class="fntabs">{#each tabs as t}
       <button aria-current={tab===t?'page':undefined} onclick={()=>switchTo(t)}>{t}</button>
@@ -230,7 +235,7 @@
       </div>
     </div>
   {/if}
-  {#if reading}<div class="fninfo"><button class="fnaction" onclick={()=>leave('Home')}>Browse audiobooks →</button></div>{/if}
+  {#if reading||focused?.kind==='book'}<div class="fninfo"><button class="fnaction" onclick={()=>leave('Home')}>Browse audiobooks →</button></div>{/if}
   {#if !persisted||warning||problem}
     <div class="fninfo" role="status">
       {#if !persisted}Browser storage unavailable. Changes may be lost.{/if}
@@ -260,6 +265,6 @@
       </div>
     </div>
   {/each}
-  {#if more&&!reading}<div class="fninfo"><button disabled={paging} onclick={nextPage}>Load more from Jellyfin</button></div>{/if}
+  {#if more&&!reading&&!focused&&!query.trim()}<div class="fninfo"><button disabled={paging} onclick={nextPage}>Load more from Jellyfin</button></div>{/if}
   {#if hasTmdb}<div class="fncredit"><img width="86" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" referrerpolicy="no-referrer"/> This product uses the TMDB API but is not endorsed or certified by TMDB.</div>{/if}
 </div>

@@ -62,6 +62,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/api/v1/cinema/discover/**", fixture)
         page.route("https://**", lambda route: route.abort())
+        page.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True}))
+        page.route("**/api/v1/debrid/transfers", lambda r:r.fulfill(json=[]))
+        page.route("**/api/v1/stream-poc/movies", lambda r:r.fulfill(json=[]))
         page.goto(base, wait_until="domcontentloaded")
         ui = page.locator(".fn")
         def click(label):
@@ -88,6 +91,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         click("Audiobooks")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         click("Browse audiobooks →")
+        page.get_by_text("← Discover", exact=True).click()
+        click("Movies")
+        ui.locator(".fntile").filter(has_text="Friday special").first.click()
+        click("Set up cached movie")
+        panel = page.locator(".stream-test")
+        panel.get_by_label("Movie title").wait_for()
+        assert panel.get_by_label("Movie title").input_value()=="Friday special"
         page.get_by_text("← Discover", exact=True).click()
         click("Settings")
         page.locator("main").wait_for()

@@ -1,6 +1,8 @@
 # Request
 
-**Request** is a self-hosted, family-friendly media discovery and request platform with an cover-led editorial interface.
+**Request** is a self-hosted, family-friendly media discovery and request platform with a cover-led editorial interface.
+
+[Friday Night setup](docs/FRIDAY-NIGHT.md) covers TMDB movie and series discovery, the optional shared Jellyfin catalogue and browser watchlists.
 
 This development branch supports catalog discovery, a shared request queue and opt-in audiobook acquisition. See [setup and limitations](docs/PIPELINE.md) before enabling transfers. See [Discovery setup](docs/DISCOVERY.md) for release comparison, author and series watches, M4B conversion and Ollama suggestions.
 

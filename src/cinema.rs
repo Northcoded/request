@@ -160,6 +160,10 @@ pub async fn discover(
         req = req.query(&[("query", search.q)]);
     }
     let data: Value = serde_json::from_slice(&bounded(req, 1_000_000).await?).map_err(|_| BAD)?;
+    tmdb_titles(&data)
+}
+
+fn tmdb_titles(data: &Value) -> Result<Json<Value>, StatusCode> {
     let mut items = Vec::new();
     for row in data["results"].as_array().ok_or(BAD)?.iter().take(40) {
         let Some(id) = row["id"].as_u64() else {
@@ -174,6 +178,9 @@ pub async fn discover(
         } else {
             ("title", "release_date")
         };
+        if row[title].as_str().is_none_or(|s| s.trim().is_empty()) {
+            continue;
+        }
         items.push(json!({
             "id":format!("tmdb:{kind}:{id}"),"tmdb":id.to_string(),"kind":kind,
             "title":row[title],"overview":row["overview"],
@@ -194,6 +201,24 @@ fn art(path: &Value, size: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tmdb_results_keep_movie_and_tv_ids_separate() {
+        let fixture = json!({"results":[
+            {"id":7,"title":"Movie","release_date":"1991-10-01","poster_path":"/test.jpg"},
+            {"id":7,"media_type":"tv","name":"Series","first_air_date":"2003-04-01"},
+            {"id":2,"media_type":"person","name":"Someone"},
+            {"id":3,"adult":true,"title":"Excluded"},
+            {"id":4,"title":""}
+        ]});
+        let Json(rows) = tmdb_titles(&fixture).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        assert_eq!(rows[0]["id"], "tmdb:movie:7");
+        assert_eq!(rows[1]["id"], "tmdb:tv:7");
+        assert_eq!(rows[1]["title"], "Series");
+        assert_eq!(rows[1]["year"], 2003);
+        assert!(tmdb_titles(&json!({"error":"unavailable"})).is_err());
+    }
 
     #[test]
     fn fixed_art_sources() {
