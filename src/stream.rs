@@ -25,6 +25,26 @@ use std::{
 const DB: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 const BAD_UPSTREAM: StatusCode = StatusCode::BAD_GATEWAY;
 
+pub(crate) fn jellyfin_auth(key: &str) -> reqwest::header::HeaderValue {
+    let mut value = reqwest::header::HeaderValue::from_str(&format!(
+        "MediaBrowser Client=\"Request\", Device=\"Server\", DeviceId=\"request\", Version=\"1.0\", Token=\"{key}\""
+    ))
+    .unwrap_or_else(|_| reqwest::header::HeaderValue::from_static("MediaBrowser"));
+    value.set_sensitive(true);
+    value
+}
+
+#[cfg(test)]
+#[test]
+fn jellyfin_auth_uses_mediabrowser_header() {
+    let value = jellyfin_auth("test-key");
+    assert_eq!(
+        value.to_str().unwrap(),
+        "MediaBrowser Client=\"Request\", Device=\"Server\", DeviceId=\"request\", Version=\"1.0\", Token=\"test-key\""
+    );
+    assert!(value.is_sensitive());
+}
+
 pub(crate) fn enabled() -> bool {
     std::env::var("REQUEST_ENABLE_STREAM_POC").as_deref() == Ok("true")
 }
@@ -147,7 +167,7 @@ pub(crate) async fn probe(id: &str) -> bool {
     let Ok(mut response) = jelly
         .http
         .get(url)
-        .header("X-Emby-Token", jelly.key)
+        .header(reqwest::header::AUTHORIZATION, jellyfin_auth(&jelly.key))
         .header("Range", "bytes=0-4095")
         .send()
         .await
@@ -203,7 +223,7 @@ impl Jellyfin {
         let response = self
             .http
             .post(url)
-            .header("X-Emby-Token", self.key.as_str())
+            .header(reqwest::header::AUTHORIZATION, jellyfin_auth(&self.key))
             .send()
             .await
             .map_err(|_| BAD_UPSTREAM)?;
@@ -224,7 +244,7 @@ impl Jellyfin {
             let response = self
                 .http
                 .get(url.clone())
-                .header("X-Emby-Token", &self.key)
+                .header(reqwest::header::AUTHORIZATION, jellyfin_auth(&self.key))
                 .query(&[
                     ("Recursive", "true".to_owned()),
                     ("IncludeItemTypes", "Movie".to_owned()),
