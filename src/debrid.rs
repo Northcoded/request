@@ -1,5 +1,6 @@
 //! Remote TorBox transfers. Do not persist credentials or expiring CDN URLs.
 //! Jellyfin's unauthenticated STRM resolver requires a separate security review.
+pub(crate) mod movies;
 use axum::{
     Json,
     extract::{Path, State},
@@ -228,7 +229,7 @@ pub(crate) async fn capabilities() -> Json<Value> {
     Json(
         json!({"provider":"torbox","enabled":enabled(),"configured":configured(),
         "torrents":configured(),"usenet":false,"playback":false,
-        "stream_poc":configured() && crate::stream::enabled()}),
+        "movie_requests":movies::enabled(), "stream_poc":configured() && crate::stream::enabled()}),
     )
 }
 pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>>, StatusCode> {
@@ -381,6 +382,9 @@ pub(crate) async fn delete(
         return Err(StatusCode::CONFLICT);
     }
     let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
+    let rights:String=sqlx::query_scalar("SELECT rights FROM debrid_transfers WHERE id=?")
+        .bind(id).fetch_one(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    if rights==movies::CLOUD{return Err(StatusCode::FORBIDDEN);}
     TorBox::new()?.remove(remote).await?;
     sqlx::query("UPDATE debrid_transfers SET state='deleted',updated_at=unixepoch() WHERE id=?")
         .bind(id)

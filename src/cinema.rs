@@ -61,8 +61,8 @@ fn jelly() -> Result<(Url, String), StatusCode> {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Search {
-    q: String,
-    page: u32,
+    pub(crate) q: String,
+    pub(crate) page: u32,
 }
 
 pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, StatusCode> {
