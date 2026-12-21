@@ -53,7 +53,7 @@ fn new_token() -> Result<String, StatusCode> {
         .map_err(|_| DB)?;
     Ok(URL_SAFE_NO_PAD.encode(random))
 }
-fn safe_name(title: &str) -> Option<String> {
+pub(crate) fn safe_name(title: &str) -> Option<String> {
     if title.is_empty() || title.len() > 160 || title.starts_with('.') {
         return None;
     }
@@ -70,13 +70,13 @@ fn safe_name(title: &str) -> Option<String> {
     let result = result.trim_matches([' ', '.']).to_owned();
     (!result.is_empty() && result != "." && result != "..").then_some(result)
 }
-fn movie_key(s: &str) -> String {
+pub(crate) fn movie_key(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect()
 }
-fn movie_filename_matches(name: &str, title: &str, year: i64) -> bool {
+pub(crate) fn movie_filename_matches(name: &str, title: &str, year: i64) -> bool {
     let normalized = movie_key(name);
     let wanted = movie_key(title);
     let name_lower = name.to_ascii_lowercase();
@@ -128,6 +128,49 @@ fn jellyfin_path(_root: &Path) -> Result<PathBuf, StatusCode> {
     }
     Ok(path)
 }
+pub(crate) fn preflight() -> Result<(), StatusCode> {
+    playback_base()?;
+    Jellyfin::new(&root("REQUEST_STREAM_MOVIES_DIR")?)?;
+    Ok(())
+}
+
+pub(crate) async fn probe(id: &str) -> bool {
+    if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return false;
+    }
+    let Ok(jelly) = Jellyfin::new(Path::new("/")) else {
+        return false;
+    };
+    let Ok(url) = jelly.base.join(&format!("Videos/{id}/stream?static=true")) else {
+        return false;
+    };
+    let Ok(mut response) = jelly
+        .http
+        .get(url)
+        .header("X-Emby-Token", jelly.key)
+        .header("Range", "bytes=0-4095")
+        .send()
+        .await
+    else {
+        return false;
+    };
+    if !matches!(
+        response.status(),
+        StatusCode::OK | StatusCode::PARTIAL_CONTENT
+    ) {
+        return false;
+    }
+    if !response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| s.starts_with("video/") || s.starts_with("application/octet-stream"))
+    {
+        return false;
+    }
+    matches!(response.chunk().await,Ok(Some(bytes)) if !bytes.is_empty())
+}
+
 struct Jellyfin {
     http: Client,
     base: Url,
@@ -216,11 +259,11 @@ impl Jellyfin {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PublishMovie {
-    transfer_id: i64,
-    file_id: i64,
-    title: String,
-    year: i64,
-    authorized: bool,
+    pub(crate) transfer_id: i64,
+    pub(crate) file_id: i64,
+    pub(crate) title: String,
+    pub(crate) year: i64,
+    pub(crate) authorized: bool,
 }
 type MovieRow = (i64, i64, String, i64, String, Option<String>);
 async fn record(db: &SqlitePool, id: i64) -> Result<Value, StatusCode> {

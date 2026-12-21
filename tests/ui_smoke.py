@@ -1,6 +1,8 @@
 """Run after cargo build and web build with Python Playwright and Chromium."""
 import os
 import socket
+import time
+from urllib.request import urlopen
 from urllib.parse import parse_qs, urlparse
 import subprocess
 import tempfile
@@ -17,6 +19,16 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             del env[key]
     process = subprocess.Popen(["target/debug/request"], env=env)
     try:
+        for _ in range(100):
+            if process.poll() is not None:
+                raise RuntimeError("Request exited during startup")
+            try:
+                with urlopen("http://" + address + "/readyz", timeout=1):
+                    break
+            except OSError:
+                time.sleep(.1)
+        else:
+            raise RuntimeError("Request did not become ready")
         browser = tool.chromium.launch(executable_path=os.getenv("CHROMIUM"))
         ctx = browser.new_context()
         errors = []
