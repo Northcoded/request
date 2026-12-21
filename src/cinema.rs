@@ -70,7 +70,7 @@ pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, Status
     let offset = search.page.min(9999) * 100;
     let mut req = client()?
         .get(base.join("Items").map_err(|_| OFF)?)
-        .header("X-Emby-Token", key)
+        .header(header::AUTHORIZATION, crate::stream::jellyfin_auth(&key))
         .query(&[
             ("Recursive", "true"),
             ("IncludeItemTypes", "Movie,Series"),
@@ -124,7 +124,9 @@ pub async fn image(Path((id, kind)): Path<(String, String)>) -> Result<Response,
             "Items/{id}/Images/{kind}?format=Jpg&maxWidth={width}"
         ))
         .map_err(|_| OFF)?;
-    let req = client()?.get(url).header("X-Emby-Token", key);
+    let req = client()?
+        .get(url)
+        .header(header::AUTHORIZATION, crate::stream::jellyfin_auth(&key));
     let bytes = bounded(req, 6_000_000).await?;
     if !bytes.starts_with(&[255, 216, 255]) {
         return Err(BAD);
