@@ -6,6 +6,7 @@
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
   type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;minutes?:number;rating?:number;book?:Book};
+  type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
   type Shelf = {name:string;items:Item[];note?:string;wide?:boolean};
   let {books,picks,leave,streaming,problem}:{
     books:Book[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number)=>void;streaming:boolean;problem:string
@@ -16,12 +17,14 @@
   let results=$state.raw<Item[]>([]), library=$state.raw<Item[]>([]), local=$state.raw<Item[]>([]);
   let online=$state.raw<Record<string,Item[]>>({}), saved=$state<Record<string,Item>>({});
   let hasTmdb=$state(false), hasJelly=$state(false), more=$state(false), page=0, paging=$state(false);
+  let jellyLinks=$state.raw(new Map<string,string>()), availabilityWarning=$state(false);
+  let availabilityRequest:AbortController|undefined;
   const storageKey='request.shelf.v1';
   const url='/api/v1/cinema/';
   const words=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   const hits=(i:Item,q:string)=>words([i.title,i.year,i.book?.author,i.book?.reader,...(i.genres||[])].join(' ')).includes(words(q));
-  function keys(i:Item) {
-    return [i.id,...(i.tmdb?[i.kind+':tmdb:'+i.tmdb]:[]),...(i.imdb?['imdb:'+i.imdb]:[])];
+  function keys(i:Pick<Item,'id'|'kind'|'tmdb'|'imdb'>) {
+    return [i.id,...(i.tmdb?[i.kind+':tmdb:'+i.tmdb]:[]),...(i.imdb?[i.kind+':imdb:'+i.imdb]:[])];
   }
   function unique(xs:Item[],limit=100) {
     const found=new Set<string>(),out:Item[]=[];
@@ -35,25 +38,27 @@
   const known=$derived(new Map(library.flatMap(i=>keys(i).map(k=>[k,i] as const))));
   function enrich(i:Item):Item {
     const match=keys(i).map(k=>known.get(k)).find(Boolean);
-    return match?{...i,...match,poster:match.poster||i.poster,backdrop:match.backdrop||i.backdrop}:i;
+    if(match)return {...i,...match,poster:match.poster||i.poster,backdrop:match.backdrop||i.backdrop};
+    const link=keys(i).map(k=>jellyLinks.get(k)).find(Boolean);
+    return link?{...i,link}:i;
   }
   const audio=$derived(books.map((b):Item=>({id:'book:'+b.id,title:b.title,kind:'book',overview:b.description,book:b,
     poster:'/api/v1/library/books/'+encodeURIComponent(b.id)+'/cover',minutes:Math.round(b.seconds/60),link:b.url})));
   const classics=$derived(picks.map((p):Item=>({id:'classic:'+p[0],title:String(p[0]),year:Number(p[3]),kind:'book',poster:String(p[5]),overview:String(p[2])})));
   const listening=$derived(audio.filter(i=>i.book?.progress&&!i.book.finished).sort((a,b)=>(b.book?.last_played||0)-(a.book?.last_played||0)));
-  const movies=$derived(unique([...(online.movies||[]).map(enrich),...library.filter(i=>i.kind==='movie'),...local.filter(i=>i.kind==='movie').slice(0,70)]));
-  const shows=$derived(unique([...(online.series||[]).map(enrich),...library.filter(i=>i.kind==='tv'),...local.filter(i=>i.kind==='tv').slice(0,70)]));
+  const movies=$derived(unique([...(online.movies||[]).map(enrich),...library.filter(i=>i.kind==='movie'),...local.filter(i=>i.kind==='movie').slice(0,70).map(enrich)]));
+  const shows=$derived(unique([...(online.series||[]).map(enrich),...library.filter(i=>i.kind==='tv'),...local.filter(i=>i.kind==='tv').slice(0,70).map(enrich)]));
   const comedies=$derived(unique([...(online.comedy||[]).map(enrich),...movies.filter(i=>i.genreIds?.includes(35)||i.genres?.includes('Comedy'))]));
   const vintage=$derived(unique([...(online.classics||[]).map(enrich),...movies.filter(i=>i.year&&i.year<=1960)]));
   const tapes=$derived(unique([...movies,...comedies,...vintage]));
   const watchlist=$derived(Object.values(saved).map(enrich).reverse());
   const inventory=$derived([...library,...audio,...classics,...movies,...shows,...tapes,...local]);
   const searchItems=$derived(query.trim()?unique([
-    ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim()))
+    ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim())).map(enrich)
   ],120):[]);
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   const pool=$derived(reading?[...listening,...audio,...classics]:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
-  const spotlight=$derived(focused || pool[0]);
+  const spotlight=$derived(focused ? enrich(focused) : pool[0]);
   const short=(i:Item)=>!!i.minutes&&i.minutes<90;
   const late=new Date().getHours()>=21;
   const shelves=$derived.by(()=>{
@@ -97,7 +102,27 @@
     }catch(e){if(String(e)!=='Error: 503')warning='Jellyfin is unavailable. Check its address and key.'}
     finally{paging=false}
   }
+  async function indexJellyfin(signal:AbortSignal){
+    const links=new Map<string,string>();
+    let next:number|null=0;
+    try{
+      // Index just the provider IDs and links; keep browsing results paginated.
+      while(next!==null&&!signal.aborted){
+        const data:{items:JellyMatch[];next_page:number|null}=await get(
+          'library?match_only=true&page='+next,AbortSignal.any([signal,AbortSignal.timeout(16000)]));
+        if(signal.aborted)return;
+        for(const item of data.items){
+          for(const key of keys(item))if(!links.has(key))links.set(key,item.link);
+        }
+        jellyLinks=new Map(links);
+        next=data.next_page;
+      }
+    }catch{if(!signal.aborted)availabilityWarning=true}
+  }
   async function load(){
+    availabilityRequest?.abort();
+    const ctrl=availabilityRequest=new AbortController();
+    jellyLinks=new Map();availabilityWarning=false;
     loading=true;warning='';page=0;library=[];hasJelly=false;more=false;online={};hasTmdb=false;
     async function shelf(name:string){
       const list=await get<Item[]>('discover/'+name);
@@ -109,7 +134,8 @@
         if(checks.some(c=>c.status==='rejected'))warning='Some TMDB shelves could not load.';
       }catch(e){if(String(e)!=='Error: 503')warning='TMDB is unavailable. Check your read token or connection.'}
     }
-    await Promise.all([nextPage(),discover(),get<Item[]>('local').then(v=>{if(Array.isArray(v))local=v}).catch(e=>{if(String(e)!=='Error: 404')warning='Could not read the local catalogue.'})]);
+    const firstPage=nextPage().then(()=>{if(more&&!ctrl.signal.aborted)void indexJellyfin(ctrl.signal)});
+    await Promise.all([firstPage,discover(),get<Item[]>('local').then(v=>{if(Array.isArray(v))local=v}).catch(e=>{if(String(e)!=='Error: 404')warning='Could not read the local catalogue.'})]);
     loading=false;
   }
   function switchTo(name:string){
@@ -151,6 +177,7 @@
   onMount(()=>{
     try{saved=JSON.parse(localStorage.getItem(storageKey)||'{}')||{}}catch{persisted=false}
     void load();
+    return ()=>availabilityRequest?.abort();
   });
   let shade=$state('22, 19, 24');
   function tint(img:HTMLImageElement){
@@ -236,11 +263,13 @@
     </div>
   {/if}
   {#if reading||focused?.kind==='book'}<div class="fninfo"><button class="fnaction" onclick={()=>leave('Home')}>Browse audiobooks →</button></div>{/if}
-  {#if !persisted||warning||problem}
+  {#if !persisted||warning||availabilityWarning||problem}
     <div class="fninfo" role="status">
       {#if !persisted}Browser storage unavailable. Changes may be lost.{/if}
       {#if problem}Downloads are off. {problem}{/if}
-      {#if warning}{warning} <button disabled={loading} onclick={load}>Retry</button>{/if}
+      {#if warning}{warning} {/if}
+      {#if availabilityWarning}Could not check all Jellyfin matches. {/if}
+      {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
   {#each shelves as row}

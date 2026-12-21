@@ -63,30 +63,47 @@ fn jelly() -> Result<(Url, String), StatusCode> {
 pub struct Search {
     q: String,
     page: u32,
+    match_only: bool,
 }
 
 pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, StatusCode> {
     let (base, key) = jelly()?;
-    let offset = search.page.min(9999) * 100;
+    const LIBRARY_PAGE: u32 = 100;
+    const MATCH_PAGE: u32 = 500;
+    let (limit, offset, fields) = if search.match_only {
+        // The full first page is already available to the browser.
+        (
+            MATCH_PAGE,
+            LIBRARY_PAGE + search.page.min(9999) * MATCH_PAGE,
+            "ProviderIds",
+        )
+    } else {
+        (
+            LIBRARY_PAGE,
+            search.page.min(9999) * LIBRARY_PAGE,
+            "Overview,Genres,ProviderIds",
+        )
+    };
     let mut req = client()?
         .get(base.join("Items").map_err(|_| OFF)?)
         .header("X-Emby-Token", key)
         .query(&[
             ("Recursive", "true"),
             ("IncludeItemTypes", "Movie,Series"),
-            ("Fields", "Overview,Genres,ProviderIds"),
+            ("Fields", fields),
             ("SortBy", "DateCreated,SortName"),
             ("SortOrder", "Descending"),
-            ("Limit", "100"),
+            ("Limit", &limit.to_string()),
             ("StartIndex", &offset.to_string()),
         ]);
-    if !search.q.trim().is_empty() {
+    if !search.match_only && !search.q.trim().is_empty() {
         req = req.query(&[("SearchTerm", search.q.chars().take(120).collect::<String>())]);
     }
     let bytes = bounded(req, 4_000_000).await?;
     let data: Value = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
+    let rows = data["Items"].as_array().ok_or(BAD)?;
     let mut items = Vec::new();
-    for row in data["Items"].as_array().ok_or(BAD)? {
+    for row in rows {
         let id = row["Id"].as_str().unwrap_or_default();
         if !valid(id) || !matches!(row["Type"].as_str(), Some("Movie" | "Series")) {
             continue;
@@ -96,6 +113,16 @@ pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, Status
         } else {
             "movie"
         };
+        let link = format!("{base}web/index.html#!/details?id={id}");
+        if search.match_only {
+            let tmdb = row["ProviderIds"]["Tmdb"].as_str();
+            let imdb = row["ProviderIds"]["Imdb"].as_str();
+            if tmdb.is_some() || imdb.is_some() {
+                items.push(json!({"id":format!("jf:{id}"),"kind":kind,
+                                  "tmdb":tmdb,"imdb":imdb,"link":link}));
+            }
+            continue;
+        }
         let poster = row["ImageTags"]["Primary"].is_string();
         let backdrop = row["BackdropImageTags"][0].is_string();
         items.push(json!({
@@ -105,12 +132,20 @@ pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, Status
             "tmdb":row["ProviderIds"]["Tmdb"], "imdb":row["ProviderIds"]["Imdb"],
             "poster":poster.then(||format!("/api/v1/cinema/art/{id}/Primary")),
             "backdrop":backdrop.then(||format!("/api/v1/cinema/art/{id}/Backdrop")),
-            "link":format!("{base}web/index.html#!/details?id={id}")
+            "link":link
         }));
     }
-    Ok(Json(
-        json!({"items":items,"total":data["TotalRecordCount"]}),
-    ))
+    let total = &data["TotalRecordCount"];
+    if search.match_only {
+        let next_page = (!rows.is_empty()
+            && search.page < 9999
+            && total
+                .as_u64()
+                .is_some_and(|total| u64::from(offset + limit) < total))
+        .then(|| search.page + 1);
+        return Ok(Json(json!({"items":items,"next_page":next_page})));
+    }
+    Ok(Json(json!({"items":items,"total":total})))
 }
 
 pub async fn image(Path((id, kind)): Path<(String, String)>) -> Result<Response, StatusCode> {
