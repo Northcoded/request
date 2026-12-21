@@ -14,6 +14,15 @@
     AlertCircle,
     RefreshCw,
   } from "lucide-svelte";
+  import Cinema from "./Cinema.svelte";
+  let cinema=$state(true), streaming=$state(false);
+  let seedTitle=$state(""), seedYear=$state<number>();
+  function leave(to:string,title?:string,year?:number) {
+    seedTitle=to==="Settings" ? title||"" : "";
+    seedYear=year;
+    navigate(to);
+    if(to==="Browse"&&title) find(title,"all");
+  }
   import MovieStream from "./MovieStream.svelte";
   import SoulSearch from "./SoulSearch.svelte";
   import Soulseek, { type Folder } from "./Soulseek.svelte";
@@ -1163,6 +1172,8 @@
   let alerts = $state(false);
   let worker: ServiceWorkerRegistration | undefined;
   onMount(() => {
+    cinema=!["books","downloads"].includes(new URLSearchParams(location.search).get("view")||"");
+    void appFetch("/api/v1/debrid/capabilities").then(r=>r.json()).then(data=>streaming=!!data.stream_poc).catch(()=>{});
     if (new URLSearchParams(location.search).get("view")==="downloads") selected="Downloads";
     const clicked = (e:MessageEvent) => {
       if (e.data==="downloads") {dialog.close(); navigate("Downloads");}
@@ -1347,6 +1358,7 @@
       : [],
   );
   function navigate(name: string) {
+    cinema=false;
     if(name==="Home" && shelfName==="author") void browse("trending");
     suggesting = false;
     selected = name;
@@ -1869,6 +1881,7 @@
 <svelte:head><title>Request · {selected}</title></svelte:head>
 <svelte:window
   onkeydown={(e) => {
+    if(cinema)return;
     if (e.key === "Escape") suggesting = false;
     if (
       e.key === "/" &&
@@ -1880,7 +1893,10 @@
     }
   }}
 />
-<header>
+{#if cinema}
+  <Cinema books={library} {picks} {leave} {streaming} problem={queue?.problem||""}/>
+{/if}
+<header style:display={cinema?"none":undefined}>
   <button class="brand" onclick={() => navigate("Home")}>
     <AudioLines size={34} />Request
   </button>
@@ -1997,7 +2013,8 @@
     torrent={!!soulTarget.job && !terminal.includes(soulTarget.job.state)}
     search={searchSoul} select={chooseSoul} close={()=>soulTarget=undefined} {size}/>
 {/if}
-<main>
+<main style:display={cinema?"none":undefined}>
+  <button class="soft" onclick={()=>{cinema=true;selected="Home";seedTitle="";window.scrollTo(0,0)}}>← Discover</button>
   {#if resolving}
     <aside class="transfer-note" role="status">
       <div><strong>{resolving}</strong><small>Looking for a complete recording · {elapsed}s</small></div>
@@ -2841,7 +2858,7 @@
           Load older activity
         </button>{/if}{/if}
   {:else if selected === "Settings"}
-    <MovieStream />
+    {#key seedTitle}<MovieStream {seedTitle} {seedYear}/>{/key}
     {#if focused}
       <article class="recording">
         <div class="spine"><Headphones size={25} /></div>

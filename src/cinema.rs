@@ -91,7 +91,11 @@ pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, Status
         if !valid(id) || !matches!(row["Type"].as_str(), Some("Movie" | "Series")) {
             continue;
         }
-        let kind = if row["Type"] == "Series" { "tv" } else { "movie" };
+        let kind = if row["Type"] == "Series" {
+            "tv"
+        } else {
+            "movie"
+        };
         let poster = row["ImageTags"]["Primary"].is_string();
         let backdrop = row["BackdropImageTags"][0].is_string();
         items.push(json!({
@@ -104,7 +108,9 @@ pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, Status
             "link":format!("{base}web/index.html#!/details?id={id}")
         }));
     }
-    Ok(Json(json!({"items":items,"total":data["TotalRecordCount"]})))
+    Ok(Json(
+        json!({"items":items,"total":data["TotalRecordCount"]}),
+    ))
 }
 
 pub async fn image(Path((id, kind)): Path<(String, String)>) -> Result<Response, StatusCode> {
@@ -114,14 +120,23 @@ pub async fn image(Path((id, kind)): Path<(String, String)>) -> Result<Response,
     }
     let width = if kind == "Primary" { 450 } else { 1440 };
     let url = base
-        .join(&format!("Items/{id}/Images/{kind}?format=Jpg&maxWidth={width}"))
+        .join(&format!(
+            "Items/{id}/Images/{kind}?format=Jpg&maxWidth={width}"
+        ))
         .map_err(|_| OFF)?;
     let req = client()?.get(url).header("X-Emby-Token", key);
     let bytes = bounded(req, 6_000_000).await?;
     if !bytes.starts_with(&[255, 216, 255]) {
         return Err(BAD);
     }
-    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=3600")], bytes).into_response())
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "private, max-age=3600"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 pub async fn discover(
@@ -140,19 +155,25 @@ pub async fn discover(
     let mut req = client()?
         .get(format!("https://api.themoviedb.org/3/{path}"))
         .bearer_auth(token.trim())
-        .query(&[("language","en-CA"),("include_adult","false")]);
+        .query(&[("language", "en-CA"), ("include_adult", "false")]);
     if shelf == "search" {
         req = req.query(&[("query", search.q)]);
     }
     let data: Value = serde_json::from_slice(&bounded(req, 1_000_000).await?).map_err(|_| BAD)?;
     let mut items = Vec::new();
     for row in data["results"].as_array().ok_or(BAD)?.iter().take(40) {
-        let Some(id) = row["id"].as_u64() else { continue };
+        let Some(id) = row["id"].as_u64() else {
+            continue;
+        };
         let kind = row["media_type"].as_str().unwrap_or("movie");
-        if row["adult"] == true || !matches!(kind,"tv"|"movie") {
+        if row["adult"] == true || !matches!(kind, "tv" | "movie") {
             continue;
         }
-        let (title,date) = if kind=="tv" { ("name","first_air_date") } else { ("title","release_date") };
+        let (title, date) = if kind == "tv" {
+            ("name", "first_air_date")
+        } else {
+            ("title", "release_date")
+        };
         items.push(json!({
             "id":format!("tmdb:{kind}:{id}"),"tmdb":id.to_string(),"kind":kind,
             "title":row[title],"overview":row["overview"],
@@ -165,9 +186,9 @@ pub async fn discover(
 }
 
 fn art(path: &Value, size: &str) -> Option<String> {
-    let p=path.as_str()?.strip_prefix('/')?;
-    (p.ends_with(".jpg") && p.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'.'))
-        .then(||format!("https://image.tmdb.org/t/p/{size}/{p}"))
+    let p = path.as_str()?.strip_prefix('/')?;
+    (p.ends_with(".jpg") && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.'))
+        .then(|| format!("https://image.tmdb.org/t/p/{size}/{p}"))
 }
 
 #[cfg(test)]
@@ -178,7 +199,7 @@ mod tests {
     fn fixed_art_sources() {
         assert!(valid(&"a".repeat(32)));
         assert!(!valid("../Items"));
-        assert!(art(&json!("//host/x.jpg"),"w500").is_none());
-        assert!(art(&json!("/abc.jpg"),"w500").is_some());
+        assert!(art(&json!("//host/x.jpg"), "w500").is_none());
+        assert!(art(&json!("/abc.jpg"), "w500").is_some());
     }
 }

@@ -39,7 +39,10 @@
     published=await request<Movie[]>(movies);
     recent=(await request<Transfer[]>(transfers)).filter(t=>t.media_type==="movie" && t.state!=="deleted");
   }
+  let {seedTitle="",seedYear}: {seedTitle?:string;seedYear?:number}=$props();
   onMount(()=>{
+    title=seedTitle; year=seedYear;
+    if(title) requestAnimationFrame(()=>document.querySelector(".stream-test")?.scrollIntoView());
     void run(async()=>{
       enabled=(await request<{stream_poc:boolean}>("debrid/capabilities")).stream_poc;
       if(enabled) await reload();
@@ -74,7 +77,7 @@
 </script>
 
 {#if enabled}
-  <details class="stream-test">
+  <details class="stream-test" open={!!seedTitle}>
     <summary>Jellyfin · Test a cached TorBox movie</summary>
     <p>Use a movie you have permission to stream. This adds the cached torrent to your TorBox account.</p>
     <fieldset disabled={busy}>
