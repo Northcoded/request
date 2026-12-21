@@ -15,7 +15,7 @@
     RefreshCw,
   } from "lucide-svelte";
   import Cinema from "./Cinema.svelte";
-  let cinema=$state(true), streaming=$state(false);
+  let cinema=$state(true), streaming=$state(false), movieRequests=$state(false);
   let seedTitle=$state(""), seedYear=$state<number>();
   function leave(to:string,title?:string,year?:number) {
     seedTitle=to==="Settings" ? title||"" : "";
@@ -1182,7 +1182,7 @@
   let worker: ServiceWorkerRegistration | undefined;
   onMount(() => {
     cinema=!["books","downloads"].includes(new URLSearchParams(location.search).get("view")||"");
-    void appFetch("/api/v1/debrid/capabilities").then(r=>r.json()).then(data=>streaming=!!data.stream_poc).catch(()=>{});
+    void appFetch("/api/v1/debrid/capabilities").then(r=>r.json()).then(data=>{streaming=!!data.stream_poc;movieRequests=!!data.movie_requests}).catch(()=>{});
     if (new URLSearchParams(location.search).get("view")==="downloads") selected="Downloads";
     const clicked = (e:MessageEvent) => {
       if (e.data==="downloads") {dialog.close(); navigate("Downloads");}
@@ -1903,7 +1903,7 @@
   }}
 />
 {#if cinema}
-  <Cinema books={library} {picks} {modern} {leave} {streaming} problem={queue?.problem||""}/>
+  <Cinema books={library} {picks} {modern} {leave} {streaming} {movieRequests} problem={queue?.problem||""}/>
 {/if}
 <header style:display={cinema?"none":undefined}>
   <button class="brand" onclick={() => navigate("Home")}>

@@ -134,15 +134,40 @@ pub(crate) fn preflight() -> Result<(), StatusCode> {
     Ok(())
 }
 
-pub(crate) async fn probe(id:&str)->bool{
-    if id.len()!=32 || !id.bytes().all(|c|c.is_ascii_hexdigit()){return false;}
-    let Ok(jelly)=Jellyfin::new(Path::new("/")) else{return false;};
-    let Ok(url)=jelly.base.join(&format!("Videos/{id}/stream?static=true")) else{return false;};
-    let Ok(mut response)=jelly.http.get(url).header("X-Emby-Token",jelly.key)
-        .header("Range","bytes=0-4095").send().await else{return false;};
-    if !matches!(response.status(),StatusCode::OK|StatusCode::PARTIAL_CONTENT){return false;}
-    if !response.headers().get("content-type").and_then(|v|v.to_str().ok())
-        .is_some_and(|s|s.starts_with("video/")||s.starts_with("application/octet-stream")){return false;}
+pub(crate) async fn probe(id: &str) -> bool {
+    if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return false;
+    }
+    let Ok(jelly) = Jellyfin::new(Path::new("/")) else {
+        return false;
+    };
+    let Ok(url) = jelly.base.join(&format!("Videos/{id}/stream?static=true")) else {
+        return false;
+    };
+    let Ok(mut response) = jelly
+        .http
+        .get(url)
+        .header("X-Emby-Token", jelly.key)
+        .header("Range", "bytes=0-4095")
+        .send()
+        .await
+    else {
+        return false;
+    };
+    if !matches!(
+        response.status(),
+        StatusCode::OK | StatusCode::PARTIAL_CONTENT
+    ) {
+        return false;
+    }
+    if !response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| s.starts_with("video/") || s.starts_with("application/octet-stream"))
+    {
+        return false;
+    }
     matches!(response.chunk().await,Ok(Some(bytes)) if !bytes.is_empty())
 }
 

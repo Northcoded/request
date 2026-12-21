@@ -30,7 +30,7 @@ def fixture(route):
     kind = "tv" if series else "movie"
     route.fulfill(json=[dict(id="tmdb:"+kind+":7", tmdb="7", kind=kind,
                              title="New series" if series else "Local film"),
-                        dict(id="tmdb:"+kind+":9", tmdb="9", kind=kind, title="Friday special")])
+                        dict(id="tmdb:"+kind+":9", tmdb="9", kind=kind, year=2024, title="Friday special")])
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTTPServer(("127.0.0.1", 0), Jelly) as jf:
@@ -113,6 +113,22 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.get_by_text("← Discover", exact=True).click()
         click("Settings")
         page.locator("main").wait_for()
+        page.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True,"movie_requests":True}))
+        calls=[]
+        def movie(route):
+            calls.append(route.request.post_data_json)
+            route.fulfill(json={"state":"scanning"} if len(calls)==1 else
+                          {"state":"available","verified":True,"link":"http://127.0.0.1:8096/web/index.html#!/details?id=99"})
+        page.route("**/api/v1/movies/request", movie)
+        page.reload(wait_until="domcontentloaded")
+        link.wait_for()
+        click("Movies")
+        ui.locator(".fntile").filter(has_text="Friday special").first.click()
+        click("Request movie")
+        ui.get_by_text("Waiting for Jellyfin",exact=False).wait_for()
+        link.wait_for()
+        assert link.get_attribute("href").endswith("id=99")
+        assert calls==[dict(title="Friday special",year=2024,tmdb=9)]*2
         assert not errors, errors
         browser.close()
     finally:

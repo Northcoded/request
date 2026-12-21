@@ -7,8 +7,8 @@
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
   type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book};
   type Shelf = {name:string;items:Item[];note?:string;wide?:boolean};
-  let {books,picks,modern,leave,streaming,problem}:{
-    books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number)=>void;streaming:boolean;problem:string
+  let {books,picks,modern,leave,streaming,movieRequests,problem}:{
+    books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number)=>void;streaming:boolean;movieRequests:boolean;problem:string
   }=$props();
   const tabs=['Home','Movies','TV Shows','Audiobooks','Video Store'];
   let tab=$state('Home'), query=$state(''), showSearch=$state(false), focused=$state<Item>(), input=$state<HTMLInputElement>();
@@ -198,6 +198,49 @@
       shade=Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3)).map(x=>Math.round(x*.39)).join(',');
     }catch{shade='22, 19, 24'}
   }
+  type Progress = {busy:boolean; message:string; link?:string};
+  let requests=$state<Record<string,Progress>>({});
+  const messages:Record<number,string>={
+    400:'Check the title and release year.',
+    403:'Movie requests are disabled.',
+    404:'No matching cached copy found. Try again later.',
+    409:'This request needs attention. Check the existing transfer in Settings.',
+    422:'No single full-length match could be confirmed. Review the files in Settings.',
+    423:'Another movie is being checked. Try again shortly.',
+    429:'The provider is busy. Try again later.',
+    503:'Check your movie sources, Jellyfin and streaming paths.'
+  };
+  let mounted=true;
+  onMount(()=>()=>{mounted=false});
+  async function requestMovie(i:Item){
+    if(requests[i.id]?.busy)return;
+    const data={title:i.title,year:i.year,tmdb:i.tmdb?Number(i.tmdb):null};
+    requests[i.id]={busy:true,message:'Checking Jellyfin and cached copies…'};
+    try{
+      for(let attempt=0;attempt<9&&mounted;attempt++){
+        const response=await appFetch('/api/v1/movies/request',{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(data),signal:AbortSignal.timeout(120000)
+        });
+        if(!response.ok){
+          requests[i.id]={busy:false,message:messages[response.status]||'A provider could not be reached. Check again later.'};
+          return;
+        }
+        const result=await response.json();
+        if(result.state==='available'&&/^https?:\/\//i.test(result.link)){
+          requests[i.id]={busy:false,link:result.link,message:result.verified
+            ?'Jellyfin returned video data.':'In Jellyfin. Playback could not be verified.'};
+          return;
+        }
+        if(!['scanning','waiting'].includes(result.state))throw new Error();
+        requests[i.id].message=result.state==='scanning'?'Waiting for Jellyfin to index the movie…':'Waiting for TorBox to prepare the movie…';
+        await new Promise(resolve=>setTimeout(resolve,Math.min(10000,2500*(attempt+1))));
+      }
+      requests[i.id]={busy:false,message:'Still processing. Check again in a moment.'};
+    }catch{
+      requests[i.id]={busy:false,message:'The connection was interrupted. Check the request again.'};
+    }
+  }
   function goSearch(){showSearch=true;void tick().then(()=>input?.focus())}
   function move(el:HTMLElement,n:number){const rail=el.parentElement?.nextElementSibling;rail?.scrollBy({left:n*rail.clientWidth*.83})}
 </script>
@@ -254,6 +297,15 @@
               <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open in {i.book?'Audiobookshelf':'Jellyfin'}</a>
             {:else if i.kind==='book'}
               <button class="fnaction" onclick={()=>leave('Browse',i.title)}>Find audiobook</button>
+            {:else if movieRequests&&i.kind==='movie'&&i.year}
+              {#if requests[i.id]?.link}
+                <a class="fnaction" href={requests[i.id].link} target="_blank" rel="noreferrer"><Play size={16}/> Open in Jellyfin</a>
+              {:else}
+                <button class="fnaction" disabled={requests[i.id]?.busy} onclick={()=>requestMovie(i)}>
+                  {requests[i.id]?.busy?'Checking…':requests[i.id]?'Check again':'Request movie'}
+                </button>
+              {/if}
+              {#if !focused}<button class="fnoutline" onclick={()=>detail(i)}>View details</button>{/if}
             {:else if !focused}
               <button class="fnaction" onclick={()=>detail(i)}>View details</button>
             {:else if streaming&&i.kind==='movie'}
@@ -264,6 +316,7 @@
               <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check size={17}/> Saved{:else}<Plus size={17}/> My list{/if}</button>
             {/if}
           </div>
+          {#if requests[i.id]}<p role="status">{requests[i.id].message}</p>{/if}
         {:else}
           <small>Request · {tab}</small>
           <h1>{tab==='My list'?'My list':tab==='Home'?'Open late.':tab}</h1>

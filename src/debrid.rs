@@ -382,9 +382,14 @@ pub(crate) async fn delete(
         return Err(StatusCode::CONFLICT);
     }
     let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
-    let rights:String=sqlx::query_scalar("SELECT rights FROM debrid_transfers WHERE id=?")
-        .bind(id).fetch_one(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-    if rights==movies::CLOUD{return Err(StatusCode::FORBIDDEN);}
+    let rights: String = sqlx::query_scalar("SELECT rights FROM debrid_transfers WHERE id=?")
+        .bind(id)
+        .fetch_one(&db)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if rights == movies::CLOUD {
+        return Err(StatusCode::FORBIDDEN);
+    }
     TorBox::new()?.remove(remote).await?;
     sqlx::query("UPDATE debrid_transfers SET state='deleted',updated_at=unixepoch() WHERE id=?")
         .bind(id)

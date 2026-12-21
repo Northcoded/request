@@ -11,7 +11,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all && git diff -- src/
       - run: cargo test
       - run: cargo clippy -- -D warnings
   frontend:
@@ -46,6 +45,7 @@ jobs:
       - run: cargo build --locked
       - run: cd web && npm install --no-audit --no-fund && npm run build
       - run: python3 -m pip install playwright && python3 -m playwright install chromium
+      - run: python3 tests/movie_request_smoke.py
       - run: python3 tests/cinema_smoke.py
       - run: python3 tests/ui_smoke.py
   container:
