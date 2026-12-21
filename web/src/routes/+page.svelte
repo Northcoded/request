@@ -41,6 +41,14 @@
     ["Library", Library],
     ["Downloads", Download],
   ] as const;
+  const modern = [
+    ["Project Hail Mary", "Andy Weir", "A teacher wakes up alone in deep space. To save Earth, he first has to work out why he’s there.", 2021, "Science fiction", "https://covers.openlibrary.org/b/isbn/9780593135204-L.jpg?default=false"],
+    ["The Thursday Murder Club", "Richard Osman", "Four retirees meet to puzzle over cold cases. Then a murder lands on their doorstep.", 2020, "Mystery", "https://covers.openlibrary.org/b/isbn/9781984880963-L.jpg?default=false"],
+    ["James", "Percival Everett", "Jim sets out to protect his family in a retelling of the river journey he shared with Huck Finn.", 2024, "Historical fiction", "https://covers.openlibrary.org/b/isbn/9780385550369-L.jpg?default=false"],
+    ["Tomorrow, and Tomorrow, and Tomorrow", "Gabrielle Zevin", "Two childhood friends reunite at a train station and begin a long, complicated life making games together.", 2022, "Fiction", "https://covers.openlibrary.org/b/isbn/9780593321201-L.jpg?default=false"],
+    ["The Women", "Kristin Hannah", "A young nurse leaves California to serve in Vietnam and comes home to a country that barely acknowledges her service.", 2024, "Historical fiction", "https://covers.openlibrary.org/b/isbn/9781250178633-L.jpg?default=false"],
+    ["Demon Copperhead", "Barbara Kingsolver", "A boy with a gift for drawing tells the story of growing up in foster care in Appalachia.", 2022, "Fiction", "https://covers.openlibrary.org/b/isbn/9780063251922-L.jpg?default=false"],
+  ] as const;
   const picks = [
     [
       "Moby-Dick",
@@ -99,10 +107,11 @@
       "/covers/time-machine.webp",
     ],
   ] as const;
-  type PickItem = (typeof picks)[number];
+  const selections = [...modern,...picks];
+  type PickItem = (typeof selections)[number];
   let feature = $state(0),
     spotlight = $derived(picks[(feature + 5) % picks.length]);
-  const excerpts: Record<PickItem[0], string> = {
+  const excerpts: Record<(typeof picks)[number][0], string> = {
     "Dracula": "Left Munich at 8:35 p.m., on 1st May, arriving at Vienna early next morning…",
     "Moby-Dick": "Call me Ishmael.",
     "Pride and Prejudice": "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.",
@@ -192,7 +201,7 @@
   let saveError = $state(""), saving = $state(false);
   let listVersion = 0;
   function savedBook(book: Book) {
-    const classic = picks.find(p => "pick:" + p[0] === book.key);
+    const classic = selections.find(p => "pick:" + p[0] === book.key);
     const item = libraryByKey.get(book.key);
     return classic ? pick(classic) : item ? libraryBook(item) : book;
   }
@@ -244,7 +253,7 @@
   function bookCover(book: Book) {
     const item = localEdition(book);
     const key=workKey(book.title,book.author_name.join(", "),book.key);
-    const classic=picks.find(p=>workKey(p[0],p[1],"pick:"+p[0])===key);
+    const classic=selections.find(p=>workKey(p[0],p[1],"pick:"+p[0])===key);
     const id=book.cover_i || requestedCovers[key];
     const sources = [
       item && "/api/v1/library/books/"+encodeURIComponent(item.id)+"/cover",
@@ -273,7 +282,7 @@
     const key = job.provider === "librivox" ? "librivox:" + job.external_id : job.external_id;
     const id = requestedCovers[key] ?? requestedCovers[workKey(job.title,job.book_author??"",job.external_id)];
     const title = normalize(friendlyTitle(job.title));
-    const classic = picks.find(([name, author]) =>
+    const classic = selections.find(([name, author]) =>
       (!job.book_author || normalize(job.book_author) === normalize(author)) &&
       [name, author + " " + name, name + " " + author].some(label => normalize(label) === title)
     );
@@ -1348,7 +1357,7 @@
     bookQuery.trim().length >= 2
       ? [
           ...new Set([
-            ...picks.map((p) => p[0]),
+            ...selections.map((p) => p[0]),
             ...(queue?.requests.map((j) => j.title) ?? []),
             ...books.map((b) => b.title),
           ]),
@@ -1894,7 +1903,7 @@
   }}
 />
 {#if cinema}
-  <Cinema books={library} {picks} {leave} {streaming} problem={queue?.problem||""}/>
+  <Cinema books={library} {picks} {modern} {leave} {streaming} problem={queue?.problem||""}/>
 {/if}
 <header style:display={cinema?"none":undefined}>
   <button class="brand" onclick={() => navigate("Home")}>
@@ -2123,6 +2132,15 @@
       {@render collectionShelf(library.slice(0,6))}
       {#if syncIssue}<small>{syncIssue}</small>{/if}
     {/if}
+    <h2>Modern favourites</h2>
+    <div class="shelf" data-modern>
+      {#each modern as p}
+        <button class="card" onclick={()=>openPreview(pick(p))}>
+          <div class="jacket">{@render jacket(p[0],p[5])}</div>
+          <strong>{p[0]}</strong><small>{p[1]}</small>
+        </button>
+      {/each}
+    </div>
     <div class="line">
       <h2>Classics to explore</h2>
       <button onclick={() => {
@@ -2134,7 +2152,7 @@
         View all <ChevronRight size={17} />
       </button>
     </div>
-    <div class="shelf">
+    <div class="shelf" data-classics>
       {#each picks.filter(p => p !== spotlight) as p}
         <button
           class="card"
@@ -3132,7 +3150,7 @@
     </div>
     <div class="eyebrow">
       {local ? "Audiobookshelf" : book.brief
-        ? "Classic selection"
+        ? "Staff selection"
         : book.recording
           ? "LibriVox recording"
           : providerLabel(book) + " entry"}

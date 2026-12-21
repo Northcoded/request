@@ -5,10 +5,10 @@
   import './cinema.css';
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
-  type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;minutes?:number;rating?:number;book?:Book};
+  type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book};
   type Shelf = {name:string;items:Item[];note?:string;wide?:boolean};
-  let {books,picks,leave,streaming,problem}:{
-    books:Book[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number)=>void;streaming:boolean;problem:string
+  let {books,picks,modern,leave,streaming,problem}:{
+    books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number)=>void;streaming:boolean;problem:string
   }=$props();
   const tabs=['Home','Movies','TV Shows','Audiobooks','Video Store'];
   let tab=$state('Home'), query=$state(''), showSearch=$state(false), focused=$state<Item>(), input=$state<HTMLInputElement>();
@@ -19,7 +19,7 @@
   const storageKey='request.shelf.v1';
   const url='/api/v1/cinema/';
   const words=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-  const hits=(i:Item,q:string)=>words([i.title,i.year,i.book?.author,i.book?.reader,...(i.genres||[])].join(' ')).includes(words(q));
+  const hits=(i:Item,q:string)=>words([i.title,i.year,i.book?.author||i.author,i.book?.reader,...(i.genres||[])].join(' ')).includes(words(q));
   function keys(i:Item) {
     return [i.id,...(i.tmdb?[i.kind+':tmdb:'+i.tmdb]:[]),...(i.imdb?['imdb:'+i.imdb]:[])];
   }
@@ -39,7 +39,43 @@
   }
   const audio=$derived(books.map((b):Item=>({id:'book:'+b.id,title:b.title,kind:'book',overview:b.description,book:b,
     poster:'/api/v1/library/books/'+encodeURIComponent(b.id)+'/cover',minutes:Math.round(b.seconds/60),link:b.url})));
-  const classics=$derived(picks.map((p):Item=>({id:'classic:'+p[0],title:String(p[0]),year:Number(p[3]),kind:'book',poster:String(p[5]),overview:String(p[2])})));
+  const selection=(p:readonly unknown[]):Item=>({
+    id:'pick:'+p[0],title:String(p[0]),author:String(p[1]),year:Number(p[3]),
+    kind:'book',poster:String(p[5]),overview:String(p[2])
+  });
+  const classics=$derived(picks.map(selection));
+  const modernBooks=$derived(modern.map(selection));
+  type Work = {key:string; title:string; author_name:string[]; first_publish_year?:number; cover_i?:number};
+  let popular=$state.raw<Item[]>([]), releases=$state.raw<Item[]>([]);
+  function workKey(i:Item){
+    return words(i.title+' '+(i.author||i.book?.author||'')).replace(/[^\p{L}\p{N}]/gu,'');
+  }
+  function distinctBooks(items:Item[],exclude:Item[]=[]){
+    const seen=new Set(exclude.map(workKey));
+    return items.filter(i=>{
+      const key=workKey(i);
+      if(seen.has(key))return false;
+      seen.add(key);return true;
+    });
+  }
+  async function fetchBooks(shelf:string){
+    const response=await appFetch('/api/v1/books/browse?shelf='+shelf,{signal:AbortSignal.timeout(15000)});
+    if(!response.ok)return [];
+    const works:Work[]=await response.json();
+    return works.filter(w=>w.title&&w.author_name?.length&&w.cover_i&&w.cover_i>0&&
+      w.first_publish_year&&w.first_publish_year>=2015&&w.first_publish_year<=new Date().getFullYear())
+      .map((w):Item=>({id:w.key,title:w.title,author:w.author_name.join(', '),year:w.first_publish_year,
+        kind:'book',poster:'https://covers.openlibrary.org/b/id/'+w.cover_i+'-L.jpg?default=false'}));
+  }
+  const fresh=$derived(distinctBooks(popular,audio));
+  const newBooks=$derived(distinctBooks(releases,[...audio,...fresh]));
+  const staff=$derived(distinctBooks(modernBooks,[...audio,...fresh,...newBooks]));
+  const bookRows=$derived([
+    {name:'Trending on Open Library',items:fresh},
+    {name:'New this year',items:newBooks},
+    {name:'Modern favourites',items:staff},
+  ]);
+  const bookPool=$derived(distinctBooks([...listening,...fresh,...newBooks,...staff,...audio,...classics]));
   const listening=$derived(audio.filter(i=>i.book?.progress&&!i.book.finished).sort((a,b)=>(b.book?.last_played||0)-(a.book?.last_played||0)));
   const movies=$derived(unique([...(online.movies||[]).map(enrich),...library.filter(i=>i.kind==='movie'),...local.filter(i=>i.kind==='movie').slice(0,70)]));
   const shows=$derived(unique([...(online.series||[]).map(enrich),...library.filter(i=>i.kind==='tv'),...local.filter(i=>i.kind==='tv').slice(0,70)]));
@@ -47,12 +83,12 @@
   const vintage=$derived(unique([...(online.classics||[]).map(enrich),...movies.filter(i=>i.year&&i.year<=1960)]));
   const tapes=$derived(unique([...movies,...comedies,...vintage]));
   const watchlist=$derived(Object.values(saved).map(enrich).reverse());
-  const inventory=$derived([...library,...audio,...classics,...movies,...shows,...tapes,...local]);
+  const inventory=$derived([...library,...bookPool,...movies,...shows,...tapes,...local]);
   const searchItems=$derived(query.trim()?unique([
     ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim()))
   ],120):[]);
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
-  const pool=$derived(reading?[...listening,...audio,...classics]:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
+  const pool=$derived(reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
   const spotlight=$derived(focused || pool[0]);
   const short=(i:Item)=>!!i.minutes&&i.minutes<90;
   const late=new Date().getHours()>=21;
@@ -60,7 +96,7 @@
     let rows:Shelf[]=[];
     if(query.trim())rows=[{name:'Search results',items:searchItems}];
     else if(focused){
-      const related=focused.kind==='tv'?shows:focused.kind==='book'?[...audio,...classics]:tapes;
+      const related=focused.kind==='tv'?shows:focused.kind==='book'?bookPool:tapes;
       const ids=keys(focused);
       const similar=related.filter(i=>!keys(i).some(k=>ids.includes(k)));
       const common=similar.filter(i=>i.genreIds?.some(g=>focused?.genreIds?.includes(g))||i.genres?.some(g=>focused?.genres?.includes(g)));
@@ -69,8 +105,8 @@
     } else if(store)rows=[
       {name:'Staff Picks',items:tapes.filter((_,n)=>n%3===0).slice(0,12)},
       {name:'Comedy aisle',items:comedies},{name:'From the vault',items:vintage},{name:'The back wall',items:tapes}];
-    else if(reading)rows=[{name:'Continue listening',items:listening},{name:'Perfect for a long drive',items:audio.filter(i=>(i.minutes||0)>300)},
-      {name:'Your shelves',items:audio},{name:'Classics worth revisiting',items:classics}];
+    else if(reading)rows=[{name:'Continue listening',items:listening},...bookRows,{name:'Perfect for a long drive',items:audio.filter(i=>(i.minutes||0)>300)},
+      {name:'Your shelves',items:audio},{name:'Classics worth revisiting',items:classics.slice(0,4)}];
     else if(tab==='TV Shows')rows=[{name:'Series in Jellyfin',items:library.filter(i=>i.kind==='tv'),wide:true},
       {name:'Series to explore',items:shows},{name:'A little mystery',items:shows.filter(i=>i.genreIds?.includes(9648)||i.genres?.includes('Mystery'))}];
     else if(tab==='My list') rows=[{name:'Saved on this device',items:watchlist}];
@@ -80,7 +116,7 @@
       {name:'Classic cinema',note:'Before 1961. Bring your own intermission.',items:vintage,wide:true},
       {name:'Movies to explore',items:movies},
       {name:'Under 90 minutes',items:movies.filter(short)},
-      ...(tab==='Home'?[{name:'Continue listening',items:listening},{name:'TV Shows',items:shows,wide:true},{name:'Off the bookshelf',items:audio.length?audio:classics}]:[])];
+      ...(tab==='Home'?[{name:'Continue listening',items:listening},{name:'TV Shows',items:shows,wide:true},...bookRows,{name:'On your bookshelf',items:audio}]:[])];
     return rows.filter(r=>r.items.length);
   });
   async function get<T>(path:string,signal?:AbortSignal):Promise<T>{
@@ -151,6 +187,8 @@
   onMount(()=>{
     try{saved=JSON.parse(localStorage.getItem(storageKey)||'{}')||{}}catch{persisted=false}
     void load();
+    void fetchBooks('trending').then(rows=>popular=rows).catch(()=>{});
+    void fetchBooks('new').then(rows=>releases=rows).catch(()=>{});
   });
   let shade=$state('22, 19, 24');
   function tint(img:HTMLImageElement){
@@ -195,7 +233,7 @@
         <img class="fnscene" src="/friday-night.webp" alt=""/>
       {:else if i.backdrop||i.poster}
         {#key i.id}
-          <img class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin="anonymous" alt="" referrerpolicy="no-referrer" onload={e=>tint(e.currentTarget as HTMLImageElement)} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
+          <img class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>{if(i.kind!=="book")tint(e.currentTarget as HTMLImageElement)}} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
         {/key}
       {/if}
       <div class="fncopy">
@@ -209,7 +247,7 @@
         {:else if i}
           <small>{i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?' · In Jellyfin':''}</small>
           <h1 id="friday-title" tabindex="-1">{i.title}</h1>
-          <b>{[i.book?.author,i.year,i.minutes?i.minutes+' min':'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>
+          <b>{[i.book?.author||i.author,i.year,i.minutes?i.minutes+' min':'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>
           {#if i.overview}<p class:cut={!focused}>{i.overview}</p>{/if}
           <div class="fnactions">
             {#if i.link&&/^https?:\/\//i.test(i.link)}
@@ -259,7 +297,7 @@
               {#if card.book?.progress&&!card.book.finished}<span class="fnprogress" style="width:{card.book.progress*100}%"></span>{/if}
             </span>
             <strong>{card.title}</strong>
-            <span>{card.book?.author||[card.kind==='tv'?'Series':card.kind==='book'?'Book':'Movie',card.year,card.link?'Jellyfin':''].filter(Boolean).join(' · ')}</span>
+            <span>{card.book?.author||card.author||[card.kind==='tv'?'Series':card.kind==='book'?'Book':'Movie',card.year,card.link?'Jellyfin':''].filter(Boolean).join(' · ')}</span>
           </button>
         {/each}
       </div>

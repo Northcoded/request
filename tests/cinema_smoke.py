@@ -61,6 +61,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/api/v1/cinema/discover/**", fixture)
+        def shelf(route):
+            new = "shelf=new" in route.request.url
+            route.fulfill(json=[
+                dict(key="/works/OL1W",title="Modern fixture",author_name=["Alex Reader"],cover_i=22,first_publish_year=2023),
+                dict(key="/works/OL2W",title="Old fixture",author_name=["Sam"],cover_i=33,first_publish_year=1891),
+            ] + ([dict(key="/works/OL3W",title="New fixture",author_name=["Casey"],cover_i=44,first_publish_year=2026)] if new else []))
+        page.route("**/api/v1/books/browse?*", shelf)
         page.route("https://**", lambda route: route.abort())
         page.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True}))
         page.route("**/api/v1/debrid/transfers", lambda r:r.fulfill(json=[]))
@@ -90,6 +97,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.set_viewport_size(dict(width=375,height=800))
         click("Audiobooks")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        ui.get_by_role("heading", name="Trending on Open Library").wait_for()
+        ui.get_by_role("heading", name="New this year").wait_for()
+        assert ui.locator(".fntile").filter(has_text="Modern fixture").count()==1
+        assert ui.get_by_text("Old fixture").count()==0
+        ui.get_by_text("Project Hail Mary", exact=True).first.wait_for()
         click("Browse audiobooks →")
         page.get_by_text("← Discover", exact=True).click()
         click("Movies")

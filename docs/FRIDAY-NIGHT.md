@@ -28,3 +28,7 @@ Skip this section for API-only use. For personal use subject to the [IMDb datase
 ## Verification
 
 Run `python3 tests/catalog_smoke.py`. Build the server and web application, install Playwright and Chromium, then run `python3 tests/cinema_smoke.py` and `python3 tests/ui_smoke.py`. The cinema smoke uses a temporary data directory, a loopback Jellyfin server and browser fixtures for TMDB.
+
+## Book discovery
+
+Home and Audiobooks use the existing Open Library daily trending and current-year feeds. They include works with covers, authors and publication years from 2015 onward, with duplicates removed across rows. These are book suggestions. Request checks for recordings separately when you use Find audiobook. Six handpicked modern favourites remain available if discovery fails. Cover artwork is requested directly from Open Library and may be unavailable. No additional keys are required.
