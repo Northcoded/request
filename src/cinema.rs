@@ -48,13 +48,13 @@ fn valid(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn jelly() -> Result<(Url, String), StatusCode> {
+fn jelly() -> Result<(Url, header::HeaderValue), StatusCode> {
     if std::env::var("REQUEST_ENABLE_CINEMA").as_deref() != Ok("true") {
         return Err(OFF);
     }
     Ok((
         crate::stream::scoped_network_base("REQUEST_JELLYFIN_URL")?,
-        secret("REQUEST_JELLYFIN_API_KEY")?,
+        crate::jellyfin::authorization()?,
     ))
 }
 
@@ -70,7 +70,7 @@ pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, Status
     let offset = search.page.min(9999) * 100;
     let mut req = client()?
         .get(base.join("Items").map_err(|_| OFF)?)
-        .header("X-Emby-Token", key)
+        .header(header::AUTHORIZATION, key)
         .query(&[
             ("Recursive", "true"),
             ("IncludeItemTypes", "Movie,Series"),
@@ -124,7 +124,7 @@ pub async fn image(Path((id, kind)): Path<(String, String)>) -> Result<Response,
             "Items/{id}/Images/{kind}?format=Jpg&maxWidth={width}"
         ))
         .map_err(|_| OFF)?;
-    let req = client()?.get(url).header("X-Emby-Token", key);
+    let req = client()?.get(url).header(header::AUTHORIZATION, key);
     let bytes = bounded(req, 6_000_000).await?;
     if !bytes.starts_with(&[255, 216, 255]) {
         return Err(BAD);

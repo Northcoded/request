@@ -41,10 +41,13 @@ class Fake(BaseHTTPRequestHandler):
         url=urlsplit(self.path)
         q=parse_qs(url.query)
         if url.path=="/Items":
-            assert self.headers["X-Emby-Token"]=="jelly"
+            assert self.headers["Authorization"] == 'MediaBrowser Token="jelly"'
+            assert "X-Emby-Token" not in self.headers
             items=[dict(Name=f.stem,Id=str(i+1)*32,Type="Movie",Path=str(f)) for i,f in enumerate(sorted(root.glob("*/*.strm")))]
             return self.reply(dict(Items=items,TotalRecordCount=len(items)))
         if url.path.startswith("/Videos/"):
+            assert self.headers["Authorization"] == 'MediaBrowser Token="jelly"'
+            assert "X-Emby-Token" not in self.headers
             assert self.headers["Range"]=="bytes=0-4095"
             ranges.append(url.path)
             self.send_response(206)
@@ -75,6 +78,8 @@ class Fake(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path=="/Library/Refresh":
+            assert self.headers["Authorization"] == 'MediaBrowser Token="jelly"'
+            assert "X-Emby-Token" not in self.headers
             scans.append(1)
             return self.reply({})
         assert self.path.endswith("/createtorrent")

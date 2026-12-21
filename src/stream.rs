@@ -147,7 +147,7 @@ pub(crate) async fn probe(id: &str) -> bool {
     let Ok(mut response) = jelly
         .http
         .get(url)
-        .header("X-Emby-Token", jelly.key)
+        .header("Authorization", jelly.authorization)
         .header("Range", "bytes=0-4095")
         .send()
         .await
@@ -174,16 +174,11 @@ pub(crate) async fn probe(id: &str) -> bool {
 struct Jellyfin {
     http: Client,
     base: Url,
-    key: String,
+    authorization: reqwest::header::HeaderValue,
     mapped_root: PathBuf,
 }
 impl Jellyfin {
     fn new(request_root: &Path) -> Result<Self, StatusCode> {
-        let key = std::env::var("REQUEST_JELLYFIN_API_KEY")
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        if key.trim().is_empty() {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
-        }
         Ok(Self {
             http: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -191,7 +186,7 @@ impl Jellyfin {
                 .build()
                 .map_err(|_| DB)?,
             base: scoped_network_base("REQUEST_JELLYFIN_URL")?,
-            key,
+            authorization: crate::jellyfin::authorization()?,
             mapped_root: jellyfin_path(request_root)?,
         })
     }
@@ -203,7 +198,7 @@ impl Jellyfin {
         let response = self
             .http
             .post(url)
-            .header("X-Emby-Token", self.key.as_str())
+            .header("Authorization", self.authorization.clone())
             .send()
             .await
             .map_err(|_| BAD_UPSTREAM)?;
@@ -224,7 +219,7 @@ impl Jellyfin {
             let response = self
                 .http
                 .get(url.clone())
-                .header("X-Emby-Token", &self.key)
+                .header("Authorization", self.authorization.clone())
                 .query(&[
                     ("Recursive", "true".to_owned()),
                     ("IncludeItemTypes", "Movie".to_owned()),

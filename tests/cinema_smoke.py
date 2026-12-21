@@ -14,7 +14,14 @@ from playwright.sync_api import sync_playwright
 
 class Jelly(BaseHTTPRequestHandler):
     def do_GET(self):
-        assert self.headers["X-Emby-Token"] == "fixture-secret"
+        assert self.headers["Authorization"] == 'MediaBrowser Token="fixture-secret"'
+        assert "X-Emby-Token" not in self.headers
+        if self.path.startswith("/Items/"+"a"*32+"/Images/Primary?"):
+            self.send_response(200)
+            self.send_header("Content-Type","image/jpeg")
+            self.end_headers()
+            self.wfile.write(bytes([255,216,255,217]))
+            return
         assert self.path.startswith("/Items?")
         rows = [] if "SearchTerm=" in self.path else [
             dict(Id="a"*32, Type="Movie", Name="Local film", ProviderIds={"Tmdb": "7"}),
@@ -55,6 +62,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         else:
             raise RuntimeError("Cinema did not start")
         assert b"fixture-secret" not in raw and len(json.loads(raw)["items"]) == 1
+        with urlopen(base+"/api/v1/cinema/art/"+"a"*32+"/Primary",timeout=2) as art:
+            assert art.read()==bytes([255,216,255,217])
         browser = pw.chromium.launch()
         page = browser.new_page(service_workers="block")
         page.set_default_timeout(6000)
