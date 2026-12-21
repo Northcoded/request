@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             assert p.evaluate("document.documentElement.scrollWidth") <= width
         assert p.locator("nav").evaluate("n => getComputedStyle(n).backgroundColor") == "rgb(252, 249, 241)"
         p.wait_for_function("document.querySelector('.hero img')?.naturalWidth > 0")
-        assert p.locator('.jacket img').count()==6
+        assert p.locator('main > .shelf').first.locator('.jacket img').count()==6
         assert p.locator('.excerpt').inner_text().lower().find("left munich") >= 0
         p.get_by_role("button", name="Save for later").click()
         p.locator(".bookmark[aria-pressed=true]").wait_for()
