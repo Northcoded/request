@@ -39,14 +39,14 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         for tab in [p, q]:
             tab.set_default_timeout(7000)
             tab.on("pageerror", lambda error: errors.append(error))
-            tab.goto("http://" + address, wait_until="domcontentloaded")
+            tab.goto("http://" + address+"?view=books", wait_until="domcontentloaded")
             tab.wait_for_function("document.querySelector('input') !== null")
         assert p.locator("nav button").all_inner_texts()==["Home","Library","Downloads"]
         # Exercise the isolated movie panel in a fresh tab before other settings mocks.
         movie_page = ctx.new_page()
         movie_page.set_default_timeout(7000)
         movie_page.on("pageerror", lambda exc: errors.append(exc))
-        movie_page.goto("http://" + address, wait_until="domcontentloaded")
+        movie_page.goto("http://" + address+"?view=books", wait_until="domcontentloaded")
         movie_page.locator(".bookmark:enabled").wait_for()
         # Explicit opt-in. No real provider requests, keys, or media.
         movie_page.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True}))
@@ -85,7 +85,9 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             assert p.evaluate("document.documentElement.scrollWidth") <= width
         assert p.locator("nav").evaluate("n => getComputedStyle(n).backgroundColor") == "rgb(252, 249, 241)"
         p.wait_for_function("document.querySelector('.hero img')?.naturalWidth > 0")
-        assert p.locator('.jacket img').count()==6
+        assert p.locator('[data-classics] .jacket img').count()==6
+        assert p.locator('[data-modern] .card').count()==6
+        assert "Project Hail Mary" in p.locator('[data-modern]').inner_text()
         assert p.locator('.excerpt').inner_text().lower().find("left munich") >= 0
         p.get_by_role("button", name="Save for later").click()
         p.locator(".bookmark[aria-pressed=true]").wait_for()
