@@ -19,7 +19,7 @@ Redeploy an image built from this change. Both integrations are optional.
 * An absent or empty `REQUEST_TMDB_TOKEN` disables online movie and series discovery. The server uses the token as a bearer credential for fixed TMDB endpoints. TMDB receives title searches of two or more characters, including book queries typed into universal search. The browser requests artwork directly from TMDB. Results use en-CA. Consult [TMDB's terms](https://www.themoviedb.org/api-terms-of-use) before use. This product uses the TMDB API but is not endorsed or certified by TMDB.
 * `REQUEST_ENABLE_CINEMA` defaults off. Setting it to `true` enables **household-wide** Jellyfin catalogue access with the existing server key. Every Request user can see returned titles and images irrespective of individual Jellyfin viewing restrictions. Leave off for restricted libraries. Use a trusted private deployment if sign-in is disabled. The Jellyfin base URL must work for the server and browser. Use HTTPS or a private IPv4 HTTP address at the site root. Opening an item uses the browser's own Jellyfin session.
 * Matching uses provider IDs from loaded pages and search results. Load more at the bottom for additional Jellyfin pages. My list is stored on this browser, shared across people using this browser profile. It does not lock items against expiry, download files or sync across devices. Clearing site data clears the list.
-* Discovery itself makes no transfers. If the existing cached movie experiment is enabled, Set up cached movie fills in the title and year. The user must still supply a permitted cached source, select the file and publish it. Series acquisition and per-user video resume are outside this change.
+* Opening a title makes no transfers. The optional movie request flow below replaces the manual setup button for dated movies. The manual panel remains available in Settings.
 
 ## Optional offline shortlist
 
@@ -32,3 +32,37 @@ Run `python3 tests/catalog_smoke.py`. Build the server and web application, inst
 ## Book discovery
 
 Home and Audiobooks use the existing Open Library daily trending and current-year feeds. They include works with covers, authors and publication years from 2015 onward, with duplicates removed across rows. These are book suggestions. Request checks for recordings separately when you use Find audiobook. Six handpicked modern favourites remain available if discovery fails. Cover artwork is requested directly from Open Library and may be unavailable. No additional keys are required.
+
+## Request movie
+
+Enable this only for a trusted household with permission to stream the selected sources. With the flag on, each person who can use Request can publish matching cloud movies to the shared Jellyfin library. Keep existing authentication and API keys private.
+
+Add to the existing service environment alongside the discovery and Jellyfin settings above.
+
+```yaml
+REQUEST_ENABLE_MOVIE_REQUESTS: "true"
+REQUEST_ENABLE_TORBOX: "true"
+REQUEST_TORBOX_API_KEY: "${TORBOX_API_KEY}"
+REQUEST_ENABLE_STREAM_POC: "true"
+REQUEST_STREAM_BASE_URL: "${STREAM_BASE_URL}"
+REQUEST_STREAM_MOVIES_DIR: /streams/movies
+REQUEST_JELLYFIN_MOVIES_PATH: /data/media/streams/movies
+```
+
+The new switch defaults off. STREAM_BASE_URL is the root Request URL reachable by Jellyfin. Both movie directories must refer to the same host folder. Mount it writable in Request and add the Jellyfin-side path to the Movies library. Jellyfin can mount it read-only. A Movies library containing only /data/media/movies will miss its sibling /data/media/streams/movies.
+
+The default source is the first 250 TorBox account torrents. Request can reuse completed files without adding a transfer. Existing cloud imports are protected from remote deletion through Request. To also permit cached-only submissions, set the following **optional** environment entries with explicitly authorized indexers. An empty list disables wider search.
+
+```yaml
+REQUEST_MOVIE_INDEXERS: "${MOVIE_INDEXERS:-}"
+REQUEST_PROWLARR_URL: "${PROWLARR_URL:-}"
+REQUEST_PROWLARR_API_KEY: "${PROWLARR_API_KEY:-}"
+```
+
+MOVIE_INDEXERS is a comma-separated list of up to 20 positive Prowlarr indexer IDs. Use only sources approved for this account. Search sends title and year. Only torrent results with a valid infoHash and an allowed indexer ID qualify. The server checks up to 50 hashes, then submits a single cached-only transfer. No direct download URLs or indexer credentials go to the browser.
+
+POST /api/v1/movies/request accepts title, year, optional numeric tmdb and optional poll. Follow-ups with poll=true cannot start a new transfer. The server checks existing imports and Jellyfin first, ranks 1080p, 2160p and 720p in that order, requires one matching video and skips samples. It expects the filename to start with the title and year. Short titles with fewer than three ASCII letters or digits require review. A conflicting or ambiguous match stops automation.
+
+Request writes a scoped STRM, refreshes Jellyfin and checks the exact indexed path. The page follows progress for up to eight additional checks. Return to the movie and check again if scanning takes longer. The server asks TorBox for a fresh link and requests a short range through Jellyfin. Only a successful nonempty media response gets verified=true. Redirects are never followed with the server key. A player may still work when this check is inconclusive. This check does not test a specific TV or codec.
+
+Run python3 tests/movie_request_smoke.py after cargo build. Fixtures use loopback services and temporary directories. Browser coverage lives in tests/cinema_smoke.py.

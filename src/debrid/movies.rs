@@ -22,6 +22,8 @@ pub(crate) struct Movie {
     title: String,
     year: i64,
     tmdb: Option<u64>,
+    #[serde(default)]
+    poll: bool,
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -220,14 +222,39 @@ impl TorBox {
 }
 
 async fn claim(db: &SqlitePool, movie: &Movie, client: &TorBox) -> Result<i64, StatusCode> {
+    // A pending submission owns its source across polls, restarts and retries.
+    let approval = format!("Household-approved movie indexers ({})", movie.year);
+    let pending: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM debrid_transfers WHERE media_type='movie' AND title=? AND rights=?
+         AND state NOT IN ('deleted','failed') ORDER BY id DESC LIMIT 1",
+    )
+    .bind(&movie.title)
+    .bind(&approval)
+    .fetch_optional(db)
+    .await
+    .map_err(|_| DB)?;
+    if let Some(id) = pending {
+        return Ok(id);
+    }
+    if movie.poll {
+        return Err(StatusCode::CONFLICT);
+    }
     let cloud = client.cloud_match(movie).await?;
     let (hash, remote) = match cloud {
         Some((hash, id)) => (hash, Some(id)),
         None => (client.indexed_match(movie).await?, None),
     };
     let fingerprint = format!("bt:{hash}");
-    if let Some(id)=sqlx::query_scalar::<_,i64>("SELECT id FROM debrid_transfers WHERE fingerprint=? AND media_type='movie' AND state!='deleted'")
-        .bind(&fingerprint).fetch_optional(db).await.map_err(|_|DB)? {return Ok(id);}
+    let owned: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM debrid_transfers WHERE fingerprint=? AND media_type='movie' AND state!='deleted'",
+    )
+    .bind(&fingerprint)
+    .fetch_optional(db)
+    .await
+    .map_err(|_| DB)?;
+    if let Some(id) = owned {
+        return Ok(id);
+    }
     if let Some(id) = remote {
         let row=sqlx::query("INSERT INTO debrid_transfers(title,media_type,fingerprint,rights,state,remote_id) VALUES(?,'movie',?,?,'ready',?) ON CONFLICT(fingerprint) DO NOTHING")
             .bind(&movie.title).bind(fingerprint).bind(CLOUD).bind(id).execute(db).await.map_err(|_|DB)?;
@@ -242,7 +269,7 @@ async fn claim(db: &SqlitePool, movie: &Movie, client: &TorBox) -> Result<i64, S
             title: movie.title.clone(),
             media_type: "movie".into(),
             hash,
-            rights: "Household-approved movie indexers".into(),
+            rights: approval,
             authorized: true,
         }),
     )
@@ -295,8 +322,15 @@ pub(crate) async fn request(
         return Err(REVIEW);
     }
     let lock = CLAIM.try_lock().map_err(|_| StatusCode::LOCKED)?;
-    let existing:Option<i64>=sqlx::query_scalar("SELECT id FROM stream_movies WHERE title_key=? AND release_year=? AND state!='removed' ORDER BY id DESC LIMIT 1")
-        .bind(&key).bind(movie.year).fetch_optional(&db).await.map_err(|_|DB)?;
+    let existing: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM stream_movies WHERE title_key=? AND release_year=?
+         AND state!='removed' ORDER BY id DESC LIMIT 1",
+    )
+    .bind(&key)
+    .bind(movie.year)
+    .fetch_optional(&db)
+    .await
+    .map_err(|_| DB)?;
     if let Some(id) = existing {
         drop(lock);
         return verify(db, id).await;
@@ -362,6 +396,7 @@ mod tests {
             title: "Test Story".into(),
             year: 2024,
             tmdb: None,
+            poll: false,
         };
         let file = json!({"id":0,"name":"folder/Test.Story.2024.1080p.mkv","size":500000000});
         assert_eq!(m.choose(&json!([file])), Some((4, 0)));

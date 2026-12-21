@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         ui.get_by_text("Waiting for Jellyfin",exact=False).wait_for()
         link.wait_for()
         assert link.get_attribute("href").endswith("id=99")
-        assert calls==[dict(title="Friday special",year=2024,tmdb=9)]*2
+        assert calls==[dict(title="Friday special",year=2024,tmdb=9,poll=p) for p in (False,True)]
         assert not errors, errors
         browser.close()
     finally:

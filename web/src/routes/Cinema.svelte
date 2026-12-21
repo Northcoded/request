@@ -220,7 +220,7 @@
       for(let attempt=0;attempt<9&&mounted;attempt++){
         const response=await appFetch('/api/v1/movies/request',{
           method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify(data),signal:AbortSignal.timeout(120000)
+          body:JSON.stringify({...data,poll:attempt>0}),signal:AbortSignal.timeout(120000)
         });
         if(!response.ok){
           requests[i.id]={busy:false,message:messages[response.status]||'A provider could not be reached. Check again later.'};

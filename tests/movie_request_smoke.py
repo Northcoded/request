@@ -18,6 +18,7 @@ uncached = "c"*40
 submits = []
 scans = []
 ranges = []
+inspections = []
 
 
 def torrent(n, title, fingerprint):
@@ -67,6 +68,9 @@ class Fake(BaseHTTPRequestHandler):
         first=torrent(20,"Garden.Film",cloud)
         second=torrent(21,"Second.Film",cached)
         item=first if q.get("id")==["20"] else second
+        if q.get("id")==["21"] and not inspections:
+            inspections.append(21)
+            item["download_present"]=False
         self.reply(dict(success=True,data=item if "id" in q else [first]))
 
     def do_POST(self):
@@ -112,9 +116,18 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0),F
                 break
             except OSError:
                 time.sleep(.1)
+        try:
+            request("/api/v1/movies/request",dict(title="Unknown Film",year=2024,poll=True))
+        except HTTPError as e:
+            assert e.code==409,e
+        else:
+            raise AssertionError("A poll must not start a new request")
         for n,title in enumerate(["Garden Film","Second Film"],1):
             for retry in range(2):
                 row=request("/api/v1/movies/request",dict(title=title,year=2024))
+                if n==2 and retry==0:
+                    assert row["state"]=="waiting"
+                    row=request("/api/v1/movies/request",dict(title=title,year=2024,poll=True))
                 assert row["state"]=="available" and row["verified"],row
                 assert row["link"].startswith(host+"/web/") and "fixture-key" not in str(row)
             assert len(submits)==n-1 and len(scans)==n
