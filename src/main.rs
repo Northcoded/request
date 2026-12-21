@@ -8,6 +8,7 @@ mod debrid;
 mod discovery;
 mod engines;
 mod integrations;
+mod jellyfin;
 mod library;
 mod pipeline;
 mod stream;

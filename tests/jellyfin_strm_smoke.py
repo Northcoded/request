@@ -61,14 +61,16 @@ class Jellyfin(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        assert self.headers["X-Emby-Token"] == "fixture-jellyfin"
+        assert self.headers["Authorization"] == 'MediaBrowser Token="fixture-jellyfin"'
+        assert "X-Emby-Token" not in self.headers
         assert self.path == "/Library/Refresh", self.path
         calls["refreshed"] += 1
         self.send_response(204)
         self.end_headers()
 
     def do_GET(self):
-        assert self.headers["X-Emby-Token"] == "fixture-jellyfin"
+        assert self.headers["Authorization"] == 'MediaBrowser Token="fixture-jellyfin"'
+        assert "X-Emby-Token" not in self.headers
         assert self.path.startswith("/Items?"), self.path
         matches = list(self.server.movies.rglob("*.strm"))
         items = ([{"Id": "fixture-movie", "Path": str(Path("/data/media/streams/movies") / matches[0].relative_to(self.server.movies))}]
