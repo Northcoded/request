@@ -23,7 +23,7 @@ inspections = []
 
 def torrent(n, title, fingerprint):
     return dict(id=n, hash=fingerprint, download_present=True, files=[
-        dict(id=0, size=100000000, name=title+".2024.1080p.mkv"),
+        dict(id=0, size=4000000000, name=title+".2024.1080p.mkv"),
         dict(id=1, size=30000000, name=title+".2024.sample.mp4")])
 
 
@@ -55,6 +55,11 @@ class Fake(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"fixture video bytes")
             return
+        if url.path=="/api/v1/indexer":
+            return self.reply([dict(id=i,name="Indexer %d"%i,enable=True,protocol="torrent",supportsSearch=True,
+                capabilities=dict(movieSearchParams=["q"],categories=[dict(id=2000)])) for i in (12,99)])
+        if url.path=="/api/v1/indexerstatus":
+            return self.reply([])
         if url.path=="/api/v1/search":
             assert q["indexerIds"]==["12"] and self.headers["X-Api-Key"]=="prowl"
             title=q["query"][0]
@@ -66,7 +71,7 @@ class Fake(BaseHTTPRequestHandler):
         assert self.headers["Authorization"]=="Bearer fixture-key"
         if url.path.endswith("/checkcached"):
             assert cloud not in q["hash"][0]
-            return self.reply(dict(success=True,data=[dict(hash=cached)]))
+            return self.reply(dict(success=True,data=[dict(hash=cached,files=torrent(21,"Second.Film",cached)["files"])]))
         assert url.path.endswith("/mylist")
         first=torrent(20,"Garden.Film",cloud)
         second=torrent(21,"Second.Film",cached)

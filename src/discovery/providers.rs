@@ -164,26 +164,40 @@ pub(crate) fn configured() -> Vec<&'static str> {
     }
     names
 }
+/// Audiobooks through Prowlarr, with a line for each indexer that could not help.
+pub(super) async fn prowlarr(q: &str) -> Result<(Vec<Hit>, Vec<String>)> {
+    use crate::prowlarr::{Prowlarr, Search};
+    let found = Prowlarr::new()
+        .map_err(|e| e.message())?
+        // Stay inside the time the other sources get, so one slow indexer cannot hold them up.
+        .search(Search::Audiobook(q.into()), None, Duration::from_secs(11))
+        .await
+        .map_err(|e| e.message())?;
+    let notes = found.notes();
+    let mut rows = found.releases;
+    rows.sort_by_key(|r| std::cmp::Reverse(r.seeders));
+    let hits = rows
+        .into_iter()
+        .take(60)
+        .map(|r| {
+            let mut h = Hit::new("Prowlarr", &r.title);
+            h.details = format!(
+                "{} · {}",
+                r.indexer,
+                if r.torrent { "torrent" } else { "usenet" }
+            );
+            h.bytes = (r.size > 0).then_some(r.size);
+            h.seeds = r.torrent.then_some(r.seeders);
+            h.hash = r.hash.unwrap_or_default();
+            h
+        })
+        .collect();
+    Ok((hits, notes))
+}
 pub(super) async fn fetch(c: &Client, name: &str, q: &str) -> Result<Vec<Hit>> {
     let invalid = "Unexpected response";
     let mut hits = vec![];
     match name {
-        "Prowlarr" => {
-            let data = read(
-                c.get(endpoint("PROWLARR", "", "/api/v1/search")?)
-                    .header("X-Api-Key", env("PROWLARR_API_KEY"))
-                    .query(&[("query", q), ("type", "search"), ("categories", "3030")]),
-            )
-            .await?;
-            for v in data.as_array().ok_or(invalid)?.iter().take(60) {
-                let mut h = Hit::new(name, &label(&v["title"]));
-                h.details = format!("{} · {}", label(&v["indexer"]), label(&v["protocol"]));
-                h.bytes = number(&v["size"]);
-                h.seeds = number(&v["seeders"]);
-                h.hash = label(&v["infoHash"]);
-                hits.push(h)
-            }
-        }
         "Torznab" | "Newznab" => {
             let key = name.to_uppercase();
             return xml(

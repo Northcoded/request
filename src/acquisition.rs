@@ -108,6 +108,14 @@ pub async fn providers(
             acquisition: true,
         });
     }
+    if crate::pipeline::cloud::enabled() {
+        providers.push(Provider {
+            id: "bay-torbox",
+            name: "TorBox audiobooks",
+            discovery: false,
+            acquisition: true,
+        });
+    }
     if crate::pipeline::soul::enabled() {
         providers.push(Provider {
             id: "soul-download",

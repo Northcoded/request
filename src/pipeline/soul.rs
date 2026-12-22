@@ -505,14 +505,265 @@ pub(super) fn matches_book(label: &str, author_context: &str, title: &str, autho
     })
 }
 
+/// A clear title and author, already cleaned for matching.
+struct Wish {
+    title: String,
+    author: String,
+    query: String,
+    book: Option<(String, String)>,
+}
+type Picked = std::result::Result<Option<Json<acquisition::Row>>, StatusCode>;
+
+async fn folders(engine: &Arc<discovery::Engine>, wish: &Wish) -> Option<Vec<Folder>> {
+    let mut terms = vec![wish.query.clone()];
+    if wish.query.chars().count() <= 110 {
+        terms.insert(0, format!("{} audiobook", wish.query))
+    }
+    let mut answered = None;
+    for q in terms {
+        let Ok(Json(folders)) = search(Extension(engine.clone()), Query(Search { q })).await else {
+            continue;
+        };
+        let mut matches: Vec<_> = folders
+            .into_iter()
+            .filter(|f| f.likely && matches_book(&f.title, &f.directory, &wish.title, &wish.author))
+            .collect();
+        matches.sort_by_key(|f| {
+            std::cmp::Reverse((
+                f.files.len() == 1 && f.files[0].to_lowercase().ends_with(".m4b"),
+                f.free == Some(true),
+                f.score,
+                std::cmp::Reverse(f.queue.unwrap_or(u64::MAX)),
+                f.speed,
+            ))
+        });
+        if !matches.is_empty() {
+            return Some(matches);
+        }
+        answered = Some(vec![]);
+    }
+    answered
+}
+/// Saves folders from different people as backups for a one-click job.
+async fn save_backups(
+    db: &SqlitePool,
+    job: i64,
+    main: &str,
+    spare: &[&Folder],
+    first: i64,
+) -> std::result::Result<(), StatusCode> {
+    for (n, alt) in spare.iter().enumerate() {
+        let manifest = cache()
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&alt.id).map(|(_, m)| m.clone()));
+        if let Some(m) = manifest {
+            sqlx::query(
+                "INSERT OR IGNORE INTO soulseek_selections(source_id,manifest) VALUES (?,?)",
+            )
+            .bind(&alt.id)
+            .bind(m)
+            .execute(db)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            sqlx::query("INSERT OR IGNORE INTO book_alternatives(job_id,priority,source_id,transfer_key) SELECT id,?,?,? FROM acquisition_jobs WHERE one_click=1 AND id=? AND fingerprint=? AND state IN ('requested','queued','transferring')")
+                .bind(first + n as i64).bind(&alt.id).bind(&alt.id).bind(job).bind(main).execute(db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+    }
+    Ok(())
+}
+fn different_people<'a>(matches: &'a [Folder], skip: Option<&'a String>) -> Vec<&'a Folder> {
+    let mut peers: std::collections::HashSet<&String> = skip.into_iter().collect();
+    matches
+        .iter()
+        .filter(|a| peers.insert(&a.peer))
+        .take(2)
+        .collect()
+}
+
+async fn from_soulseek(
+    db: &SqlitePool,
+    engine: &Arc<discovery::Engine>,
+    wish: &Wish,
+    responded: &mut bool,
+) -> Picked {
+    let Some(matches) = folders(engine, wish).await else {
+        return Ok(None);
+    };
+    *responded = true;
+    let Some(f) = matches.first() else {
+        return Ok(None);
+    };
+    let row = select(
+        State(db.clone()),
+        Json(Selection {
+            id: f.id.clone(),
+            authorized: true,
+            book: wish.book.clone(),
+        }),
+    )
+    .await?;
+    if env("ENABLE_SOURCE_FALLBACK") == "true" {
+        let spare = different_people(&matches[1..], Some(&f.peer));
+        save_backups(db, row.0.job_id, &f.id, &spare, 0).await?;
+    }
+    Ok(Some(row))
+}
+
+async fn from_bay(db: &SqlitePool, wish: &Wish, responded: &mut bool) -> Picked {
+    use crate::audiobookbay as bay;
+    let Json(items) = bay::search(Query(bay::SearchQuery {
+        q: wish.query.clone(),
+    }))
+    .await
+    .map_err(|(status, _)| status)?;
+    *responded = true;
+    let mut candidates = items
+        .into_iter()
+        .filter(|i| {
+            i.recording_candidate() && matches_book(&i.title, "", &wish.title, &wish.author)
+        })
+        .take(2);
+    let Some(item) = candidates.next() else {
+        return Ok(None);
+    };
+    let book = wish.book.clone();
+    let row = bay::select(
+        State(db.clone()),
+        Json(bay::Select {
+            url: item.url,
+            authorized: true,
+            book: book.clone(),
+        }),
+    )
+    .await;
+    if let Some(alt) = candidates.next() {
+        match row {
+            Err(StatusCode::BAD_GATEWAY | StatusCode::UNPROCESSABLE_ENTITY) => {
+                return bay::select(
+                    State(db.clone()),
+                    Json(bay::Select {
+                        url: alt.url,
+                        authorized: true,
+                        book,
+                    }),
+                )
+                .await
+                .map(Some);
+            }
+            Ok(ref job) if env("ENABLE_SOURCE_FALLBACK") == "true" => {
+                if let Ok(Ok((key, hash))) =
+                    tokio::time::timeout(Duration::from_secs(7), bay::resolve(&alt.url)).await
+                {
+                    let fp = format!("bt:{hash}");
+                    sqlx::query("INSERT OR IGNORE INTO book_alternatives(job_id,priority,source_id,listing,transfer_key) SELECT id,0,?,?,? FROM acquisition_jobs WHERE one_click=1 AND id=? AND fingerprint LIKE 'bt:%' AND fingerprint<>? AND fallback_from IS NULL AND state IN ('requested','queued','transferring')")
+                    .bind(&fp).bind(alt.url).bind(key).bind(job.0.job_id).bind(&fp).execute(db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    row.map(Some)
+}
+
+/// Approved Prowlarr indexers, for TorBox only. Copies TorBox already holds come first.
+async fn from_prowlarr(db: &SqlitePool, wish: &Wish, responded: &mut bool) -> Picked {
+    use crate::prowlarr::{Prowlarr, Search as Find};
+    let ids = crate::debrid::movies::approved("REQUEST_AUDIOBOOK_INDEXERS")?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let client = Prowlarr::new().map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let found = client
+        .search(
+            Find::Audiobook(wish.query.clone()),
+            Some(&ids),
+            Duration::from_secs(30),
+        )
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    *responded |= found.reports.iter().any(|r| r.trouble.is_none());
+    let mut rows: Vec<_> = found
+        .releases
+        .into_iter()
+        .filter(|r| {
+            r.torrent
+                && matches_book(&r.title, "", &wish.title, &wish.author)
+                && !words(&r.title)
+                    .split(' ')
+                    .any(|w| matches!(w, "abridged" | "excerpt" | "incomplete" | "sample"))
+        })
+        .collect();
+    let m4b = |title: &str| words(title).split(' ').any(|w| w == "m4b");
+    rows.sort_by_key(|r| std::cmp::Reverse((m4b(&r.title), r.seeders)));
+    rows.truncate(5);
+    let mut hashes = Vec::new();
+    for r in &rows {
+        let hash = match &r.hash {
+            Some(h) => Some(h.clone()),
+            None => client.resolve(r).await.map(|t| t.hash),
+        };
+        if let Some(h) = hash.filter(|h| !hashes.contains(h)) {
+            hashes.push(h);
+        }
+    }
+    if hashes.is_empty() {
+        return Ok(None);
+    }
+    let held = crate::debrid::TorBox::new()?
+        .cached(&hashes, false)
+        .await
+        .unwrap_or_default();
+    hashes.sort_by_key(|h| !held.contains_key(h));
+    let hash = &hashes[0];
+    let key = |hash: &str| format!("bay:{:x}", Sha256::digest(hash.as_bytes()));
+    let title = wish.book.as_ref().map(|b| b.0.clone()).unwrap_or_default();
+    let row = acquisition::insert_book(
+        db,
+        acquisition::NewRequest {
+            key: key(hash),
+            title,
+        },
+        Some((format!("bt:{hash}"), String::new())),
+        wish.book.clone(),
+    )
+    .await?;
+    if env("ENABLE_SOURCE_FALLBACK") == "true"
+        && let Some(next) = hashes.get(1)
+    {
+        let fp = format!("bt:{next}");
+        sqlx::query("INSERT OR IGNORE INTO book_alternatives(job_id,priority,source_id,transfer_key) SELECT id,0,?,? FROM acquisition_jobs WHERE one_click=1 AND id=? AND fingerprint=? AND state IN ('requested','queued','transferring')")
+            .bind(&fp).bind(key(next)).bind(row.0.job_id).bind(format!("bt:{hash}")).execute(db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    Ok(Some(row))
+}
+
+/// Looks for Soulseek backups after a TorBox job starts, without keeping the person waiting.
+fn soulseek_backups(db: SqlitePool, engine: Arc<discovery::Engine>, wish: Wish, job: i64) {
+    tokio::spawn(async move {
+        let main: Option<String> =
+            sqlx::query_scalar("SELECT fingerprint FROM acquisition_jobs WHERE id=?")
+                .bind(job)
+                .fetch_optional(&db)
+                .await
+                .ok()
+                .flatten();
+        if let Some(main) = main.filter(|f| f.starts_with("bt:"))
+            && let Some(matches) = folders(&engine, &wish).await
+        {
+            // Another matching torrent keeps priority 0.
+            let _ = save_backups(&db, job, &main, &different_people(&matches, None), 1).await;
+        }
+    });
+}
+
 pub async fn download(
     State(db): State<SqlitePool>,
     Extension(engine): Extension<Arc<discovery::Engine>>,
     Json(input): Json<Download>,
 ) -> std::result::Result<Json<acquisition::Row>, StatusCode> {
-    use crate::audiobookbay as bay;
     let soul = input.soul && enabled();
-    let torrent = input.bay && bay::direct_enabled();
+    let torrent = input.bay && crate::audiobookbay::direct_enabled();
     if !input.authorized || !(soul || torrent) {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -527,111 +778,37 @@ pub async fn download(
     if !book.as_ref().is_some_and(|(t, a)| safe(t) && safe(a)) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let wish = Wish {
+        title,
+        author,
+        query,
+        book,
+    };
     let mut responded = false;
-    if soul {
-        let mut terms = vec![query.clone()];
-        if query.chars().count() <= 110 {
-            terms.insert(0, format!("{query} audiobook"))
-        }
-        for q in terms {
-            let Ok(Json(folders)) = search(Extension(engine.clone()), Query(Search { q })).await
-            else {
-                continue;
+    if torrent && cloud::enabled() {
+        // TorBox first. A source that is down must not hide the ones after it.
+        for prowlarr in [false, true] {
+            let picked = if prowlarr {
+                from_prowlarr(&db, &wish, &mut responded).await
+            } else {
+                from_bay(&db, &wish, &mut responded).await
             };
-            responded = true;
-            let mut matches: Vec<_> = folders
-                .iter()
-                .filter(|f| f.likely && matches_book(&f.title, &f.directory, &title, &author))
-                .collect();
-            matches.sort_by_key(|f| {
-                std::cmp::Reverse((
-                    f.files.len() == 1 && f.files[0].to_lowercase().ends_with(".m4b"),
-                    f.free == Some(true),
-                    f.score,
-                    std::cmp::Reverse(f.queue.unwrap_or(u64::MAX)),
-                    f.speed,
-                ))
-            });
-            if let Some(f) = matches.first() {
-                let row = select(
-                    State(db.clone()),
-                    Json(Selection {
-                        id: f.id.clone(),
-                        authorized: true,
-                        book,
-                    }),
-                )
-                .await?;
-                if env("ENABLE_SOURCE_FALLBACK") == "true" {
-                    let mut peers = std::collections::HashSet::from([&f.peer]);
-                    for (priority, alt) in matches
-                        .iter()
-                        .skip(1)
-                        .filter(|a| peers.insert(&a.peer))
-                        .take(2)
-                        .enumerate()
-                    {
-                        let manifest = cache()
-                            .lock()
-                            .ok()
-                            .and_then(|c| c.get(&alt.id).map(|(_, m)| m.clone()));
-                        if let Some(m) = manifest {
-                            sqlx::query("INSERT OR IGNORE INTO soulseek_selections(source_id,manifest) VALUES (?,?)").bind(&alt.id).bind(m).execute(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-                            sqlx::query("INSERT OR IGNORE INTO book_alternatives(job_id,priority,source_id,transfer_key) SELECT id,?,?,? FROM acquisition_jobs WHERE one_click=1 AND id=? AND fingerprint=? AND state IN ('requested','queued','transferring')")
-                                .bind(priority as i64).bind(&alt.id).bind(&alt.id).bind(row.0.job_id).bind(&f.id).execute(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-                        }
-                    }
+            if let Ok(Some(row)) = picked {
+                if soul && env("ENABLE_SOURCE_FALLBACK") == "true" {
+                    soulseek_backups(db, engine, wish, row.0.job_id);
                 }
                 return Ok(row);
             }
         }
-    }
-    if torrent {
-        let Json(items) = bay::search(Query(bay::SearchQuery { q: query }))
-            .await
-            .map_err(|(status, _)| status)?;
-        responded = true;
-        let mut candidates = items
-            .into_iter()
-            .filter(|i| i.recording_candidate() && matches_book(&i.title, "", &title, &author))
-            .take(2);
-        if let Some(item) = candidates.next() {
-            let row = bay::select(
-                State(db.clone()),
-                Json(bay::Select {
-                    url: item.url,
-                    authorized: true,
-                    book: book.clone(),
-                }),
-            )
-            .await;
-            if let Some(alt) = candidates.next() {
-                match row {
-                    Err(StatusCode::BAD_GATEWAY | StatusCode::UNPROCESSABLE_ENTITY) => {
-                        return bay::select(
-                            State(db),
-                            Json(bay::Select {
-                                url: alt.url,
-                                authorized: true,
-                                book,
-                            }),
-                        )
-                        .await;
-                    }
-                    Ok(ref job) if env("ENABLE_SOURCE_FALLBACK") == "true" => {
-                        if let Ok(Ok((key, hash))) =
-                            tokio::time::timeout(Duration::from_secs(7), bay::resolve(&alt.url))
-                                .await
-                        {
-                            let fp = format!("bt:{hash}");
-                            sqlx::query("INSERT OR IGNORE INTO book_alternatives(job_id,priority,source_id,listing,transfer_key) SELECT id,0,?,?,? FROM acquisition_jobs WHERE one_click=1 AND id=? AND fingerprint LIKE 'bt:%' AND fingerprint<>? AND fallback_from IS NULL AND state IN ('requested','queued','transferring')")
-                            .bind(&fp).bind(alt.url).bind(key).bind(job.0.job_id).bind(&fp).execute(&db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            return row;
+        if soul && let Some(row) = from_soulseek(&db, &engine, &wish, &mut responded).await? {
+            return Ok(row);
+        }
+    } else {
+        if soul && let Some(row) = from_soulseek(&db, &engine, &wish, &mut responded).await? {
+            return Ok(row);
+        }
+        if torrent && let Some(row) = from_bay(&db, &wish, &mut responded).await? {
+            return Ok(row);
         }
     }
     Err(if responded {

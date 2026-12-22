@@ -1,6 +1,7 @@
 mod acquisition;
 mod audiobookbay;
 mod auth;
+mod backup;
 mod bookmarks;
 mod catalog;
 mod cinema;
@@ -11,7 +12,9 @@ mod integrations;
 mod jellyfin;
 mod library;
 mod pipeline;
+mod prowlarr;
 mod stream;
+mod titles;
 use std::future::IntoFuture;
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
@@ -61,6 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .foreign_keys(true),
     )
     .await?;
+    backup::before_migrating(&db, &data, &sqlx::migrate!()).await?;
     sqlx::migrate!().run(&db).await?;
     if let Err(why) = pipeline::offline::start(db.clone(), &data).await {
         eprintln!("Offline backups are off: {why}. Restart Request after fixing this.");
@@ -73,6 +77,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/cinema/library", get(cinema::library))
         .route("/api/v1/cinema/art/{id}/{kind}", get(cinema::image))
         .route("/api/v1/cinema/discover/{shelf}", get(cinema::discover))
+        .route("/api/v1/cinema/title/{kind}/{id}", get(titles::title))
+        .route("/api/v1/cinema/person/{id}", get(titles::person))
+        .route("/api/v1/cinema/ratings/{imdb}", get(titles::ratings))
         .route_service(
             "/api/v1/cinema/local",
             tower_http::services::ServeFile::new("/catalog/titles.json"),
@@ -126,6 +133,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/activity/{id}/cover", get(pipeline::cover))
         .route("/api/v1/activity/{id}/history", get(acquisition::history))
         .route("/api/v1/engines", get(engines::status))
+        .route("/api/v1/prowlarr", get(prowlarr::api::status))
+        .route(
+            "/api/v1/prowlarr/test",
+            axum::routing::post(prowlarr::api::test),
+        )
         .route("/api/v1/providers", get(acquisition::providers))
         .route(
             "/api/v1/movies/request",

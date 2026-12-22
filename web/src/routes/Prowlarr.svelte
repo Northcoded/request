@@ -1,0 +1,90 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { appFetch } from "./session";
+  type Indexer = {id:number;name:string;state:"ready"|"failing"|"off";until:string|null;kind:string;uses:string[];by_id:boolean;approved:boolean;redirects:boolean};
+  type Status = {configured:boolean;connected:boolean;message:string;version?:string;movies_ready?:boolean;indexers:Indexer[];health:{level:string;message:string}[]};
+  type Result = {ok:boolean;title:string;message:string;indexers:{name:string;found:number;problem:string|null}[]};
+  let status=$state<Status>(), error=$state(""), loading=$state(false);
+  let kind=$state("movies"), testing=$state(false), result=$state<Result>(), testError=$state("");
+  const states={ready:"Ready",failing:"Failing",off:"Turned off in Prowlarr"};
+  async function load() {
+    if(loading) return;
+    loading=true; error="";
+    try {
+      const r=await appFetch("/api/v1/prowlarr",{signal:AbortSignal.timeout(16000)});
+      if(!r.ok) throw new Error();
+      status=await r.json();
+    } catch { error="Prowlarr status is unavailable. Try again."; }
+    finally { loading=false; }
+  }
+  async function test() {
+    if(testing) return;
+    testing=true; testError=""; result=undefined;
+    try {
+      const r=await appFetch("/api/v1/prowlarr/test",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({kind}),signal:AbortSignal.timeout(60000)});
+      if(r.status===429) throw new Error("Wait 10 seconds between tests.");
+      if(!r.ok) throw new Error("The test search didn’t finish.");
+      result=await r.json();
+    } catch(e) { testError=e instanceof Error&&e.name==="Error"?e.message:"The test search didn’t finish."; }
+    finally { testing=false; }
+  }
+  const later=(raw:string)=>{const d=new Date(raw);return isNaN(+d)?"":" Prowlarr tries again "+d.toLocaleString([],{dateStyle:"medium",timeStyle:"short"})+"."};
+  onMount(load);
+</script>
+<section id="prowlarr" class="prowlarr" aria-busy={loading}>
+  <div class="head">
+    <h2>Prowlarr</h2>
+    <button onclick={load} disabled={loading}>{loading?"Checking…":"Check again"}</button>
+  </div>
+  {#if error}<p role="alert">{error}</p>
+  {:else if !status}<p>Checking Prowlarr…</p>
+  {:else}
+    <p role="status"><b class:good={status.connected}>{status.connected?"Connected":status.configured?"Not connected":"Not set up"}</b>
+      {status.connected?(status.version?"Version "+status.version:""):status.message}</p>
+    {#each status.health as h}<p class="warn">{h.message}</p>{/each}
+    {#if status.connected&&!status.movies_ready}<p>Movie search is off until you add approved indexer IDs to <code>MOVIE_INDEXERS</code>.</p>{/if}
+    {#if status.indexers.length}
+      <ul>
+        {#each status.indexers as i (i.id)}
+          <li>
+            <div><strong>{i.name}</strong><span class={i.state}>{states[i.state]}</span></div>
+            <small>ID {i.id} · {i.kind} · {i.uses.join(", ")||"No matching categories"}{i.by_id?" · searches by movie ID":""}{i.approved?" · approved for movies":""}</small>
+            {#if i.state==="failing"}<small>Request skips it for now.{i.until?later(i.until):""}</small>{/if}
+            {#if i.redirects}<small>Redirect is on, so results without a hash can’t be used. Turn off Redirect for this indexer in Prowlarr.</small>{/if}
+          </li>
+        {/each}
+      </ul>
+    {:else if status.connected}<p>No indexers yet. Add one in Prowlarr.</p>{/if}
+    {#if status.connected}
+      <div class="test">
+        <label>Test search <select bind:value={kind} disabled={testing}>
+          <option value="movies">Movies</option><option value="tv">TV season</option><option value="audiobooks">Audiobooks</option>
+        </select></label>
+        <button onclick={test} disabled={testing}>{testing?"Searching…":"Run test"}</button>
+      </div>
+      <div aria-live="polite">
+        {#if testError}<p class="warn">{testError}</p>{/if}
+        {#if result}
+          <p><strong>{result.title}</strong> · {result.message}</p>
+          <ul>{#each result.indexers as r}<li><div><span>{r.name}</span><span>{r.problem?"Problem":r.found+" suitable"}</span></div>{#if r.problem}<small>{r.problem}</small>{/if}</li>{/each}</ul>
+        {/if}
+      </div>
+    {/if}
+  {/if}
+</section>
+<style>
+  .prowlarr{margin:1rem 0 2rem;min-width:0;overflow-wrap:anywhere}
+  .head,.test,li div{display:flex;gap:.8rem;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .test{justify-content:flex-start;margin-top:1rem}
+  h2{margin:0}
+  ul{list-style:none;margin:.8rem 0;padding:0}
+  li{padding:.7rem 0;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+  small{display:block;margin-top:.25rem}
+  .good,.ready{font-weight:650}
+  .failing,.warn{font-weight:650;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+  button{background:#342d26;color:#fffaf2;border:0;border-radius:8px;padding:.7rem 1rem;min-height:44px;cursor:pointer}
+  button:hover{color:#fffaf2;background:#463d34}
+  button:disabled{opacity:.55;cursor:default}
+  select{min-height:44px;padding:.5rem;margin-left:.4rem}
+</style>

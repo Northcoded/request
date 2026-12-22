@@ -28,14 +28,19 @@ services:
       REQUEST_ENABLE_AUDIOBOOKBAY_SEARCH: "true"
       REQUEST_ENABLE_BAY_DOWNLOADS: "true"
       REQUEST_ENABLE_SOURCE_FALLBACK: "true"
+      # Audiobooks through TorBox. When true, new books skip qBittorrent. See docs/TORBOX-AUDIOBOOKS.md.
+      REQUEST_ENABLE_TORBOX: "${ENABLE_TORBOX:-false}"
+      REQUEST_ENABLE_TORBOX_AUDIOBOOKS: "${ENABLE_TORBOX_AUDIOBOOKS:-false}"
+      REQUEST_TORBOX_API_KEY: "${TORBOX_API_KEY:-}"
+      REQUEST_AUDIOBOOK_INDEXERS: "${AUDIOBOOK_INDEXERS:-}"
       REQUEST_INBOX: /inbox
       REQUEST_STAGING_DIR: /output/.staging
       REQUEST_IMPORT_DIR: /output/books
       REQUEST_QBIT_SAVE_PATH: /data/request-audio
       REQUEST_QBIT_URL: "${QBIT_URL:-http://host.docker.internal:8080}"
       REQUEST_QBITTORRENT_URL: "${QBIT_URL:-http://host.docker.internal:8080}"
-      REQUEST_QBIT_USERNAME: "${QBIT_USERNAME:?Set QBIT_USERNAME in Arcane}"
-      REQUEST_QBIT_PASSWORD: "${QBIT_PASSWORD:?Set QBIT_PASSWORD in Arcane}"
+      REQUEST_QBIT_USERNAME: "${QBIT_USERNAME:-}"
+      REQUEST_QBIT_PASSWORD: "${QBIT_PASSWORD:-}"
       REQUEST_ABS_URL: "${ABS_URL:?Set ABS_URL in Arcane}"
       REQUEST_ABS_TOKEN: "${ABS_TOKEN:?Set ABS_TOKEN in Arcane}"
       REQUEST_ABS_LIBRARY_ID: "${ABS_LIBRARY_ID:?Set ABS_LIBRARY_ID in Arcane}"
@@ -46,6 +51,8 @@ services:
       REQUEST_OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen3:8b}"
       REQUEST_GOOGLE_API_KEY: "${GOOGLE_API_KEY:-}"
       REQUEST_HARDCOVER_TOKEN: "${HARDCOVER_TOKEN:-}"
+      # Movie and series scores. Free keys allow 1,000 lookups a day.
+      REQUEST_OMDB_API_KEY: "${OMDB_API_KEY:-}"
       REQUEST_PROWLARR_URL: "${PROWLARR_URL:-}"
       REQUEST_PROWLARR_API_KEY: "${PROWLARR_API_KEY:-}"
       REQUEST_TORZNAB_URL: "${TORZNAB_URL:-}"

@@ -1,4 +1,9 @@
 <script lang="ts">
+  import ReleaseChoice, {type Choice} from './ReleaseChoice.svelte';
+  import TitleScores from './TitleScores.svelte';
+  import TitleCast from './TitleCast.svelte';
+  import Trailer from './Trailer.svelte';
+  import { canDetail, loadInfo, loadScores, runtime, type Info, type Scores } from './titles';
   import { onMount, tick } from 'svelte';
   import { AudioLines, ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Library, Download, Play } from 'lucide-svelte';
   import { appFetch } from './session';
@@ -92,6 +97,31 @@
   const searchItems=$derived(query.trim()?unique([
     ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim())).map(enrich)
   ],120):[]);
+  // The page shows at once with what is already known. The rest lands in space kept for it.
+  let info=$state.raw<Info>(), scores=$state.raw<Scores>(), detailing=$state(false), trail=$state.raw<Item[]>([]);
+  const subject=$derived(focused&&canDetail(focused)?focused.kind+'/'+focused.tmdb:'');
+  $effect(()=>{
+    const key=subject;
+    info=undefined;scores=undefined;detailing=!!key;
+    if(!key)return;
+    let current=true;
+    const [kind,tmdb]=key.split('/');
+    void (async()=>{
+      try{
+        const found=await loadInfo({kind,tmdb});
+        if(!current)return;
+        info=found;
+        if(found.imdb){const s=await loadScores(found.imdb).catch(()=>undefined);if(current)scores=s}
+      }catch{/* The basic page still works without details. */}
+      finally{if(current)detailing=false}
+    })();
+    return ()=>{current=false};
+  });
+  let ahead:ReturnType<typeof setTimeout>|undefined;
+  function prepare(i:Item){
+    clearTimeout(ahead);
+    if(canDetail(i))ahead=setTimeout(()=>void loadInfo(i).catch(()=>{}),140);
+  }
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   const pool=$derived(reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
   const spotlight=$derived(focused ? enrich(focused) : pool[0]);
@@ -106,7 +136,8 @@
       const similar=related.filter(i=>!keys(i).some(k=>ids.includes(k)));
       const common=similar.filter(i=>i.genreIds?.some(g=>focused?.genreIds?.includes(g))||i.genres?.some(g=>focused?.genres?.includes(g)));
       rows=[{name:'From page to screen',items:inventory.filter(i=>i.kind!==focused?.kind && words(i.title)===words(focused?.title||''))},
-        {name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,wide:focused.kind!=='book'}];
+        ...(info?.related.length?[{name:'More like '+focused.title,items:info.related.map(enrich),wide:true}]
+          :detailing?[]:[{name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,wide:focused.kind!=='book'}])];
     } else if(store)rows=[
       {name:'Staff Picks',items:tapes.filter((_,n)=>n%3===0).slice(0,12)},
       {name:'Comedy aisle',items:comedies},{name:'From the vault',items:vintage},{name:'The back wall',items:tapes}];
@@ -175,9 +206,16 @@
     loading=false;
   }
   function switchTo(name:string){
-    tab=name;focused=undefined;showSearch=false;query='';window.scrollTo(0,0);
+    tab=name;focused=undefined;trail=[];showSearch=false;query='';window.scrollTo(0,0);
+  }
+  function back(){
+    const last=trail.at(-1);
+    if(!last){switchTo(tab);return}
+    trail=trail.slice(0,-1);focused=undefined;
+    const rest=trail;detail(last);trail=rest;
   }
   function detail(i:Item){
+    if(focused&&focused.id!==i.id)trail=[...trail,focused].slice(-20);
     focused=i;showSearch=false;query='';window.scrollTo(0,0);
     void tick().then(()=>document.getElementById('friday-title')?.focus());
   }
@@ -225,7 +263,7 @@
       shade=Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3)).map(x=>Math.round(x*.39)).join(',');
     }catch{shade='22, 19, 24'}
   }
-  type Progress = {busy:boolean; message:string; link?:string};
+  type Progress = {busy:boolean; message:string; link?:string; choice?:Choice; next?:Choice; notes?:string[]; replaceable?:boolean};
   let requests=$state<Record<string,Progress>>({});
   const messages:Record<number,string>={
     400:'Check the title and release year.',
@@ -237,33 +275,37 @@
     429:'The provider is busy. Try again later.',
     503:'Check your movie sources, Jellyfin and streaming paths.'
   };
+  const details=(r:{choice?:Choice;notes?:string[];replaceable?:boolean})=>({choice:r.choice,notes:r.notes,replaceable:!!r.replaceable});
   let mounted=true;
   onMount(()=>()=>{mounted=false});
-  async function requestMovie(i:Item){
+  async function requestMovie(i:Item,next=false){
     if(requests[i.id]?.busy)return;
     const data={title:i.title,year:i.year,tmdb:i.tmdb?Number(i.tmdb):null};
-    requests[i.id]={busy:true,message:'Checking Jellyfin and cached copies…'};
+    requests[i.id]={busy:true,message:next?'Finding another copy…':'Checking Jellyfin and cached copies…'};
     try{
       for(let attempt=0;attempt<9&&mounted;attempt++){
         const response=await appFetch('/api/v1/movies/request',{
           method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({...data,poll:attempt>0}),signal:AbortSignal.timeout(120000)
+          body:JSON.stringify({...data,poll:attempt>0,...(next&&attempt===0?{next:true}:{})}),signal:AbortSignal.timeout(120000)
         });
         if(!response.ok){
-          requests[i.id]={busy:false,message:messages[response.status]||'A provider could not be reached. Check again later.'};
+          const why=await response.json().catch(()=>null);
+          requests[i.id]={busy:false,message:why?.message||messages[response.status]||'A provider could not be reached. Check again later.',
+            next:why?.next??undefined,replaceable:!!why?.replaceable};
           return;
         }
         const result=await response.json();
         if(result.state==='available'&&/^https?:\/\//i.test(result.link)){
-          requests[i.id]={busy:false,link:result.link,message:result.verified
+          requests[i.id]={busy:false,link:result.link,...details(result),message:result.verified
             ?'Jellyfin returned video data.':'In Jellyfin. Playback could not be verified.'};
           return;
         }
         if(!['scanning','waiting'].includes(result.state))throw new Error();
+        Object.assign(requests[i.id],details(result),{replaceable:false});
         requests[i.id].message=result.state==='scanning'?'Waiting for Jellyfin to index the movie…':'Waiting for TorBox to prepare the movie…';
         await new Promise(resolve=>setTimeout(resolve,Math.min(10000,2500*(attempt+1))));
       }
-      requests[i.id]={busy:false,message:'Still processing. Check again in a moment.'};
+      requests[i.id]={...requests[i.id],busy:false,replaceable:true,message:'Still processing. Check again in a moment.'};
     }catch{
       requests[i.id]={busy:false,message:'The connection was interrupted. Check the request again.'};
     }
@@ -298,7 +340,7 @@
   {:else}
     {@const i=spotlight}
     {@const shop=store&&!focused}
-    <div class="fnhero" class:shop class:paper={i?.kind==='book'}>
+    <div class="fnhero" class:shop class:paper={i?.kind==='book'} class:full={!!subject}>
       {#if shop||!i}
         <img class="fnscene" src="/friday-night.webp" alt=""/>
       {:else if i.backdrop||i.poster}
@@ -307,7 +349,7 @@
         {/key}
       {/if}
       <div class="fncopy">
-        {#if focused}<button class="fnback" onclick={()=>switchTo(tab)}><ArrowLeft size={16}/> {tab}</button>{/if}
+        {#if focused}<button class="fnback" onclick={back}><ArrowLeft size={16}/> {trail.at(-1)?.title??tab}</button>{/if}
         {#if shop}
           <small>Request presents</small>
           <h1>Video Store</h1>
@@ -317,8 +359,13 @@
         {:else if i}
           <small>{i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?' · In Jellyfin':''}</small>
           <h1 id="friday-title" tabindex="-1">{i.title}</h1>
-          <b>{[i.book?.author||i.author,i.year,i.minutes?i.minutes+' min':'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>
+          {#if subject}
+            <p class="fnline">{info?.tagline??''}</p>
+            <p class="fnfacts">{[i.year,info?.certificate,info?.seasons?info.seasons+(info.seasons===1?' season':' seasons'):'',(info?.minutes||i.minutes)?runtime(info?.minutes||i.minutes||0):'',(info?.genres.length?info.genres:i.genres||[]).slice(0,3).join(', ')].filter(Boolean).join('  ·  ')}</p>
+            <TitleScores {info} {scores} loading={detailing}/>
+          {:else}<b>{[i.book?.author||i.author,i.year,i.minutes?i.minutes+' min':'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>{/if}
           {#if i.overview}<p class:cut={!focused}>{i.overview}</p>{/if}
+          {#if subject}<p class="fnmakers">{#if info?.makers.length}{i.kind==='tv'?'Created by':'Directed by'} <strong>{info.makers.join(', ')}</strong>{/if}{#if scores?.awards}<span>{scores.awards}</span>{/if}</p>{/if}
           <div class="fnactions">
             {#if i.link&&/^https?:\/\//i.test(i.link)}
               <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open in {i.book?'Audiobookshelf':'Jellyfin'}</a>
@@ -338,12 +385,17 @@
             {:else if streaming&&i.kind==='movie'}
               <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
             {/if}
+            {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled>Trailer</button>{/if}
             {#if i.kind!=='book'}
               {@const kept=keys(i).some(k=>saved[k])}
               <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check size={17}/> Saved{:else}<Plus size={17}/> My list{/if}</button>
             {/if}
           </div>
-          {#if requests[i.id]}<p role="status">{requests[i.id].message}</p>{/if}
+          {#if requests[i.id]}
+            <p role="status">{requests[i.id].message}</p>
+            <ReleaseChoice choice={requests[i.id].choice} next={requests[i.id].next} notes={requests[i.id].notes}
+              replaceable={requests[i.id].replaceable} busy={requests[i.id].busy} ontry={()=>requestMovie(i,true)}/>
+          {/if}
         {:else}
           <small>Request · {tab}</small>
           <h1>{tab==='My list'?'My list':tab==='Home'?'Open late.':tab}</h1>
@@ -363,6 +415,7 @@
       {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
+  {#if subject&&!query.trim()}<TitleCast {info} loading={detailing&&!info} open={detail}/>{/if}
   {#each shelves as row}
     <div class="fnrow">
       <div class="fnheading">
@@ -373,7 +426,7 @@
       <div class="fnrail" class:land={row.wide} class:gridresults={!!query.trim()}>
         {#each row.items as card}
           {@const src=row.wide?card.backdrop||card.poster:card.poster}
-          <button class="fntile" onclick={()=>detail(card)}>
+          <button class="fntile" onclick={()=>detail(card)} onpointerenter={()=>prepare(card)} onpointerleave={()=>clearTimeout(ahead)} onfocus={()=>prepare(card)}>
             <span class="fnart">{card.title}
               {#if src}{#key src}<img src={src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/key}{/if}
               {#if card.book?.progress&&!card.book.finished}<span class="fnprogress" style="width:{card.book.progress*100}%"></span>{/if}

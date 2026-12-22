@@ -1,5 +1,7 @@
 # AudiobookBay to qBittorrent on Arcane
 
+To use TorBox instead of qBittorrent, follow [TorBox audiobooks](TORBOX-AUDIOBOOKS.md).
+
 ## Choose a recording in Request
 
 The [standalone Arcane stack](../deploy/arcane-bay.compose.yaml) opts into confirmed transfers without a prewritten source catalog. It requires [Pocket ID sign-in](POCKET-ID.md). Everyone who can sign in can authorize transfers and seeding. Only choose recordings you have permission to download and share. Keep server credentials in Arcane.

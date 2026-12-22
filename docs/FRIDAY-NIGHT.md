@@ -21,6 +21,14 @@ Redeploy an image built from this change. Both integrations are optional.
 * Matching uses provider IDs and media type. Beyond the first library page, Request checks lightweight ID-only pages in the background and adds confirmed Jellyfin links without downloading full item details. Use Load more to browse additional full library pages. My list is stored on this browser, shared across people using this browser profile. It does not lock items against expiry, download files or sync across devices. Clearing site data clears the list.
 * Opening a title makes no transfers. The optional movie request flow below replaces the manual setup button for dated movies. The manual panel remains available in Settings.
 
+## Title pages
+
+Opening a movie or series with a TMDB ID adds its cast, director or creators, runtime, Canadian or US certificate, trailer and related titles from TMDB. Choosing a person shows what they are known for. The page opens first and the rest fills in. Hovering over a title starts loading it early.
+
+Set `OMDB_API_KEY` in Arcane and pass it to the container as `REQUEST_OMDB_API_KEY: "${OMDB_API_KEY:-}"` to add IMDb, Rotten Tomatoes critic and Metacritic scores. Without it, only the TMDB score appears. A free key allows 1,000 lookups a day. Request keeps scores in memory for a day and waits 15 minutes after a refused key or a used-up allowance. OMDb accepts its key only in the address, so keep outbound URL logging off.
+
+A trailer contacts YouTube's privacy-enhanced player only after someone presses Trailer.
+
 ## Optional offline shortlist
 
 Skip this section for API-only use. For personal use subject to the [IMDb dataset terms](https://developer.imdb.com/non-commercial-datasets/), place title.basics.tsv.gz and title.ratings.tsv.gz in a private working directory. Run `python3 deploy/build_catalog.py /path/to/work --limit 10000` and copy only titles.json into a dedicated directory mounted read-only at `/catalog` in Request. Ensure the container user can read that file. The browser downloads the whole shortlist at startup. It contains no artwork. Never include these datasets in a published image.
@@ -59,9 +67,9 @@ REQUEST_PROWLARR_URL: "${PROWLARR_URL:-}"
 REQUEST_PROWLARR_API_KEY: "${PROWLARR_API_KEY:-}"
 ```
 
-MOVIE_INDEXERS is a comma-separated list of up to 20 positive Prowlarr indexer IDs. Use only sources approved for this account. Search sends title and year. Only torrent results with a valid infoHash and an allowed indexer ID qualify. The server checks up to 50 hashes, then submits a single cached-only transfer. No direct download URLs or indexer credentials go to the browser.
+MOVIE_INDEXERS is a comma-separated list of up to 20 positive Prowlarr indexer IDs. Settings → Advanced settings → Prowlarr lists the IDs. Use only sources approved for this account. See [Prowlarr search](PROWLARR.md) for how releases are found, checked and ranked. The server submits a single cached-only transfer. No direct download URLs or indexer credentials go to the browser.
 
-POST /api/v1/movies/request accepts title, year, optional numeric tmdb and optional poll. Follow-ups with poll=true cannot start a new transfer. The server checks existing imports and Jellyfin first, ranks 1080p, 2160p and 720p in that order, requires one matching video and skips samples. It expects the filename to start with the title and year. Short titles with fewer than three ASCII letters or digits require review. A conflicting or ambiguous match stops automation.
+POST /api/v1/movies/request accepts title, year, optional numeric tmdb, optional poll and optional next. Follow-ups with poll=true cannot start a new transfer. next=true rejects the current copy and moves to the next one. Answers include the chosen release, and refusals carry a message and the next option. The server checks existing imports and Jellyfin first, ranks 1080p, 2160p and 720p in that order, requires one matching video and skips samples. It expects the filename to start with the title and year. Short titles with fewer than three ASCII letters or digits require review. A conflicting or ambiguous match stops automation.
 
 Request writes a scoped STRM, refreshes Jellyfin and checks the exact indexed path. The page follows progress for up to eight additional checks. Return to the movie and check again if scanning takes longer. The server asks TorBox for a fresh link and requests a short range through Jellyfin. Only a successful nonempty media response gets verified=true. Redirects are never followed with the server key. A player may still work when this check is inconclusive. This check does not test a specific TV or codec.
 

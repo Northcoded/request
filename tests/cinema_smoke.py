@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         click("Search everything")
         ui.get_by_label("Find a title").fill("Friday special")
         ui.locator(".fntile").first.click()
-        ui.locator(".fnoutline").click()
+        ui.locator(".fnoutline[aria-pressed]").click()
         page.reload(wait_until="domcontentloaded")
         link.wait_for()
         click("My list")
@@ -168,6 +168,78 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         link.wait_for()
         assert link.get_attribute("href").endswith("id=99")
         assert calls==[dict(title="Friday special",year=2024,tmdb=9,poll=p) for p in (False,True)]
+        # A refused copy offers the next one, and the answer explains the choice.
+        def copy(quality, name):
+            return dict(name=name, source="Indexer One", quality=quality, size=8200000000, seeders=48,
+                        matched="Movie ID, title and year", cached=True, checked=True)
+        calls.clear()
+        def refused(route):
+            calls.append(route.request.post_data_json)
+            if len(calls)==1:
+                return route.fulfill(status=422,json=dict(message="TorBox couldn't add this copy.",replaceable=False,
+                                                          next=copy("720p","second")))
+            route.fulfill(json=dict(state="available",verified=True,link="http://127.0.0.1:8096/web/index.html#!/details?id=98",
+                                    choice=copy("720p","second"),replaceable=True,notes=["Slow One didn't answer in time."]))
+        page.unroute("**/api/v1/movies/request")
+        page.route("**/api/v1/movies/request", refused)
+        page.reload(wait_until="domcontentloaded")
+        link.wait_for()
+        click("Movies")
+        ui.locator(".fntile").filter(has_text="Friday special").first.click()
+        click("Request movie")
+        ui.get_by_text("TorBox couldn't add this copy.").wait_for()
+        assert ui.get_by_text("720p · 8.2 GB · cached").count()==1
+        click("Try next best")
+        ui.get_by_text("Why this copy").click()
+        ui.get_by_text("Matched by movie ID, title and year").wait_for()
+        ui.get_by_text("Slow One didn't answer in time.").wait_for()
+        assert calls[1]["next"] is True and "next" not in calls[0]
+        click("Bad copy?")
+        ui.get_by_role("button", name="Keep it").click()
+        assert len(calls)==2 and page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        # A title page fills in cast, scores, a trailer and related films without moving what is there.
+        birds = dict(id="tmdb:movie:11",tmdb="11",kind="movie",year=1963,title="Related fixture")
+        page.route("**/api/v1/cinema/title/movie/*", lambda r:r.fulfill(json=dict(tagline="A tagline",minutes=109,seasons=None,
+            genres=["Horror"],certificate="14A",makers=["Some Director"],score=8.4,votes=900,imdb="tt0054215",related=[birds],
+            trailer=dict(key="aaaaaaaaaaa",name="Trailer"),cast=[dict(id=5,name="Lead Fixture",role="The Lead",photo=None)])))
+        page.route("**/api/v1/cinema/ratings/tt0054215", lambda r:r.fulfill(json=dict(imdb=8.5,imdb_votes=740123,critics=97,metacritic=None,awards=None)))
+        page.route("**/api/v1/cinema/person/5", lambda r:r.fulfill(json=dict(name="Lead Fixture",photo=None,born="1932-04-04",died=None,
+            place=None,about="Biography",titles=[dict(birds,id="tmdb:movie:12",tmdb="12",title="Early work")])))
+        page.reload(wait_until="domcontentloaded")
+        link.wait_for()
+        click("Movies")
+        ui.locator(".fntile").filter(has_text="Friday special").first.click()
+        scores = ui.get_by_label("Ratings")
+        scores.get_by_text("Rotten Tomatoes").wait_for()
+        text = scores.inner_text()
+        assert "8.5" in text and "97" in text and "Metacritic" not in text, text
+        ui.get_by_text("1 h 49 min", exact=False).wait_for()
+        ui.get_by_text("Some Director").wait_for()
+        click("Trailer")
+        frame = page.locator("dialog[open] iframe")
+        assert frame.get_attribute("src").startswith("https://www.youtube-nocookie.com/embed/aaaaaaaaaaa")
+        page.keyboard.press("Escape")
+        frame.wait_for(state="detached")
+        ui.locator(".people .fntile").first.click()
+        ui.locator(".person").get_by_text("Early work").first.wait_for()
+        ui.locator(".fntile").filter(has_text="Related fixture").first.click()
+        assert ui.locator("h1").inner_text()=="Related fixture"
+        click("Friday special")
+        assert ui.locator("h1").inner_text()=="Friday special"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        # Settings shows each indexer without a key, and can run a test search.
+        page.route("**/api/v1/prowlarr", lambda r:r.fulfill(json=dict(configured=True,connected=True,message="",version="2.1",
+            movies_ready=True,health=[],indexers=[dict(id=2,name="Indexer Two",state="failing",until=None,kind="torrent",
+            uses=["Movies"],by_id=True,approved=True,redirects=False)])))
+        page.route("**/api/v1/prowlarr/test", lambda r:r.fulfill(json=dict(ok=True,title="Night",message="4 suitable results",
+            indexers=[dict(name="Indexer Two",found=4,problem=None)])))
+        click("Settings")
+        page.get_by_text("Advanced settings", exact=True).click()
+        panel = page.locator("#prowlarr")
+        panel.get_by_text("Failing", exact=True).wait_for()
+        panel.get_by_role("button", name="Run test").click()
+        panel.get_by_text("4 suitable results").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors, errors
         browser.close()
     finally:

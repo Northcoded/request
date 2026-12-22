@@ -1,6 +1,8 @@
 services:
   request:
     environment:
+      # Movie and series scores. Free keys allow 1,000 lookups a day.
+      REQUEST_OMDB_API_KEY: "${OMDB_API_KEY:-}"
       REQUEST_PROWLARR_URL: ${REQUEST_PROWLARR_URL:-}
       REQUEST_PROWLARR_API_KEY: ${REQUEST_PROWLARR_API_KEY:-}
       REQUEST_TORZNAB_URL: ${REQUEST_TORZNAB_URL:-}

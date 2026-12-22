@@ -745,7 +745,8 @@ mod tests {
             assert!(matches!(lan_mode(bad), Mode::Missing(_)));
         }
         let mut req = Request::new(axum::body::Body::empty());
-        req.headers_mut().insert(header::HOST, host.parse().unwrap());
+        req.headers_mut()
+            .insert(header::HOST, host.parse().unwrap());
         assert!(!lan_allowed(host, &req));
         let local: SocketAddr = "10.0.0.2:1234".parse().unwrap();
         let remote: SocketAddr = "203.0.113.5:1234".parse().unwrap();
