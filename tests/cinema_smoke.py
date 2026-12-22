@@ -301,6 +301,18 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         ui.get_by_role("heading", name="New this year").wait_for()
         page.wait_for_function("!document.documentElement.dataset.move")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        # A tap while the page is still moving counts too.
+        page.evaluate("scrollTo({top:0,behavior:'instant'})")
+        spots = {}
+        for tab in ("Movies", "TV Shows"):
+            box = ui.locator(".fntabs button").filter(has_text=tab).bounding_box()
+            spots[tab] = box["x"] + 10, box["y"] + 15
+        for wait in (40, 120, 200):
+            page.mouse.click(*spots["Movies"])
+            page.wait_for_timeout(wait)
+            page.mouse.click(*spots["TV Shows"])
+            page.wait_for_function("document.querySelector('.fntabs [aria-current]')?.textContent==='TV Shows'", timeout=3000)
+            page.wait_for_function("!document.documentElement.dataset.move")
         # Settings shows each indexer without a key, and can run a test search.
         page.route("**/api/v1/prowlarr", lambda r:r.fulfill(json=dict(configured=True,connected=True,message="",version="2.1",
             movies_ready=True,health=[],indexers=[dict(id=2,name="Indexer Two",state="failing",until=None,kind="torrent",

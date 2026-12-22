@@ -3,7 +3,7 @@ import { tick } from 'svelte';
 /** How a change of screen should feel: into a title, back out of it, or along the menu. */
 export type Move = 'in' | 'out' | 'next' | 'prev' | 'rise';
 type Target = () => HTMLElement | null | undefined;
-type Transition = { ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void> };
+type Transition = { ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void>; skipTransition: () => void };
 
 const tabs = ['Home', 'Movies', 'TV Shows', 'Audiobooks', 'Video Store'];
 export function along(from: string, to: string): Move {
@@ -31,6 +31,32 @@ function name(el: HTMLElement | null | undefined) {
   }
 }
 
+/**
+ * Browsers ignore taps on anything that is still moving, and report them on the page itself.
+ * So a tap ends the movement at once and is passed on to what the person meant.
+ */
+let moving: Transition | undefined, caught = false, listening = false;
+function catchTaps() {
+  if (listening) return;
+  listening = true;
+  const page = document.documentElement;
+  addEventListener('pointerdown', (e) => {
+    caught = !!moving && e.target === page;
+    if (caught) moving?.skipTransition();
+  }, true);
+  addEventListener('click', (e) => {
+    if (!e.isTrusted || e.target !== page || !(caught || moving)) return;
+    caught = false;
+    moving?.skipTransition();
+    const { clientX, clientY } = e;
+    requestAnimationFrame(() => {
+      const meant = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('button,a,input,select,textarea,label,summary');
+      if (meant?.matches('input,select,textarea')) meant.focus();
+      meant?.click();
+    });
+  }, true);
+}
+
 /** Changes the screen, animated where the browser can and the person hasn't asked for less motion. */
 export async function scene(move: Move, change: () => void, from?: Target, to?: Target, plain = false) {
   const doc = document as Document & { startViewTransition?: (update: () => Promise<void>) => Transition };
@@ -49,10 +75,13 @@ export async function scene(move: Move, change: () => void, from?: Target, to?: 
     await tick();
     name(to?.());
   });
+  moving = going;
+  catchTaps();
   // A newer change cuts this one short. That is not an error.
   going.ready.catch(() => {});
   void going.finished.catch(() => {}).then(() => {
     if (mine !== turn) return;
+    moving = undefined;
     unname();
     delete root.dataset.move;
   });
