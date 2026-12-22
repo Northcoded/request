@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharpen } from './motion';
   // One title as an evening: the screening, the players, the contact sheet, the ticket, the rest of the run.
   import { ChevronLeft, ChevronRight, Play, X } from 'lucide-svelte';
   import TitleCast from './TitleCast.svelte';
@@ -76,7 +77,7 @@
               allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>{/key}
           {:else}
             <button class="curtain" onclick={()=>roll(picked)} aria-label={'Play '+(reel.name??kinds[reel.kind])}>
-              {#if poster(picked)}<img src={poster(picked)} alt="" referrerpolicy="no-referrer"/>{/if}
+              {#if poster(picked)}<img use:sharpen={poster(picked)} src={poster(picked)} alt="" referrerpolicy="no-referrer"/>{/if}
               <span class="go"><Play size={30} fill="currentColor"/></span>
               <span class="bill"><b>{kinds[reel.kind]}</b>{reel.name??item.title}</span>
             </button>

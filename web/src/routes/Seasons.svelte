@@ -2,17 +2,31 @@
   import type { Season } from './titles';
   // One season at a time, because each finished season is requested and cleared on its own.
   let {seasons,chosen=$bindable(),ready}:{seasons:Season[];chosen:number;ready:number[]}=$props();
-  const label=(s:Season)=>['Season '+s.season,s.episodes?s.episodes+(s.episodes===1?' episode':' episodes'):'',
+  const about=(s:Season)=>[s.episodes?s.episodes+(s.episodes===1?' episode':' episodes'):'',
     ready.includes(s.season)?'in Jellyfin':s.finished?'':'on the air'].filter(Boolean).join(' · ');
 </script>
-<label class="season">Season
-  <select bind:value={chosen}>
-    {#each seasons as s (s.season)}<option value={s.season}>{label(s)}</option>{/each}
-  </select>
-</label>
+{#if seasons.length===1}
+  <p class="only"><strong>Season {seasons[0].season}</strong> · {about(seasons[0])}</p>
+{:else}
+  <fieldset><legend>Season</legend>
+    <div class="row">
+      {#each seasons as s (s.season)}
+        <label class:on={chosen===s.season}><input type="radio" name="season" value={s.season} bind:group={chosen} aria-label={'Season '+s.season+(about(s)?' · '+about(s):'')}/>
+          <b>{s.season}</b><span>{about(s)}</span></label>
+      {/each}
+    </div>
+  </fieldset>
+{/if}
 <style>
-  .season{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600;margin:16px 0 0;max-width:340px}
-  select{font:600 16px/1.3 inherit;font-family:inherit;color:inherit;background:#8c878533;border:1px solid #9998;border-radius:12px;padding:12px 14px;width:100%;min-height:48px}
-  option{color:#201a18;background:#fff7e8}
-  select:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+  .only{margin:16px 0 0;font-size:16px}
+  fieldset{border:0;padding:0;margin:16px 0 0;min-width:0}
+  legend{padding:0;font-size:13px;font-weight:700;margin-bottom:8px}
+  .row{display:flex;gap:9px;overflow-x:auto;padding:3px 3px 8px;margin:-3px;scrollbar-width:thin;scrollbar-color:#9995 transparent}
+  label{position:relative;flex:none;display:flex;align-items:center;gap:9px;min-height:46px;padding:0 16px 0 14px;border-radius:14px;border:1px solid #ffffff2e;background:#00000040;cursor:pointer;transition:background-color .2s,border-color .2s,color .2s}
+  label:hover{border-color:var(--hot)}
+  label b{all:unset;font-variant-numeric:lining-nums;font:italic 800 23px/1 var(--face)}
+  label span{font-size:13px;opacity:.85;white-space:nowrap}
+  label.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+  label:has(:focus-visible){outline:2px solid var(--hot);outline-offset:2px}
+  input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:1}
 </style>

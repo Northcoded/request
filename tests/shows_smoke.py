@@ -301,19 +301,19 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         ui = page.locator(".fn")
         ui.get_by_role("button", name="TV Shows", exact=True).first.click()
         ui.locator(".fntile").filter(has_text="Our Show").first.click()
-        pick = ui.get_by_label("Season")
+        pick = ui.get_by_role("group", name="Season")
         pick.wait_for()
-        assert pick.input_value() == "2", "Opens on the season being watched"
+        assert pick.locator("input:checked").get_attribute("value") == "2", "Opens on the season being watched"
         ui.get_by_role("link", name="Open season 2").wait_for()
         ui.get_by_role("button", name="Done watching").wait_for()
         ui.get_by_text("First night").wait_for()
-        pick.select_option("4")
+        pick.get_by_role("radio", name="Season 4").click()
         # A season still on the air can be asked for in advance.
         ui.get_by_role("button", name="Get it when it’s finished").click()
         ui.get_by_text("Request gets the whole season", exact=False).wait_for()
         ui.get_by_role("button", name="Waiting for the finale").wait_for()
         assert ui.get_by_role("button", name="Done watching").count() == 0
-        pick.select_option("3")
+        pick.get_by_role("radio", name="Season 3").click()
         ui.get_by_role("button", name="Request season 3").click()
         ui.get_by_text("All 3 files are ready.", exact=False).wait_for()
         ui.get_by_role("link", name="Open season 3").wait_for()
