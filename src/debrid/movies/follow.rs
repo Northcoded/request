@@ -202,6 +202,7 @@ pub(crate) async fn run(db: SqlitePool) {
             continue;
         }
         finale::check(&db).await;
+        watched::check(&db).await;
         // Often at first, then once a minute for a long Usenet download.
         let due: Vec<Follow> = sqlx::query_as(
             "SELECT id,kind,subject,body,name,device,misses,unixepoch()-created_at FROM follows

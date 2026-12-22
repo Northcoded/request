@@ -174,6 +174,54 @@ pub(crate) async fn probe(id: &str) -> bool {
     matches!(response.chunk().await,Ok(Some(bytes)) if !bytes.is_empty())
 }
 
+/// Each person's progress for these Jellyfin items. An error if any answer is missing.
+pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Vec<Value>>, StatusCode> {
+    let jelly = Jellyfin::movies()?;
+    let get = async |path: &str, query: &[(&str, &str)]| -> Result<Value, StatusCode> {
+        let url = jelly.base.join(path).map_err(|_| BAD_UPSTREAM)?;
+        let response = jelly
+            .http
+            .get(url)
+            .header("Authorization", jelly.authorization.clone())
+            .query(query)
+            .send()
+            .await
+            .map_err(|_| BAD_UPSTREAM)?;
+        if !response.status().is_success() {
+            return Err(BAD_UPSTREAM);
+        }
+        response.json().await.map_err(|_| BAD_UPSTREAM)
+    };
+    let people = get("Users", &[]).await?;
+    let mut found: HashMap<String, Vec<Value>> = HashMap::new();
+    for person in people.as_array().ok_or(BAD_UPSTREAM)? {
+        let user = person["Id"].as_str().ok_or(BAD_UPSTREAM)?;
+        for ids in items.chunks(50) {
+            let answer = get(
+                "Items",
+                &[
+                    ("userId", user),
+                    ("ids", &ids.join(",")),
+                    ("enableUserData", "true"),
+                ],
+            )
+            .await?;
+            for item in answer["Items"].as_array().ok_or(BAD_UPSTREAM)? {
+                // A season that Jellyfin listed only by its first episode can't be judged.
+                if let (Some(id), Some("Movie" | "Season")) =
+                    (item["Id"].as_str(), item["Type"].as_str())
+                {
+                    found
+                        .entry(id.replace('-', ""))
+                        .or_default()
+                        .push(item["UserData"].clone());
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 struct Jellyfin {
     http: Client,
     base: Url,

@@ -20,6 +20,7 @@ from playwright.sync_api import sync_playwright
 
 GB = 10**9
 submits, deleted, searches, refreshed, added, over = [], [], [], [], [], []
+views = {}                 # What each person has watched, by Jellyfin ID
 listed = {"most": 99}      # How many of Request's episodes Jellyfin shows
 
 
@@ -112,11 +113,16 @@ class Fake(BaseHTTPRequestHandler):
         if path == "/Library/VirtualFolders":
             return self.reply([dict(Name="Films", CollectionType="movies", Locations=["/media/movies"]),
                                dict(Name="TV", CollectionType="tvshows", Locations=["/media/old"] + (["/media/shows"] if added else []))])
-        if path == "/Items" and q["IncludeItemTypes"] == "Movie,Series":
+        if path == "/Items" and q.get("IncludeItemTypes") == "Movie,Series":
             rows = [dict(Id="d" * 32, Type="Series", Name="Other Show", ProviderIds=dict(Tmdb="88"))]
             if "SearchTerm" in q:
                 rows = [dict(Id="e" * 32, Type="Series", Name="Our Show", ProviderIds=dict(Tmdb="77"))]
             return self.reply(dict(Items=rows, TotalRecordCount=1))
+        if path == "/Users":
+            return self.reply([dict(Id="u1", Name="One"), dict(Id="u2", Name="Two")])
+        if path == "/Items" and "ids" in q:
+            return self.reply(dict(Items=[dict(Id=i, Type="Season", UserData=views.get((q["userId"], i), dict(Played=False)))
+                                          for i in q["ids"].split(",")]))
         if path == "/Items":
             assert q["IncludeItemTypes"] == "Episode", q
             files = sorted(shows.rglob("*.strm"))[:listed["most"]]
@@ -166,7 +172,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         address = "127.0.0.1:%d" % sock.getsockname()[1]
     base, host = "http://" + address, "http://127.0.0.1:%d" % fake.server_port
     env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
-    env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=str(data),
+    env.update(REQUEST_WATCHED_SECONDS="2", REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=str(data),
                REQUEST_TMDB_API_URL=host + "/", REQUEST_TMDB_TOKEN="tmdb-token",
                REQUEST_TORBOX_API_URL=host + "/", REQUEST_TORBOX_API_KEY="torbox-key",
                REQUEST_STREAM_MOVIES_DIR=str(movies), REQUEST_JELLYFIN_MOVIES_PATH="/media/movies",
@@ -343,6 +349,49 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         api("shows/finale", dict(tmdb=77, season=4))
         w = next(w for w in api("watching") if w["kind"] == "finale")
         assert "won't wait" in api("watching/finale/%d/done" % w["id"], post=True)["message"]
+
+        # Once everyone who started a season has finished it, Request offers to clear it out.
+        def offered():
+            return [w["season"] for w in api("watching") if w.get("watched")]
+        def until(want):
+            for _ in range(60):
+                if offered() == want:
+                    return
+                time.sleep(.5)
+            raise AssertionError((offered(), want))
+        item = h("Season 04")[:32]
+        assert offered() == []
+        views["u1", item] = dict(Played=True, PlaybackPositionTicks=0)
+        views["u2", item] = dict(Played=False, PlayedPercentage=33.3)
+        time.sleep(9)
+        assert offered() == []
+        views["u2", item] = dict(Played=False)
+        until([4])
+        views["u1", item] = dict(Played=False)       # Set back to unwatched: the offer goes away.
+        until([])
+        views["u1", item] = dict(Played=True)
+        until([4])
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+        page = browser.new_page(viewport=dict(width=390, height=844))
+        page.goto(base + "/?open=finished", wait_until="domcontentloaded")
+        page.get_by_role("heading", name="Finished with this?").wait_for()
+        page.screenshot(path=os.getenv("SHOT") or str(data / "finished.png"))
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.get_by_role("button", name="Keep Our Show").click()
+        page.get_by_role("heading", name="Finished with this?").wait_for(state="hidden")
+        time.sleep(7)
+        assert offered() == []
+        # Kept once, it stays kept. A fresh start of the season asks again.
+        views["u1", item] = dict(Played=False)
+        time.sleep(7)
+        views["u1", item] = dict(Played=True)
+        until([4])
+        assert not (h("fourth") in deleted)
+        page.reload(wait_until="domcontentloaded")
+        page.get_by_role("button", name="Clear out Our Show").click()
+        page.get_by_text("Removed from Jellyfin and TorBox.", exact=False).wait_for()
+        assert h("fourth") in deleted and not [w for w in api("watching") if w["season"] == 4 and w["kind"] == "season"]
+        browser.close()
 
         log.flush()
         everything = "\n".join(answers) + (data / "log").read_text()

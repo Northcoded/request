@@ -43,7 +43,7 @@ pub struct Config {
 enum Mode {
     /// Local development only. See `start`.
     Open,
-    Lan(String),
+    Lan(String, Result<Box<Config>, String>),
     /// Locked for everyone, with the settings to fix.
     Missing(String),
     Ready(Box<Config>),
@@ -357,7 +357,8 @@ fn lan_mode(host: &str) -> Mode {
         && addr.to_string() == host
     {
         eprintln!("Sign-in disabled for direct LAN access at {host}. All users share control.");
-        return Mode::Lan(host.to_owned());
+        // With Pocket ID set up too, every other address works by signing in.
+        return Mode::Lan(host.to_owned(), Config::load().map(Box::new));
     }
     Mode::Missing("Set REQUEST_LAN_HOST to a private IPv4 address and port.".into())
 }
@@ -409,6 +410,13 @@ impl Auth {
             db,
         }
     }
+    /// Pocket ID's settings, when sign-in is in use.
+    fn config(&self) -> Option<&Config> {
+        match &*self.mode {
+            Mode::Ready(config) | Mode::Lan(_, Ok(config)) => Some(config),
+            _ => None,
+        }
+    }
     async fn person(&self, config: &Config, headers: &HeaderMap) -> Option<Person> {
         let token = config.cookie(headers, "session")?;
         let person: Person = sqlx::query_as("SELECT id_hash,email,name FROM sessions WHERE id_hash=? AND client=? AND expires_at>unixepoch()")
@@ -419,7 +427,7 @@ impl Auth {
     /// Long-lived streams check this, so signing out also ends them.
     pub async fn active(&self, person: &Option<Person>) -> bool {
         match person {
-            None => matches!(*self.mode, Mode::Open | Mode::Lan(_)),
+            None => matches!(*self.mode, Mode::Open | Mode::Lan(..)),
             Some(p) => sqlx::query_scalar::<_, i64>(
                 "SELECT 1 FROM sessions WHERE id_hash=? AND expires_at>unixepoch()",
             )
@@ -485,12 +493,24 @@ async fn admit(auth: &Auth, request: &mut Request) -> Result<(), Response> {
         return Ok(());
     }
     let config = match &*auth.mode {
-        Mode::Lan(host) => {
-            if !lan_allowed(host, request) {
-                return Err(StatusCode::FORBIDDEN.into_response());
-            }
+        Mode::Lan(host, _) if lan_allowed(host, request) => {
             request.extensions_mut().insert(None::<Person>);
             return Ok(());
+        }
+        Mode::Lan(_, Ok(config)) => config,
+        Mode::Lan(_, Err(why)) => {
+            return Err(if path.starts_with("/api/") || !reading {
+                StatusCode::FORBIDDEN.into_response()
+            } else {
+                page(
+                    StatusCode::FORBIDDEN,
+                    "This address needs sign-in",
+                    &format!(
+                        "Request is set to open only at its home-network address. To use this one as well, connect Pocket ID. {}",
+                        escape(why)
+                    ),
+                )
+            });
         }
         Mode::Open => {
             let local = text("origin")
@@ -564,7 +584,7 @@ struct Login {
     next: String,
 }
 async fn login(State(auth): State<Auth>, Query(query): Query<Login>) -> Response {
-    let Mode::Ready(config) = &*auth.mode else {
+    let Some(config) = auth.config() else {
         return Redirect::to("/").into_response();
     };
     let provider = match config.provider().await {
@@ -619,7 +639,7 @@ async fn callback(
     Query(query): Query<Callback>,
     headers: HeaderMap,
 ) -> Response {
-    let Mode::Ready(config) = &*auth.mode else {
+    let Some(config) = auth.config() else {
         return Redirect::to("/").into_response();
     };
     let done = config.set_cookie("signin", "", 0);
@@ -708,7 +728,7 @@ async fn callback(
     response
 }
 async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
-    let Mode::Ready(config) = &*auth.mode else {
+    let Some(config) = auth.config() else {
         return Redirect::to("/").into_response();
     };
     if let Some(token) = config.cookie(&headers, "session")
@@ -741,7 +761,7 @@ mod tests {
     #[test]
     fn lan_access_is_explicit_and_direct() {
         let host = "192.168.1.2:8787";
-        assert!(matches!(lan_mode(host), Mode::Lan(_)));
+        assert!(matches!(lan_mode(host), Mode::Lan(..)));
         for bad in ["", "example.org", "8.8.8.8:8080", "0.0.0.0:0", "10.1.2.3"] {
             assert!(matches!(lan_mode(bad), Mode::Missing(_)));
         }

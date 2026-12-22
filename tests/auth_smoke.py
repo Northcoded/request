@@ -197,6 +197,29 @@ with tempfile.TemporaryDirectory() as directory:
         locked(503)
         stop()
 
+        # Home-network mode: open at that one address, and everywhere else by signing in.
+        lan = "192.168.1.2:8787"
+        def at_home(path="/", **more):
+            conn = http.client.HTTPConnection(address, timeout=10)
+            conn.request("GET", path, headers=dict({"Host": lan, "Sec-Fetch-Mode": "navigate"}, **more))
+            r = conn.getresponse()
+            return r.status, r.read().decode(errors="replace")
+        process = launch(REQUEST_AUTH="lan", REQUEST_LAN_HOST=lan)
+        assert at_home()[0] == 200 and at_home("/api/v1/me") == (200, "null")
+        # Anything that came through a proxy signs in, whatever address it claims.
+        assert at_home(**{"X-Forwarded-For": "192.168.1.9"})[0] == 303
+        assert at_home("/api/v1/queue", **{"X-Forwarded-For": "192.168.1.9", "Sec-Fetch-Mode": "cors"})[0] == 401
+        locked()
+        jar, _ = sign_in()
+        assert "parent@example.com" in call("/api/v1/me", cookies=jar)[2].lower()
+        stop()
+        process = launch(REQUEST_AUTH="lan", REQUEST_LAN_HOST=lan, REQUEST_OIDC_CLIENT_SECRET="")
+        locked(403)
+        status, _, text, _ = call("/", page=True)
+        assert status == 403 and "needs sign-in" in text and "REQUEST_OIDC_CLIENT_SECRET" in text and lan not in text
+        assert at_home()[0] == 200
+        stop()
+
         process = launch()
         locked()
         for path in public | {"/healthz", "/readyz"}:
