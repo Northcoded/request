@@ -163,6 +163,30 @@ pub async fn discover(
     tmdb_titles(&data)
 }
 
+/// IMDb ID and runtime for a movie. Both only sharpen a search, so any trouble means None.
+pub(crate) async fn movie_facts(id: u64) -> (Option<u64>, Option<u64>) {
+    let (Ok(token), Ok(http)) = (secret("REQUEST_TMDB_TOKEN"), client()) else {
+        return (None, None);
+    };
+    let req = http
+        .get(format!("https://api.themoviedb.org/3/movie/{id}"))
+        .timeout(Duration::from_secs(6))
+        .bearer_auth(token.trim());
+    let data = match bounded(req, 1_000_000).await {
+        Ok(raw) => serde_json::from_slice(&raw).unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    };
+    facts(&data)
+}
+fn facts(data: &Value) -> (Option<u64>, Option<u64>) {
+    (
+        data["imdb_id"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("tt")?.parse().ok()),
+        data["runtime"].as_u64().filter(|n| *n > 0),
+    )
+}
+
 fn tmdb_titles(data: &Value) -> Result<Json<Value>, StatusCode> {
     let mut items = Vec::new();
     for row in data["results"].as_array().ok_or(BAD)?.iter().take(40) {
@@ -202,6 +226,15 @@ fn art(path: &Value, size: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn movie_facts_are_optional() {
+        assert_eq!(
+            facts(&json!({"imdb_id":"tt0063350","runtime":96})),
+            (Some(63350), Some(96))
+        );
+        assert_eq!(facts(&json!({"imdb_id":"","runtime":0})), (None, None));
+        assert_eq!(facts(&Value::Null), (None, None));
+    }
     #[test]
     fn tmdb_results_keep_movie_and_tv_ids_separate() {
         let fixture = json!({"results":[

@@ -1,6 +1,7 @@
 mod acquisition;
 mod audiobookbay;
 mod auth;
+mod backup;
 mod bookmarks;
 mod catalog;
 mod cinema;
@@ -11,6 +12,7 @@ mod integrations;
 mod jellyfin;
 mod library;
 mod pipeline;
+mod prowlarr;
 mod stream;
 use std::future::IntoFuture;
 
@@ -61,6 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .foreign_keys(true),
     )
     .await?;
+    backup::before_migrating(&db, &data, &sqlx::migrate!()).await?;
     sqlx::migrate!().run(&db).await?;
     if let Err(why) = pipeline::offline::start(db.clone(), &data).await {
         eprintln!("Offline backups are off: {why}. Restart Request after fixing this.");
@@ -126,6 +129,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/activity/{id}/cover", get(pipeline::cover))
         .route("/api/v1/activity/{id}/history", get(acquisition::history))
         .route("/api/v1/engines", get(engines::status))
+        .route("/api/v1/prowlarr", get(prowlarr::api::status))
+        .route(
+            "/api/v1/prowlarr/test",
+            axum::routing::post(prowlarr::api::test),
+        )
         .route("/api/v1/providers", get(acquisition::providers))
         .route(
             "/api/v1/movies/request",

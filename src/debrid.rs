@@ -84,11 +84,17 @@ impl TorBox {
     fn endpoint(&self, path: &str) -> Result<Url, StatusCode> {
         self.base.join(path).map_err(|_| UPSTREAM)
     }
-    async fn decode(mut response: reqwest::Response) -> Result<Value, StatusCode> {
+    async fn decode(response: reqwest::Response) -> Result<Value, StatusCode> {
+        Self::decode_up_to(response, 1_000_000).await
+    }
+    async fn decode_up_to(
+        mut response: reqwest::Response,
+        max: usize,
+    ) -> Result<Value, StatusCode> {
         let status = response.status();
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| UPSTREAM)? {
-            if bytes.len().saturating_add(chunk.len()) > 1_000_000 {
+            if bytes.len().saturating_add(chunk.len()) > max {
                 return Err(UPSTREAM);
             }
             bytes.extend_from_slice(&chunk);
@@ -132,7 +138,15 @@ impl TorBox {
             .send()
             .await
             .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
-        let data = Self::decode(response).await?;
+        // A clear refusal, such as "not cached", means nothing was added.
+        let refused = matches!(response.status().as_u16(), 400 | 409 | 422);
+        let data = Self::decode(response).await.map_err(|e| {
+            if refused {
+                StatusCode::UNPROCESSABLE_ENTITY
+            } else {
+                e
+            }
+        })?;
         data["torrent_id"]
             .as_i64()
             .or_else(|| data["details"]["id"].as_i64())
@@ -245,6 +259,37 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
     }
     Ok(Json(result))
 }
+/// Submits an already claimed row once and records what happened.
+async fn send(db: &SqlitePool, client: &TorBox, id: i64, hash: &str) -> Result<(), StatusCode> {
+    match client.submit(hash).await {
+        Ok(remote) => {
+            sqlx::query("UPDATE debrid_transfers SET state='queued',remote_id=?,updated_at=unixepoch() WHERE id=?")
+                .bind(remote).bind(id).execute(db).await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
+        Err(status) => {
+            let state = if status == StatusCode::GATEWAY_TIMEOUT
+                || status == StatusCode::SERVICE_UNAVAILABLE
+                || status == UPSTREAM
+            {
+                "uncertain"
+            } else {
+                "failed"
+            };
+            sqlx::query(
+                "UPDATE debrid_transfers SET state=?,error=?,updated_at=unixepoch() WHERE id=?",
+            )
+            .bind(state)
+            .bind(status.as_str())
+            .bind(id)
+            .execute(db)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            return Err(status);
+        }
+    }
+    Ok(())
+}
 pub(crate) async fn create(
     State(db): State<SqlitePool>,
     Json(input): Json<NewTransfer>,
@@ -278,33 +323,7 @@ pub(crate) async fn create(
         return Err(StatusCode::CONFLICT);
     }
     let id = inserted.last_insert_rowid();
-    match client.submit(&hash).await {
-        Ok(remote) => {
-            sqlx::query("UPDATE debrid_transfers SET state='queued',remote_id=?,updated_at=unixepoch() WHERE id=?")
-                .bind(remote).bind(id).execute(&db).await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        }
-        Err(status) => {
-            let state = if status == StatusCode::GATEWAY_TIMEOUT
-                || status == StatusCode::SERVICE_UNAVAILABLE
-                || status == UPSTREAM
-            {
-                "uncertain"
-            } else {
-                "failed"
-            };
-            sqlx::query(
-                "UPDATE debrid_transfers SET state=?,error=?,updated_at=unixepoch() WHERE id=?",
-            )
-            .bind(state)
-            .bind(status.as_str())
-            .bind(id)
-            .execute(&db)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            return Err(status);
-        }
-    }
+    send(&db, &client, id, &hash).await?;
     Ok((StatusCode::CREATED, Json(transfer(&db, id).await?)))
 }
 pub(crate) async fn inspect(

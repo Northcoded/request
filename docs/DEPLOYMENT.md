@@ -25,6 +25,9 @@ Keep the server's address, hardware, published ports and folder layout out of th
 ## Required operational features
 Readiness /readyz, liveness /healthz, graceful shutdown, migration backup before irreversible upgrades, export/restore with documented integrity checks, per-integration test buttons, bounded worker concurrency and logging. Image contains only needed runtime dependencies (FFprobe/FFmpeg if enabled). Health endpoint does not imply providers are healthy.
 
+### Database updates
+Before a new version changes the database, Request saves a checked copy as `backups/request-schema<version>-<time>.db` in the data folder. If the copy fails, Request stops without changing anything. The copy holds the same private data as the database. To go back, stop Request, replace `request.db` with the copy, delete `request.db-wal` and `request.db-shm`, then start the earlier image. Old copies are never deleted automatically.
+
 ### Startup and shutdown
 A wrong or missing download setting turns downloads off and leaves browsing, the queue and the library available. The app and the container log name the setting to fix, without its value. Request checks again every 30 seconds, so a folder mounted late needs no restart. A changed environment variable still needs the container recreated. The web port, data folder and database remain required.
 
