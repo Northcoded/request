@@ -14,9 +14,15 @@ The featured books use the actual Standard Ebooks editions, exported from each s
 
 Search results use provider cover IDs when available. A missing image falls back to typography.
 
+## Open Library covers
+
+`GET /api/v1/books/cover/{id|isbn}/{number}` returns an Open Library cover. Request fetches each one once, five at a time, and keeps it under `covers/` in the data folder. It follows redirects only to `covers.openlibrary.org` and `archive.org`. When a shelf is renewed, its covers are fetched ahead. About 4,000 covers are kept, and the oldest are removed at startup. The folder can be deleted at any time.
+
+The shelves themselves are kept in `shelves.json`. An old shelf is shown at once and renewed behind the scenes.
+
 ## My Library and Downloads
 
-For a completed, visible job, Request loads the Audiobookshelf item cover through `GET /api/v1/activity/{job_id}/cover`. The queue must be enabled. The server resolves the item from the job, uses the configured Audiobookshelf token, rejects redirects and serves JPEG, WebP or PNG images up to 4 MB. The browser can cache that response privately for 15 minutes.
+For a completed, visible job, Request loads the Audiobookshelf item cover through `GET /api/v1/activity/{job_id}/cover`. The queue must be enabled. The server resolves the item from the job, uses the configured Audiobookshelf token, rejects redirects and serves JPEG, WebP or PNG images up to 4 MB. The browser can cache that response privately for 15 minutes. The server keeps its own copy and checks it again after a day.
 
 The next choices are a previously selected Open Library cover ID in this browser and a matching bundled classic. Request saves up to 300 cover IDs under `request.coverIds.v1`. It does not send the household download history to a public search service. When no artwork matches, the title remains visible.
 

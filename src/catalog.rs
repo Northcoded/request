@@ -1,7 +1,7 @@
 use axum::{Extension, Json, extract::Query, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::Arc,
+    sync::{Arc, LazyLock, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
@@ -253,7 +253,7 @@ pub async fn public_domain(
     Ok(Json(books.into_iter().take(24).collect()))
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct BookDetail {
     description: Option<String>,
 }
@@ -278,6 +278,11 @@ pub async fn detail(
     {
         return Err((StatusCode::BAD_REQUEST, "Invalid book identifier"));
     }
+    static TOLD: LazyLock<Mutex<std::collections::HashMap<String, BookDetail>>> =
+        LazyLock::new(Default::default);
+    if let Some(known) = TOLD.lock().await.get(&id) {
+        return Ok(Json(known.clone()));
+    }
     {
         let mut last = client.last.lock().await;
         if let Some(t) = *last {
@@ -300,9 +305,15 @@ pub async fn detail(
         .error_for_status()
         .map_err(failure)?;
     let value: serde_json::Value = response.json().await.map_err(failure)?;
-    Ok(Json(BookDetail {
+    let detail = BookDetail {
         description: description(&value),
-    }))
+    };
+    let mut told = TOLD.lock().await;
+    if told.len() >= 500 {
+        told.clear();
+    }
+    told.insert(id, detail.clone());
+    Ok(Json(detail))
 }
 
 #[cfg(test)]
@@ -337,8 +348,30 @@ pub struct Browse {
     shelf: String,
     author: Option<String>,
 }
-type ShelfCache = std::collections::HashMap<String, (Instant, Vec<Book>)>;
-static SHELVES: std::sync::OnceLock<Mutex<ShelfCache>> = std::sync::OnceLock::new();
+/// When each shelf was read, in seconds since 1970, and what was on it.
+type Shelves = std::collections::HashMap<String, (u64, Vec<Book>)>;
+static SHELVES: LazyLock<Mutex<Shelves>> = LazyLock::new(Default::default);
+static READING: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
+static FILE: OnceLock<std::path::PathBuf> = OnceLock::new();
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+/// Shelves from before a restart are shown at once and renewed behind the scenes.
+pub fn start(data: &std::path::Path) {
+    let file = data.join("shelves.json");
+    if let Some(kept) = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Shelves>(&b).ok())
+        && let Ok(mut shelves) = SHELVES.try_lock()
+    {
+        *shelves = kept;
+    }
+    let _ = FILE.set(file);
+}
 pub async fn browse(
     Extension(client): Extension<Client>,
     axum::extract::State(db): axum::extract::State<sqlx::SqlitePool>,
@@ -368,15 +401,37 @@ pub async fn browse(
         "trending" | "new" => input.shelf.clone(),
         _ => return Err(StatusCode::BAD_REQUEST),
     };
-    let cache = SHELVES.get_or_init(|| Mutex::new(ShelfCache::new()));
-    if let Some((_, books)) = cache
-        .lock()
-        .await
-        .get(&key)
-        .filter(|(at, _)| at.elapsed() < Duration::from_secs(1800))
-    {
-        return Ok(Json(books.clone()));
+    let known = SHELVES.lock().await.get(&key).cloned();
+    if let Some((at, books)) = known {
+        if now().saturating_sub(at) >= 1800
+            && READING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.clone())
+        {
+            let (shelf, genre, name) = (input.shelf.clone(), genre.to_owned(), name.to_owned());
+            tokio::spawn(async move {
+                let _ = read_shelf(&client, &db, &key, &shelf, &genre, &name).await;
+                READING
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&key);
+            });
+        }
+        return Ok(Json(books));
     }
+    read_shelf(&client, &db, &key, &input.shelf, genre, name)
+        .await
+        .map(Json)
+}
+async fn read_shelf(
+    client: &Client,
+    db: &sqlx::SqlitePool,
+    key: &str,
+    shelf: &str,
+    genre: &str,
+    name: &str,
+) -> Result<Vec<Book>, StatusCode> {
     // Space background catalog requests without refusing an interactive search.
     {
         let mut last = client.last.lock().await;
@@ -386,7 +441,7 @@ pub async fn browse(
         *last = Some(Instant::now());
     }
     let year: String = sqlx::query_scalar("SELECT strftime('%Y','now')")
-        .fetch_one(&db)
+        .fetch_one(db)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let search = client
@@ -399,7 +454,7 @@ pub async fn browse(
             ),
             ("limit", "40"),
         ]);
-    let req = match input.shelf.as_str() {
+    let req = match shelf {
         "trending" => client
             .http
             .get("https://openlibrary.org/trending/daily.json")
@@ -456,18 +511,24 @@ pub async fn browse(
                     || b.author_name
                         .iter()
                         .any(|a| a.to_lowercase() == name.to_lowercase()))
-                && (input.shelf != "new"
-                    || b.first_publish_year.is_some_and(|y| y.to_string() == year))
+                && (shelf != "new" || b.first_publish_year.is_some_and(|y| y.to_string() == year))
                 && seen.insert(b.key.clone())
         })
         .take(24)
         .collect();
-    let mut cache = cache.lock().await;
-    if cache.len() >= 64 {
-        cache.clear()
+    crate::covers::ahead(books.iter().filter_map(|b| b.cover_i).collect());
+    let mut shelves = SHELVES.lock().await;
+    if shelves.len() >= 64 && !shelves.contains_key(key) {
+        shelves.retain(|k, _| k == "trending" || k == "new");
     }
-    cache.insert(key, (Instant::now(), books.clone()));
-    Ok(Json(books))
+    shelves.insert(key.to_owned(), (now(), books.clone()));
+    if let (Some(file), Ok(text)) = (FILE.get(), serde_json::to_vec(&*shelves)) {
+        let part = file.with_extension("part");
+        if tokio::fs::write(&part, text).await.is_ok() {
+            let _ = tokio::fs::rename(&part, file).await;
+        }
+    }
+    Ok(books)
 }
 
 #[derive(Deserialize)]

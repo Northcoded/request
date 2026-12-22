@@ -6,6 +6,7 @@ mod bookmarks;
 mod catalog;
 mod checks;
 mod cinema;
+mod covers;
 mod debrid;
 mod discovery;
 mod engines;
@@ -25,7 +26,10 @@ use sqlx::{
     SqlitePool,
     sqlite::{SqliteConnectOptions, SqliteJournalMode},
 };
-use tower_http::services::ServeDir;
+use tower_http::{
+    compression::{CompressionLayer, Predicate},
+    services::ServeDir,
+};
 #[derive(Serialize)]
 struct Health {
     status: &'static str,
@@ -71,11 +75,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(why) = pipeline::offline::start(db.clone(), &data).await {
         eprintln!("Offline backups are off: {why}. Restart Request after fixing this.");
     }
+    covers::start(&data);
+    catalog::start(&data);
     let (pipeline, worker) = pipeline::start(db.clone(), stopping.clone()).await;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
     tokio::spawn(debrid::movies::follow::run(db.clone()));
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
+    let collection = pipeline::collection::Cache::default();
+    collection.warm();
     let app = Router::new()
         .route("/api/v1/cinema/library", get(cinema::library))
         .route("/api/v1/cinema/art/{id}/{kind}", get(cinema::image))
@@ -222,7 +230,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/library/books/{id}/cover",
             get(pipeline::collection::cover),
         )
-        .layer(axum::Extension(pipeline::collection::Cache::default()))
+        .layer(axum::Extension(collection))
         .route("/api/v1/library/status", get(library::status))
         .route("/api/v1/library/matches", get(library::matches))
         .route("/api/v1/integrations", get(integrations::status))
@@ -236,6 +244,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/v1/books/author", get(catalog::author))
         .route("/api/v1/books/browse", get(catalog::browse))
+        .route("/api/v1/books/cover/{kind}/{id}", get(covers::cover))
         .route("/api/v1/books/search", get(catalog::search))
         .route("/api/v1/books/{id}", get(catalog::detail))
         .route(
@@ -254,7 +263,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(auth::routes().with_state(auth.clone()))
         .layer(axum::Extension(auth.clone()))
         // Last, so it covers every route, file and unknown path above.
-        .layer(axum::middleware::from_fn_with_state(auth, auth::gate));
+        .layer(axum::middleware::from_fn_with_state(auth, auth::gate))
+        .layer(CompressionLayer::new().compress_when(TextOnly));
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     let mut server_stop = stopping.clone();
     let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -288,4 +298,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = tokio::time::timeout(std::time::Duration::from_secs(1), db.close()).await;
     // Do not wait for a file check on a blocked thread.
     std::process::exit(0)
+}
+
+/// Pages and lists shrink to about a third. Pictures, video and live progress are passed on untouched.
+#[derive(Clone, Copy)]
+struct TextOnly;
+impl Predicate for TextOnly {
+    fn should_compress<B: axum::body::HttpBody>(&self, response: &axum::http::Response<B>) -> bool {
+        let kind = response
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .unwrap_or_default();
+        response.status() == StatusCode::OK
+            && response
+                .headers()
+                .get(axum::http::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+                .or(response.body().size_hint().exact())
+                .is_none_or(|bytes| bytes > 900)
+            && matches!(
+                kind,
+                "text/html"
+                    | "text/css"
+                    | "text/javascript"
+                    | "application/javascript"
+                    | "application/json"
+                    | "application/manifest+json"
+                    | "image/svg+xml"
+            )
+    }
 }

@@ -769,9 +769,26 @@ pub async fn cover(
     artwork(&item).await
 }
 
-async fn artwork(
-    item: &str,
-) -> std::result::Result<impl axum::response::IntoResponse + use<>, StatusCode> {
+/// The household's own cover, from the last copy when there is one. It is checked again once a day.
+async fn artwork(item: &str) -> std::result::Result<axum::response::Response, StatusCode> {
+    let name = format!("abs-{item}");
+    let cache = "private, max-age=900, stale-while-revalidate=604800";
+    if let Some((bytes, age)) = crate::covers::kept(&name).await {
+        if age > Duration::from_secs(86400) {
+            let item = item.to_owned();
+            tokio::spawn(async move {
+                if let Ok(new) = fetch_artwork(&item).await {
+                    crate::covers::keep(&name, &new).await;
+                }
+            });
+        }
+        return Ok(crate::covers::picture(bytes, cache));
+    }
+    let bytes = fetch_artwork(item).await?;
+    crate::covers::keep(&name, &bytes).await;
+    Ok(crate::covers::picture(bytes, cache))
+}
+async fn fetch_artwork(item: &str) -> std::result::Result<Vec<u8>, StatusCode> {
     let mut url =
         clients::endpoint("ABS", "/api/items").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     url.path_segments_mut()
@@ -807,21 +824,7 @@ async fn artwork(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let mime = if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        "image/jpeg"
-    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        "image/webp"
-    } else {
-        return Err(StatusCode::BAD_GATEWAY);
-    };
-    Ok((
-        [
-            ("content-type", mime),
-            ("cache-control", "private, max-age=900"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        bytes,
-    ))
+    crate::covers::kind(&bytes)
+        .map(|_| bytes)
+        .ok_or(StatusCode::BAD_GATEWAY)
 }
