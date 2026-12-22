@@ -78,3 +78,29 @@ export function arrive(img: HTMLImageElement) {
   img.addEventListener('load', show, { once: true });
   img.addEventListener('error', show, { once: true });
 }
+
+/** TMDB's 1280-pixel picture shows first. Where the screen has room for more, the full one replaces it once loaded. */
+export function sharpen(img: HTMLImageElement, src: string | undefined) {
+  let current = 0;
+  const improve = async (from: string | undefined) => {
+    const mine = ++current;
+    if (!from?.startsWith('https://image.tmdb.org/t/p/w1280/')) return;
+    const saving = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+    const box = img.getBoundingClientRect();
+    // The picture fills the box, so its height can ask for more pixels than its width does.
+    const wide = Math.max(box.width, box.height * 16 / 9) * devicePixelRatio;
+    if (saving || innerWidth < 700 || wide < 1350) return;
+    const full = new Image();
+    if (img.crossOrigin) full.crossOrigin = img.crossOrigin;
+    full.referrerPolicy = 'no-referrer';
+    full.src = from.replace('/w1280/', '/original/');
+    try {
+      await full.decode();
+    } catch {
+      return;
+    }
+    if (mine === current && img.isConnected) img.src = full.src;
+  };
+  void improve(src);
+  return { update: (next: string | undefined) => void improve(next), destroy: () => void current++ };
+}

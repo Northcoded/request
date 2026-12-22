@@ -172,7 +172,7 @@ pub async fn image(Path((id, kind)): Path<(String, String)>) -> Result<Response,
     if !valid(&id) || !matches!(kind.as_str(), "Primary" | "Backdrop") {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let width = if kind == "Primary" { 450 } else { 1440 };
+    let width = if kind == "Primary" { 600 } else { 1920 };
     let url = base
         .join(&format!(
             "Items/{id}/Images/{kind}?format=Jpg&maxWidth={width}"

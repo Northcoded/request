@@ -112,3 +112,8 @@ progress::-moz-progress-bar{background:var(--accent)}
 .bookpage .pages>h3,.bookpage .related,.bookpage .pages>[role=status]{order:2}
 .bookpage .pages>.primary{margin:14px 0 2px;min-height:50px}
 .bookpage .pages>.libby{order:1;margin-top:14px}
+.bookpage button.booklink.writer{margin:0 0 6px;padding:4px 0;font-size:16px;line-height:1.4}
+/* Flat, because tilting a cover blurs its lettering. */
+.bookpage .preview-art .binding{transform:none;box-shadow:0 2px 3px #0008,0 26px 60px #000a}
+.bookpage .preview-art:before{filter:blur(44px) saturate(1.5) brightness(.36)}
+.bookpage .pages>*{flex-shrink:0}

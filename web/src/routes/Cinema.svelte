@@ -18,7 +18,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass } from 'lucide-svelte';
   import { appFetch } from './session';
-  import { along, arrive, picture, scene } from './motion';
+  import { along, arrive, picture, scene, sharpen } from './motion';
   import './cinema.css';
   import './motion.css';
 
@@ -525,7 +525,7 @@
         <img class="fnscene" src="/friday-night.webp" alt=""/>
       {:else if i.backdrop||i.poster}
         {#key i.id}
-          <img use:arrive class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>{if(i.kind!=="book")tint(e.currentTarget as HTMLImageElement)}} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
+          <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>{if(i.kind!=="book")tint(e.currentTarget as HTMLImageElement)}} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
         {/key}
       {/if}
       <div class="fncopy">
@@ -541,7 +541,7 @@
           <h1 id="friday-title" tabindex="-1" class:lettered={!!lettering}><span>{i.title}</span>
             {#if subject&&info?.logo}{#key info.logo.src}<img src={info.logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" class:ink={lettering==='ink'} hidden={!lettering} onload={e=>letter(e.currentTarget as HTMLImageElement)}/>{/key}{/if}</h1>
           {#if subject}
-            <p class="fnline">{info?.tagline??''}</p>
+            <p class="fnline" class:none={info&&!info.tagline}>{info?.tagline??''}</p>
             <p class="fnfacts">{[i.year,info?.certificate,info?.seasons?info.seasons+(info.seasons===1?' season':' seasons'):'',(info?.minutes||i.minutes)?runtime(info?.minutes||i.minutes||0):'',(info?.genres.length?info.genres:i.genres||[]).slice(0,3).join(', ')].filter(Boolean).join('  ·  ')}</p>
             <TitleScores {info} {scores} loading={detailing}/>
           {:else}<b>{[i.book?.author||i.author,i.year,i.minutes?runtime(i.minutes):'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>{/if}

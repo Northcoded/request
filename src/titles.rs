@@ -87,7 +87,7 @@ fn logo(data: &Value) -> Option<Value> {
             let votes = l["vote_average"].as_f64().unwrap_or(0.0) * 100.0;
             (l["iso_639_1"] == "en", votes as u64)
         })?;
-    Some(json!({"src":picture(&best["file_path"],"w500")?,"ratio":best["aspect_ratio"]}))
+    Some(json!({"src":picture(&best["file_path"],"original")?,"ratio":best["aspect_ratio"]}))
 }
 /// Pictures without lettering, best liked first.
 fn stills(data: &Value) -> Vec<Value> {
@@ -617,7 +617,10 @@ mod tests {
             (&v["crew"][0]["jobs"], list(&v["crew"]).count()),
             (&json!("Director, Editing"), 2)
         );
-        assert_eq!(v["logo"]["src"], "https://image.tmdb.org/t/p/w500/en.png");
+        assert_eq!(
+            v["logo"]["src"],
+            "https://image.tmdb.org/t/p/original/en.png"
+        );
         assert_eq!(list(&v["stills"]).count(), 1);
         assert_eq!(
             (&v["collection"]["id"], &v["facts"]["budget"]),
