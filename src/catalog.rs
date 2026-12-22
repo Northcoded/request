@@ -25,6 +25,17 @@ impl Client {
         })
     }
 }
+/// An answer of a sensible size. A broken or hostile server can't fill the memory.
+async fn small<T: serde::de::DeserializeOwned>(mut response: reqwest::Response) -> Option<T> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > 3_000_000 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).ok()
+}
 #[derive(Deserialize)]
 pub struct Search {
     q: String,
@@ -87,7 +98,10 @@ pub async fn search(
         .map_err(failure)?
         .error_for_status()
         .map_err(failure)?;
-    let result: Response = response.json().await.map_err(failure)?;
+    let result: Response = small(response).await.ok_or((
+        StatusCode::BAD_GATEWAY,
+        "Open Library is temporarily unavailable",
+    ))?;
     Ok(Json(result.docs.into_iter().take(24).collect()))
 }
 
@@ -304,7 +318,10 @@ pub async fn detail(
         .map_err(failure)?
         .error_for_status()
         .map_err(failure)?;
-    let value: serde_json::Value = response.json().await.map_err(failure)?;
+    let value: serde_json::Value = small(response).await.ok_or((
+        StatusCode::BAD_GATEWAY,
+        "Book description temporarily unavailable",
+    ))?;
     let detail = BookDetail {
         description: description(&value),
     };

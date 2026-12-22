@@ -90,8 +90,7 @@ async fn note(db: &SqlitePool, subject: Subject, device: Option<String>, answer:
     // This person is looking at it. Others in the house may still want to know.
     if done && let Ok(Json(v)) = answer {
         let message = ready_message(&subject.key, &subject.body, &subject.name, v).await;
-        let db = db.clone();
-        tokio::spawn(async move { push::send(&db, To::Others(device.as_deref()), message).await });
+        push::post(db, To::Others(device.as_deref()), message);
     }
 }
 
@@ -269,7 +268,7 @@ async fn check(db: &SqlitePool, follow: Follow) {
         .await
         .is_ok_and(|r| r.rows_affected() == 1);
     if ours {
-        push::send(db, To::Asker(device.as_deref()), message).await;
+        push::post(db, To::Asker(device.as_deref()), message);
     }
 }
 async fn trouble(key: &str, body: &Value, name: &str, why: &str) -> Value {
@@ -310,7 +309,7 @@ async fn books(db: &SqlitePool) {
             "tag": format!("book:{job}"),
             "url": "/?view=downloads",
         });
-        push::send(db, To::Everyone, message).await;
+        push::post(db, To::Everyone, message);
     }
 }
 

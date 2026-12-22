@@ -865,18 +865,17 @@ async fn claim(
         {
             return Ok((id, vec![]));
         }
-        // Transfers started before choices were recorded.
+        // Transfers started before choices were recorded. A recorded one belongs to its own title,
+        // which may be another show with the same name.
         let pending: Option<i64> = sqlx::query_scalar(
             "SELECT id FROM debrid_transfers WHERE media_type=? AND title=? AND rights=?
              AND state NOT IN ('deleted','failed') AND substr(fingerprint,4) NOT IN
-             (SELECT hash FROM movie_choices WHERE title_key=? AND release_year=?)
+             (SELECT hash FROM movie_choices)
              ORDER BY id DESC LIMIT 1",
         )
         .bind(ask.media)
         .bind(&ask.title)
         .bind(&ask.rights)
-        .bind(&shelf.key)
-        .bind(shelf.year)
         .fetch_optional(db)
         .await
         .map_err(|_| DB)?;

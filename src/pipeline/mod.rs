@@ -276,7 +276,10 @@ impl Catalog {
             .collect()
     }
     fn snapshot(&self) -> Arc<Vec<Source>> {
-        self.entries.read().unwrap().clone()
+        self.entries
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
     pub fn has(&self, engine: &str) -> bool {
         self.snapshot().iter().any(|s| s.engine == engine)
@@ -454,7 +457,7 @@ impl Worker {
         // A crash between stopping an old transfer and committing its replacement
         // must never submit both. Ask for an explicit restart instead.
         sqlx::query("UPDATE acquisition_jobs SET state='failed',error='Source switch interrupted. Check the download client before restarting.' WHERE state='searching' AND managed=1 AND sent=1").execute(db).await.map_err(|_|DB)?;
-        *catalog.entries.write().unwrap() = Arc::new(entries);
+        *catalog.entries.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(entries);
         catalog
             .enabled
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -464,7 +467,10 @@ impl Worker {
                 loop {
                     tokio::time::sleep(Duration::from_secs(10)).await;
                     match tokio::task::spawn_blocking(load_sources).await {
-                        Ok(Ok(entries)) => *shared.entries.write().unwrap() = Arc::new(entries),
+                        Ok(Ok(entries)) => {
+                            *shared.entries.write().unwrap_or_else(|e| e.into_inner()) =
+                                Arc::new(entries)
+                        }
                         _ => eprintln!("Invalid export update, retaining last valid catalog"),
                     }
                 }

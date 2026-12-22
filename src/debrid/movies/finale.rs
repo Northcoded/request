@@ -139,7 +139,7 @@ pub(super) async fn check(db: &SqlitePool) {
             if close(db, id).await
                 && let Some(message) = message
             {
-                push::send(db, To::Asker(device.as_deref()), message).await;
+                push::post(db, To::Asker(device.as_deref()), message);
             }
         }
         Err(refusal) if follow::passing(refusal) => later(db, id, 1800).await,
@@ -154,7 +154,7 @@ pub(super) async fn check(db: &SqlitePool) {
                     "The season ended a month ago, but no full copy has turned up. Request stopped looking.",
                 )
                 .await;
-                push::send(db, To::Asker(device.as_deref()), message).await;
+                push::post(db, To::Asker(device.as_deref()), message);
             }
         }
     }

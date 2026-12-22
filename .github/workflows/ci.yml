@@ -32,7 +32,7 @@ jobs:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ hashFiles('web/package*.json') }}
           restore-keys: npm-${{ runner.os }}-
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm run check
       - run: npm run build
   cinema:
@@ -46,7 +46,7 @@ jobs:
         with:
           node-version: 22
       - run: cargo build --locked
-      - run: cd web && npm install --no-audit --no-fund && npm run build
+      - run: cd web && npm ci --no-audit --no-fund && npm run build
       - run: python3 -m pip install playwright cryptography && python3 -m playwright install chromium
       # The package mirror sometimes hangs. Give up after a while and try again.
       - name: Install ffmpeg

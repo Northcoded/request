@@ -43,6 +43,7 @@ CACHE = {
     h("virus"): pack(SHOW, 1, range(1, 5)) + [dict(name="Our.Show/codec.exe", size=9000)],
     h("second"): pack(SHOW, 1, range(1, 5), GB // 2),
     h("everything"): pack(SHOW, 2, range(1, 4)) + pack(SHOW, 3, range(1, 4)),
+    h("older"): pack(SHOW, 1, range(1, 5)),
     h("fourth"): pack(SHOW, 4, range(1, 4)),
 }
 RELEASES = {
@@ -51,6 +52,7 @@ RELEASES = {
     "Our.Show.S01E01.1080p": ("single", GB, 9999),
     "Our.Show.UK.S01.1080p": ("uk", 4 * GB, 9999),
     "Our.Show.S01.1080p.WEB": ("full", 4 * GB, 50),
+    "Our.Show.2008.S01.1080p.WEB": ("older", 4 * GB, 900),
     "Our.Show.S01.720p.WEB": ("second", 2 * GB, 20),
     "Our.Show.S04.1080p.WEB": ("fourth", 3 * GB, 40),
     "Our.Show.S02-S03.1080p.WEB": ("everything", 6 * GB, 30),
@@ -80,9 +82,10 @@ class Fake(BaseHTTPRequestHandler):
         if fake_cdn.serve(self):
             return
         # TMDB
-        if path == "/3/tv/77":
+        if path in ("/3/tv/77", "/3/tv/78"):
             assert self.headers["Authorization"] == "Bearer tmdb-token"
-            show = dict(id=77, name="Our Show", original_name="Our Show", first_air_date="2019-03-01", origin_country=["US"],
+            other = path.endswith("78")      # Another show with the very same name.
+            show = dict(id=78 if other else 77, name="Our Show", original_name="Our Show", first_air_date="2008-03-01" if other else "2019-03-01", origin_country=["US"],
                         external_ids=dict(tvdb_id=5), next_episode_to_air=None if over else dict(season_number=4), number_of_seasons=4, seasons=[
                             dict(season_number=n, episode_count=c, air_date=d) for n, c, d in
                             ((0, 2, "2019-01-01"), (1, 4, "2019-03-01"), (2, 3, "2020-03-01"), (3, 3, "2021-03-01"), (4, 3, "2024-01-01"))])
@@ -194,7 +197,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         except HTTPError as e:
             status, raw = e.code, e.read().decode()
         answers.append(raw)
-        assert status == code, (path, body, status, raw)
+        assert code in (None, status), (path, body, status, raw)
         return json.loads(raw) if raw else None
 
     def season(n, code=200, **more):
@@ -392,6 +395,29 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         page.get_by_text("Removed from Jellyfin and TorBox.", exact=False).wait_for()
         assert h("fourth") in deleted and not [w for w in api("watching") if w["season"] == 4 and w["kind"] == "season"]
         browser.close()
+
+        # A title Jellyfin or TorBox had trouble with once recovers without anyone asking again.
+        season(1)
+        for _ in range(20):
+            if season(1, poll=True)["state"] == "available":
+                break
+            time.sleep(.5)
+        def state():
+            return next(w["state"] for w in api("watching") if w["season"] == 1)
+        db = sqlite3.connect(data / "request.db", timeout=20)
+        db.execute("UPDATE stream_seasons SET state='repairing',jellyfin_item_id=NULL,updated_at=1 WHERE season=1 AND state='available'")
+        db.commit()
+        db.close()
+        assert state() == "repairing"
+        for _ in range(40):
+            if state() == "available":
+                break
+            time.sleep(.5)
+        assert state() == "available"
+
+        # Two shows can share a name. The second one gets its own search, never the first one's files.
+        got = api("shows/request", dict(tmdb=78, season=1))
+        assert got["choice"]["name"] == "Our.Show.2008.S01.1080p.WEB" and submits[-1] == h("older"), got
 
         log.flush()
         everything = "\n".join(answers) + (data / "log").read_text()

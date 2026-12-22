@@ -74,6 +74,7 @@ pub(super) async fn check(db: &SqlitePool) {
         .unwrap_or(EVERY)
         .max(1);
     NEXT.store(now + every, Ordering::Relaxed);
+    mend(db).await;
     let Ok(all) = titles(db).await else { return };
     // An answer with gaps says nothing, so everything stays as it was.
     let mut data: HashMap<String, Vec<Value>> = HashMap::new();
@@ -115,7 +116,30 @@ pub(super) async fn check(db: &SqlitePool) {
         .filter(|t| ready.iter().any(|(k, id)| (k.as_str(), *id) == t.id))
         .collect();
     if let Some(message) = message(&ready).await {
-        push::send(db, To::Everyone, message).await;
+        push::post(db, To::Everyone, message);
+    }
+}
+/// Looks again at a few titles that had trouble. One bad moment at Jellyfin or TorBox must not
+/// leave a title marked as broken until someone happens to ask for it.
+async fn mend(db: &SqlitePool) {
+    let due: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT * FROM (SELECT 'movie',id,updated_at AS at FROM stream_movies WHERE state IN ('preparing','repairing')
+         UNION ALL SELECT 'season',id,updated_at FROM stream_seasons WHERE state IN ('preparing','repairing'))
+         WHERE at<unixepoch()-300 ORDER BY at LIMIT 4",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|(kind, id, _): (String, i64, i64)| (kind, id))
+    .collect();
+    for (kind, id) in due {
+        // Each look records what it found.
+        if kind == "movie" {
+            let _ = stream::look(db, id).await;
+        } else {
+            let _ = stream::seasons::look(db, id).await;
+        }
     }
 }
 /// Remembers what is newly watched, and forgets what was set back to unwatched or cleared out.

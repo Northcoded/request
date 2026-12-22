@@ -167,6 +167,30 @@ pub(crate) enum To<'a> {
 }
 type Device = (String, String, Vec<u8>, Vec<u8>, i64);
 
+/// Sends in the background, so a push service that is slow or down never holds up other work.
+pub(crate) fn post(db: &SqlitePool, to: To<'_>, message: Value) {
+    let db = db.clone();
+    let id = match to {
+        To::Asker(id) | To::Others(id) => id.map(str::to_owned),
+        To::Only(id) => Some(id.to_owned()),
+        To::Everyone => None,
+    };
+    let (asker, others, only) = (
+        matches!(to, To::Asker(_)),
+        matches!(to, To::Others(_)),
+        matches!(to, To::Only(_)),
+    );
+    tokio::spawn(async move {
+        let id = id.as_deref();
+        let to = match id {
+            _ if asker => To::Asker(id),
+            _ if others => To::Others(id),
+            Some(id) if only => To::Only(id),
+            _ => To::Everyone,
+        };
+        send(&db, to, message).await
+    });
+}
 /// Sends to every matching device and forgets those that are gone. Returns how many accepted it.
 pub(crate) async fn send(db: &SqlitePool, to: To<'_>, mut message: Value) -> usize {
     let (filter, id) = match to {

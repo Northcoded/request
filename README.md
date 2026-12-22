@@ -4,15 +4,15 @@
 
 [Friday Night setup](docs/FRIDAY-NIGHT.md) covers TMDB movie and series discovery, the optional shared Jellyfin catalogue and browser watchlists.
 
-This development branch supports catalog discovery, a shared request queue and opt-in audiobook acquisition. See [setup and limitations](docs/PIPELINE.md) before enabling transfers. See [Discovery setup](docs/DISCOVERY.md) for release comparison, author and series watches, M4B conversion and Ollama suggestions.
+Request has catalog discovery, a shared request queue and opt-in audiobook downloads. See [setup and limitations](docs/PIPELINE.md) before enabling transfers. See [Discovery setup](docs/DISCOVERY.md) for release comparison, author and series watches, M4B conversion and Ollama suggestions.
 
 ![Request Discover with the Dracula spotlight and Standard Ebooks covers](docs/discover.jpg)
 
 [Arcane download setup](docs/AUDIOBOOKBAY.md) · [Cover credits](docs/COVERS.md)
 
-## TorBox experiment
+## Movies through TorBox and Jellyfin
 
-The disabled-by-default TorBox transfer API is an experimental building block, not yet a Jellyfin or Audiobookshelf integration. See [docs/DEBRID.md](docs/DEBRID.md).
+Off by default. Request finds a cached copy, adds it to TorBox and publishes it to Jellyfin, which streams it without downloading it first. See [TorBox transfers](docs/DEBRID.md) and [Jellyfin streaming](docs/JELLYFIN-STRM.md).
 
 ## Prowlarr search
 
@@ -33,10 +33,6 @@ The disabled-by-default TorBox transfer API is an experimental building block, n
 ## Notifications
 
 [Notifications](docs/NOTIFICATIONS.md) tell a phone the moment a movie or season is ready, even with Request closed.
-
-## Jellyfin streaming experiment
-
-A disabled-by-default, one-movie TorBox/Jellyfin STRM proof of concept is on the feature branch. This is not complete movie/TV support; see [docs/JELLYFIN-STRM.md](docs/JELLYFIN-STRM.md) for environment, test procedures and known playback limitations.
 
 ## Product vision
 
