@@ -18,7 +18,7 @@ import fake_cdn
 from playwright.sync_api import sync_playwright
 
 GB = 10**9
-submits, deleted, searches, refreshed = [], [], [], []
+submits, deleted, searches, refreshed, added = [], [], [], [], []
 listed = {"most": 99}      # How many of Request's episodes Jellyfin shows
 
 
@@ -102,6 +102,11 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply([dict(indexerId=1, protocol="torrent", title=t, infoHash=h(n), size=s, seeders=p)
                                for t, (n, s, p) in RELEASES.items()])
         # Jellyfin
+        if path == "/3/configuration":
+            return self.reply({}, 200 if self.headers["Authorization"] == "Bearer tmdb-token" else 401)
+        if path == "/Library/VirtualFolders":
+            return self.reply([dict(Name="Films", CollectionType="movies", Locations=["/media/movies"]),
+                               dict(Name="TV", CollectionType="tvshows", Locations=["/media/old"] + (["/media/shows"] if added else []))])
         if path == "/Items" and q["IncludeItemTypes"] == "Movie,Series":
             rows = [dict(Id="d" * 32, Type="Series", Name="Other Show", ProviderIds=dict(Tmdb="88"))]
             if "SearchTerm" in q:
@@ -196,6 +201,13 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             except OSError:
                 time.sleep(.1)
         assert api("debrid/capabilities")["show_requests"]
+        # Settings names the exact step that is missing.
+        checks = {c["name"]: c for c in api("checks")}
+        assert [checks[n]["state"] for n in ("TorBox", "Jellyfin", "Movies folder", "TMDB")] == ["ok"] * 4, checks
+        assert checks["TV folder"]["message"] == "Add /media/shows to your Shows library in Jellyfin.", checks
+        assert "No key reached Request" in checks["OMDb ratings"]["message"]
+        added.append(1)
+        assert {c["name"]: c["state"] for c in api("checks")}["TV folder"] == "ok"
         info = api("cinema/title/tv/77")["season_list"]
         assert [(s["season"], s["finished"]) for s in info] == [(1, True), (2, True), (3, True), (4, False)], info
 

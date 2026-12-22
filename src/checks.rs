@@ -1,0 +1,67 @@
+//! One look at every connection movies, TV and ratings need, in words a person can act on.
+//! Reads only. Addresses and keys never appear in an answer.
+use axum::{Json, http::StatusCode};
+use serde_json::{Value, json};
+
+fn row(name: &str, state: &str, message: impl Into<String>) -> Value {
+    json!({"name":name,"state":state,"message":message.into()})
+}
+fn set(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| !v.trim().is_empty())
+}
+
+async fn torbox() -> Value {
+    let name = "TorBox";
+    if !crate::debrid::enabled() {
+        return row(name, "off", "Turned off. Set ENABLE_TORBOX to true.");
+    }
+    if !crate::debrid::configured() {
+        return row(name, "bad", "No key reached Request. Set TORBOX_API_KEY.");
+    }
+    match crate::debrid::reachable().await {
+        Ok(()) => row(name, "ok", "Connected."),
+        Err(StatusCode::TOO_MANY_REQUESTS) => row(
+            name,
+            "bad",
+            "TorBox is limiting requests. Wait a few minutes.",
+        ),
+        Err(StatusCode::SERVICE_UNAVAILABLE | StatusCode::FAILED_DEPENDENCY) => {
+            row(name, "bad", "TorBox refused the key, or is down right now.")
+        }
+        Err(_) => row(name, "bad", "TorBox can't be reached."),
+    }
+}
+
+async fn tmdb() -> Value {
+    let name = "TMDB";
+    if !set("REQUEST_TMDB_TOKEN") {
+        return row(
+            name,
+            "bad",
+            "No token reached Request. Titles, posters and TV seasons need it.",
+        );
+    }
+    if crate::titles::test_tmdb().await {
+        row(name, "ok", "Titles, posters and cast are working.")
+    } else {
+        row(name, "bad", "TMDB refused the token, or can't be reached.")
+    }
+}
+
+async fn omdb() -> Value {
+    let (ok, message) = crate::titles::test_scores().await;
+    row("OMDb ratings", if ok { "ok" } else { "bad" }, message)
+}
+
+pub(crate) async fn all() -> Json<Vec<Value>> {
+    let (torbox, jellyfin, tmdb, omdb) =
+        tokio::join!(torbox(), crate::stream::checks(), tmdb(), omdb());
+    let mut rows = vec![torbox];
+    rows.extend(
+        jellyfin
+            .into_iter()
+            .map(|(name, state, message)| row(name, state, message)),
+    );
+    rows.extend([tmdb, omdb]);
+    Json(rows)
+}

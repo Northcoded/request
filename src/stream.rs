@@ -273,6 +273,127 @@ impl Jellyfin {
         Err(BAD_UPSTREAM)
     }
 }
+fn writable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes())
+        // SAFETY: the pointer is a valid C string for the length of the call.
+        .is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK | libc::X_OK) } == 0)
+}
+type Checked = (&'static str, &'static str, String);
+/// Jellyfin itself, then each streams folder on both sides.
+pub(crate) async fn checks() -> Vec<Checked> {
+    if !enabled() {
+        let why = "Turned off. Set ENABLE_STREAM_POC to true.";
+        return vec![("Jellyfin", "off", why.into())];
+    }
+    let folders = async {
+        let client = Jellyfin::new(PathBuf::new())
+            .map_err(|_| "Its address or API key is missing or isn't valid.")?;
+        let url = client
+            .base
+            .join("Library/VirtualFolders")
+            .map_err(|_| "Its address isn't valid.")?;
+        let response = client
+            .http
+            .get(url)
+            .header("Authorization", client.authorization.clone())
+            .send()
+            .await
+            .map_err(
+                |_| "Request can't reach Jellyfin. Check its address and that it's running.",
+            )?;
+        if matches!(response.status().as_u16(), 401 | 403) {
+            return Err("Jellyfin refused the API key.");
+        }
+        if !response.status().is_success() {
+            return Err("Jellyfin sent an unexpected answer.");
+        }
+        response
+            .json::<Value>()
+            .await
+            .map_err(|_| "Jellyfin sent an unexpected answer.")
+    }
+    .await;
+    let mut rows = vec![match &folders {
+        Ok(_) => ("Jellyfin", "ok", "Connected.".into()),
+        Err(why) => ("Jellyfin", "bad", (*why).into()),
+    }];
+    for (name, here, there, library) in [
+        (
+            "Movies folder",
+            "REQUEST_STREAM_MOVIES_DIR",
+            "REQUEST_JELLYFIN_MOVIES_PATH",
+            "Movies",
+        ),
+        (
+            "TV folder",
+            "REQUEST_STREAM_SHOWS_DIR",
+            "REQUEST_JELLYFIN_SHOWS_PATH",
+            "Shows",
+        ),
+    ] {
+        let (state, message) = folder_check(here, there, library, folders.as_ref().ok());
+        rows.push((name, state, message));
+    }
+    rows
+}
+fn folder_check(
+    here: &str,
+    there: &str,
+    library: &str,
+    folders: Option<&Value>,
+) -> (&'static str, String) {
+    if !std::env::var(here).is_ok_and(|v| !v.trim().is_empty()) {
+        return ("off", format!("Not set up. Add {here} and {there}."));
+    }
+    let Ok(local) = root(here) else {
+        return (
+            "bad",
+            "The container can't see this folder. Check the volume line in Compose.".into(),
+        );
+    };
+    if !writable(&local) {
+        return (
+            "bad",
+            "Request can't write to this folder. Check who owns it on the server.".into(),
+        );
+    }
+    let Ok(path) = mapped(there) else {
+        return ("bad", format!("{there} is missing or isn't a full path."));
+    };
+    let Some(folders) = folders else {
+        return ("bad", "Can't be checked until Jellyfin answers.".into());
+    };
+    let kind = if library == "Movies" {
+        "movies"
+    } else {
+        "tvshows"
+    };
+    let within = |f: &Value| {
+        f["Locations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|l| path.starts_with(l))
+    };
+    let libraries = folders.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    if libraries
+        .iter()
+        .any(|f| f["CollectionType"] == kind && within(f))
+    {
+        ("ok", format!("Ready, and in Jellyfin's {library} library."))
+    } else {
+        (
+            "bad",
+            format!(
+                "Add {} to your {library} library in Jellyfin.",
+                path.display()
+            ),
+        )
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PublishMovie {

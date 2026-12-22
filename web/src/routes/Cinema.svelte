@@ -4,6 +4,7 @@
   import TitleCast from './TitleCast.svelte';
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
+  import CinemaSettings from './CinemaSettings.svelte';
   import { canDetail, loadInfo, loadScores, runtime, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
   import { AudioLines, ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Library, Download, Play, Trash2 } from 'lucide-svelte';
@@ -146,6 +147,7 @@
       {name:'Your shelves',items:audio},{name:'Classics worth revisiting',items:classics.slice(0,4)}];
     else if(tab==='TV Shows')rows=[{name:'Series in Jellyfin',items:library.filter(i=>i.kind==='tv'),wide:true},
       {name:'Series to explore',items:shows},{name:'A little mystery',items:shows.filter(i=>i.genreIds?.includes(9648)||i.genres?.includes('Mystery'))}];
+    else if(tab==='Settings')rows=[];
     else if(tab==='My list') rows=[{name:'Saved on this device',items:watchlist}];
     else rows=[
       {name:'In Jellyfin',items:library.filter(i=>tab==='Home'||i.kind==='movie'),wide:true},
@@ -376,7 +378,7 @@
       <button aria-label="My list" onclick={()=>switchTo('My list')}><Heart/></button>
       <button aria-label="Audiobook library" onclick={()=>leave('Library')}><Library/></button>
       <button aria-label="Downloads" onclick={()=>leave('Downloads')}><Download/></button>
-      <button aria-label="Settings" onclick={()=>leave('Settings')}><Settings/></button>
+      <button aria-label="Settings" aria-current={tab==='Settings'?'page':undefined} onclick={()=>switchTo('Settings')}><Settings/></button>
     </div>
   </div>
   {#if showSearch}
@@ -389,6 +391,8 @@
       {searching?'Searching…':trouble?'Some sources are unavailable.':!searchItems.length?'No matching titles here.':''}
       <button onclick={()=>leave('Browse',query.trim())}>Search audiobook providers for “{query.trim()}” →</button>
     </div>
+  {:else if tab==='Settings'&&!focused}
+    <CinemaSettings more={()=>leave('Settings')}/>
   {:else}
     {@const i=spotlight}
     {@const shop=store&&!focused}
@@ -507,6 +511,6 @@
       </div>
     </div>
   {/each}
-  {#if more&&!reading&&!focused&&!query.trim()}<div class="fninfo"><button disabled={paging} onclick={nextPage}>Load more from Jellyfin</button></div>{/if}
+  {#if more&&tab!=='Settings'&&!reading&&!focused&&!query.trim()}<div class="fninfo"><button disabled={paging} onclick={nextPage}>Load more from Jellyfin</button></div>{/if}
   {#if hasTmdb}<div class="fncredit"><img width="86" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" referrerpolicy="no-referrer"/> This product uses the TMDB API but is not endorsed or certified by TMDB.</div>{/if}
 </div>

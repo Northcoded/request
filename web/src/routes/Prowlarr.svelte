@@ -84,8 +84,8 @@
   small{display:block;margin-top:.25rem}
   .good,.ready{font-weight:650}
   .failing,.warn{font-weight:650;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
-  button{background:#342d26;color:#fffaf2;border:0;border-radius:8px;padding:.7rem 1rem;min-height:44px;cursor:pointer}
-  button:hover{color:#fffaf2;background:#463d34}
+  button{background:var(--panel-button,#342d26);color:var(--panel-ink,#fffaf2);border:0;border-radius:8px;padding:.7rem 1rem;min-height:44px;cursor:pointer}
+  button:hover{color:var(--panel-ink,#fffaf2);background:var(--panel-button,#463d34)}
   button:disabled{opacity:.55;cursor:default}
   select{min-height:44px;padding:.5rem;margin-left:.4rem}
 </style>
