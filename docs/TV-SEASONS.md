@@ -40,6 +40,7 @@ The button appears on anything Request put in Jellyfin. It works at once, withou
 
 - `POST /api/v1/shows/request` with `{"tmdb":1,"season":2}`. Add `"poll":true` to follow it, or `"next":true` for the next best copy.
 - `GET /api/v1/watching` lists what Request published.
+- `GET /api/v1/checks` tests every connection and folder, as shown in Settings.
 - `POST /api/v1/watching/{movie|season}/{id}/done` clears one of them.
 
 ## Verify

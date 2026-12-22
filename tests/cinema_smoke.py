@@ -99,6 +99,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.route("**/api/v1/books/browse?*", shelf)
         page.route("https://**", lambda route: route.abort())
         page.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True}))
+        page.route("**/api/v1/checks", lambda r:r.fulfill(json=[dict(name="TorBox",state="ok",message="Connected."),
+            dict(name="OMDb ratings",state="bad",message="No key reached Request.")]))
         page.route("**/api/v1/debrid/transfers", lambda r:r.fulfill(json=[]))
         page.route("**/api/v1/stream-poc/movies", lambda r:r.fulfill(json=[]))
         page.goto(base, wait_until="domcontentloaded")
@@ -142,16 +144,24 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert ui.get_by_text("Old fixture").count()==0
         ui.get_by_text("Project Hail Mary", exact=True).first.wait_for()
         click("Browse audiobooks →")
-        page.get_by_text("← Discover", exact=True).click()
+        page.get_by_text("← Movies and shows", exact=True).click()
         click("Movies")
         ui.locator(".fntile").filter(has_text="Friday special").first.click()
         click("Set up cached movie")
         panel = page.locator(".stream-test")
         panel.get_by_label("Movie title").wait_for()
         assert panel.get_by_label("Movie title").input_value()=="Friday special"
-        page.get_by_text("← Discover", exact=True).click()
+        page.get_by_text("← Movies and shows", exact=True).click()
+        # Settings stays in the new design, and the phone's Back button returns from the audiobook side.
         click("Settings")
+        ui.get_by_text("Connected.", exact=True).first.wait_for()
+        ui.get_by_text("Needs attention").first.wait_for()
+        assert not page.locator("main").is_visible()
+        click("Open audiobook settings")
         page.locator("main").wait_for()
+        page.go_back()
+        ui.wait_for()
+        assert page.url.startswith(base) and not page.locator("main").is_visible()
         page.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True,"movie_requests":True}))
         calls=[]
         def movie(route):
@@ -234,8 +244,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.route("**/api/v1/prowlarr/test", lambda r:r.fulfill(json=dict(ok=True,title="Night",message="4 suitable results",
             indexers=[dict(name="Indexer Two",found=4,problem=None)])))
         click("Settings")
-        page.get_by_text("Advanced settings", exact=True).click()
-        panel = page.locator("#prowlarr")
+        panel = ui.locator("#prowlarr")
         panel.get_by_text("Failing", exact=True).wait_for()
         panel.get_by_role("button", name="Run test").click()
         panel.get_by_text("4 suitable results").wait_for()

@@ -4,6 +4,7 @@ mod auth;
 mod backup;
 mod bookmarks;
 mod catalog;
+mod checks;
 mod cinema;
 mod debrid;
 mod discovery;
@@ -147,6 +148,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/shows/request",
             axum::routing::post(debrid::movies::shows::request),
         )
+        .route("/api/v1/checks", get(checks::all))
         .route("/api/v1/watching", get(debrid::movies::done::list))
         .route(
             "/api/v1/watching/{kind}/{id}/done",

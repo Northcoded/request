@@ -456,6 +456,13 @@ pub(crate) async fn delete(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::NO_CONTENT)
 }
+/// Whether TorBox answers and accepts the key.
+pub(crate) async fn reachable() -> Result<(), StatusCode> {
+    TorBox::new()?
+        .query("v1/api/torrents/mylist", &[("limit", "1".into())])
+        .await
+        .map(|_| ())
+}
 /// Whether TorBox still has every one of these files.
 pub(crate) async fn holds(
     db: &SqlitePool,

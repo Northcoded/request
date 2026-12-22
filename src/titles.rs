@@ -373,7 +373,11 @@ pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode
     Ok(Json(found))
 }
 
-/// Looks up one public-domain film, for the test button in Settings.
+/// Whether TMDB accepts the token.
+pub(crate) async fn test_tmdb() -> bool {
+    tmdb("configuration".into(), "").await.is_ok()
+}
+/// Looks up one public-domain film, for the checks in Settings.
 pub(crate) async fn test_scores() -> (bool, &'static str) {
     CACHE
         .lock()
@@ -384,7 +388,7 @@ pub(crate) async fn test_scores() -> (bool, &'static str) {
         Ok(_) => (false, "OMDb answered without a score. Try again later."),
         Err(StatusCode::SERVICE_UNAVAILABLE) => (
             false,
-            "No key reached Request. Pass REQUEST_OMDB_API_KEY to the container and recreate it.",
+            "No key reached Request. Save it as OMDB_API_KEY in Arcane, then recreate the container.",
         ),
         Err(StatusCode::TOO_MANY_REQUESTS) => (
             false,

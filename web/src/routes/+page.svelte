@@ -20,9 +20,20 @@
   function leave(to:string,title?:string,year?:number) {
     seedTitle=to==="Settings" ? title||"" : "";
     seedYear=year;
+    // So the phone's Back button returns to movies and shows instead of leaving the site.
+    window.history.pushState({away:true},"");
     navigate(to);
     if(to==="Browse"&&title) find(title,"all");
   }
+  function discover(){
+    cinema=true;selected="Home";seedTitle="";window.scrollTo(0,0);
+  }
+  const goBack=()=>{if(window.history.state?.away)window.history.back();else discover()};
+  onMount(()=>{
+    const back=()=>{if(!cinema)discover()};
+    window.addEventListener("popstate",back);
+    return ()=>window.removeEventListener("popstate",back);
+  });
   import MovieStream from "./MovieStream.svelte";
   import Prowlarr from "./Prowlarr.svelte";
   import SoulSearch from "./SoulSearch.svelte";
@@ -2033,7 +2044,7 @@
     search={searchSoul} select={chooseSoul} close={()=>soulTarget=undefined} {size}/>
 {/if}
 <main style:display={cinema?"none":undefined}>
-  <button class="soft" onclick={()=>{cinema=true;selected="Home";seedTitle="";window.scrollTo(0,0)}}>← Discover</button>
+  <button class="soft" onclick={goBack}>← Movies and shows</button>
   {#if resolving}
     <aside class="transfer-note" role="status">
       <div><strong>{resolving}</strong><small>Looking for a complete recording · {elapsed}s</small></div>
