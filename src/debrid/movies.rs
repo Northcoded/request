@@ -16,7 +16,7 @@ use std::{
 const DB: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 const OFF: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 const REVIEW: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
-pub(super) const CLOUD: &str = "Existing TorBox library (read only)";
+pub(crate) const CLOUD: &str = "Existing TorBox library (read only)";
 static CLAIM: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(crate) fn enabled() -> bool {
@@ -28,7 +28,10 @@ pub(crate) fn enabled() -> bool {
 
 /// Indexers the household approved. Empty means movie search stays inside TorBox.
 pub(crate) fn approved_indexers() -> Result<Vec<u32>, StatusCode> {
-    let raw = env::var("REQUEST_MOVIE_INDEXERS").unwrap_or_default();
+    approved("REQUEST_MOVIE_INDEXERS")
+}
+pub(crate) fn approved(setting: &str) -> Result<Vec<u32>, StatusCode> {
+    let raw = env::var(setting).unwrap_or_default();
     if raw.trim().is_empty() {
         return Ok(vec![]);
     }
@@ -296,7 +299,11 @@ struct Candidate {
 }
 
 impl TorBox {
-    async fn query(&self, endpoint: &str, params: &[(&str, String)]) -> Result<Value, StatusCode> {
+    pub(super) async fn query(
+        &self,
+        endpoint: &str,
+        params: &[(&str, String)],
+    ) -> Result<Value, StatusCode> {
         let res = self
             .http
             .get(self.endpoint(endpoint)?)
@@ -364,7 +371,7 @@ impl TorBox {
     }
 
     /// Asks in batches, because TorBox documents about 100 hashes per request.
-    async fn cached(
+    pub(crate) async fn cached(
         &self,
         hashes: &[String],
         files: bool,

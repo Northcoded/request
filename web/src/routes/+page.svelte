@@ -751,13 +751,16 @@
   let bayNotice = $state("");
   const listingId = (url: string) => url.split("#")[0].replace(/\/+$/, "");
   let directBay = $state(false);
+  let viaTorBox = $state(false);
   async function getListing(source: Listing, direct = false) {
     if (
       direct &&
       !window.confirm(
         "Download “" +
           source.title +
-          "” with qBittorrent? Confirm you have permission to download and seed this recording. The client may share it while downloading.",
+          (viaTorBox
+            ? "” with TorBox? Confirm you have permission to download this recording. TorBox may share it while it downloads."
+            : "” with qBittorrent? Confirm you have permission to download and seed this recording. The client may share it while downloading."),
       )
     )
       return;
@@ -985,7 +988,7 @@
       if (lookingAgain(job)) return "Looking for another recording";
       if (job.error?.startsWith("No progress")) return "Stalled";
       const label=({metadata:"Getting file details",queued:"Queued",stalled:"Stalled",stopped:"Stopped in qBittorrent",
-        checking:"Checking files",moving:"Moving files",allocating:"Preparing storage"} as Record<string,string>)[job.client_state??""];
+        cloud:"TorBox is downloading",copying:"Copying from TorBox",checking:"Checking files",moving:"Moving files",allocating:"Preparing storage"} as Record<string,string>)[job.client_state??""];
       if(label)return label;
       if(job.peer_position!=null && !job.speed)return "Waiting in line";
       if(!job.bytes_total || job.bytes_done==null)return "Waiting for progress";
@@ -1004,7 +1007,7 @@
     const parts:string[]=[];
     if(j.bytes_total && j.bytes_total>0 && j.bytes_done!=null){
       parts.push(Math.min(100,Math.floor(j.bytes_done*100/j.bytes_total))+"%",size(j.bytes_done)+" of "+size(j.bytes_total));
-    } else if(j.client_state==="metadata")parts.push("Waiting for qBittorrent to report the file size");
+    } else if(j.client_state==="metadata")parts.push("Waiting for "+(j.source==="TorBox"?"TorBox":"qBittorrent")+" to report the file size");
     else parts.push(j.bytes_done ? size(j.bytes_done)+" received" : "The download client hasn’t reported a size yet");
     if(j.peer_position!=null)parts.push("Queue position "+j.peer_position);
     if(j.seed_count!=null)parts.push(j.seed_count+" connected seed"+(j.seed_count===1?"":"s"));
@@ -1032,6 +1035,10 @@
       return job.state === "failed"
         ? "A service was unavailable for too long. Check its address and network connection, then restart."
         : "A service isn’t responding. Request will keep trying for up to a day.";
+    if (job.error === "TorBox isn’t responding" || job.error === "TorBox is busy")
+      return job.state === "failed"
+        ? "TorBox was unavailable for too long. Restart to continue."
+        : job.error+". Request will keep trying for up to a day.";
     if (job.error === "Awaiting Audiobookshelf indexing")
       return job.state === "failed"
         ? "Audiobookshelf never listed this book. The files are saved. Check its library folder, then restart."
@@ -1174,6 +1181,7 @@
         directSoul = items.some((i) => i.id === "soul-download" && i.discovery);
         bayEnabled = items.some((i) => i.id === "audiobookbay" && i.discovery);
         directBay = items.some((i) => i.id === "bay-download" && i.discovery);
+        viaTorBox = items.some((i) => i.id === "bay-torbox");
         if (selected === "Home" && !shelfVersion) void browse("trending");
       })
       .catch(() => {});
@@ -2609,7 +2617,7 @@
                     disabled={busy}
                     onclick={() => getListing(listing, true)}
                   >
-                    {busy ? "Checking listing…" : "Download via qBittorrent"}
+                    {busy ? "Checking listing…" : viaTorBox ? "Download via TorBox" : "Download via qBittorrent"}
                   </button>
                 </div>
               {:else}<small>
@@ -3051,7 +3059,7 @@
                 {bayEnabled ? "Search enabled" : "Search disabled"}
               </small><small>
                 {directBay
-                  ? "qBittorrent downloads enabled"
+                  ? viaTorBox ? "TorBox downloads enabled" : "qBittorrent downloads enabled"
                   : "Direct downloads disabled"}
               </small>
             </article>

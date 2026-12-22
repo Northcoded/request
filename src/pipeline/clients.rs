@@ -544,6 +544,9 @@ impl Clients {
             if j.key != format!("bay:{:x}", Sha256::digest(hash.as_bytes())) {
                 return Err(INVALID);
             }
+            if j.source.as_deref() == Some(cloud::NAME) {
+                return cloud::stop(db, j, hash).await;
+            }
             let data = self.qb_data("info", hash).await?;
             if let Some(t) = data
                 .as_array()

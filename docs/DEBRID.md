@@ -1,6 +1,6 @@
 # TorBox remote transfer foundation
 
-This first milestone is **experimental and disabled by default**. It enables authenticated, authorized remote torrent submission, status, file-link resolution and cancellation. It does NOT yet import audiobooks, generate Jellyfin .strm files, or support Usenet.
+This first milestone is **experimental and disabled by default**. It enables authenticated, authorized remote torrent submission, status, file-link resolution and cancellation. Audiobook import is a separate setting, described in [TorBox audiobooks](TORBOX-AUDIOBOOKS.md). It does NOT generate Jellyfin .strm files, or support Usenet.
 
 ## Configure
 
@@ -21,7 +21,7 @@ The TorBox request sets seed=3 (do not seed). No torrent search, public indexer 
 
 ## Not included yet
 
-TorBox Usenet, audiobook file download/validation/import, per-item Jellyfin playback tokens, STRM generation, video metadata, season verification, Jellyfin library refresh, dead-stream recovery and Keep offline are subsequent PRs. No completed media claim is made until those tests pass.
+TorBox Usenet, per-item Jellyfin playback tokens, STRM generation, video metadata, season verification, Jellyfin library refresh, dead-stream recovery and Keep offline are subsequent PRs. No completed media claim is made until those tests pass.
 
 ## Verify
 
