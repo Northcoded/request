@@ -183,8 +183,14 @@ impl TorBox {
             .await
             .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
         let data = Self::decode(response).await?;
-        let raw = data.as_str().ok_or(UPSTREAM)?;
-        let url = Url::parse(raw).map_err(|_| UPSTREAM)?;
+        let raw = data.as_str().ok_or_else(|| {
+            eprintln!("TorBox download link: response data is not a string");
+            UPSTREAM
+        })?;
+        let url = Url::parse(raw).map_err(|_| {
+            eprintln!("TorBox download link: invalid URL");
+            UPSTREAM
+        })?;
         if (!audio::fixture(&url)
             && (url.scheme() != "https"
                 || url.host_str().is_some_and(|h| h.parse::<IpAddr>().is_ok())))
@@ -194,6 +200,7 @@ impl TorBox {
             || raw.contains(&self.key)
             || url.query_pairs().any(|(_, v)| v.contains(&self.key))
         {
+            eprintln!("TorBox download link: URL rejected by security validation");
             return Err(UPSTREAM);
         }
         Ok(raw.into())
@@ -380,15 +387,25 @@ pub(crate) async fn resolve(
     }
     let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
     let client = TorBox::new()?;
-    let item = client.item(remote).await?;
+    let item = client.item(remote).await.map_err(|status| {
+        eprintln!("TorBox playback: transfer={id} remote={remote} stage=item_lookup status={status}");
+        status
+    })?;
     let known = item["download_present"] == true
         && item["files"]
             .as_array()
             .is_some_and(|fs| fs.iter().any(|f| f["id"].as_i64() == Some(file)));
     if !known {
+        eprintln!(
+            "TorBox playback: transfer={id} remote={remote} file={file} stage=file_unavailable"
+        );
         return Err(StatusCode::NOT_FOUND);
     }
-    Ok(Redirect::temporary(&client.file_link(remote, file).await?))
+    let link = client.file_link(remote, file).await.map_err(|status| {
+        eprintln!("TorBox playback: transfer={id} remote={remote} file={file} stage=download_link status={status}");
+        status
+    })?;
+    Ok(Redirect::temporary(&link))
 }
 pub(crate) async fn delete(
     State(db): State<SqlitePool>,
