@@ -42,7 +42,9 @@ This replaces the earlier oauth2-proxy stack. Its `request-auth` service and `RE
 
 For a trusted home network only, keep the OIDC settings in place. Set `REQUEST_AUTH=lan` and `REQUEST_LAN_HOST=192.168.1.2:8787` using your own private IPv4 address and published port. Bind the published port to that address, for example `192.168.1.2:8787:8787`. Use the direct HTTP URL with that exact host and port. Recreate the container after changes.
 
-Everyone who reaches this port can use all household controls, including transfer management. Allow only trusted clients at the host firewall. Never forward this port from the internet or proxy this mode. Container forwarding may rewrite the source IP. Request checks the socket peer, Host and Origin, rejects proxy headers and requires matching Origin for changes. Health checks, public icons and individually authorized playback URLs retain their existing exceptions. Invalid LAN configuration locks the app. The loopback-only off setting is unchanged.
+Everyone who reaches this port can use all household controls, including transfer management. Allow only trusted clients at the host firewall. Never forward this port from the internet. Container forwarding may rewrite the source IP. Request checks the socket peer, Host and Origin, rejects proxy headers and requires matching Origin for changes. Health checks, public icons and individually authorized playback URLs retain their existing exceptions. Invalid LAN configuration locks the app. The loopback-only off setting is unchanged.
+
+With the Pocket ID settings complete, `https://YOUR-REQUEST-HOST` works at the same time and asks people to sign in. Only direct requests to the LAN address skip sign-in. Anything that arrives through a proxy has to sign in, whatever address it claims.
 
 Remove both LAN settings and recreate the container to restore Pocket ID. No data migration or credential deletion is required.
 

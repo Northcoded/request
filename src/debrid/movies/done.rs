@@ -25,15 +25,22 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
     .await
     .map_err(|_| DB)?;
     let finales = finale::list(&db).await?;
+    let offered = watched::offered(&db).await?;
+    let offer = |kind: &str, id: i64| offered.contains(&(kind.to_owned(), id));
+    let art = |item: &Option<String>| {
+        item.as_ref()
+            .map(|id| format!("/api/v1/cinema/art/{id}/Primary"))
+    };
     Ok(Json(
         movies
             .into_iter()
             .map(|(id, title, key, year, state, item)| {
-                json!({"kind":"movie","id":id,"title":title,"key":key,"year":year,"state":state,"link":link(item)})
+                json!({"kind":"movie","id":id,"title":title,"key":key,"year":year,"state":state,
+                    "watched":offer("movie", id),"art":art(&item),"link":link(item)})
             })
             .chain(shows.into_iter().map(|(id, title, tmdb, season, state, item)| {
                 json!({"kind":"season","id":id,"title":title,"tmdb":tmdb.to_string(),"season":season,
-                    "state":state,"link":link(item)})
+                    "state":state,"watched":offer("season", id),"art":art(&item),"link":link(item)})
             }))
             .chain(finales)
             .collect(),
@@ -76,6 +83,7 @@ pub(crate) async fn finish(
             "Nothing was removed. Its file in the streams folder isn't the one Request wrote.",
         ));
     }
+    watched::forget(&db, &kind, id).await;
     let shared: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM stream_movies WHERE transfer_id=?1 AND state NOT IN ('removed','failed')
          UNION ALL SELECT 1 FROM stream_seasons WHERE transfer_id=?1 AND state NOT IN ('removed','failed'))",

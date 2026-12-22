@@ -14,6 +14,7 @@ Each device chooses for itself: only what was asked for there, or everything in 
 
 - **Ready:** the title, year or episode count, and quality. Android and desktop browsers also show the artwork and a **Play now** button that opens Jellyfin. Apple devices show the text only.
 - **Needs a hand:** something stopped the request, with the reason.
+- **Finished with…?** a movie or season Request added has been watched. See [Done watching](TV-SEASONS.md#request-asks-when-youve-finished).
 
 Tapping it opens that title in Request. Nothing is sent to someone who is watching it finish on the page.
 

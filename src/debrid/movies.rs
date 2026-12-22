@@ -3,6 +3,7 @@ pub(crate) mod done;
 pub(crate) mod finale;
 pub(crate) mod follow;
 pub(crate) mod shows;
+pub(crate) mod watched;
 use super::*;
 use crate::{
     prowlarr::{

@@ -9,6 +9,7 @@
   import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
+  import Finished from './Finished.svelte';
   import TopBar from './TopBar.svelte';
   import CinemaSettings from './CinemaSettings.svelte';
   import { push, turnOn, deviceHeader } from './push';
@@ -370,7 +371,7 @@
     503:'Check your movie sources, Jellyfin and streaming paths.'
   };
   // What Request itself put in Jellyfin, so it can also clear it out again.
-  type Watching = {poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale';id:number;title:string;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null};
+  type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale';id:number;title:string;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null};
   let watching=$state.raw<Watching[]>([]), season=$state(1);
   const movieKey=(t:string)=>t.replace(/[^a-z0-9]/gi,'').toLowerCase();
   async function loadWatching(){
@@ -382,6 +383,7 @@
   const finale=(i:Item)=>watching.find(w=>w.kind==='finale'&&w.tmdb===i.tmdb&&w.season===season);
   const mine=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='season'&&w.tmdb===i.tmdb&&w.season===season)
     :i.kind==='movie'?watching.find(w=>w.kind==='movie'&&w.year===i.year&&w.key===movieKey(i.title)):undefined;
+  const finished=$derived(watching.filter(w=>w.watched));
   const finales=$derived(watching.filter(w=>w.kind==='finale').map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
   const readySeasons=$derived(watching.filter(w=>w.kind==='season'&&w.tmdb===focused?.tmdb&&w.state==='available').map(w=>w.season??0));
   // Open on the season being watched, or else the first one.
@@ -393,6 +395,8 @@
   let wantSeason=0;
   async function openFrom(address:string){
     const asked=new URL(address,location.origin).searchParams;
+    if(asked.get('open')==='finished'){await loadWatching();if(tab!=='Home'||focused||query)switchTo('Home');
+      setTimeout(()=>screen?.querySelector('.finished')?.scrollIntoView({block:'center',behavior:'smooth'}),600);return}
     const [,kind,tmdb]=/^(movie|tv)\/(\d{1,9})$/.exec(asked.get('open')??'')??[];
     if(!kind)return;
     wantSeason=Number(asked.get('season'))||0;
@@ -426,6 +430,15 @@
     requests[key]={busy:false,message,cleared:true};
     clearing=false;
   }
+  /** Takes a title Request removed off the page too. */
+  function dropped(w:{kind:string;id:number;link:string|null},also?:string){
+    watching=watching.filter(x=>x.kind!==w.kind||x.id!==w.id);
+    if(w.kind!=='movie')return;
+    const gone=(x:{link?:string})=>!!x.link&&(x.link===w.link||x.link===also);
+    library=library.filter(x=>!gone(x));
+    jellyLinks=new Map([...jellyLinks].filter(([,link])=>!gone({link})));
+    if(focused)focused={...focused,link:undefined};
+  }
   async function done(i:Item,w:Watching){
     if(clearing)return;
     clearing=true;
@@ -436,13 +449,7 @@
       const answer=await r.json().catch(()=>null);
       message=answer?.message||(r.status===423?messages[423]:'Nothing was removed. Try again shortly.');
       if(r.ok){
-        watching=watching.filter(x=>x!==w);
-        if(w.kind==='movie'){
-          const gone=(x:{link?:string})=>!!x.link&&(x.link===w.link||x.link===i.link);
-          library=library.filter(x=>!gone(x));
-          jellyLinks=new Map([...jellyLinks].filter(([,link])=>!gone({link})));
-          if(focused)focused={...focused,link:undefined};
-        }
+        dropped(w,i.link);
       }
     }catch{/* The message already says so. */}
     requests[key]={busy:false,message,cleared:!watching.includes(w)};
@@ -603,6 +610,7 @@
       </div>
     </div>
   {/if}
+  {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false}:w)}}/>{/if}
   {#if reading||focused?.kind==='book'}<div class="fninfo"><button class="fnaction" onclick={()=>leave('Home')}>Browse audiobooks →</button></div>{/if}
   {#if !persisted||warning||availabilityWarning||problem}
     <div class="fninfo" role="status">
