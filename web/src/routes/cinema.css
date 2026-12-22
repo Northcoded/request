@@ -29,11 +29,11 @@
 .fn.lit .fnscene:not(.portrait){-webkit-mask:linear-gradient(0deg,transparent,#000 46%),linear-gradient(90deg,transparent,#0001 9%,#0003 19%,#0006 30%,#000a 42%,#000d 53%,#000 66%);-webkit-mask-composite:source-in;mask:linear-gradient(0deg,transparent,#000 46%) intersect,linear-gradient(90deg,transparent,#0001 9%,#0003 19%,#0006 30%,#000a 42%,#000d 53%,#000 66%)}
 .fn.lit .fnhero.full{min-height:clamp(620px,50vw,900px);margin-bottom:clamp(20px,3vw,50px)}
 .fn.lit .fncopy{width:min(66%,900px)}
-.fnhero.full h1{position:relative;display:grid;align-content:end;min-height:clamp(104px,10vw,180px)}
-.fnhero.full h1 img{position:absolute;left:.075em;top:0;width:calc(100% - .075em);height:100%;object-fit:contain;object-position:0 100%;filter:drop-shadow(0 4px 18px #0008);animation:lettering .5s ease}
-.fnhero.full h1 img[hidden]{display:block;opacity:0}
-.fnhero.full h1 img.ink{filter:brightness(0) invert(1) drop-shadow(0 4px 18px #0008)}
-.fnhero.full h1.lettered span{opacity:0}
+.fnhero.titled h1{position:relative;display:grid;align-content:end;min-height:clamp(104px,10vw,180px)}
+.fnhero.titled h1 img{position:absolute;left:.075em;top:0;width:calc(100% - .075em);height:100%;object-fit:contain;object-position:0 100%;filter:drop-shadow(0 4px 18px #0008);animation:lettering .5s ease}
+.fnhero.titled h1 img[hidden]{display:block;opacity:0}
+.fnhero.titled h1 img.ink{filter:brightness(0) invert(1) drop-shadow(0 4px 18px #0008)}
+.fnhero.titled h1.lettered span{opacity:0}
 @keyframes lettering{from{opacity:0}}
 .fn .fnline{font:italic 500 clamp(17px,1.35vw,23px)/1.35 var(--face);min-height:1.35em;margin:0 0 10px}
 .fn .fnline.none{display:none}
@@ -101,6 +101,6 @@
 .fn.lit .fncopy{width:100%;padding-top:215px}
 .fn.lit .fnscene:not(.portrait){height:340px;-webkit-mask:linear-gradient(0deg,transparent,#000 62%);mask:linear-gradient(0deg,transparent,#000 62%)}
 .fn.lit .fnhero.full{min-height:0;margin-bottom:10px}
-.fnhero.full h1{min-height:92px}
+.fnhero.titled h1{min-height:92px}
 }
 @media(prefers-reduced-motion:no-preference){.fnrail{scroll-behavior:smooth}}

@@ -220,6 +220,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.route("**/api/v1/cinema/title/movie/*", lambda r:r.fulfill(json=dict(tagline="A tagline",minutes=109,seasons=None,
             genres=["Horror"],certificate="14A",makers=["Some Director"],score=8.4,votes=900,imdb="tt0054215",related=[birds],
             trailer=dict(key="aaaaaaaaaaa",name="Trailer"),
+            logo=dict(src="https://image.tmdb.org/t/p/original/lettering.png",ratio=4),
             stills=[dict(small="https://image.tmdb.org/t/p/w780/%d.jpg"%n,large="https://image.tmdb.org/t/p/w1280/%d.jpg"%n) for n in range(4)],
             reels=[dict(key="aaaaaaaaaaa",name="Main trailer",kind="Trailer"),dict(key="bbbbbbbbbbb",name="On the set",kind="Behind the Scenes")],
             crew=[dict(id=8,name="Some Editor",jobs="Editing")],collection=dict(id=9,name="Special Collection"),
@@ -232,6 +233,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.reload(wait_until="domcontentloaded")
         link.wait_for()
         click("Movies")
+        # The tab's banner carries the film's own lettering too.
+        ui.locator(".fnhero.titled h1 img[src$='/lettering.png']").first.wait_for(state="attached")
         ui.locator(".fntile").filter(has_text="Friday special").first.click()
         scores = ui.get_by_label("Ratings")
         scores.get_by_text("Rotten Tomatoes").wait_for()

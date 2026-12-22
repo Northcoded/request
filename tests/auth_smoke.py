@@ -174,7 +174,7 @@ with tempfile.TemporaryDirectory() as directory:
     routes = sorted({re.sub(r"\{\w+\}", "1", r) for r in re.findall(r'"(/[a-z][^"]*)"', source)} - {"/healthz", "/readyz", "/api"})
     assert len(routes) > 35, routes
     built = sorted("/" + str(p.relative_to("web/build")) for p in Path("web/build").rglob("*") if p.is_file())
-    public = {"/request.webmanifest", "/request-192.png", "/request-512.png", "/request-icon.svg", "/request-badge.png"}
+    public = {"/request.webmanifest", "/request-192.png", "/request-512.png", "/request-icon.svg", "/request-badge.png", "/request-worker.js"}
     assert public < set(built), "Build the web app first"
     others = ["/", "/index.html", "/nothing", "/api/nothing", "//api/v1/queue", "/healthz/", "/healthz/../api/v1/queue",
               "/%61pi/v1/queue", "/auth/other", "/request-icon.svg/../index.html"]
@@ -209,9 +209,24 @@ with tempfile.TemporaryDirectory() as directory:
         # Anything that came through a proxy signs in, whatever address it claims.
         assert at_home(**{"X-Forwarded-For": "192.168.1.9"})[0] == 303
         assert at_home("/api/v1/queue", **{"X-Forwarded-For": "192.168.1.9", "Sec-Fetch-Mode": "cors"})[0] == 401
+        # Firefox marks a page load that came through a service worker like this. It still goes to sign-in.
+        assert at_home(Host="request.example", Accept="text/html,*/*;q=0.8", **{"Sec-Fetch-Mode": "same-origin"})[0] == 303
+        assert at_home(Host="request.example", Accept="*/*", **{"Sec-Fetch-Mode": "same-origin"})[0] == 401
+        assert "addEventListener(\"fetch\"" not in call("/request-worker.js")[2]
         locked()
         jar, _ = sign_in()
         assert "parent@example.com" in call("/api/v1/me", cookies=jar)[2].lower()
+        stop()
+        # The public name can be opened to people at home. Visitors from elsewhere still sign in.
+        home = dict(Host="request.example", **{"X-Forwarded-For": "192.168.1.9", "X-Forwarded-Proto": "https"})
+        process = launch(REQUEST_AUTH="lan", REQUEST_LAN_HOST=lan, REQUEST_PUBLIC_URL="https://request.example",
+                         REQUEST_LAN_PUBLIC_URL_OPEN="true")
+        assert at_home(**home)[0] == 200 and at_home("/api/v1/me", **home) == (200, "null")
+        assert at_home(**dict(home, **{"X-Forwarded-For": "203.0.113.5"}))[0] == 303
+        assert at_home(Host="request.example")[0] == 303 and at_home()[0] == 200
+        stop()
+        process = launch(REQUEST_AUTH="lan", REQUEST_LAN_HOST=lan, REQUEST_PUBLIC_URL="https://request.example")
+        assert at_home(**home)[0] == 303
         stop()
         process = launch(REQUEST_AUTH="lan", REQUEST_LAN_HOST=lan, REQUEST_OIDC_CLIENT_SECRET="")
         locked(403)

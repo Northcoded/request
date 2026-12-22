@@ -337,7 +337,21 @@
   });
   // The film's own lettering takes the place of ours, in the same space. Black lettering is turned white.
   let lettering=$state<''|'art'|'ink'>('');
-  $effect(()=>{void subject;lettering=''});
+  // The banner of each tab gets it too, not only a title's own page.
+  const bannerKey=$derived(canDetail(spotlight)&&!(store&&!focused)?spotlight.kind+'/'+spotlight.tmdb:'');
+  let logo=$state.raw<Info['logo']>();
+  $effect(()=>{
+    const key=bannerKey;
+    let current=true;
+    if(!key)logo=undefined;
+    else{
+      const [kind,tmdb]=key.split('/');
+      loadInfo({kind,tmdb}).then(v=>{if(current)logo=v.logo},()=>{if(current)logo=undefined});
+    }
+    return ()=>{current=false};
+  });
+  const logoSrc=$derived(logo?.src);
+  $effect(()=>{void logoSrc;lettering=''});
   function letter(img:HTMLImageElement){
     let dark=false;
     try{
@@ -520,7 +534,7 @@
   {:else}
     {@const i=spotlight}
     {@const shop=store&&!focused}
-    <div class="fnhero" class:shop class:paper={i?.kind==='book'} class:full={!!subject}>
+    <div class="fnhero" class:shop class:paper={i?.kind==='book'} class:full={!!subject} class:titled={!!bannerKey}>
       {#if shop||!i}
         <img class="fnscene" src="/friday-night.webp" alt=""/>
       {:else if i.backdrop||i.poster}
@@ -539,7 +553,7 @@
         {:else if i}
           <small class:quiet={!!subject&&!i.link}>{subject&&i.link?'':i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?(subject?'In Jellyfin':' · In Jellyfin'):''}</small>
           <h1 id="friday-title" tabindex="-1" class:lettered={!!lettering}><span>{i.title}</span>
-            {#if subject&&info?.logo}{#key info.logo.src}<img src={info.logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" class:ink={lettering==='ink'} hidden={!lettering} onload={e=>letter(e.currentTarget as HTMLImageElement)}/>{/key}{/if}</h1>
+            {#if bannerKey&&logo}{#key logo.src}<img src={logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" class:ink={lettering==='ink'} hidden={!lettering} onload={e=>letter(e.currentTarget as HTMLImageElement)}/>{/key}{/if}</h1>
           {#if subject}
             <p class="fnline" class:none={info&&!info.tagline}>{info?.tagline??''}</p>
             <p class="fnfacts">{[i.year,info?.certificate,info?.seasons?info.seasons+(info.seasons===1?' season':' seasons'):'',(info?.minutes||i.minutes)?runtime(info?.minutes||i.minutes||0):'',(info?.genres.length?info.genres:i.genres||[]).slice(0,3).join(', ')].filter(Boolean).join('  ·  ')}</p>
