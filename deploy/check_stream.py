@@ -1,4 +1,4 @@
-"""Verify a Request STRM with two bounded byte reads. Never display signed URLs."""
+"""Verify a Request STRM with two bounded byte reads. Never displays the stream address."""
 import argparse
 import http.client
 import re
@@ -16,27 +16,17 @@ def check(condition, message):
         raise CheckError(message)
 
 
-def fetch(url, start, cdn):
+def fetch(url, start):
     parts = urlsplit(url)
     check(parts.scheme in ("http", "https") and parts.hostname and
           parts.username is None and not parts.fragment, "Invalid URL")
-    if cdn:
-        check(parts.scheme == "https" and parts.port in (None, 443)
-              and re.fullmatch(r"(?:[a-z0-9-]+\.)+torbox\.app", parts.hostname),
-              "Unexpected CDN destination, stopped before contacting it")
     client = (http.client.HTTPSConnection if parts.scheme == "https"
               else http.client.HTTPConnection)
-    conn = client(parts.hostname, parts.port, timeout=12)
+    conn = client(parts.hostname, parts.port, timeout=60)
     try:
-        target = parts.path + ("?" + parts.query if parts.query else "")
-        conn.request("GET", target, headers={"Range": f"bytes={start}-{start + 1023}",
-                                            "Accept-Encoding": "identity"})
+        conn.request("GET", parts.path, headers={"Range": f"bytes={start}-{start + 1023}",
+                                                 "Accept-Encoding": "identity"})
         response = conn.getresponse()
-        if not cdn:
-            check(response.status == 307, f"Expected Request redirect, got HTTP {response.status}")
-            location = response.getheader("Location")
-            check(location, "Missing redirect destination")
-            return location
         check(response.status == 206, f"Expected partial content, got HTTP {response.status}")
         match = re.fullmatch(rf"bytes {start}-{start + 1023}/([0-9]+)",
                              response.getheader("Content-Range", ""))
@@ -54,11 +44,9 @@ def probe(base, path):
     prefix = base.rstrip("/") + "/stream/"
     check(url.startswith(prefix) and re.fullmatch(r"[A-Za-z0-9_-]{43}", url[len(prefix):]),
           "File does not point to this Request stream endpoint")
-    def read_at(offset):
-        return fetch(fetch(url, offset, False), offset, True)
-    total = read_at(0)
+    total = fetch(url, 0)
     check(total >= 2048, "File too small for two ranges")
-    check(read_at(total - 1024) == total, "File size changed across requests")
+    check(fetch(url, total - 1024) == total, "File size changed across requests")
     return total
 
 

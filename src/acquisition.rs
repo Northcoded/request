@@ -277,7 +277,9 @@ pub(crate) async fn insert_book(
     book: Option<(String, String)>,
 ) -> Api<Row> {
     let (provider, key) = if input.key.starts_with("bay:")
-        && pin.as_ref().is_some_and(|(fp, _)| fp.starts_with("bt:"))
+        && pin
+            .as_ref()
+            .is_some_and(|(fp, _)| fp.starts_with("bt:") || fp.starts_with("nz:"))
     {
         ("audiobookbay", input.key.as_str())
     } else if input.key.starts_with("soul:") && pin.as_ref().is_some_and(|(fp, _)| fp == &input.key)

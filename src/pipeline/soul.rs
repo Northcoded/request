@@ -683,22 +683,21 @@ async fn from_prowlarr(db: &SqlitePool, wish: &Wish, responded: &mut bool) -> Pi
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
     *responded |= found.reports.iter().any(|r| r.trouble.is_none());
-    let mut rows: Vec<_> = found
+    let m4b = |title: &str| words(title).split(' ').any(|w| w == "m4b");
+    let (mut torrents, mut posts): (Vec<_>, Vec<_>) = found
         .releases
         .into_iter()
         .filter(|r| {
-            r.torrent
-                && matches_book(&r.title, "", &wish.title, &wish.author)
+            matches_book(&r.title, "", &wish.title, &wish.author)
                 && !words(&r.title)
                     .split(' ')
                     .any(|w| matches!(w, "abridged" | "excerpt" | "incomplete" | "sample"))
         })
-        .collect();
-    let m4b = |title: &str| words(title).split(' ').any(|w| w == "m4b");
-    rows.sort_by_key(|r| std::cmp::Reverse((m4b(&r.title), r.seeders)));
-    rows.truncate(5);
+        .partition(|r| r.torrent);
+    torrents.sort_by_key(|r| std::cmp::Reverse((m4b(&r.title), r.seeders)));
+    torrents.truncate(5);
     let mut hashes = Vec::new();
-    for r in &rows {
+    for r in &torrents {
         let hash = match &r.hash {
             Some(h) => Some(h.clone()),
             None => client.resolve(r).await.map(|t| t.hash),
@@ -707,33 +706,46 @@ async fn from_prowlarr(db: &SqlitePool, wish: &Wish, responded: &mut bool) -> Pi
             hashes.push(h);
         }
     }
-    if hashes.is_empty() {
-        return Ok(None);
+    let held = if hashes.is_empty() {
+        Default::default()
+    } else {
+        crate::debrid::TorBox::new()?
+            .cached(&hashes, false)
+            .await
+            .unwrap_or_default()
+    };
+    // Ready now, then Usenet, which does not depend on anyone sharing, then other torrents.
+    let (now, later): (Vec<_>, Vec<_>) = hashes.into_iter().partition(|h| held.contains_key(h));
+    let mut picks: Vec<String> = now.iter().map(|h| format!("bt:{h}")).collect();
+    if crate::debrid::usenet::available() {
+        posts.sort_by_key(|r| std::cmp::Reverse((m4b(&r.title), r.grabs)));
+        for r in posts.iter().take(2) {
+            if let Some(id) = crate::debrid::usenet::remember(db, r).await? {
+                picks.push(format!("nz:{id}"));
+            }
+        }
     }
-    let held = crate::debrid::TorBox::new()?
-        .cached(&hashes, false)
-        .await
-        .unwrap_or_default();
-    hashes.sort_by_key(|h| !held.contains_key(h));
-    let hash = &hashes[0];
-    let key = |hash: &str| format!("bay:{:x}", Sha256::digest(hash.as_bytes()));
+    picks.extend(later.iter().map(|h| format!("bt:{h}")));
+    let Some(first) = picks.first().cloned() else {
+        return Ok(None);
+    };
+    let key = |fp: &str| format!("bay:{:x}", Sha256::digest(&fp.as_bytes()[3..]));
     let title = wish.book.as_ref().map(|b| b.0.clone()).unwrap_or_default();
     let row = acquisition::insert_book(
         db,
         acquisition::NewRequest {
-            key: key(hash),
+            key: key(&first),
             title,
         },
-        Some((format!("bt:{hash}"), String::new())),
+        Some((first.clone(), String::new())),
         wish.book.clone(),
     )
     .await?;
     if env("ENABLE_SOURCE_FALLBACK") == "true"
-        && let Some(next) = hashes.get(1)
+        && let Some(next) = picks.get(1)
     {
-        let fp = format!("bt:{next}");
         sqlx::query("INSERT OR IGNORE INTO book_alternatives(job_id,priority,source_id,transfer_key) SELECT id,0,?,? FROM acquisition_jobs WHERE one_click=1 AND id=? AND fingerprint=? AND state IN ('requested','queued','transferring')")
-            .bind(&fp).bind(key(next)).bind(row.0.job_id).bind(format!("bt:{hash}")).execute(db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
+            .bind(next).bind(key(next)).bind(row.0.job_id).bind(&first).execute(db).await.map_err(|_|StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     Ok(Some(row))
 }
@@ -748,7 +760,7 @@ fn soulseek_backups(db: SqlitePool, engine: Arc<discovery::Engine>, wish: Wish, 
                 .await
                 .ok()
                 .flatten();
-        if let Some(main) = main.filter(|f| f.starts_with("bt:"))
+        if let Some(main) = main.filter(|f| f.starts_with("bt:") || f.starts_with("nz:"))
             && let Some(matches) = folders(&engine, &wish).await
         {
             // Another matching torrent keeps priority 0.

@@ -1,7 +1,7 @@
 <script lang="ts" module>
   export type Choice = {
     name:string; source:string; quality:string; size:number;
-    seeders:number|null; matched:string; cached:boolean; checked:boolean;
+    seeders:number|null; matched:string; cached:boolean; checked:boolean; via?:string;
   };
 </script>
 <script lang="ts">
@@ -9,7 +9,7 @@
     {choice?:Choice;next?:Choice;notes?:string[];replaceable?:boolean;busy?:boolean;ontry:()=>void}=$props();
   let sure=$state(false);
   const gb=(n:number)=>n>0?(n/1e9).toFixed(1)+' GB':'';
-  const facts=(c:Choice)=>[c.quality,gb(c.size),c.cached?'cached':'not cached'].filter(Boolean).join(' · ');
+  const facts=(c:Choice)=>[c.quality,gb(c.size),c.via==='usenet'?'Usenet':c.cached?'cached':'not cached'].filter(Boolean).join(' · ');
 </script>
 {#if choice||next||replaceable||notes.length}
   <div class="why">
@@ -19,7 +19,7 @@
         <summary>Why this copy</summary>
         <ul>
           <li>Matched by {choice.matched.replace(/^[A-Z](?=[a-z])/,c=>c.toLowerCase())}</li>
-          <li>{choice.checked?'File list checked: one full-length video, no programs':'File list wasn’t available before it was added'}</li>
+          <li>{choice.via==='usenet'?'TorBox downloads it from Usenet first. Its files are checked before it reaches Jellyfin':choice.checked?'File list checked: one full-length video, no programs':'File list wasn’t available before it was added'}</li>
           {#if choice.seeders!=null}<li>{choice.seeders} {choice.seeders===1?'person was':'people were'} sharing it</li>{/if}
           <li class="name">{choice.name}</li>
         </ul>

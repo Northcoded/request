@@ -82,7 +82,10 @@ pub(super) fn fixture(url: &Url) -> bool {
 
 /// Opens an address TorBox gave us. Resolves it once, refuses private networks and connects
 /// only to the addresses that were checked. Every redirect is checked the same way.
-async fn open(mut url: Url, offset: u64) -> Result<reqwest::Response, StatusCode> {
+pub(super) async fn open(
+    mut url: Url,
+    range: Option<String>,
+) -> Result<reqwest::Response, StatusCode> {
     for _ in 0..4 {
         let mut client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -112,11 +115,14 @@ async fn open(mut url: Url, offset: u64) -> Result<reqwest::Response, StatusCode
             }
             client = client.resolve_to_addrs(&host, &found);
         }
-        let response = client
+        let mut request = client
             .build()
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .get(url.clone())
-            .header("Range", format!("bytes={offset}-"))
+            .get(url.clone());
+        if let Some(range) = &range {
+            request = request.header("Range", range);
+        }
+        let response = request
             .send()
             .await
             .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
@@ -168,11 +174,11 @@ impl TorBox {
         }
         Ok(None)
     }
-    pub(crate) async fn watch(&self, id: i64) -> Result<Remote, StatusCode> {
-        Ok(remote(&self.item(id).await?))
+    pub(crate) async fn watch(&self, kind: Kind, id: i64) -> Result<Remote, StatusCode> {
+        Ok(remote(&self.item(kind, id).await?))
     }
-    pub(crate) async fn forget(&self, id: i64) -> Result<(), StatusCode> {
-        match self.remove(id).await {
+    pub(crate) async fn forget(&self, kind: Kind, id: i64) -> Result<(), StatusCode> {
+        match self.remove(kind, id).await {
             Err(StatusCode::NOT_FOUND) => Ok(()),
             other => other,
         }
@@ -180,13 +186,14 @@ impl TorBox {
     /// Reads one file from `offset`. The caller checks length and stops at its own limit.
     pub(crate) async fn read_file(
         &self,
+        kind: Kind,
         id: i64,
         file: i64,
         offset: u64,
         size: u64,
     ) -> Result<reqwest::Response, StatusCode> {
-        let url = Url::parse(&self.file_link(id, file).await?).map_err(|_| UPSTREAM)?;
-        let response = open(url, offset).await?;
+        let url = Url::parse(&self.file_link(kind, id, file).await?).map_err(|_| UPSTREAM)?;
+        let response = open(url, Some(format!("bytes={offset}-"))).await?;
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
             return Err(StatusCode::GATEWAY_TIMEOUT);
@@ -246,7 +253,7 @@ mod tests {
             "https://localhost/a",
             "https://u:p@example.com/a",
         ] {
-            assert!(open(Url::parse(bad).unwrap(), 0).await.is_err(), "{bad}");
+            assert!(open(Url::parse(bad).unwrap(), None).await.is_err(), "{bad}");
         }
     }
     #[test]

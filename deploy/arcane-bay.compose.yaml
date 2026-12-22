@@ -1,7 +1,7 @@
 # Single Request instance behind Pocket ID sign-in. Keep the existing project and data volume.
 services:
   request:
-    image: ghcr.io/nickmackenzie1/request:stable
+    image: ghcr.io/northcoded/request:stable
     container_name: request
     restart: unless-stopped
     dns:
@@ -32,6 +32,7 @@ services:
       REQUEST_ENABLE_TORBOX: "${ENABLE_TORBOX:-false}"
       REQUEST_ENABLE_TORBOX_AUDIOBOOKS: "${ENABLE_TORBOX_AUDIOBOOKS:-false}"
       REQUEST_TORBOX_API_KEY: "${TORBOX_API_KEY:-}"
+      REQUEST_ENABLE_TORBOX_USENET: "${ENABLE_TORBOX_USENET:-false}"
       REQUEST_AUDIOBOOK_INDEXERS: "${AUDIOBOOK_INDEXERS:-}"
       REQUEST_INBOX: /inbox
       REQUEST_STAGING_DIR: /output/.staging

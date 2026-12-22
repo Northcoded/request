@@ -1,5 +1,6 @@
 """Prowlarr search end to end: slow, failing, limited and lying indexers. Loopback fixtures only."""
 import hashlib
+import fake_cdn
 import json
 import os
 import socket
@@ -65,6 +66,9 @@ CACHE = {
 }
 
 
+jelly_down = []
+
+
 class Quiet(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -127,6 +131,8 @@ def results(n, q):
                 row(4, "Refused.Film.2024.720p", "refused second", 3 * GB)]
     if n == 4 and q == "again film 2024":
         return [row(4, "Again.Film.2024.1080p", "again")]
+    if n == 9 and q == "guarded film 2024":
+        return [row(9, "Guarded.Film.2024.1080p", downloadUrl=link(9, "good")), row(9, "Guarded.Film.2024.720p", downloadUrl=link(9, "fake"))]
     if n == 4 and q == "many":
         return [dict(row(4, "Many M4B", "book", 5 * 10**8)), dict(row(4, "Many.exe", "bookfake", 5 * 10**8))]
     return []
@@ -150,7 +156,7 @@ class Prowlarr(Quiet):
                         movieSearchParams=params, categories=[dict(id=2000), dict(id=3000, subCategories=[dict(id=3030)])])), **more)
             return self.reply([one(1, "Good", ("q", "tmdbId", "imdbId")), one(2, "Slow"), one(3, "Failing"),
                                one(4, "Plain"), one(5, "Limited"), one(6, "Paused"), one(7, "Unapproved"),
-                               one(8, "Disabled", enable=False)])
+                               one(8, "Disabled", enable=False), one(9, "Private", privacy="private")])
         if url.path == "/api/v1/search":
             n = int(q["indexerIds"])
             with lock:
@@ -174,7 +180,11 @@ class Services(Quiet):
     """TorBox, Jellyfin and one extra audiobook source."""
     def do_GET(self):
         url, q = urlsplit(self.path), {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        if fake_cdn.serve(self):
+            return
         if url.path == "/Items":
+            if jelly_down:
+                return self.reply({}, 503)
             rows = [dict(Name=f.stem, Id="%032x" % (i + 1), Type="Movie", Path=str(f)) for i, f in enumerate(sorted(root.glob("*/*.strm")))]
             if "SearchTerm" in q or "searchTerm" in q:
                 rows = []
@@ -184,7 +194,7 @@ class Services(Quiet):
         if url.path == "/torznab":
             return self.reply(b"<rss><channel><item><title>Many MP3</title></item></channel></rss>")
         if url.path.endswith("/requestdl"):
-            return self.reply(dict(success=True, data="https://media.example.test/temporary"))
+            return self.reply(dict(success=True, data=fake_cdn.link(self.server.server_port, "torbox-key")))
         if url.path.endswith("/checkcached"):
             hashes = q["hash"].split(",")
             assert len(hashes) == len(set(hashes)) <= 100
@@ -250,7 +260,7 @@ with tempfile.TemporaryDirectory() as tmp:
                REQUEST_STREAM_MOVIES_DIR=str(root), REQUEST_JELLYFIN_MOVIES_PATH=str(root),
                REQUEST_STREAM_BASE_URL=base, REQUEST_JELLYFIN_URL=host, REQUEST_JELLYFIN_API_KEY="jelly",
                REQUEST_TORZNAB_URL=host + "/torznab", REQUEST_TORZNAB_API_KEY="t",
-               REQUEST_MOVIE_INDEXERS="1,2,3,4,5,6,8", REQUEST_PROWLARR_API_KEY=KEY,
+               REQUEST_MOVIE_INDEXERS="1,2,3,4,5,6,8,9", REQUEST_PROWLARR_API_KEY=KEY,
                REQUEST_PROWLARR_URL="http://127.0.0.1:%d" % prowlarr.server_port)
     for name in ("CINEMA", "MOVIE_REQUESTS", "TORBOX", "STREAM_POC"):
         env["REQUEST_ENABLE_" + name] = "true"
@@ -285,7 +295,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(copies) == 1 and copies[0].name.startswith("request-schema18-") and copies[0].stat().st_mode & 0o77 == 0
         old, new = sqlite3.connect(copies[0]), sqlite3.connect(data / "request.db")
         assert old.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "18"
-        assert new.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "19"
+        assert new.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "20"
         assert all(c.execute("SELECT count(*) FROM debrid_transfers WHERE title='Kept'").fetchone()[0] == 1 for c in (old, new))
 
         # One slow, one failing, one paused and one limited indexer do not stop the good ones.
@@ -300,10 +310,23 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (pick["quality"], pick["source"], pick["matched"], pick["checked"]) == ("1080p", "Good", "Movie ID, title and year", True)
         notes = " ".join(found["notes"])
         assert all(n in notes for n in ("Slow", "Failing", "Limited", "Paused")) and "Good" not in notes, notes
-        assert {s[0] for s in searches} == {1, 2, 3, 4, 5}
+        assert {s[0] for s in searches} == {1, 2, 3, 4, 5, 9}
         assert [s for s in searches if s[0] == 1] == [(1, "movie", "{TmdbId:7}", "2000")]
         assert sum(s[0] == 5 for s in searches) == 1, "A rate limit must not be retried"
         assert not downloads, "No torrent files are needed when a cached hash wins"
+
+        # Jellyfin being down is not the copy's fault, so no other copy is pushed.
+        jelly_down.append(1)
+        lost = movie("Garden Film", 409, tmdb=7, poll=True)
+        assert "Jellyfin didn't answer" in lost["message"] and not lost.get("replaceable") and not lost.get("next"), lost
+        jelly_down.clear()
+        # TorBox refusing the file is, and it recovers by itself.
+        fake_cdn.broken.append(1)
+        lost = movie("Garden Film", 502, tmdb=7, poll=True)
+        assert "TorBox isn't sending" in lost["message"] and lost["replaceable"] and lost["next"], lost
+        assert "torbox-key" not in str(lost)
+        fake_cdn.broken.clear()
+        assert movie("Garden Film", tmdb=7, poll=True)["state"] == "available"
 
         # The person rejects it. The next one replaces it, without new searches or a return to the first.
         before = len(searches)
@@ -321,6 +344,13 @@ with tempfile.TemporaryDirectory() as tmp:
         assert found["choice"]["name"].endswith(".C") and "good" in downloads
         assert movie("Magnet Film")["choice"]["name"].endswith(".B") and submits[-1] == h("magnet")
         assert "away" in downloads and not outside, "A redirect was followed"
+
+        # Private trackers are searched, but their torrent files are left alone. Asking again reuses the answer.
+        count, before = len(downloads), len([s for s in searches if s[0] != 3])
+        for _ in range(2):
+            assert "only on private trackers" in movie("Guarded Film", 404)["message"]
+            assert before + 5 >= len([s for s in searches if s[0] != 3]) > before
+        assert len(downloads) == count
 
         # TorBox refuses one. The page can offer the next, and nothing switches by itself.
         found = movie("Refused Film", 422)
@@ -341,7 +371,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
         # A repeated search within ten minutes stays inside Request.
         before = len([s for s in searches if s[0] != 3])
-        movie("Nothing Film", 404)
+        assert "no matching release" in movie("Nothing Film", 404)["message"]
         middle = len([s for s in searches if s[0] != 3])
         movie("Nothing Film", 404)
         assert middle > before and len([s for s in searches if s[0] != 3]) == middle

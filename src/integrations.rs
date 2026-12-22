@@ -18,6 +18,7 @@ pub async fn status() -> Json<Vec<Integration>> {
             ("SABnzbd", "REQUEST_SABNZBD_URL"),
             ("NZBGet", "REQUEST_NZBGET_URL"),
             ("Cratedigger", "REQUEST_CRATEDIGGER_URL"),
+            ("OMDb scores", "REQUEST_OMDB_API_KEY"),
             ("Ollama", "REQUEST_OLLAMA_URL"),
             ("Pocket ID", "REQUEST_OIDC_ISSUER"),
         ]
@@ -64,6 +65,10 @@ pub async fn test_connection(
                 message: "qBittorrent timed out. Check QBIT_URL and the container network.",
             },
         }));
+    }
+    if id == "REQUEST_OMDB_API_KEY" {
+        let (reachable, message) = crate::titles::test_scores().await;
+        return Ok(Json(ConnectionTest { reachable, message }));
     }
     let (setting, suffix) = match id.as_str() {
         "REQUEST_ABS_URL" => ("REQUEST_ABS_URL", "/healthcheck"),

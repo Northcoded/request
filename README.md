@@ -22,6 +22,10 @@ The disabled-by-default TorBox transfer API is an experimental building block, n
 
 [TorBox audiobooks](docs/TORBOX-AUDIOBOOKS.md) copies only audio files to the server and needs no torrent client.
 
+## Usenet through TorBox
+
+[Usenet](docs/USENET.md) adds movies and audiobooks that have no cached torrent, without a news server or download client.
+
 ## Jellyfin streaming experiment
 
 A disabled-by-default, one-movie TorBox/Jellyfin STRM proof of concept is on the feature branch. This is not complete movie/TV support; see [docs/JELLYFIN-STRM.md](docs/JELLYFIN-STRM.md) for environment, test procedures and known playback limitations.

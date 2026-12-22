@@ -1,5 +1,7 @@
 # Prowlarr search
 
+Usenet indexers join in once [Usenet through TorBox](USENET.md) is on.
+
 Request searches Prowlarr for movies and, as an extra source, audiobooks. TV season matching exists for the test search only. There is no TV request yet. Checked against Prowlarr's source from 19 December 2026.
 
 ## Set up
@@ -28,7 +30,7 @@ File names and sizes cannot prove that a video is genuine or harmless. Approve o
 
 ## Missing hashes
 
-A result without a hash or magnet is looked up through Prowlarr's own download link. Request rebuilds the link against the configured address, sends the key as a header and drops the one in the link. A redirect to a magnet is read. Any other redirect is refused, so an indexer with **Redirect** on in Prowlarr cannot supply missing hashes. Each `.torrent` can count toward an indexer's grab limit, so at most five are fetched for a request, and only when they could beat a cached release.
+A result without a hash or magnet is looked up through Prowlarr's own download link. Request rebuilds the link against the configured address, sends the key as a header and drops the one in the link. A redirect to a magnet is read. Any other redirect is refused, so an indexer with **Redirect** on in Prowlarr cannot supply missing hashes. Each `.torrent` can count toward an indexer's grab limit, so at most five are fetched for a request, and only when they could beat a cached release. Request never fetches torrent files from private or semi-private trackers. Their releases rarely match TorBox's cache, and each fetch counts against your account there. Results that already carry a hash are still checked.
 
 ## Limits
 

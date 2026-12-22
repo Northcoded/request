@@ -73,7 +73,7 @@ pub(crate) async fn status() -> Json<Value> {
             json!({"id":i.id,"name":i.name,"state":state,"until":i.paused,
                 "kind":if i.torrent{"torrent"}else{"usenet"},"uses":uses,
                 "by_id":i.by_id(),"approved":approved.contains(&i.id),
-                "redirects":i.torrent&&i.redirect})
+                "private":i.private,"redirects":i.torrent&&!i.private&&i.redirect})
         })
         .collect();
     Json(

@@ -2,11 +2,12 @@
 //! Jellyfin's unauthenticated STRM resolver requires a separate security review.
 pub(crate) mod audio;
 pub(crate) mod movies;
+pub(crate) mod relay;
+pub(crate) mod usenet;
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
-    response::Redirect,
 };
 use reqwest::{Client, Url};
 use serde::Deserialize;
@@ -58,6 +59,48 @@ fn api_url() -> Result<Url, StatusCode> {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
     Ok(url)
+}
+/// Which TorBox service holds an item. Both work the same way under different names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Kind {
+    Torrent,
+    Usenet,
+}
+impl Kind {
+    /// Fingerprints start with "bt:" for torrents and "nz:" for Usenet.
+    pub(crate) fn of(fingerprint: &str) -> Self {
+        if fingerprint.starts_with("nz:") {
+            Self::Usenet
+        } else {
+            Self::Torrent
+        }
+    }
+    pub(crate) fn prefix(self) -> &'static str {
+        match self {
+            Self::Torrent => "bt:",
+            Self::Usenet => "nz:",
+        }
+    }
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Torrent => "torrent",
+            Self::Usenet => "usenet",
+        }
+    }
+    fn path(self, action: &str) -> String {
+        match (self, action) {
+            (Self::Torrent, "control") => "v1/api/torrents/controltorrent".into(),
+            (Self::Usenet, "control") => "v1/api/usenet/controlusenetdownload".into(),
+            (Self::Torrent, _) => format!("v1/api/torrents/{action}"),
+            (Self::Usenet, _) => format!("v1/api/usenet/{action}"),
+        }
+    }
+    fn id(self) -> &'static str {
+        match self {
+            Self::Torrent => "torrent_id",
+            Self::Usenet => "usenet_id",
+        }
+    }
 }
 pub(crate) struct TorBox {
     http: Client,
@@ -154,10 +197,10 @@ impl TorBox {
             .filter(|id| *id > 0)
             .ok_or(UPSTREAM)
     }
-    async fn item(&self, id: i64) -> Result<Value, StatusCode> {
+    async fn item(&self, kind: Kind, id: i64) -> Result<Value, StatusCode> {
         let response = self
             .http
-            .get(self.endpoint("v1/api/torrents/mylist")?)
+            .get(self.endpoint(&kind.path("mylist"))?)
             .bearer_auth(&self.key)
             .query(&[("id", id.to_string()), ("bypass_cache", "true".into())])
             .send()
@@ -172,17 +215,18 @@ impl TorBox {
         }
         Ok(item)
     }
-    async fn file_link(&self, id: i64, file: i64) -> Result<String, StatusCode> {
+    async fn file_link(&self, kind: Kind, id: i64, file: i64) -> Result<String, StatusCode> {
         let response = self
             .http
-            .get(self.endpoint("v1/api/torrents/requestdl")?)
+            .get(self.endpoint(&kind.path("requestdl"))?)
             // Only requestdl uses query authentication. Never log this request URL.
             .query(&[("token", &self.key)])
-            .query(&[("torrent_id", id), ("file_id", file)])
+            .query(&[(kind.id(), id), ("file_id", file)])
             .send()
             .await
             .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
         let data = Self::decode(response).await?;
+        // This link holds the account key. Use it on the server only and never log or return it.
         let raw = data.as_str().ok_or(UPSTREAM)?;
         let url = Url::parse(raw).map_err(|_| UPSTREAM)?;
         if (!audio::fixture(&url)
@@ -191,19 +235,17 @@ impl TorBox {
             || url.host_str().is_none()
             || !url.username().is_empty()
             || url.password().is_some()
-            || raw.contains(&self.key)
-            || url.query_pairs().any(|(_, v)| v.contains(&self.key))
         {
             return Err(UPSTREAM);
         }
         Ok(raw.into())
     }
-    async fn remove(&self, id: i64) -> Result<(), StatusCode> {
+    async fn remove(&self, kind: Kind, id: i64) -> Result<(), StatusCode> {
         let response = self
             .http
-            .post(self.endpoint("v1/api/torrents/controltorrent")?)
+            .post(self.endpoint(&kind.path("control"))?)
             .bearer_auth(&self.key)
-            .json(&json!({"torrent_id":id,"operation":"delete"}))
+            .json(&json!({kind.id():id,"operation":"delete"}))
             .send()
             .await
             .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
@@ -229,6 +271,9 @@ type TransferRow = (
     Option<i64>,
     Option<String>,
 );
+fn kind_of(row: &Value) -> Kind {
+    Kind::of(row["fingerprint"].as_str().unwrap_or(""))
+}
 async fn transfer(db: &SqlitePool, id: i64) -> Result<Value, StatusCode> {
     let row: Option<TransferRow> =
         sqlx::query_as("SELECT id,title,media_type,fingerprint,state,remote_id,error FROM debrid_transfers WHERE id=?")
@@ -244,7 +289,7 @@ async fn transfer(db: &SqlitePool, id: i64) -> Result<Value, StatusCode> {
 pub(crate) async fn capabilities() -> Json<Value> {
     Json(
         json!({"provider":"torbox","enabled":enabled(),"configured":configured(),
-        "torrents":configured(),"usenet":false,"playback":false,
+        "torrents":configured(),"usenet":usenet::enabled(),"playback":false,
         "movie_requests":movies::enabled(), "stream_poc":configured() && crate::stream::enabled()}),
     )
 }
@@ -263,7 +308,14 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
 }
 /// Submits an already claimed row once and records what happened.
 async fn send(db: &SqlitePool, client: &TorBox, id: i64, hash: &str) -> Result<(), StatusCode> {
-    match client.submit(hash, true).await {
+    settle(db, id, client.submit(hash, true).await).await
+}
+async fn settle(
+    db: &SqlitePool,
+    id: i64,
+    answer: Result<i64, StatusCode>,
+) -> Result<(), StatusCode> {
+    match answer {
         Ok(remote) => {
             sqlx::query("UPDATE debrid_transfers SET state='queued',remote_id=?,updated_at=unixepoch() WHERE id=?")
                 .bind(remote).bind(id).execute(db).await
@@ -338,7 +390,7 @@ pub(crate) async fn inspect(
         return Err(StatusCode::GONE);
     }
     let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
-    let item = TorBox::new()?.item(remote).await?;
+    let item = TorBox::new()?.item(kind_of(&row), remote).await?;
     let files: Vec<Value> = item["files"]
         .as_array()
         .into_iter()
@@ -354,7 +406,7 @@ pub(crate) async fn inspect(
         "ready"
     } else if item["download_state"]
         .as_str()
-        .is_some_and(|s| s.starts_with("failed"))
+        .is_some_and(|s| s.to_lowercase().starts_with("failed"))
     {
         "failed"
     } else {
@@ -366,29 +418,14 @@ pub(crate) async fn inspect(
     Ok(Json(json!({"transfer":transfer(&db,id).await?,
         "provider_state":item["download_state"],"progress":item["progress"],"files":files})))
 }
+/// Streams the file to a signed-in person. TorBox's own link would reveal the account key.
 pub(crate) async fn resolve(
     State(db): State<SqlitePool>,
-    Path((id, file)): Path<(i64, i64)>,
-) -> Result<Redirect, StatusCode> {
-    guard()?;
-    if file < 0 {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let row = transfer(&db, id).await?;
-    if row["state"] != "ready" {
-        return Err(StatusCode::CONFLICT);
-    }
-    let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
-    let client = TorBox::new()?;
-    let item = client.item(remote).await?;
-    let known = item["download_present"] == true
-        && item["files"]
-            .as_array()
-            .is_some_and(|fs| fs.iter().any(|f| f["id"].as_i64() == Some(file)));
-    if !known {
-        return Err(StatusCode::NOT_FOUND);
-    }
-    Ok(Redirect::temporary(&client.file_link(remote, file).await?))
+    Path(file): Path<(i64, i64)>,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::response::Response, StatusCode> {
+    relay::serve(&db, file, &method, &headers).await
 }
 pub(crate) async fn delete(
     State(db): State<SqlitePool>,
@@ -411,7 +448,7 @@ pub(crate) async fn delete(
     if rights == movies::CLOUD {
         return Err(StatusCode::FORBIDDEN);
     }
-    TorBox::new()?.remove(remote).await?;
+    TorBox::new()?.remove(kind_of(&row), remote).await?;
     sqlx::query("UPDATE debrid_transfers SET state='deleted',updated_at=unixepoch() WHERE id=?")
         .bind(id)
         .execute(&db)
@@ -434,7 +471,7 @@ pub(crate) async fn video_file_name(
         return Err(StatusCode::CONFLICT);
     }
     let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
-    let item = TorBox::new()?.item(remote).await?;
+    let item = TorBox::new()?.item(kind_of(&row), remote).await?;
     if item["download_present"] != true {
         return Err(StatusCode::CONFLICT);
     }

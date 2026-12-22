@@ -70,10 +70,10 @@ impl Worker {
         if !crate::audiobookbay::direct_enabled() {
             return Err("AudiobookBay downloads disabled");
         }
-        let hash = j
-            .fingerprint
-            .as_deref()
-            .and_then(|s| s.strip_prefix("bt:"))
+        let fp = j.fingerprint.as_deref().ok_or(BAD)?;
+        let hash = fp
+            .strip_prefix("bt:")
+            .or_else(|| fp.strip_prefix("nz:"))
             .filter(|v| hex(v, 40))
             .ok_or(BAD)?;
         if j.key != format!("bay:{:x}", Sha256::digest(hash.as_bytes())) {
@@ -104,6 +104,9 @@ impl Worker {
             "requested" => cloud::enabled(),
             _ => j.source.as_deref() == Some(cloud::NAME),
         };
+        if fp.starts_with("nz:") && !torbox {
+            return Err("Usenet needs TorBox audiobooks turned on");
+        }
         let path = env("QBIT_SAVE_PATH");
         let save = path.trim_end_matches('/');
         if torbox {
@@ -120,7 +123,7 @@ impl Worker {
                     sqlx::query("UPDATE acquisition_jobs SET source=?,state='queued',error=NULL,failures=0,updated_at=unixepoch() WHERE id=? AND state='requested'").bind(if torbox { cloud::NAME } else { "qBittorrent" }).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
                 }
             }
-            "queued" | "transferring" if torbox => self.cloud_step(j, hash).await?,
+            "queued" | "transferring" if torbox => self.cloud_step(j, fp).await?,
             "verifying" if torbox => self.cloud_import(&mut s, j.id).await?,
             "queued" | "transferring" => {
                 let info = self.clients.qb_data("info", hash).await?;

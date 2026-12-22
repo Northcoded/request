@@ -538,14 +538,14 @@ impl Clients {
             let hash = j
                 .fingerprint
                 .as_deref()
-                .and_then(|v| v.strip_prefix("bt:"))
+                .and_then(|v| v.strip_prefix("bt:").or_else(|| v.strip_prefix("nz:")))
                 .filter(|v| hex(v, 40))
                 .ok_or(INVALID)?;
             if j.key != format!("bay:{:x}", Sha256::digest(hash.as_bytes())) {
                 return Err(INVALID);
             }
             if j.source.as_deref() == Some(cloud::NAME) {
-                return cloud::stop(db, j, hash).await;
+                return cloud::stop(db, j, j.fingerprint.as_deref().ok_or(INVALID)?).await;
             }
             let data = self.qb_data("info", hash).await?;
             if let Some(t) = data

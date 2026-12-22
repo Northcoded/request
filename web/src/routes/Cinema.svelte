@@ -283,7 +283,8 @@
     const data={title:i.title,year:i.year,tmdb:i.tmdb?Number(i.tmdb):null};
     requests[i.id]={busy:true,message:next?'Finding another copy…':'Checking Jellyfin and cached copies…'};
     try{
-      for(let attempt=0;attempt<9&&mounted;attempt++){
+      let turns=9;
+      for(let attempt=0;attempt<turns&&mounted;attempt++){
         const response=await appFetch('/api/v1/movies/request',{
           method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({...data,poll:attempt>0,...(next&&attempt===0?{next:true}:{})}),signal:AbortSignal.timeout(120000)
@@ -302,7 +303,14 @@
         }
         if(!['scanning','waiting'].includes(result.state))throw new Error();
         Object.assign(requests[i.id],details(result),{replaceable:false});
-        requests[i.id].message=result.state==='scanning'?'Waiting for Jellyfin to index the movie…':'Waiting for TorBox to prepare the movie…';
+        const usenet=result.choice?.via==='usenet';
+        // A Usenet download can take several minutes. Keep watching for up to about 15.
+        if(usenet)turns=90;
+        // A big Jellyfin library can take a few minutes to scan.
+        else if(result.state==='scanning')turns=36;
+        requests[i.id].message=result.state==='scanning'?'Waiting for Jellyfin to index the movie…'
+          :usenet?'TorBox is downloading it from Usenet'+(result.progress>0?' · '+Math.floor(result.progress*100)+'%':'…')
+          :'Waiting for TorBox to prepare the movie…';
         await new Promise(resolve=>setTimeout(resolve,Math.min(10000,2500*(attempt+1))));
       }
       requests[i.id]={...requests[i.id],busy:false,replaceable:true,message:'Still processing. Check again in a moment.'};

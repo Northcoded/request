@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { appFetch } from "./session";
-  type Indexer = {id:number;name:string;state:"ready"|"failing"|"off";until:string|null;kind:string;uses:string[];by_id:boolean;approved:boolean;redirects:boolean};
+  type Indexer = {id:number;name:string;state:"ready"|"failing"|"off";until:string|null;kind:string;uses:string[];by_id:boolean;approved:boolean;private:boolean;redirects:boolean};
   type Status = {configured:boolean;connected:boolean;message:string;version?:string;movies_ready?:boolean;indexers:Indexer[];health:{level:string;message:string}[]};
   type Result = {ok:boolean;title:string;message:string;indexers:{name:string;found:number;problem:string|null}[]};
   let status=$state<Status>(), error=$state(""), loading=$state(false);
@@ -51,6 +51,7 @@
             <div><strong>{i.name}</strong><span class={i.state}>{states[i.state]}</span></div>
             <small>ID {i.id} · {i.kind} · {i.uses.join(", ")||"No matching categories"}{i.by_id?" · searches by movie ID":""}{i.approved?" · approved for movies":""}</small>
             {#if i.state==="failing"}<small>Request skips it for now.{i.until?later(i.until):""}</small>{/if}
+            {#if i.private}<small>Private tracker. TorBox rarely has its releases cached, and Request won’t fetch its torrent files.</small>{/if}
             {#if i.redirects}<small>Redirect is on, so results without a hash can’t be used. Turn off Redirect for this indexer in Prowlarr.</small>{/if}
           </li>
         {/each}
