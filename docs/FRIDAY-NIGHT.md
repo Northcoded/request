@@ -21,6 +21,14 @@ Redeploy an image built from this change. Both integrations are optional.
 * Matching uses provider IDs from loaded pages and search results. Load more at the bottom for additional Jellyfin pages. My list is stored on this browser, shared across people using this browser profile. It does not lock items against expiry, download files or sync across devices. Clearing site data clears the list.
 * Opening a title makes no transfers. The optional movie request flow below replaces the manual setup button for dated movies. The manual panel remains available in Settings.
 
+## Title pages
+
+Opening a movie or series with a TMDB ID adds its cast, director or creators, runtime, Canadian or US certificate, trailer and related titles from TMDB. Choosing a person shows what they are known for. The page opens first and the rest fills in. Hovering over a title starts loading it early.
+
+Set `OMDB_API_KEY` in Arcane and pass it to the container as `REQUEST_OMDB_API_KEY: "${OMDB_API_KEY:-}"` to add IMDb, Rotten Tomatoes critic and Metacritic scores. Without it, only the TMDB score appears. A free key allows 1,000 lookups a day. Request keeps scores in memory for a day and waits 15 minutes after a refused key or a used-up allowance. OMDb accepts its key only in the address, so keep outbound URL logging off.
+
+A trailer contacts YouTube's privacy-enhanced player only after someone presses Trailer.
+
 ## Optional offline shortlist
 
 Skip this section for API-only use. For personal use subject to the [IMDb dataset terms](https://developer.imdb.com/non-commercial-datasets/), place title.basics.tsv.gz and title.ratings.tsv.gz in a private working directory. Run `python3 deploy/build_catalog.py /path/to/work --limit 10000` and copy only titles.json into a dedicated directory mounted read-only at `/catalog` in Request. Ensure the container user can read that file. The browser downloads the whole shortlist at startup. It contains no artwork. Never include these datasets in a published image.

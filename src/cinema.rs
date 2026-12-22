@@ -14,14 +14,14 @@ use std::time::Duration;
 const BAD: StatusCode = StatusCode::BAD_GATEWAY;
 const OFF: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 
-fn secret(name: &str) -> Result<String, StatusCode> {
+pub(crate) fn secret(name: &str) -> Result<String, StatusCode> {
     std::env::var(name)
         .ok()
         .filter(|s| !s.trim().is_empty())
         .ok_or(OFF)
 }
 
-fn client() -> Result<Client, StatusCode> {
+pub(crate) fn client() -> Result<Client, StatusCode> {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12))
@@ -29,7 +29,10 @@ fn client() -> Result<Client, StatusCode> {
         .map_err(|_| BAD)
 }
 
-async fn bounded(request: reqwest::RequestBuilder, limit: usize) -> Result<Bytes, StatusCode> {
+pub(crate) async fn bounded(
+    request: reqwest::RequestBuilder,
+    limit: usize,
+) -> Result<Bytes, StatusCode> {
     let mut response = request.send().await.map_err(|_| BAD)?;
     if !response.status().is_success() {
         return Err(BAD);
@@ -187,7 +190,7 @@ fn facts(data: &Value) -> (Option<u64>, Option<u64>) {
     )
 }
 
-fn tmdb_titles(data: &Value) -> Result<Json<Value>, StatusCode> {
+pub(crate) fn tmdb_titles(data: &Value) -> Result<Json<Value>, StatusCode> {
     let mut items = Vec::new();
     for row in data["results"].as_array().ok_or(BAD)?.iter().take(40) {
         let Some(id) = row["id"].as_u64() else {
