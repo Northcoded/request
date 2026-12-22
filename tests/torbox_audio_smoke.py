@@ -53,6 +53,10 @@ class Fake(BaseHTTPRequestHandler):
             removed.append(body["torrent_id"])
             state.pop(body["torrent_id"], None)
             return self.ok(None)
+        if self.path.endswith("/createusenetdownload"):
+            assert b"</nzb>" in raw and b"Moon Story" in raw
+            state[500] = dict(hash=GOOD, polls=0, usenet=True)
+            return self.ok(dict(usenetdownload_id=500, hash="0" * 32))
         assert self.path.endswith("/createtorrent")
         assert b'name="add_only_if_cached"\r\n\r\nfalse' in raw and b'name="seed"\r\n\r\n3' in raw
         found = re.search(rb"btih:([0-9a-f]{40})", raw).group(1).decode()
@@ -84,14 +88,19 @@ class Fake(BaseHTTPRequestHandler):
                     for p in output.glob("*/*") if p.is_dir()] if scans else []
             return self.answer(dict(results=rows))
         if url.path == "/api/v1/indexer":
-            return self.answer([dict(id=n, name="Books %d" % n, enable=True, protocol="torrent", supportsSearch=True) for n in (1, 2)])
+            return self.answer([dict(id=n, name="Books %d" % n, enable=True, protocol="usenet" if n == 3 else "torrent", supportsSearch=True) for n in (1, 2, 3)])
         if url.path == "/api/v1/indexerstatus":
             return self.answer([])
         if url.path == "/api/v1/search":
-            assert q["indexerIds"] == "1" and q["categories"] == "3030", "Only approved indexers"
+            assert q["indexerIds"] in ("1", "3") and q["categories"] == "3030", "Only approved indexers"
+            if q["indexerIds"] == "3":
+                return self.answer([dict(indexerId=3, protocol="usenet", title="Ann Writer - Moon Story M4B", size=5 * 10**8, grabs=4,
+                                         downloadUrl=host + "/3/download?apikey=p&link=moon&file=F")] if "moon" in q["query"] else [])
             return self.answer([dict(indexerId=1, protocol="torrent", title=t, size=5 * 10**8, seeders=n, infoHash=x) for t, n, x in (
                 ("Ann Writer - Sea Story m4b.exe", 999, "3" * 40), ("Ann Writer - Sea Story Two", 900, "4" * 40),
                 ("Ann Writer - Sea Story M4B", 5, INDEXED))])
+        if url.path == "/3/download":
+            return self.answer(b'<nzb><file subject="x"><segments><segment bytes="9000000" number="1">a@b</segment></segments></file></nzb>')
         if url.path.startswith("/api/v0/searches/"):
             if not url.path.endswith("/responses"):
                 return self.answer(dict(isComplete=True))
@@ -122,12 +131,14 @@ class Fake(BaseHTTPRequestHandler):
             return self.answer(data[start:], 206, Content_Range="bytes %d-%d/%d" % (start, len(data) - 1, len(data)))
         if url.path.endswith("/requestdl"):
             assert q["token"] == "torbox-key"
-            return self.answer(dict(success=True, data="%s/moved/%s/%s" % (host, q["torrent_id"], q["file_id"])))
+            service = "usenet_id" if "/usenet/" in url.path else "torrent_id"
+            return self.answer(dict(success=True, data="%s/moved/%s/%s" % (host, q[service], q["file_id"])))
         if url.path.startswith("/moved/"):
             return self.answer(b"", 302, Location=url.path.replace("/moved/", "/cdn/"))
         assert url.path.endswith("/mylist") and self.headers["Authorization"] == "Bearer torbox-key", url.path
         if "id" in q:
             n = int(q["id"])
+            assert ("/usenet/" in url.path) == bool(state.get(n, {}).get("usenet"))
             return self.ok(self.item(n)) if n in state else self.answer(dict(success=False), 404)
         self.ok([dict(id=n, hash=s["hash"]) for n, s in state.items()] if q["offset"] == "0" else [])
 
@@ -155,7 +166,7 @@ with tempfile.TemporaryDirectory() as directory:
                 ENABLE_TORBOX="true", ENABLE_TORBOX_AUDIOBOOKS="true", TORBOX_API_URL=host + "/", TORBOX_API_KEY="torbox-key",
                 INBOX=inbox, IMPORT_DIR=output, STAGING_DIR=staging, ABS_URL=host, ABS_TOKEN="test", ABS_LIBRARY_ID="books")
     env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
-    opts.update(PROWLARR_URL=host, PROWLARR_API_KEY="p", AUDIOBOOK_INDEXERS="1", SLSKD_URL=host, SLSKD_API_KEY="s",
+    opts.update(PROWLARR_URL=host, PROWLARR_API_KEY="p", AUDIOBOOK_INDEXERS="1,3", ENABLE_TORBOX_USENET="true", SLSKD_URL=host, SLSKD_API_KEY="s",
                 ENABLE_SLSKD_DOWNLOADS="true", SLSKD_INBOX=soul)
     env.update({"REQUEST_" + k: str(v) for k, v in opts.items()})
     # AudiobookBay has a fixed address. A dead proxy keeps this test off the live site.
@@ -281,6 +292,11 @@ with tempfile.TemporaryDirectory() as directory:
             time.sleep(.5)
         assert len(spare) == 1 and spare[0][0] == 1 and spare[0][1].startswith("soul:"), spare
         assert wait(lambda r: r["job_id"] == row["job_id"] and r["state"] in ("completed", "failed"))["source"] == "TorBox"
+        # Only a Usenet post matches. It takes the same road into the library.
+        row = click("Moon Story")
+        done = wait(lambda r: r["job_id"] == row["job_id"] and r["state"] in ("completed", "failed"))
+        assert done["state"] == "completed" and done["source"] == "TorBox" and state[500]["polls"], done
+        assert len(list((output / "Ann Writer" / "Moon Story").iterdir())) == 2
         # Nothing matches on Prowlarr, so Soulseek takes it.
         assert click("Hill Story")["external_id"].startswith("soul:")
         log.flush()

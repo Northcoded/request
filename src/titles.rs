@@ -264,6 +264,27 @@ pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode
     Ok(Json(found))
 }
 
+/// Looks up one public-domain film, for the test button in Settings.
+pub(crate) async fn test_scores() -> (bool, &'static str) {
+    CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove("omdb/rest");
+    match ratings(Path("tt0063350".into())).await {
+        Ok(Json(v)) if v["imdb"].is_number() => (true, "OMDb scores are working."),
+        Ok(_) => (false, "OMDb answered without a score. Try again later."),
+        Err(StatusCode::SERVICE_UNAVAILABLE) => (
+            false,
+            "No key reached Request. Pass REQUEST_OMDB_API_KEY to the container and recreate it.",
+        ),
+        Err(StatusCode::TOO_MANY_REQUESTS) => (
+            false,
+            "OMDb refused the key. Check it, activate it from OMDb's email, or wait if the daily limit is used up.",
+        ),
+        Err(_) => (false, "OMDb can't be reached from the container."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

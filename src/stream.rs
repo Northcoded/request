@@ -5,7 +5,6 @@ use axum::{
     Json,
     extract::{Path as RoutePath, State},
     http::StatusCode,
-    response::Redirect,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, Url};
@@ -15,11 +14,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::Write,
     net::IpAddr,
     path::{Path, PathBuf},
-    time::Duration,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 const DB: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
@@ -214,8 +215,9 @@ impl Jellyfin {
             .join(relative)
             .to_string_lossy()
             .to_string();
+        let tail = format!("/{}", relative.to_string_lossy());
         let url = self.base.join("Items").map_err(|_| BAD_UPSTREAM)?;
-        for page in 0..20usize {
+        for page in 0..100usize {
             let response = self
                 .http
                 .get(url.clone())
@@ -224,6 +226,9 @@ impl Jellyfin {
                     ("Recursive", "true".to_owned()),
                     ("IncludeItemTypes", "Movie".to_owned()),
                     ("Fields", "Path".to_owned()),
+                    // New arrivals first, so the usual answer is on the first page.
+                    ("SortBy", "DateCreated".to_owned()),
+                    ("SortOrder", "Descending".to_owned()),
                     ("StartIndex", (page * 100).to_string()),
                     ("Limit", "100".to_owned()),
                 ])
@@ -236,7 +241,12 @@ impl Jellyfin {
             let data: Value = response.json().await.map_err(|_| BAD_UPSTREAM)?;
             let items = data["Items"].as_array().ok_or(BAD_UPSTREAM)?;
             for item in items {
-                if item["Path"].as_str() == Some(expected.as_str()) {
+                // The folder name holds Request's own number, so its end is enough even when
+                // Jellyfin sees the folder somewhere else.
+                if item["Path"]
+                    .as_str()
+                    .is_some_and(|p| p == expected || p.replace('\\', "/").ends_with(&tail))
+                {
                     return item["Id"]
                         .as_str()
                         .map(ToOwned::to_owned)
@@ -259,6 +269,9 @@ pub(crate) struct PublishMovie {
     pub(crate) title: String,
     pub(crate) year: i64,
     pub(crate) authorized: bool,
+    /// Set only inside Request, when the release matched but its file name is hidden.
+    #[serde(skip)]
+    pub(crate) checked: bool,
 }
 type MovieRow = (i64, i64, String, i64, String, Option<String>);
 async fn record(db: &SqlitePool, id: i64) -> Result<Value, StatusCode> {
@@ -309,7 +322,7 @@ pub(crate) async fn create(
     let jellyfin = Jellyfin::new(&files_root)?;
     let movie_key = movie_key(&input.title);
     let filename = crate::debrid::video_file_name(&db, input.transfer_id, input.file_id).await?;
-    if !movie_filename_matches(&filename, &input.title, input.year) {
+    if !input.checked && !movie_filename_matches(&filename, &input.title, input.year) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     let token = new_token()?;
@@ -371,6 +384,7 @@ pub(crate) async fn create(
         .await
         .map_err(|_| DB)?;
     // A scan can be asynchronous; 'available' requires a later exact path match.
+    scanned(id);
     if jellyfin.refresh().await.is_err() {
         sqlx::query("UPDATE stream_movies SET state='repairing' WHERE id=?")
             .bind(id)
@@ -380,68 +394,114 @@ pub(crate) async fn create(
     }
     Ok((StatusCode::CREATED, Json(record(&db, id).await?)))
 }
+/// When Request last asked Jellyfin to scan for each movie.
+static SCANS: LazyLock<Mutex<HashMap<i64, Instant>>> = LazyLock::new(Default::default);
+fn scans() -> std::sync::MutexGuard<'static, HashMap<i64, Instant>> {
+    SCANS.lock().unwrap_or_else(|e| e.into_inner())
+}
+fn scanned(id: i64) {
+    let mut scans = scans();
+    scans.retain(|_, at| at.elapsed() < Duration::from_secs(3600));
+    scans.insert(id, Instant::now());
+}
+
+/// Why a published movie is not playable yet, in words for the person waiting.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Problem {
+    /// Jellyfin works, but does not list the movie.
+    NotListed,
+    /// Jellyfin did not answer or refused.
+    Jellyfin,
+    /// Request's own file for Jellyfin is gone or was changed.
+    File,
+    /// TorBox does not hold the file any more.
+    TorBox,
+}
+impl Problem {
+    pub(crate) fn message(&self) -> String {
+        match self {
+            Self::NotListed => format!(
+                "Jellyfin hasn't added this movie. In Jellyfin, check that the Movies library includes {}, then scan it.",
+                std::env::var("REQUEST_JELLYFIN_MOVIES_PATH").unwrap_or_default()
+            ),
+            Self::Jellyfin => "Jellyfin didn't answer Request. Check that it's running and that its API key still works.".into(),
+            Self::File => "Request's file for Jellyfin is missing or can't be read. Check the streams folder.".into(),
+            Self::TorBox => "TorBox no longer has this copy.".into(),
+        }
+    }
+}
+
 pub(crate) async fn status(
     State(db): State<SqlitePool>,
     RoutePath(id): RoutePath<i64>,
 ) -> Result<Json<Value>, StatusCode> {
+    Ok(Json(look(&db, id).await?.0))
+}
+/// The current record, and the problem when it is not available or still being scanned.
+pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Value, Option<Problem>), StatusCode> {
     guard()?;
-    let entry = record(&db, id).await?;
+    let entry = record(db, id).await?;
     if entry["state"] == "removed" {
         return Err(StatusCode::GONE);
     }
-    if entry["state"] == "failed" {
-        return Ok(Json(entry));
-    }
-    let info: (String, i64) =
+    let (file_path, file_id): (String, i64) =
         sqlx::query_as("SELECT file_path,file_id FROM stream_movies WHERE id=?")
             .bind(id)
-            .fetch_one(&db)
+            .fetch_one(db)
             .await
             .map_err(|_| DB)?;
-    let (file_path, file_id) = info;
-    if !file_path.is_empty() {
-        let local = PathBuf::from(file_path);
-        let movies = root("REQUEST_STREAM_MOVIES_DIR")?;
-        let found = if local.parent().and_then(Path::parent) == Some(movies.as_path())
-            && local
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
-            && local
-                .parent()
-                .and_then(|p| p.canonicalize().ok())
-                .as_deref()
-                == local.parent()
-        {
-            match Jellyfin::new(&movies) {
-                Ok(jellyfin) => jellyfin.find(&local, &movies).await,
-                Err(error) => Err(error),
-            }
-        } else {
-            Err(StatusCode::CONFLICT)
-        };
-        let (next, jellyfin_id) = match found {
-            Ok(Some(id_in_jellyfin)) => {
-                if crate::debrid::video_file_name(
-                    &db,
-                    entry["transfer_id"].as_i64().ok_or(DB)?,
-                    file_id,
-                )
-                .await
-                .is_ok()
-                {
-                    ("available", Some(id_in_jellyfin))
-                } else {
-                    ("repairing", None)
+    if entry["state"] == "failed" || file_path.is_empty() {
+        return Ok((entry, Some(Problem::File)));
+    }
+    let local = PathBuf::from(file_path);
+    let movies = root("REQUEST_STREAM_MOVIES_DIR")?;
+    let intact = local.parent().and_then(Path::parent) == Some(movies.as_path())
+        && local
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+        && local
+            .parent()
+            .and_then(|p| p.canonicalize().ok())
+            .as_deref()
+            == local.parent();
+    let mut item = None;
+    let problem = if !intact {
+        Some(Problem::File)
+    } else {
+        let jellyfin = Jellyfin::new(&movies)?;
+        match jellyfin.find(&local, &movies).await {
+            Ok(Some(found)) => {
+                let transfer = entry["transfer_id"].as_i64().ok_or(DB)?;
+                match crate::debrid::video_file_name(db, transfer, file_id).await {
+                    Ok(_) => {
+                        item = Some(found);
+                        None
+                    }
+                    Err(_) => Some(Problem::TorBox),
                 }
             }
-            Ok(None) if entry["state"] == "preparing" => ("preparing", None),
-            Ok(None) | Err(_) => ("repairing", None),
-        };
-        sqlx::query("UPDATE stream_movies SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed')")
-            .bind(next).bind(jellyfin_id).bind(id)
-            .execute(&db).await.map_err(|_| DB)?;
-    }
-    Ok(Json(record(&db, id).await?))
+            Ok(None) => {
+                let age = scans().get(&id).map(Instant::elapsed);
+                // Ask once more when the last scan is old or was before a restart.
+                if age.is_none_or(|a| a > Duration::from_secs(600)) {
+                    scanned(id);
+                    jellyfin.refresh().await.err().map(|_| Problem::Jellyfin)
+                } else {
+                    (age > Some(Duration::from_secs(240))).then_some(Problem::NotListed)
+                }
+            }
+            Err(_) => Some(Problem::Jellyfin),
+        }
+    };
+    let next = match (&item, &problem) {
+        (Some(_), _) => "available",
+        (None, None) => "preparing",
+        _ => "repairing",
+    };
+    sqlx::query("UPDATE stream_movies SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed')")
+        .bind(next).bind(item).bind(id)
+        .execute(db).await.map_err(|_| DB)?;
+    Ok((record(db, id).await?, problem))
 }
 pub(crate) async fn refresh(
     State(db): State<SqlitePool>,
@@ -457,12 +517,15 @@ pub(crate) async fn refresh(
     }
     let root = root("REQUEST_STREAM_MOVIES_DIR")?;
     Jellyfin::new(&root)?.refresh().await?;
+    scanned(id);
     status(State(db), RoutePath(id)).await
 }
 pub(crate) async fn playback(
     State(db): State<SqlitePool>,
     RoutePath(token): RoutePath<String>,
-) -> Result<Redirect, StatusCode> {
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::response::Response, StatusCode> {
     guard()?;
     if !is_capability_path(&format!("/stream/{token}")) {
         return Err(StatusCode::NOT_FOUND);
@@ -476,18 +539,13 @@ pub(crate) async fn playback(
     .await
     .map_err(|_| DB)?;
     let (id, transfer_id, file_id) = record.ok_or(StatusCode::NOT_FOUND)?;
-    // A new TorBox CDN link is obtained on every playback. GET and HEAD
-    // return 307; the client chooses whether to forward its Range header.
-    match crate::debrid::resolve(State(db.clone()), RoutePath((transfer_id, file_id))).await {
-        Ok(link) => Ok(link),
+    match crate::debrid::relay::serve(&db, (transfer_id, file_id), &method, &headers).await {
+        Ok(answer) => Ok(answer),
         Err(error) => {
-            sqlx::query(
-                "UPDATE stream_movies SET state='repairing',updated_at=unixepoch() WHERE id=?",
-            )
-            .bind(id)
-            .execute(&db)
-            .await
-            .map_err(|_| DB)?;
+            eprintln!(
+                "Jellyfin asked for movie {id}, but TorBox didn't supply it (HTTP {}).",
+                error.as_u16()
+            );
             Err(
                 if error == StatusCode::NOT_FOUND || error == StatusCode::CONFLICT {
                     StatusCode::SERVICE_UNAVAILABLE

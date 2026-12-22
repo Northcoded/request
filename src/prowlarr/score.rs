@@ -119,6 +119,13 @@ pub(crate) struct Rank {
     smaller: Reverse<u64>,
 }
 
+impl Rank {
+    /// What a person notices: the right language, then picture quality.
+    pub(crate) fn level(&self) -> (bool, Quality) {
+        (self.language, self.quality)
+    }
+}
+
 fn fold(c: char) -> &'static str {
     match c {
         'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => "a",
@@ -208,6 +215,36 @@ fn quality(tags: &[String]) -> Quality {
     } else {
         Quality::Other
     }
+}
+
+/// Usenet posts often hide file names. When the release itself matched, accept its only full-length
+/// video, unless the name plainly belongs to another year.
+pub(crate) fn sole_video(wanted: &Wanted, files: &[(String, u64)]) -> Option<usize> {
+    if unsafe_files(files).is_some() {
+        return None;
+    }
+    let year =
+        |w: &String| w.len() == 4 && w.parse::<i64>().is_ok_and(|y| (1900..=2100).contains(&y));
+    let mut big = files
+        .iter()
+        .enumerate()
+        .filter(|(_, (n, size))| is_video(n) && *size >= 150_000_000);
+    let (at, (name, size)) = big.next()?;
+    if big.next().is_some() || !plausible_size(Quality::Other, wanted.minutes, *size) {
+        return None;
+    }
+    let parts = words(name.rsplit(['/', '\\']).next()?);
+    let title = words(&wanted.title);
+    let years: Vec<_> = parts
+        .iter()
+        .filter(|w| year(w) && !title.contains(w))
+        .collect();
+    let right = years.is_empty() || years.iter().any(|y| **y == wanted.year.to_string());
+    (right
+        && !parts
+            .iter()
+            .any(|w| JUNK.contains(&w.as_str()) && w != "ts"))
+    .then_some(at)
 }
 
 /// The words after a matching "Title Year", or None for another movie or an unwanted copy.
@@ -483,6 +520,31 @@ mod tests {
         ] {
             assert!(list(bad).is_some(), "{bad:?}");
         }
+    }
+    #[test]
+    fn hidden_names_still_need_one_real_video() {
+        let film = film("Test Story");
+        let pick = |rows: &[(&str, u64)]| {
+            sole_video(
+                &film,
+                &rows
+                    .iter()
+                    .map(|(n, s)| (n.to_string(), *s))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            pick(&[("a/readme.nfo", 9), ("a/8f3kd9.mkv", 5 * GB)]),
+            Some(1)
+        );
+        assert_eq!(
+            pick(&[("a/8f3kd9.mkv", 5 * GB), ("a/s.mkv", 30_000_000)]),
+            Some(0)
+        );
+        assert_eq!(pick(&[("a/one.mkv", 5 * GB), ("a/two.mkv", 5 * GB)]), None);
+        assert_eq!(pick(&[("a/Other.Film.1999.mkv", 5 * GB)]), None);
+        assert_eq!(pick(&[("a/8f3kd9.mkv", 5 * GB), ("a/x.exe", 1)]), None);
+        assert_eq!(pick(&[("a/8f3kd9.rar", 5 * GB)]), None);
     }
     #[test]
     fn season_packs() {

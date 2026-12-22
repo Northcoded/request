@@ -1,5 +1,6 @@
 """TorBox adapter smoke test: synthetic API, loopback only, no TorBox account."""
 import http.client
+import fake_cdn
 import json
 import os
 import socket
@@ -50,6 +51,8 @@ class FakeTorBox(BaseHTTPRequestHandler):
         return self.answer({"success": True, "data": "deleted"})
 
     def do_GET(self):
+        if fake_cdn.serve(self):
+            return
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         if parsed.path == "/v1/api/torrents/mylist":
@@ -64,7 +67,7 @@ class FakeTorBox(BaseHTTPRequestHandler):
         assert "Authorization" not in self.headers
         assert parse_qs(urlparse(self.path).query)["token"] == ["fixture-secret"]
         assert query["torrent_id"] == ["42"] and query["file_id"] == ["7"]
-        return self.answer({"success": True, "data": "https://cdn.torbox.app/fixture-file?signature=fictional"})
+        return self.answer({"success": True, "data": fake_cdn.link(self.server.server_port, "fixture-secret")})
 
 
 def call(base, path, method="GET", body=None, expected=200):
@@ -128,10 +131,10 @@ with tempfile.TemporaryDirectory() as temp:
         connection = http.client.HTTPConnection(bind, timeout=10)
         connection.request("GET", path + f"/{tid}/files/7")
         redirect = connection.getresponse()
-        assert redirect.status == 307
-        assert redirect.getheader("Location") == "https://cdn.torbox.app/fixture-file?signature=fictional"
-        assert "fixture-secret" not in redirect.getheader("Location")
-        redirect.read()
+        # The link holds the account key, so the file comes through Request instead.
+        assert redirect.status == 200, redirect.status
+        assert "fixture-secret" not in str(redirect.getheaders())
+        assert redirect.read() == fake_cdn.DATA
         connection.close()
 
         call(base, path, method="POST",

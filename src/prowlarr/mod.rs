@@ -57,6 +57,8 @@ pub(crate) struct Indexer {
     pub(crate) enabled: bool,
     pub(crate) torrent: bool,
     pub(crate) redirect: bool,
+    /// Private trackers repack torrents, so TorBox rarely has them, and count every file fetched.
+    pub(crate) private: bool,
     searchable: bool,
     movie: HashSet<String>,
     tv: HashSet<String>,
@@ -93,6 +95,8 @@ impl Indexer {
             enabled: row["enable"] == true,
             torrent: row["protocol"] == "torrent",
             redirect: row["redirect"] == true,
+            private: row["protocol"] == "torrent"
+                && matches!(row["privacy"].as_str(), Some("private" | "semiPrivate")),
             searchable: row["supportsSearch"] != false,
             movie: params("movieSearchParams"),
             tv: params("tvSearchParams"),
@@ -122,12 +126,37 @@ pub(crate) struct Release {
     pub(crate) torrent: bool,
     pub(crate) size: u64,
     pub(crate) seeders: u64,
+    /// Usenet has no seeders. Downloads are the nearest sign that a release works.
+    pub(crate) grabs: u64,
     pub(crate) tmdb: u64,
     pub(crate) imdb: u64,
     pub(crate) hash: Option<String>,
     /// Matched through an ID search rather than its title alone.
     pub(crate) by_id: bool,
+    pub(crate) private: bool,
     links: Vec<Download>,
+}
+impl Release {
+    pub(crate) fn rank(&self, wanted: &score::Wanted) -> Option<score::Rank> {
+        let popular = if self.torrent {
+            self.seeders
+        } else {
+            self.grabs
+        };
+        score::rank(
+            wanted,
+            &self.title,
+            self.size,
+            popular,
+            self.tmdb,
+            self.imdb,
+        )
+    }
+    pub(crate) fn download(&self) -> Option<(&str, &str)> {
+        self.links
+            .first()
+            .map(|l| (l.link.as_str(), l.file.as_str()))
+    }
 }
 /// The opaque parts of a Prowlarr download link. The API key in the original is dropped.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -197,12 +226,8 @@ impl Search {
     }
     pub(crate) fn wants(&self, r: &Release) -> bool {
         match self {
-            Self::Movie(m) => {
-                r.torrent && score::rank(m, &r.title, r.size, r.seeders, r.tmdb, r.imdb).is_some()
-            }
-            Self::Season { title, season, .. } => {
-                r.torrent && score::season_pack(title, *season, &r.title)
-            }
+            Self::Movie(m) => r.rank(m).is_some(),
+            Self::Season { title, season, .. } => score::season_pack(title, *season, &r.title),
             Self::Audiobook(_) => score::audiobook(&r.title, r.size),
         }
     }
@@ -272,6 +297,8 @@ pub(crate) struct Prowlarr {
     http: Client,
     base: Url,
     key: reqwest::header::HeaderValue,
+    /// Usenet indexers only help movies and TV when TorBox can download from them.
+    usenet: bool,
 }
 
 struct Reply {
@@ -302,6 +329,7 @@ impl Prowlarr {
                 .map_err(|_| Trouble::Unexpected)?,
             base: address_of(&address)?,
             key,
+            usenet: crate::debrid::usenet::available(),
         })
     }
 
@@ -448,7 +476,7 @@ impl Prowlarr {
                 || !indexer.enabled
                 || !indexer.searchable
                 || !indexer.covers(category)
-                || (category != AUDIOBOOKS && !indexer.torrent)
+                || (category != AUDIOBOOKS && !indexer.torrent && !self.usenet)
             {
                 continue;
             }
@@ -614,10 +642,12 @@ impl Prowlarr {
             title,
             size: row["size"].as_u64().unwrap_or(0),
             seeders: row["seeders"].as_u64().unwrap_or(0),
+            grabs: row["grabs"].as_u64().unwrap_or(0),
             tmdb: row["tmdbId"].as_u64().unwrap_or(0),
             imdb: row["imdbId"].as_u64().unwrap_or(0),
             hash,
             by_id,
+            private: indexer.private,
             // The guid is usually an outside web page, so it never becomes a download.
             links: urls[..2]
                 .iter()
@@ -626,9 +656,42 @@ impl Prowlarr {
         })
     }
 
+    /// One file through Prowlarr's download link: its bytes, or the address it points to.
+    pub(crate) async fn download(
+        &self,
+        indexer: u32,
+        link: String,
+        file: String,
+        max: usize,
+    ) -> Result<(Vec<u8>, Option<String>), Trouble> {
+        let turn = shared().turns.entry(indexer).or_default().clone();
+        let _turn = turn.lock().await;
+        if shared()
+            .resting
+            .get(&indexer)
+            .is_some_and(|t| *t > Instant::now())
+        {
+            return Err(Trouble::Resting);
+        }
+        let query = [("link", link), ("file", file)];
+        let reply = self
+            .get(&format!("{indexer}/download"), &query, max)
+            .await?;
+        if reply.status.is_redirection() {
+            return Ok((vec![], Some(reply.location.ok_or(Trouble::Unexpected)?)));
+        }
+        if !reply.status.is_success() {
+            return Err(Trouble::Unavailable);
+        }
+        Ok((reply.body, None))
+    }
+
     /// Finds a missing hash through Prowlarr's own download link. The request always goes to
     /// the configured address, and a redirect is only ever read, never followed.
     pub(crate) async fn resolve(&self, r: &Release) -> Option<torrent::Torrent> {
+        if r.private {
+            return None;
+        }
         let turn = shared().turns.entry(r.indexer_id).or_default().clone();
         let _turn = turn.lock().await;
         for link in &r.links {
@@ -720,13 +783,13 @@ fn download_link(base: &Url, indexer: u32, raw: &str) -> Option<Download> {
 fn distinct(rows: Vec<Release>) -> Vec<Release> {
     let mut out: Vec<Release> = Vec::new();
     for r in rows {
-        match out
-            .iter_mut()
-            .find(|o| r.hash.is_some() && o.hash == r.hash)
-        {
+        match out.iter_mut().find(|o| {
+            (r.hash.is_some() && o.hash == r.hash)
+                || (!r.torrent && !o.torrent && o.title == r.title && o.size == r.size)
+        }) {
             Some(old) => {
                 let by_id = old.by_id || r.by_id;
-                if r.seeders > old.seeders {
+                if (r.seeders, r.grabs) > (old.seeders, old.grabs) {
                     *old = r;
                 }
                 old.by_id = by_id;

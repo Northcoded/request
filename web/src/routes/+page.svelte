@@ -1829,6 +1829,7 @@
     "REQUEST_ABS_URL",
     "REQUEST_QBIT_URL",
     "REQUEST_OLLAMA_URL",
+    "REQUEST_OMDB_API_KEY",
     "REQUEST_OIDC_ISSUER",
   ];
   async function testConnection(setting: string) {

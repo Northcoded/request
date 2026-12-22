@@ -1,7 +1,7 @@
 //! Audiobooks through TorBox. TorBox fetches the torrent, then only audio files are copied
 //! into private staging. Names inside the torrent never become paths here.
 use super::*;
-use crate::debrid::{self, TorBox, audio::OWNED};
+use crate::debrid::{self, Kind, TorBox, audio::OWNED, usenet};
 use serde_json::Value;
 use std::time::Instant;
 use tokio::io::AsyncWriteExt;
@@ -11,6 +11,7 @@ pub(super) const BUSY: &str = "TorBox is busy";
 pub(super) const DOWN: &str = "TorBox isn’t responding";
 pub(super) const ACK: &str = "Awaiting TorBox acknowledgement";
 const REFUSED: &str = "TorBox refused this request. Check the key and plan.";
+const POST: &str = "The Usenet indexer couldn’t supply this recording";
 const SPACE: &str = "Request couldn’t write to staging. Check free space and permissions.";
 const BAD: &str = "Unexpected TorBox file list";
 const EMPTY: &str = "No supported audio in torrent";
@@ -26,7 +27,7 @@ pub(crate) fn enabled() -> bool {
 
 /// Another recording may work, so a saved backup is worth trying.
 pub(super) fn hopeless(reason: &str) -> bool {
-    matches!(reason, "Transfer failed" | EMPTY | GAPS)
+    matches!(reason, "Transfer failed" | EMPTY | GAPS | POST)
 }
 
 fn reason(status: StatusCode) -> &'static str {
@@ -151,12 +152,12 @@ struct Held {
     rights: String,
     age: i64,
 }
-async fn held(db: &SqlitePool, hash: &str) -> Result<Option<Held>> {
+async fn held(db: &SqlitePool, fp: &str) -> Result<Option<Held>> {
     sqlx::query_as(
         "SELECT id,media_type,state,remote_id,rights,unixepoch()-updated_at AS age
          FROM debrid_transfers WHERE fingerprint=?",
     )
-    .bind(format!("bt:{hash}"))
+    .bind(fp)
     .fetch_optional(db)
     .await
     .map_err(|_| DB)
@@ -164,19 +165,20 @@ async fn held(db: &SqlitePool, hash: &str) -> Result<Option<Held>> {
 async fn hold(
     db: &SqlitePool,
     j: &Job,
-    hash: &str,
+    fp: &str,
     state: &str,
     remote: Option<i64>,
     rights: &str,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO debrid_transfers(title,media_type,fingerprint,rights,state,remote_id)
-         VALUES(?,'audiobook',?,?,?,?) ON CONFLICT(fingerprint) DO UPDATE SET
+        "INSERT INTO debrid_transfers(transport,title,media_type,fingerprint,rights,state,remote_id)
+         VALUES(?,?,'audiobook',?,?,?,?) ON CONFLICT(fingerprint) DO UPDATE SET
          title=excluded.title,media_type='audiobook',rights=excluded.rights,state=excluded.state,
          remote_id=excluded.remote_id,error=NULL,updated_at=unixepoch()",
     )
+    .bind(Kind::of(fp).label())
     .bind(&j.title)
-    .bind(format!("bt:{hash}"))
+    .bind(fp)
     .bind(rights)
     .bind(state)
     .bind(remote)
@@ -197,12 +199,13 @@ async fn set_sent(db: &SqlitePool, id: i64, sent: bool, managed: bool) -> Result
 }
 
 /// Drops the remote item when Request added it, and any partial copy.
-pub(super) async fn stop(db: &SqlitePool, j: &Job, hash: &str) -> Result<bool> {
+pub(super) async fn stop(db: &SqlitePool, j: &Job, fp: &str) -> Result<bool> {
     // Pausing only stops the copy. TorBox carries on, so resuming is quick.
     if j.transport.is_some() {
         return Ok(true);
     }
-    if let Some(h) = held(db, hash).await?
+    let kind = Kind::of(fp);
+    if let Some(h) = held(db, fp).await?
         && h.media_type == "audiobook"
         && h.rights == OWNED
         && !matches!(h.state.as_str(), "deleted" | "failed")
@@ -210,10 +213,11 @@ pub(super) async fn stop(db: &SqlitePool, j: &Job, hash: &str) -> Result<bool> {
         let client = TorBox::new().map_err(reason)?;
         let remote = match h.remote_id {
             Some(id) => Some(id),
-            None => client.find(hash).await.map_err(reason)?,
+            None if kind == Kind::Torrent => client.find(&fp[3..]).await.map_err(reason)?,
+            None => None,
         };
         if let Some(id) = remote {
-            client.forget(id).await.map_err(reason)?;
+            client.forget(kind, id).await.map_err(reason)?;
         }
         sqlx::query(
             "UPDATE debrid_transfers SET state='deleted',updated_at=unixepoch() WHERE id=?",
@@ -228,28 +232,35 @@ pub(super) async fn stop(db: &SqlitePool, j: &Job, hash: &str) -> Result<bool> {
 }
 
 impl Worker {
-    pub(super) async fn cloud_step(&self, j: &Job, hash: &str) -> Result<()> {
+    pub(super) async fn cloud_step(&self, j: &Job, fp: &str) -> Result<()> {
         if !enabled() {
             return Err("TorBox audiobooks are turned off");
         }
         let dir = folder(&self.stage, j.id);
         let client = TorBox::new().map_err(reason)?;
         if !j.sent {
-            return self.cloud_submit(j, hash, &client).await;
+            return self.cloud_submit(j, fp, &client).await;
         }
-        let row = held(&self.db, hash).await?.ok_or(ACK)?;
+        let row = held(&self.db, fp).await?.ok_or(ACK)?;
+        let kind = Kind::of(fp);
         let Some(remote) = row.remote_id else {
             // The answer to the submission was lost. Look for it rather than send it again.
-            let id = client.find(hash).await.map_err(reason)?.ok_or(ACK)?;
-            return hold(&self.db, j, hash, "queued", Some(id), &row.rights).await;
+            // Usenet items carry no hash Request knows, so those wait and then move on.
+            if kind == Kind::Usenet {
+                return Err(ACK);
+            }
+            let id = client.find(&fp[3..]).await.map_err(reason)?.ok_or(ACK)?;
+            return hold(&self.db, j, fp, "queued", Some(id), &row.rights).await;
         };
         if let Some(list) = load(&dir) {
-            return self.cloud_copy(j, &client, remote, &dir, &list).await;
+            return self
+                .cloud_copy(j, &client, (kind, remote), &dir, &list)
+                .await;
         }
-        let info = match client.watch(remote).await {
+        let info = match client.watch(kind, remote).await {
             Ok(info) => info,
             Err(StatusCode::NOT_FOUND) if row.age > 600 => {
-                hold(&self.db, j, hash, "deleted", None, OWNED).await?;
+                hold(&self.db, j, fp, "deleted", None, OWNED).await?;
                 return set_sent(&self.db, j.id, false, false).await;
             }
             Err(StatusCode::NOT_FOUND) => return Err(ACK),
@@ -284,14 +295,32 @@ impl Worker {
         Ok(())
     }
 
-    async fn cloud_submit(&self, j: &Job, hash: &str, client: &TorBox) -> Result<()> {
-        let before = held(&self.db, hash).await?;
+    async fn cloud_submit(&self, j: &Job, fp: &str, client: &TorBox) -> Result<()> {
+        let before = held(&self.db, fp).await?;
         if before.as_ref().is_some_and(|h| {
             h.media_type != "audiobook" && !matches!(h.state.as_str(), "deleted" | "failed")
         }) {
             return Err("This torrent already belongs to another request");
         }
-        let known = client.find(hash).await.map_err(reason)?;
+        // Fetch the NZB before claiming, so a failed fetch can simply be tried again.
+        let nzb = if Kind::of(fp) == Kind::Usenet {
+            Some(
+                usenet::fetch(&self.db, &fp[3..])
+                    .await
+                    .map_err(|e| match e {
+                        usenet::Trouble::Limited => BUSY,
+                        _ => POST,
+                    })?,
+            )
+        } else {
+            None
+        };
+        let known = match (&nzb, &before) {
+            // An earlier copy of the same post that Request still tracks.
+            (Some(_), Some(h)) if !matches!(h.state.as_str(), "deleted" | "failed") => h.remote_id,
+            (Some(_), _) => None,
+            (None, _) => client.find(&fp[3..]).await.map_err(reason)?,
+        };
         let claimed = sqlx::query("UPDATE acquisition_jobs SET sent=1,managed=1,client_state='queued' WHERE id=? AND state='queued' AND sent=0 AND command IS NULL")
             .bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
         if claimed.rows_affected() == 0 {
@@ -303,23 +332,27 @@ impl Worker {
                 h.rights == OWNED && !matches!(h.state.as_str(), "deleted" | "failed")
             });
             let rights = if ours { OWNED } else { debrid::movies::CLOUD };
-            return hold(&self.db, j, hash, "queued", Some(id), rights).await;
+            return hold(&self.db, j, fp, "queued", Some(id), rights).await;
         }
-        hold(&self.db, j, hash, "submitting", None, OWNED).await?;
-        match client.add_audio(hash).await {
-            Ok(id) => hold(&self.db, j, hash, "queued", Some(id), OWNED).await,
+        hold(&self.db, j, fp, "submitting", None, OWNED).await?;
+        let added = match &nzb {
+            Some(nzb) => client.add_nzb(nzb).await,
+            None => client.add_audio(&fp[3..]).await,
+        };
+        match added {
+            Ok(id) => hold(&self.db, j, fp, "queued", Some(id), OWNED).await,
             Err(
                 e @ (StatusCode::TOO_MANY_REQUESTS
                 | StatusCode::FAILED_DEPENDENCY
                 | StatusCode::UNPROCESSABLE_ENTITY),
             ) => {
                 // A clear no, so nothing was added.
-                hold(&self.db, j, hash, "failed", None, OWNED).await?;
+                hold(&self.db, j, fp, "failed", None, OWNED).await?;
                 set_sent(&self.db, j.id, false, false).await?;
                 Err(reason(e))
             }
             Err(_) => {
-                hold(&self.db, j, hash, "uncertain", None, OWNED).await?;
+                hold(&self.db, j, fp, "uncertain", None, OWNED).await?;
                 Err(ACK)
             }
         }
@@ -330,7 +363,7 @@ impl Worker {
         &self,
         j: &Job,
         client: &TorBox,
-        remote: i64,
+        remote: (Kind, i64),
         dir: &Path,
         list: &[Part],
     ) -> Result<()> {
@@ -411,14 +444,14 @@ impl Worker {
 /// Appends to one file until it is complete or the turn ends. Returns the new bytes either way.
 async fn fetch(
     client: &TorBox,
-    remote: i64,
+    remote: (Kind, i64),
     part: &Part,
     path: &Path,
     have: i64,
     started: Instant,
 ) -> std::result::Result<i64, (i64, &'static str)> {
     let mut response = client
-        .read_file(remote, part.id, have as u64, part.bytes as u64)
+        .read_file(remote.0, remote.1, part.id, have as u64, part.bytes as u64)
         .await
         .map_err(|e| (0, reason(e)))?;
     let mut out = tokio::fs::OpenOptions::new()

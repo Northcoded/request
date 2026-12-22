@@ -1,4 +1,5 @@
 """One-click movie flow against isolated Jellyfin, Prowlarr and TorBox doubles."""
+import fake_cdn
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,8 @@ class Fake(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(value).encode())
 
     def do_GET(self):
+        if fake_cdn.serve(self):
+            return
         url=urlsplit(self.path)
         q=parse_qs(url.query)
         if url.path=="/Items":
@@ -67,7 +70,7 @@ class Fake(BaseHTTPRequestHandler):
                                for i,h,quality in [(99,cloud,"1080p"),(12,uncached,"1080p"),(12,cached,"720p")]])
         if url.path.endswith("/requestdl"):
             assert q["token"]==["fixture-key"] and q["file_id"]==["0"]
-            return self.reply(dict(success=True,data="https://media.example.test/temporary"))
+            return self.reply(dict(success=True,data=fake_cdn.link(self.server.server_port,"fixture-key")))
         assert self.headers["Authorization"]=="Bearer fixture-key"
         if url.path.endswith("/checkcached"):
             assert cloud not in q["hash"][0]

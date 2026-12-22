@@ -23,16 +23,36 @@ For a previous movie transfer, choose **Check files**. Otherwise enter a title, 
 - Poll `GET /api/v1/debrid/transfers/{id}` until it reports `ready` and shows file IDs. The POC does **not** choose ambiguous files automatically.
 - Publish the approved file using `POST /api/v1/stream-poc/movies`: `{"transfer_id":1,"file_id":7,"title":"My Movie","year":2024,"authorized":true}`. Its title and year must match the selected video filename, which must be at least 10 MB.
 - Request writes exactly one `.strm` file into its own new title folder, each with one unpredictable, revocable `/stream/<token>` capability. No session, API key, or TorBox CDN link is embedded in the STRM file.
-- Request calls Jellyfin `POST /Library/Refresh`. `GET /api/v1/stream-poc/movies/{id}` checks Jellyfin `GET /Items` and reports `available` only on an exact filename/path match. Use `POST /api/v1/stream-poc/movies/{id}/refresh` if scanning has not completed.
+- Request calls Jellyfin `POST /Library/Refresh`. `GET /api/v1/stream-poc/movies/{id}` checks Jellyfin `GET /Items` and reports `available` only when the file and its numbered folder match. Use `POST /api/v1/stream-poc/movies/{id}/refresh` if scanning has not completed.
 - `DELETE /api/v1/stream-poc/movies/{id}` removes only that Request-owned STRM file and revokes its playback token. It never deletes the TorBox item or other media.
 
 ## Playback and security
 
-Jellyfin requests `GET` or `HEAD /stream/<43-character-token>` without a Pocket ID cookie. Request hashes the token and verifies it authorizes *exactly one* stored file ID. It looks up the matching Request-owned TorBox item, obtains a **new HTTPS CDN URL**, and responds with 307 Temporary Redirect. No TorBox API key is embedded in the link. The token can be revoked by removing the movie.
+Jellyfin requests `GET` or `HEAD /stream/<43-character-token>` without a Pocket ID cookie. Request hashes the token and verifies it authorizes *exactly one* stored file ID. It then streams that file from TorBox to Jellyfin itself. The token can be revoked by removing the movie.
 
-Jellyfin or its player must forward `Range` headers on redirects to support seeking. Request's POC does not proxy video bytes. This is a known client compatibility risk; keep the ordinary local media path as fallback if seeking fails. The raw token is a bearer capability; protect `.strm` files and access logs. Prefer HTTPS when playback crosses a trusted LAN boundary.
+TorBox puts the account's API key inside every download link. Request therefore never redirects to a link, returns it or logs it. The link stays on the server and is reused for up to two hours, so seeking doesn't use up TorBox's request limit.
 
-## Check the redirect and byte ranges
+- `Range` requests are passed on, so seeking works without the player following redirects.
+- If TorBox drops the connection, Request reconnects and carries on from the same byte.
+- Links must use HTTPS and resolve only to public addresses. Every redirect is checked the same way.
+- All video traffic passes through the machine that runs Request: once down from TorBox and once out to Jellyfin.
+
+The raw token is a bearer capability; protect `.strm` files and access logs. Prefer HTTPS when playback crosses a trusted LAN boundary.
+
+## When a movie doesn't become playable
+
+A movie stays "Waiting for Jellyfin" while the scan runs. After that, Request names the step that failed:
+
+| Message | What to check |
+| --- | --- |
+| Jellyfin hasn't added this movie | The Movies library must include the folder in `REQUEST_JELLYFIN_MOVIES_PATH` |
+| Jellyfin didn't answer Request | Jellyfin's address and API key |
+| Request's file for Jellyfin is missing | The streams folder and its permissions |
+| TorBox isn't sending this file | Check again, or try another copy |
+
+Request offers another copy only when the copy itself is at fault.
+
+## Check the byte ranges
 
 Request uses [TorBox's single-item lookup](https://api-docs.torbox.app/docs/torrents) with `mylist?id=…` and passes the key only on the server-side download request as a query parameter. Keep outbound URL logging off. Do not paste signed links into support tickets.
 
@@ -42,15 +62,15 @@ After publishing one movie, run this on a trusted host with access to its file. 
 python3 deploy/check_stream.py "$STREAM_BASE_URL" "/path/to/published/movie.strm"
 ```
 
-The check obtains two fresh redirects and requests the first and last KiB. It requires HTTP 206 and matching byte offsets and size. It only follows HTTPS destinations under torbox.app on port 443. Other CDN domains stop the check pending review. It prints neither playback tokens nor signed links. A successful test covers host connectivity and byte serving. It cannot verify a particular player's redirect handling or saved progress. A static MP4 test file will be rejected.
+The check requests the first and last KiB through Request. It requires HTTP 206 and matching byte offsets and size, and never prints the playback token. It cannot verify a particular player or saved progress.
 
 ## Actual Jellyfin acceptance test (manual, not completed by CI)
 
-Using one authorized movie, first verify the file appears as a Movie in Jellyfin after the refresh; open it from the actual household device, play for a minute, seek forward and backward, stop, reopen, resume, and check duration. Repeat with one direct-play client and one client needing transcoding. Examine Request and Jellyfin logs for redirects/range behavior without printing tokens or secrets. Confirm removing the movie removes only that STRM entry after a Jellyfin scan.
+Using one authorized movie, first verify the file appears as a Movie in Jellyfin after the refresh; open it from the actual household device, play for a minute, seek forward and backward, stop, reopen, resume, and check duration. Repeat with one direct-play client and one client needing transcoding. Examine Request and Jellyfin logs for range behavior without printing tokens or secrets. Confirm removing the movie removes only that STRM entry after a Jellyfin scan.
 
 ## Status / known gaps
 
-- This branch only proves single-file STRM publication and the *server-side* redirect contract in fake tests. Real Jellyfin playback, HTTP 206 byte-range delivery after CDN redirects, seeking and resume are **unverified**.
+- This branch only proves single-file STRM publication and the *server-side* streaming contract in fake tests. Real Jellyfin playback, seeking and resume are **unverified**.
 - Status values are `preparing`, `available`, `repairing`, `failed` and `removed`. `repairing` flags a missing or unavailable stream; automatic alternative-release search is not implemented.
 - Torrent cache-only acquisition is implemented. NZB/Usenet, complete seasons, richer movie matching, scheduled health repair, automatic offline downloads and full video catalog browsing are not implemented.
 - Removing a `.strm` never removes the TorBox remote file. Remote transfer deletion remains an explicit separate operation.

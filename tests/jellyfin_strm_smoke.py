@@ -1,5 +1,6 @@
 """One-movie STRM proof. Synthetic TorBox + Jellyfin, no account or LAN access."""
 import http.client
+import fake_cdn
 import json
 import os
 import socket
@@ -14,6 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 HASH = "a" * 40
+jelly_mode = []
 calls = {"created": 0, "resolved": 0, "refreshed": 0}
 
 
@@ -39,6 +41,8 @@ class TorBox(BaseHTTPRequestHandler):
         return self.reply({"torrent_id": 42})
 
     def do_GET(self):
+        if fake_cdn.serve(self):
+            return
         if self.path.startswith("/v1/api/torrents/mylist?"):
             assert self.headers["Authorization"] == "Bearer fixture-torbox"
             assert "token=" not in self.path
@@ -53,7 +57,7 @@ class TorBox(BaseHTTPRequestHandler):
         assert parse_qs(urlparse(self.path).query)["token"] == ["fixture-torbox"]
         assert "torrent_id=42" in self.path and "file_id=7" in self.path
         calls["resolved"] += 1
-        return self.reply("https://cdn.torbox.app/sample.mp4?sig=fictional-%d" % calls["resolved"])
+        return self.reply(fake_cdn.link(self.server.server_port, "fixture-torbox"))
 
 
 class Jellyfin(BaseHTTPRequestHandler):
@@ -72,9 +76,13 @@ class Jellyfin(BaseHTTPRequestHandler):
         assert self.headers["Authorization"] == 'MediaBrowser Token="fixture-jellyfin"'
         assert "X-Emby-Token" not in self.headers
         assert self.path.startswith("/Items?"), self.path
+        if jelly_mode == ["down"]:
+            self.send_response(503)
+            self.end_headers()
+            return
         matches = list(self.server.movies.rglob("*.strm"))
         items = ([{"Id": "fixture-movie", "Path": str(Path("/data/media/streams/movies") / matches[0].relative_to(self.server.movies))}]
-                 if matches and calls["refreshed"] > 0 else [])
+                 if matches and calls["refreshed"] > 0 and jelly_mode != ["scanning"] else [])
         body = json.dumps({"Items": items, "TotalRecordCount": len(items)}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -97,15 +105,16 @@ def api(base, path, method="GET", payload=None, status=200):
     return json.loads(data) if data else None
 
 
-def redirect(host, path, method="GET", extra=None, expected=307):
+def play(host, path, method="GET", extra=None, expected=206):
     conn = http.client.HTTPConnection(host, timeout=10)
     conn.request(method,path,headers=extra or {})
     response = conn.getresponse()
-    location = response.getheader("Location")
     assert response.status == expected, (path,response.status,expected)
-    response.read()
+    body = response.read()
     conn.close()
-    return location
+    assert response.getheader("Location") is None
+    assert "fixture-torbox" not in str(response.getheaders())
+    return body, dict(response.getheaders())
 
 
 with tempfile.TemporaryDirectory() as temp:
@@ -167,11 +176,34 @@ with tempfile.TemporaryDirectory() as temp:
         parsed = urlparse(url)
         assert parsed.netloc == bind and parsed.path.startswith("/stream/")
         assert "fixture-torbox" not in url
-        first = redirect(bind,parsed.path,extra={"Range":"bytes=0-1023"})
-        second = redirect(bind,parsed.path,method="HEAD")
-        assert first.startswith("https://cdn.torbox.app/")
-        assert first != second and calls["resolved"] >= 2
-        status = api(base,publish + "/%d" % added["id"])
+        size = fake_cdn.SIZE
+        body, head = play(bind,parsed.path,extra={"Range":"bytes=0-1023"})
+        assert body == fake_cdn.DATA[:1024]
+        assert head["content-range"] == "bytes 0-1023/%d" % size
+        body, head = play(bind,parsed.path,method="HEAD",expected=200)
+        assert head["content-length"] == str(size) and head["accept-ranges"] == "bytes"
+        assert play(bind,parsed.path,extra={"Range":"bytes=-500"})[0] == fake_cdn.DATA[-500:]
+        play(bind,parsed.path,extra={"Range":"bytes=%d-" % size},expected=416)
+        # Seeking reuses the link instead of asking TorBox every time.
+        assert calls["resolved"] == 1, calls
+        # A connection that drops halfway carries on from the same byte.
+        fake_cdn.cut_next.append(70_000)
+        assert play(bind,parsed.path,expected=200)[0] == fake_cdn.DATA
+        assert fake_cdn.seen[-1] == "bytes=70000-%d" % (size - 1), fake_cdn.seen[-1]
+        where = publish + "/%d" % added["id"]
+        # Neither a slow scan, a Jellyfin outage nor a TorBox failure may stick to the movie.
+        jelly_mode.append("scanning")
+        assert api(base,where)["state"] == "preparing"
+        fake_cdn.broken.append(1)
+        play(bind,parsed.path,expected=502)
+        assert api(base,where)["state"] == "preparing"
+        fake_cdn.broken.clear()
+        jelly_mode[:] = ["down"]
+        assert api(base,where)["state"] == "repairing"
+        jelly_mode[:] = ["scanning"]
+        assert api(base,where)["state"] == "preparing"
+        jelly_mode.clear()
+        status = api(base,where)
         assert status["state"] == "available" and status["jellyfin_item_id"] == "fixture-movie"
         assert api(base,publish) == [dict(id=added["id"],title="Sample Movie",year=2024,state="available")]
         assert calls["refreshed"] >= 1
@@ -179,7 +211,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert api(base,publish) == []
         assert not list(movies.rglob("*.strm"))
         assert unrelated.read_text() == "leave unchanged"
-        redirect(bind,parsed.path,expected=404)
+        play(bind,parsed.path,expected=404)
         assert api(base,publish + "/%d" % added["id"],status=410) is None
         # A removed entry must not block a subsequent authorized re-request.
         again = api(base,publish,"POST",movie,201)
@@ -187,7 +219,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert len(list(movies.rglob("*.strm"))) == 1
         api(base,publish + "/%d" % again["id"],"DELETE",status=204)
         assert unrelated.read_text() == "leave unchanged"
-        print("STRM POC smoke passed: matching, dedupe, file scope, redirect, refresh, Jellyfin match, removal")
+        print("STRM POC smoke passed: matching, dedupe, file scope, ranges, resumed stream, recovery, refresh, Jellyfin match, removal")
     finally:
         process.terminate()
         process.wait(timeout=9)

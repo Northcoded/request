@@ -15,6 +15,8 @@ use std::{
 
 const DB: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 const OFF: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
+const NZB_GONE: StatusCode = StatusCode::NOT_FOUND;
+const PLAN: &str = "TorBox refused Usenet. It needs the TorBox Pro plan.";
 const REVIEW: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 pub(crate) const CLOUD: &str = "Existing TorBox library (read only)";
 static CLAIM: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -109,11 +111,20 @@ struct Choice {
     matched: String,
     checked: bool,
     remote_id: Option<i64>,
+    via: String,
 }
 impl Choice {
     fn show(&self) -> Value {
         json!({"name":self.name,"source":self.source,"quality":self.quality,"size":self.size,
-            "seeders":self.seeders,"matched":self.matched,"cached":true,"checked":self.checked})
+            "seeders":self.seeders,"matched":self.matched,"cached":self.kind()==Kind::Torrent,
+            "checked":self.checked,"via":self.via})
+    }
+    fn kind(&self) -> Kind {
+        if self.via == "usenet" {
+            Kind::Usenet
+        } else {
+            Kind::Torrent
+        }
     }
 }
 
@@ -123,7 +134,7 @@ struct Shelf<'a> {
     key: String,
     year: i64,
 }
-const COLUMNS: &str = "hash,name,source,quality,size,seeders,matched,checked,remote_id";
+const COLUMNS: &str = "hash,name,source,quality,size,seeders,matched,checked,remote_id,via";
 impl Shelf<'_> {
     async fn first(&self, state: &str) -> Result<Option<Choice>, StatusCode> {
         sqlx::query_as(&format!(
@@ -193,7 +204,7 @@ impl Shelf<'_> {
         for (n, c) in choices.iter().enumerate() {
             sqlx::query(
                 "INSERT INTO movie_choices(title_key,release_year,position,hash,name,source,quality,
-                 size,seeders,matched,checked,remote_id,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'ready')
+                 size,seeders,matched,checked,remote_id,via,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'ready')
                  ON CONFLICT(title_key,release_year,hash) DO UPDATE SET position=excluded.position,
                  state='ready',remote_id=excluded.remote_id,updated_at=unixepoch()",
             )
@@ -209,6 +220,7 @@ impl Shelf<'_> {
             .bind(&c.matched)
             .bind(c.checked)
             .bind(c.remote_id)
+            .bind(&c.via)
             .execute(&mut *tx)
             .await
             .map_err(|_| DB)?;
@@ -230,6 +242,12 @@ impl Movie {
             tmdb: self.tmdb,
             ..Default::default()
         }
+    }
+
+    fn only_video(&self, files: &Value) -> Option<i64> {
+        let rows = files.as_array()?;
+        let at = score::sole_video(&self.wanted(), &listed(&json!({"files":files})))?;
+        rows.get(at)?["id"].as_i64().filter(|id| *id >= 0)
     }
 
     /// The single full-length video in a file list, or None when it is unsafe or unclear.
@@ -358,6 +376,7 @@ impl TorBox {
                             matched: "Title and year".into(),
                             checked: true,
                             remote_id: Some(id),
+                            via: "torrent".into(),
                         },
                     ));
                 }
@@ -406,12 +425,14 @@ impl TorBox {
     /// Ranked, cached and inspected releases from the approved indexers, plus notes on trouble.
     async fn indexed(
         &self,
+        db: &SqlitePool,
         wanted: &Wanted,
         avoid: &HashSet<String>,
     ) -> Result<(Vec<Choice>, Vec<String>), Refusal> {
         let ids = approved_indexers()?;
         if ids.is_empty() {
-            return Ok((vec![], vec![]));
+            let why = "Only your TorBox library was checked. Add approved indexers to MOVIE_INDEXERS to search more.";
+            return Ok((vec![], vec![why.into()]));
         }
         let down = |t: prowlarr::Trouble| {
             refuse(
@@ -432,14 +453,23 @@ impl TorBox {
             )
             .await
             .map_err(down)?;
-        let notes = found.notes();
+        let mut notes = found.notes();
+        if super::usenet::enabled() && super::usenet::refused() {
+            notes.push(PLAN.into());
+        }
+        let suitable = found.releases.len();
+        let mut private = 0;
+        let mut posts: Vec<(Rank, Release)> = Vec::new();
         let mut ready = Vec::new();
         let mut unnamed = Vec::new();
         for r in found.releases {
-            let Some(rank) = score::rank(wanted, &r.title, r.size, r.seeders, r.tmdb, r.imdb)
-            else {
+            let Some(rank) = r.rank(wanted) else {
                 continue;
             };
+            if !r.torrent {
+                posts.push((rank, r));
+                continue;
+            }
             match r.hash.clone() {
                 Some(hash) => ready.push(Candidate {
                     rank,
@@ -447,6 +477,7 @@ impl TorBox {
                     files: vec![],
                     release: r,
                 }),
+                None if r.private => private += 1,
                 None => unnamed.push((rank, r)),
             }
         }
@@ -496,7 +527,7 @@ impl TorBox {
         // Look inside the best ones before adding anything to the account.
         let hashes: Vec<_> = ready.iter().map(|c| c.hash.clone()).collect();
         let mut contents = self.cached(&hashes, true).await?;
-        let mut choices = Vec::new();
+        let mut choices: Vec<(Rank, Choice)> = Vec::new();
         for mut c in ready {
             let listed = contents.remove(&c.hash).unwrap_or_default();
             if !listed.is_empty() {
@@ -505,30 +536,89 @@ impl TorBox {
             if !c.files.is_empty() && !holds_movie(wanted, &c.files) {
                 continue;
             }
-            choices.push(Choice {
-                hash: c.hash,
-                name: c.release.title,
-                source: c.release.indexer,
-                quality: c.rank.quality.label().into(),
-                size: if c.release.size > 0 {
-                    c.release.size
-                } else {
-                    c.files.iter().map(|f| f.1).sum()
-                } as i64,
-                seeders: Some(c.release.seeders as i64),
-                matched: if c.release.by_id {
-                    "Movie ID, title and year"
-                } else {
-                    "Title and year"
-                }
-                .into(),
-                checked: !c.files.is_empty(),
-                remote_id: None,
-            });
+            choices.push((
+                c.rank.clone(),
+                Choice {
+                    hash: c.hash,
+                    name: c.release.title,
+                    source: c.release.indexer,
+                    quality: c.rank.quality.label().into(),
+                    size: if c.release.size > 0 {
+                        c.release.size
+                    } else {
+                        c.files.iter().map(|f| f.1).sum()
+                    } as i64,
+                    seeders: Some(c.release.seeders as i64),
+                    matched: if c.release.by_id {
+                        "Movie ID, title and year"
+                    } else {
+                        "Title and year"
+                    }
+                    .into(),
+                    checked: !c.files.is_empty(),
+                    remote_id: None,
+                    via: "torrent".into(),
+                },
+            ));
         }
-        // A release whose contents stay unknown is a last resort.
-        choices.sort_by_key(|c| !c.checked);
-        Ok((choices, notes))
+        // Usenet does not depend on seeders, but TorBox may need a few minutes to download it.
+        posts.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut kept = 0;
+        for (rank, r) in posts {
+            if kept == 8 {
+                break;
+            }
+            if avoid.contains(&super::usenet::identity(&r)) {
+                continue;
+            }
+            let Some(id) = super::usenet::remember(db, &r).await? else {
+                continue;
+            };
+            kept += 1;
+            choices.push((
+                rank.clone(),
+                Choice {
+                    hash: id,
+                    quality: rank.quality.label().into(),
+                    size: r.size as i64,
+                    seeders: None,
+                    matched: if r.by_id {
+                        "Movie ID, title and year"
+                    } else {
+                        "Title and year"
+                    }
+                    .into(),
+                    checked: false,
+                    remote_id: None,
+                    via: "usenet".into(),
+                    name: r.title,
+                    source: r.indexer,
+                },
+            ));
+        }
+        // Say which of these it was. "Nothing found" alone leaves nothing to act on.
+        if choices.is_empty() {
+            notes.insert(
+                0,
+                match suitable {
+                    0 => "Your indexers have no matching release.".into(),
+                    1 if private == 0 => "One release matched, but TorBox doesn't have it cached.".into(),
+                    n if n == private => format!("{n} releases matched, but only on private trackers, which TorBox rarely has cached. Add a public or Usenet indexer."),
+                    n => format!("{n} releases matched, but TorBox has no usable cached copy."),
+                },
+            );
+        }
+        // Better quality wins. At equal quality a cached torrent plays sooner. A torrent whose
+        // contents stay unknown is a last resort.
+        choices.sort_by(|(a, x), (b, y)| {
+            let blind = |c: &Choice| c.kind() == Kind::Torrent && !c.checked;
+            blind(x)
+                .cmp(&blind(y))
+                .then_with(|| b.level().cmp(&a.level()))
+                .then((x.kind() == Kind::Usenet).cmp(&(y.kind() == Kind::Usenet)))
+                .then(b.cmp(a))
+        });
+        Ok((choices.into_iter().map(|(_, c)| c).collect(), notes))
     }
 }
 
@@ -543,7 +633,8 @@ async fn start(
     client: &TorBox,
     choice: &Choice,
 ) -> Result<i64, StatusCode> {
-    let fingerprint = format!("bt:{}", choice.hash);
+    let kind = choice.kind();
+    let fingerprint = format!("{}{}", kind.prefix(), choice.hash);
     let owned: Option<(i64, String, String)> =
         sqlx::query_as("SELECT id,state,media_type FROM debrid_transfers WHERE fingerprint=?")
             .bind(&fingerprint)
@@ -555,6 +646,17 @@ async fn start(
         Some((id, state, _)) if state != "failed" && state != "deleted" => return Ok(*id),
         Some((id, ..)) => Some(*id),
         None => None,
+    };
+    // Read the NZB before claiming anything, so a failed fetch leaves no trace.
+    let nzb = match kind {
+        Kind::Usenet => Some(super::usenet::fetch(db, &choice.hash).await.map_err(
+            |e| match e {
+                super::usenet::Trouble::Limited => StatusCode::TOO_MANY_REQUESTS,
+                super::usenet::Trouble::Unreachable => NZB_GONE,
+                super::usenet::Trouble::Bad => StatusCode::UNPROCESSABLE_ENTITY,
+            },
+        )?),
+        Kind::Torrent => None,
     };
     let approval = approval(movie.year);
     let (rights, state) = match choice.remote_id {
@@ -580,9 +682,10 @@ async fn start(
         id
     } else {
         let row = sqlx::query(
-            "INSERT INTO debrid_transfers(title,media_type,fingerprint,rights,state,remote_id)
-             VALUES(?,'movie',?,?,?,?) ON CONFLICT(fingerprint) DO NOTHING",
+            "INSERT INTO debrid_transfers(transport,title,media_type,fingerprint,rights,state,remote_id)
+             VALUES(?,?,'movie',?,?,?,?) ON CONFLICT(fingerprint) DO NOTHING",
         )
+        .bind(kind.label())
         .bind(&movie.title)
         .bind(&fingerprint)
         .bind(rights)
@@ -596,7 +699,9 @@ async fn start(
         }
         row.last_insert_rowid()
     };
-    if choice.remote_id.is_none() {
+    if let Some(nzb) = nzb {
+        super::settle(db, id, client.add_nzb(&nzb).await).await?;
+    } else if choice.remote_id.is_none() {
         super::send(db, client, id, &choice.hash).await?;
     }
     Ok(id)
@@ -604,10 +709,10 @@ async fn start(
 
 async fn owner(db: &SqlitePool, hash: &str) -> Result<Option<i64>, StatusCode> {
     sqlx::query_scalar(
-        "SELECT id FROM debrid_transfers WHERE fingerprint=? AND media_type='movie'
-         AND state NOT IN ('deleted','failed')",
+        "SELECT id FROM debrid_transfers WHERE fingerprint IN ('bt:'||?1,'nz:'||?1)
+         AND media_type='movie' AND state NOT IN ('deleted','failed')",
     )
-    .bind(format!("bt:{hash}"))
+    .bind(hash)
     .fetch_optional(db)
     .await
     .map_err(|_| DB)
@@ -629,16 +734,16 @@ async fn stock(
         if let Some(id) = movie.tmdb {
             (wanted.imdb, wanted.minutes) = crate::cinema::movie_facts(id).await;
         }
-        (choices, notes) = client.indexed(&wanted, &avoid).await?;
+        (choices, notes) = client.indexed(shelf.db, &wanted, &avoid).await?;
     }
     shelf.fill(&choices).await?;
     Ok(notes)
 }
 fn nothing(movie: &Movie, notes: &[String]) -> Refusal {
     let mut message = if movie.next {
-        "No other suitable copy is cached right now. Try again later."
+        "No other suitable copy is ready."
     } else {
-        "No suitable cached copy was found. Try again later."
+        "No copy is ready to play."
     }
     .to_owned();
     for note in notes {
@@ -699,11 +804,22 @@ async fn claim(
             shelf.mark(&choice.hash, "ready").await?;
             Err(refuse(
                 StatusCode::TOO_MANY_REQUESTS,
-                "TorBox is busy. Wait a few minutes, then check again.",
+                if choice.kind() == Kind::Usenet {
+                    "TorBox or the indexer reached a limit. Wait a while, then check again."
+                } else {
+                    "TorBox is busy. Wait a few minutes, then check again."
+                },
             ))
         }
         Err(status) => {
             let state = owner(db, &choice.hash).await?;
+            if status == StatusCode::FAILED_DEPENDENCY && choice.kind() == Kind::Usenet {
+                // The plan does not include Usenet, so the other posts would fail as well.
+                sqlx::query("DELETE FROM movie_choices WHERE via='usenet' AND state='ready'")
+                    .execute(db)
+                    .await
+                    .map_err(|_| DB)?;
+            }
             // An uncertain submission may have reached TorBox. Never repeat it automatically.
             if state.is_none() {
                 shelf.mark(&choice.hash, "failed").await?;
@@ -711,7 +827,13 @@ async fn claim(
             Err(shelf
                 .offer(refuse(
                     status,
-                    if state.is_none() {
+                    if status == NZB_GONE {
+                        "The Usenet indexer couldn't supply this copy."
+                    } else if status == StatusCode::FAILED_DEPENDENCY
+                        && choice.kind() == Kind::Usenet
+                    {
+                        PLAN
+                    } else if state.is_none() {
                         "TorBox couldn't add this copy."
                     } else {
                         "TorBox didn't confirm this copy."
@@ -800,23 +922,40 @@ fn ready(id: &str, verified: bool) -> Result<Json<Value>, StatusCode> {
         "link":format!("{base}web/index.html#!/details?id={id}")})))
 }
 
-async fn verify(db: SqlitePool, id: i64) -> Result<Json<Value>, StatusCode> {
-    let Json(row) = stream::status(State(db.clone()), Path(id)).await?;
-    match row["state"].as_str() {
-        Some("preparing") => Ok(Json(json!({"state":"scanning"}))),
-        Some("available") => {
-            let (transfer, file): (i64, i64) =
-                sqlx::query_as("SELECT transfer_id,file_id FROM stream_movies WHERE id=?")
-                    .bind(id)
-                    .fetch_one(&db)
-                    .await
-                    .map_err(|_| DB)?;
-            let _redirect = super::resolve(State(db), Path((transfer, file))).await?;
-            let item = row["jellyfin_item_id"].as_str().ok_or(UPSTREAM)?;
-            ready(item, stream::probe(item).await)
-        }
-        _ => Err(StatusCode::CONFLICT),
+/// Checks the whole road: Jellyfin lists the movie and TorBox sends its bytes.
+async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Value>, Refusal> {
+    let (row, problem) = stream::look(db, id).await?;
+    if let Some(problem) = problem {
+        let refusal = refuse(StatusCode::CONFLICT, problem.message());
+        // Only suggest another copy when this one is at fault.
+        return Err(if problem == stream::Problem::TorBox {
+            shelf.offer(replaceable(refusal)).await
+        } else {
+            refusal
+        });
     }
+    let Some(item) = row["jellyfin_item_id"].as_str() else {
+        return Ok(Json(json!({"state":"scanning"})));
+    };
+    let (transfer, file): (i64, i64) =
+        sqlx::query_as("SELECT transfer_id,file_id FROM stream_movies WHERE id=?")
+            .bind(id)
+            .fetch_one(db)
+            .await
+            .map_err(|_| DB)?;
+    if let Err(status) = super::relay::reachable(db, transfer, file).await {
+        let message = if status == StatusCode::TOO_MANY_REQUESTS {
+            "TorBox is limiting requests. Wait a few minutes, then check again."
+        } else {
+            "It's in Jellyfin, but TorBox isn't sending this file. Check again, or try another copy."
+        };
+        return Err(shelf.offer(replaceable(refuse(status, message))).await);
+    }
+    Ok(ready(item, stream::probe(item).await)?)
+}
+fn replaceable(mut refusal: Refusal) -> Refusal {
+    refusal.replaceable = true;
+    refusal
 }
 
 /// Adds what was picked and whether another copy could replace it.
@@ -870,14 +1009,8 @@ pub(crate) async fn request(
         && !movie.next
     {
         drop(lock);
-        return match verify(db.clone(), id).await {
-            Ok(answer) => Ok(explain(&shelf, answer, &[]).await),
-            Err(status) => {
-                let mut refusal = refuse(status, "This copy can't be played right now.");
-                refusal.replaceable = true;
-                Err(shelf.offer(refusal).await)
-            }
-        };
+        let answer = verify(&db, id, &shelf).await?;
+        return Ok(explain(&shelf, answer, &[]).await);
     }
     stream::preflight()?;
     // Once Request is working on a copy, Jellyfin may still list the one being replaced.
@@ -941,7 +1074,12 @@ pub(crate) async fn request(
     };
     match info["transfer"]["state"].as_str() {
         Some("transferring") => {
-            return Ok(explain(&shelf, Json(json!({"state":"waiting"})), &notes).await);
+            return Ok(explain(
+                &shelf,
+                Json(json!({"state":"waiting","progress":info["progress"].as_f64()})),
+                &notes,
+            )
+            .await);
         }
         Some("ready") => (),
         _ => {
@@ -956,7 +1094,17 @@ pub(crate) async fn request(
                 .await);
         }
     }
-    let Some((_, file, _)) = movie.choose(&info["files"]) else {
+    let named = movie.choose(&info["files"]).map(|(_, file, _)| file);
+    let hidden = if named.is_none()
+        && info["transfer"]["fingerprint"]
+            .as_str()
+            .is_some_and(|f| Kind::of(f) == Kind::Usenet)
+    {
+        movie.only_video(&info["files"])
+    } else {
+        None
+    };
+    let Some(file) = named.or(hidden) else {
         if let Some(used) = shelf.first("used").await? {
             shelf.mark(&used.hash, "rejected").await?;
         }
@@ -975,11 +1123,12 @@ pub(crate) async fn request(
             title: movie.title,
             year: movie.year,
             authorized: true,
+            checked: hidden.is_some(),
         }),
     )
     .await?;
     drop(lock);
-    let answer = verify(db.clone(), row["id"].as_i64().ok_or(DB)?).await?;
+    let answer = verify(&db, row["id"].as_i64().ok_or(DB)?, &shelf).await?;
     Ok(explain(&shelf, answer, &notes).await)
 }
 
