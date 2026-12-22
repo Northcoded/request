@@ -1,5 +1,8 @@
 name: Foundation CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 concurrency:
@@ -48,13 +51,22 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Every smoke test
         run: |
-          failed=0
-          for test in tests/*_smoke.py; do
-            echo "::group::$test"
-            timeout 420 python3 "$test" || { failed=1; echo "::error file=$test::failed"; }
-            echo "::endgroup::"
+          mkdir -p /tmp/smoke
+          run() {
+            name=$(basename "$1" .py)
+            if timeout 420 python3 "$1" > "/tmp/smoke/$name.log" 2>&1; then echo "passed $name"
+            else echo "FAILED $name"; touch "/tmp/smoke/$name.failed"; fi
+          }
+          export -f run
+          # Each test has its own ports and folders. The slow ones mostly wait on timers.
+          printf '%s\n' tests/{resilience,torbox_audio,pipeline,soul,bay,prowlarr}_smoke.py > /tmp/order
+          ls tests/*_smoke.py | grep -vxFf /tmp/order >> /tmp/order
+          xargs -P 6 -I{} bash -c 'run {}' < /tmp/order
+          for f in /tmp/smoke/*.failed; do
+            [ -e "$f" ] || exit 0
+            echo "::group::$(basename "$f" .failed)"; cat "${f%.failed}.log"; echo "::endgroup::"
           done
-          exit $failed
+          exit 1
   container:
     needs: [backend, frontend, cinema]
     runs-on: ubuntu-latest
