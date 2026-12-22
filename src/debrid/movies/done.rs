@@ -24,6 +24,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
     .fetch_all(&db)
     .await
     .map_err(|_| DB)?;
+    let finales = finale::list(&db).await?;
     Ok(Json(
         movies
             .into_iter()
@@ -34,6 +35,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
                 json!({"kind":"season","id":id,"title":title,"tmdb":tmdb.to_string(),"season":season,
                     "state":state,"link":link(item)})
             }))
+            .chain(finales)
             .collect(),
     ))
 }
@@ -44,6 +46,9 @@ pub(crate) async fn finish(
 ) -> Result<Json<Value>, Refusal> {
     if !enabled() {
         return Err(StatusCode::FORBIDDEN.into());
+    }
+    if kind == "finale" {
+        return finale::cancel(&db, id).await;
     }
     let table = match kind.as_str() {
         "movie" => "stream_movies",

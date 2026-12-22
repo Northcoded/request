@@ -3,7 +3,7 @@
   // One season at a time, because each finished season is requested and cleared on its own.
   let {seasons,chosen=$bindable(),ready}:{seasons:Season[];chosen:number;ready:number[]}=$props();
   const label=(s:Season)=>['Season '+s.season,s.episodes?s.episodes+(s.episodes===1?' episode':' episodes'):'',
-    ready.includes(s.season)?'in Jellyfin':s.finished?'':'still airing'].filter(Boolean).join(' · ');
+    ready.includes(s.season)?'in Jellyfin':s.finished?'':'on the air'].filter(Boolean).join(' · ');
 </script>
 <label class="season">Season
   <select bind:value={chosen}>

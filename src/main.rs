@@ -160,6 +160,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/push/seen", axum::routing::post(push::seen))
         .route("/api/v1/push/test", axum::routing::post(push::test))
         .route("/api/v1/checks", get(checks::all))
+        .route(
+            "/api/v1/shows/finale",
+            axum::routing::post(debrid::movies::finale::add),
+        )
         .route("/api/v1/watching", get(debrid::movies::done::list))
         .route(
             "/api/v1/watching/{kind}/{id}/done",

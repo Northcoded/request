@@ -295,7 +295,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(copies) == 1 and copies[0].name.startswith("request-schema18-") and copies[0].stat().st_mode & 0o77 == 0
         old, new = sqlite3.connect(copies[0]), sqlite3.connect(data / "request.db")
         assert old.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "18"
-        assert new.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "22"
+        assert new.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "23"
         assert all(c.execute("SELECT count(*) FROM debrid_transfers WHERE title='Kept'").fetchone()[0] == 1 for c in (old, new))
 
         # One slow, one failing, one paused and one limited indexer do not stop the good ones.

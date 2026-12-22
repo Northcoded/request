@@ -13,24 +13,35 @@
     ChevronLeft,
     AlertCircle,
     RefreshCw,
+    SlidersHorizontal,
   } from "lucide-svelte";
   import Cinema from "./Cinema.svelte";
   let cinema=$state(true), streaming=$state(false), movieRequests=$state(false), showRequests=$state(false);
   let seedTitle=$state(""), seedYear=$state<number>();
-  function leave(to:string,title?:string,year?:number) {
+  function leave(to:string,title?:string,year?:number,from="Home") {
+    cameFrom=from;
     seedTitle=to==="Settings" ? title||"" : "";
     seedYear=year;
-    // So the phone's Back button returns to movies and shows instead of leaving the site.
-    window.history.pushState({away:true},"");
     navigate(to);
     if(to==="Browse"&&title) find(title,"all");
+  }
+  let cameFrom="Home";
+  let startTab=$state("Home"), startSearch=$state(false);
+  /** From the audiobook side to any tab of the main one. */
+  function visit(tab:string,search=false){
+    startTab=tab;startSearch=search;discover();
+  }
+  /** A book opens over whatever is on screen. */
+  function openBook(id:string,title:string,author:string,year?:number,cover?:number){
+    const item=id.startsWith("book:")?library.find(b=>"book:"+b.id===id):undefined;
+    const known=selections.find(p=>"pick:"+p[0]===id);
+    openPreview(item?libraryBook(item):known?pick(known):{key:id,title,author_name:author?[author]:[],first_publish_year:year,cover_i:cover} as Book);
   }
   function discover(){
     cinema=true;selected="Home";seedTitle="";window.scrollTo(0,0);
   }
-  const goBack=()=>{if(window.history.state?.away)window.history.back();else discover()};
   onMount(()=>{
-    const back=()=>{if(!cinema)discover()};
+    const back=()=>{if(dialog.open)dialog.close();if(!cinema)visit(cameFrom)};
     window.addEventListener("popstate",back);
     return ()=>window.removeEventListener("popstate",back);
   });
@@ -47,10 +58,12 @@
   import Discovery from "./Discovery.svelte";
   import { onMount, untrack } from "svelte";
   import "../app.css";
+  import "./room.css";
+  import TopBar from "./TopBar.svelte";
   import Device from "./Device.svelte";
   import {genres, collections, intent, inDuration, matchesGenre, seriesInfo} from "./discover";
   const nav = [
-    ["Home", Compass],
+    ["For you", Compass],
     ["Library", Library],
     ["Downloads", Download],
   ] as const;
@@ -1375,6 +1388,9 @@
       : [],
   );
   function navigate(name: string) {
+    // So the phone's Back button returns to where the person was instead of leaving the site.
+    if(cinema) window.history.pushState({away:true},"");
+    if(name==="For you") name="Home";
     cinema=false;
     if(name==="Home" && shelfName==="author") void browse("trending");
     suggesting = false;
@@ -1775,6 +1791,11 @@
         ? (bytes / 1024).toFixed(1) + " KiB"
         : (bytes / 1048576).toFixed(1) + " MiB";
   }
+  // Behind an open book lies its own cover, out of focus.
+  const previewCover = $derived.by(() => {
+    const src = preview && bookCover(preview);
+    return src ? `url("${encodeURI(src).replace(/"/g, "%22")}")` : "none";
+  });
   function openPreview(book: Book) {
     sources = undefined;
     const item = localEdition(book);
@@ -1912,15 +1933,15 @@
   }}
 />
 {#if cinema}
-  <Cinema books={library} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} problem={queue?.problem||""}/>
+  <Cinema start={startTab} searching={startSearch} {openBook} books={library} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} problem={queue?.problem||""}/>
+{/if}
+{#if !cinema}
+  <div class="fn roombar"><TopBar current="Audiobooks" go={visit} search={()=>visit("Home",true)} leave={navigate}/></div>
 {/if}
 <header style:display={cinema?"none":undefined}>
-  <button class="brand" onclick={() => navigate("Home")}>
-    <AudioLines size={34} />Request
-  </button>
   <nav aria-label="Main">
     {#each nav as [name, Icon]}<button
-        aria-current={selected === name || (selected==="Browse" && name==="Home") ? "page" : undefined}
+        aria-current={selected === name || (["Browse","Home"].includes(selected) && name==="For you") ? "page" : undefined}
         onclick={() => navigate(name)}
       >
         <Icon size={18} />{name}{#if name === "Downloads" && active}<b>
@@ -1959,9 +1980,9 @@
           </button>{/each}
       </div>{/if}
   </form>
-  <button class="settings-button" aria-label="Settings" title="Settings"
+  <button class="settings-button" aria-label="Audiobook settings" title="Audiobook settings"
     aria-current={selected === "Settings" ? "page" : undefined}
-    onclick={() => navigate("Settings")}><Settings size={20}/></button>
+    onclick={() => navigate("Settings")}><SlidersHorizontal size={20}/></button>
 </header>
 {#snippet loadingStatus(label:string)}
   <div class="waiting" role="status"><RefreshCw size={18}/>{label}</div>
@@ -2031,14 +2052,12 @@
     torrent={!!soulTarget.job && !terminal.includes(soulTarget.job.state)}
     search={searchSoul} select={chooseSoul} close={()=>soulTarget=undefined} {size}/>
 {/if}
-<main style:display={cinema?"none":undefined}>
-  <button class="soft" onclick={goBack}>← Movies and shows</button>
   {#if resolving}
     <aside class="transfer-note" role="status">
       <div><strong>{resolving}</strong><small>Looking for a complete recording · {elapsed}s</small></div>
       <progress aria-label="Finding a recording"></progress>
     </aside>
-  {:else if tracked && selected!=="Downloads"}
+  {:else if tracked && (cinema || selected!=="Downloads")}
     <aside class="transfer-note">
       <div role="status"><strong>{tracked.title}</strong>
         <small>{phase(tracked)}{tracked.state==="transferring"?" · "+transferSummary(tracked):""}</small>
@@ -2052,6 +2071,7 @@
     {#if failedBook}<button disabled={busy} onclick={()=>failedBook && downloadBook(failedBook)}>Try again</button>{/if}
     <button onclick={()=>{downloadError="";failedBook=undefined;}}>Dismiss</button>
   </div>{/if}
+<main style:display={cinema?"none":undefined}>
   {#if selected !== "Downloads"}{@render warning()}{/if}
   {#if selected==="Settings"}
     <section class="settings-head">
@@ -3139,8 +3159,10 @@
   {/if}
 </main>
 <dialog
+  class="bookpage"
   bind:this={dialog}
   aria-labelledby="title"
+  style:--cover={previewCover}
   onclose={() => (preview = null)}
 >
   {#if preview}
@@ -3149,6 +3171,9 @@
     {@const local = localEdition(book)}
     {@const ready = queue?.requests.find(j=>sameBook(j,book) && j.state==="completed" && j.item_id)}
     {@const related = relatedBooks(book, local)}
+    {@const edition = (selected==="Browse" && matchedEditions[book.key]) || editions[book.key]?.find(
+      (h) => h.reader || h.minutes || h.series,
+    )}
     <button
       class="close"
       aria-label="Close preview"
@@ -3159,6 +3184,7 @@
     <div class="preview-art">
       {@render jacket(book.title, bookCover(book), true)}
     </div>
+    <div class="pages">
     <div class="eyebrow">
       {local ? "Audiobookshelf" : book.brief
         ? "Staff selection"
@@ -3174,9 +3200,6 @@
         {book.author_name.join(", ")}
       </button>
     {:else}<strong>{book.author_name.join(", ")}</strong>{/if}
-    {@const edition = (selected==="Browse" && matchedEditions[book.key]) || editions[book.key]?.find(
-      (h) => h.reader || h.minutes || h.series,
-    )}
     <button class="save-book" aria-pressed={isSaved(book)} disabled={saving || !queue}
       onclick={() => toggleBookmark(book)}>
       <Bookmark size={16}/>{isSaved(book) ? "Saved for later" : "Save for later"}
@@ -3368,5 +3391,6 @@
       {/each}
     {/if}
     <div role="status">{notice}</div>
+    </div>
   {/if}
 </dialog>

@@ -18,6 +18,14 @@ pub(crate) struct Show {
 }
 
 impl Show {
+    pub(super) fn asked(tmdb: i64, season: u32, poll: bool) -> Self {
+        Self {
+            tmdb,
+            season,
+            poll,
+            next: false,
+        }
+    }
     pub(super) fn which(&self) -> (i64, u32) {
         (self.tmdb, self.season)
     }

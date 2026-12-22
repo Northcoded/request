@@ -1,5 +1,5 @@
 .fn{--pad:clamp(18px,5vw,100px);--bg:#101014;--ink:#fff7e8;--hot:#ff794c;--face:'Playfair Display',Georgia,serif;background:var(--bg);color:var(--ink);min-height:100vh;padding-bottom:60px;font:15px/1.5 'DM Sans',sans-serif;overflow:clip}
-.fn.reading{--bg:#f6f0e4;--ink:#2e201a;--hot:#a73b21}
+.fn.reading{--bg:#16100d;--ink:#fff3df;--hot:#ff9f5a}
 .fn.store{--bg:#190f1a}
 .fn button,.fn a{font:inherit;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:none;border:0;cursor:pointer;padding:9px;text-decoration:none;border-radius:8px}
 .fn button:hover,.fn a:hover{color:var(--hot)}
@@ -18,7 +18,7 @@
 .fnscene,.fnhero:after{position:absolute;right:0;top:0;height:100%;width:79%;object-fit:cover;z-index:-2}
 .fnhero:after{content:"";width:100%;z-index:-1;background:linear-gradient(0deg,var(--bg),transparent 37%),linear-gradient(90deg,rgb(var(--tone)) 21%,rgba(var(--tone),.8) 36%,transparent 82%)}
 .fnscene.portrait{width:37%;right:7%;height:82%;top:7%;object-fit:contain;filter:drop-shadow(2px 14px 17px #0005)}
-.fnhero.paper,.reading .fnhero{--tone:246,240,228}
+.fnhero.paper,.reading .fnhero{--tone:38,25,18}
 .fnhero.full{align-items:flex-start;min-height:clamp(560px,41vw,780px)}
 .fnhero.full h1{margin:10px 0 14px -.075em;text-wrap:balance;font-size:clamp(42px,5vw,86px)}
 /* A title's own page takes on its colours. */

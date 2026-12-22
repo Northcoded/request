@@ -143,15 +143,23 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert ui.locator(".fntile").filter(has_text="Modern fixture").count()==1
         assert ui.get_by_text("Old fixture").count()==0
         ui.get_by_text("Project Hail Mary", exact=True).first.wait_for()
+        # A book opens over the page, and closing it leads back to the same place.
+        ui.locator(".fntile").filter(has_text="Modern fixture").first.click()
+        book = page.locator("dialog.bookpage")
+        book.get_by_role("heading", name="Modern fixture").wait_for()
+        book.get_by_text("Alex Reader").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.keyboard.press("Escape")
+        assert ui.get_by_role("heading", name="New this year").is_visible() and not page.locator("main").is_visible()
         click("Browse audiobooks →")
-        page.get_by_text("← Movies and shows", exact=True).click()
+        page.locator("main").wait_for()
+        assert ui.get_by_role("button", name="Audiobooks", exact=True).get_attribute("aria-current") == "page"
         click("Movies")
         ui.locator(".fntile").filter(has_text="Friday special").first.click()
         click("Set up cached movie")
         panel = page.locator(".stream-test")
         panel.get_by_label("Movie title").wait_for()
         assert panel.get_by_label("Movie title").input_value()=="Friday special"
-        page.get_by_text("← Movies and shows", exact=True).click()
         # Settings stays in the new design, and the phone's Back button returns from the audiobook side.
         click("Settings")
         ui.get_by_text("Connected.", exact=True).first.wait_for()
