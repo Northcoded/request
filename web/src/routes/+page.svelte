@@ -16,21 +16,26 @@
     SlidersHorizontal,
   } from "lucide-svelte";
   import Cinema from "./Cinema.svelte";
+  import { along, scene } from "./motion";
   let cinema=$state(true), streaming=$state(false), movieRequests=$state(false), showRequests=$state(false);
   let seedTitle=$state(""), seedYear=$state<number>();
   function leave(to:string,title?:string,year?:number,from="Home") {
     cameFrom=from;
     seedTitle=to==="Settings" ? title||"" : "";
     seedYear=year;
-    navigate(to);
-    if(to==="Browse"&&title) find(title,"all");
+    void scene(along(from,"Audiobooks"),()=>{
+      navigate(to);
+      if(to==="Browse"&&title) find(title,"all");
+    });
   }
-  let cameFrom="Home";
-  let startTab=$state("Home"), startSearch=$state(false);
+  let cameFrom="Home", bookOnTop=false;
+  let startTab=$state("Home"), startSearch=$state(false), returning=$state(false);
   /** From the audiobook side to any tab of the main one. */
-  function visit(tab:string,search=false){
-    startTab=tab;startSearch=search;discover();
+  function visit(tab:string,search=false,back=false,plain=false){
+    void scene(along("Audiobooks",tab),()=>{startTab=tab;startSearch=search;returning=back;discover()},undefined,undefined,plain);
   }
+  /** Between the audiobook side's own pages. */
+  const turnTo=(name:string)=>void scene("rise",()=>navigate(name));
   /** A book opens over whatever is on screen. */
   function openBook(id:string,title:string,author:string,year?:number,cover?:number){
     const item=id.startsWith("book:")?library.find(b=>"book:"+b.id===id):undefined;
@@ -41,7 +46,12 @@
     cinema=true;selected="Home";seedTitle="";window.scrollTo(0,0);
   }
   onMount(()=>{
-    const back=()=>{if(dialog.open)dialog.close();if(!cinema)visit(cameFrom)};
+    const back=(e:PopStateEvent)=>{
+      const wasBook=bookOnTop;bookOnTop=false;
+      if(dialog.open)dialog.close();
+      if(wasBook)return;
+      if(!cinema&&!e.state?.away)visit(cameFrom,false,true,(e as PopStateEvent&{hasUAVisualTransition?:boolean}).hasUAVisualTransition);
+    };
     window.addEventListener("popstate",back);
     return ()=>window.removeEventListener("popstate",back);
   });
@@ -1389,7 +1399,7 @@
   );
   function navigate(name: string) {
     // So the phone's Back button returns to where the person was instead of leaving the site.
-    if(cinema) window.history.pushState({away:true},"");
+    if(cinema) {window.history.pushState({away:true},"");bookOnTop=false;}
     if(name==="For you") name="Home";
     cinema=false;
     if(name==="Home" && shelfName==="author") void browse("trending");
@@ -1796,6 +1806,11 @@
     const src = preview && bookCover(preview);
     return src ? `url("${encodeURI(src).replace(/"/g, "%22")}")` : "none";
   });
+  function bookClosed() {
+    if (bookOnTop) window.history.back();
+    // Keep the page while it folds away.
+    setTimeout(() => {if (!dialog.open) preview = null;}, 240);
+  }
   function openPreview(book: Book) {
     sources = undefined;
     const item = localEdition(book);
@@ -1809,7 +1824,12 @@
     endHover();
     notice = "";
     preview = book;
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      dialog.showModal();
+      // The phone's Back button closes the book rather than leaving the page behind it.
+      window.history.pushState({...window.history.state,book:true},"");
+      bookOnTop=true;
+    }
     dialog.scrollTop = 0;
     void loadSummary(book);
     if (!item && !book.key.startsWith("abs:")) void checkOwnership(book);
@@ -1933,16 +1953,16 @@
   }}
 />
 {#if cinema}
-  <Cinema start={startTab} searching={startSearch} {openBook} books={library} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} problem={queue?.problem||""}/>
+  <Cinema start={startTab} searching={startSearch} {openBook} books={library} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} {returning} problem={queue?.problem||""}/>
 {/if}
 {#if !cinema}
-  <div class="fn roombar"><TopBar current="Audiobooks" go={visit} search={()=>visit("Home",true)} leave={navigate}/></div>
+  <div class="fn roombar"><TopBar current="Audiobooks" go={visit} search={()=>visit("Home",true)} leave={turnTo}/></div>
 {/if}
 <header style:display={cinema?"none":undefined}>
   <nav aria-label="Main">
     {#each nav as [name, Icon]}<button
         aria-current={selected === name || (["Browse","Home"].includes(selected) && name==="For you") ? "page" : undefined}
-        onclick={() => navigate(name)}
+        onclick={() => turnTo(name)}
       >
         <Icon size={18} />{name}{#if name === "Downloads" && active}<b>
             {active}
@@ -1982,7 +2002,7 @@
   </form>
   <button class="settings-button" aria-label="Audiobook settings" title="Audiobook settings"
     aria-current={selected === "Settings" ? "page" : undefined}
-    onclick={() => navigate("Settings")}><SlidersHorizontal size={20}/></button>
+    onclick={() => turnTo("Settings")}><SlidersHorizontal size={20}/></button>
 </header>
 {#snippet loadingStatus(label:string)}
   <div class="waiting" role="status"><RefreshCw size={18}/>{label}</div>
@@ -2156,7 +2176,7 @@
     {#if library.length}
       <div class="line">
         <h2>Recently added</h2>
-        <button onclick={() => navigate("Library")}>Library <ChevronRight size={17}/></button>
+        <button onclick={() => turnTo("Library")}>Library <ChevronRight size={17}/></button>
       </div>
       {@render collectionShelf(library.slice(0,6))}
       {#if syncIssue}<small>{syncIssue}</small>{/if}
@@ -3163,7 +3183,7 @@
   bind:this={dialog}
   aria-labelledby="title"
   style:--cover={previewCover}
-  onclose={() => (preview = null)}
+  onclose={bookClosed}
 >
   {#if preview}
     {@const book = preview}

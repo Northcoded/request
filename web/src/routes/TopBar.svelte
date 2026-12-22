@@ -7,7 +7,7 @@
 <div class="fnbar" role="navigation" aria-label="Discovery">
   <button class="fnlogo" onclick={()=>go('Home')}><AudioLines/>Request</button>
   <div class="fntabs">{#each tabs as t (t)}
-    <button aria-current={current===t?'page':undefined} onclick={()=>go(t)}>{t}</button>
+    <button aria-current={current===t?'page':undefined} onclick={()=>go(t)}>{t}{#if current===t}<i class="fntabmark"></i>{/if}</button>
   {/each}</div>
   <div class="fntools">
     <button aria-label="Search everything" onclick={search}><Search/></button>
