@@ -38,6 +38,7 @@ async fn tmdb(path: String, more: &str) -> Result<Value, StatusCode> {
         .query(&[
             ("language", "en-CA"),
             ("include_video_language", "en"),
+            ("include_image_language", "en,null"),
             ("append_to_response", more),
         ]);
     serde_json::from_slice(&bounded(request, 3_000_000).await?).map_err(|_| BAD)
@@ -73,6 +74,106 @@ fn certificate(data: &Value) -> Option<String> {
         })
     })
 }
+/// The film's own title lettering. Vector files only exist at full size, so PNG is used.
+fn logo(data: &Value) -> Option<Value> {
+    let best = list(&data["images"]["logos"])
+        .filter(|l| {
+            l["file_path"].as_str().is_some_and(|p| p.ends_with(".png"))
+                && l["aspect_ratio"]
+                    .as_f64()
+                    .is_some_and(|r| (0.6..12.0).contains(&r))
+        })
+        .max_by_key(|l| {
+            let votes = l["vote_average"].as_f64().unwrap_or(0.0) * 100.0;
+            (l["iso_639_1"] == "en", votes as u64)
+        })?;
+    Some(json!({"src":picture(&best["file_path"],"w500")?,"ratio":best["aspect_ratio"]}))
+}
+/// Pictures without lettering, best liked first.
+fn stills(data: &Value) -> Vec<Value> {
+    let main = &data["backdrop_path"];
+    list(&data["images"]["backdrops"])
+        .filter(|b| b["iso_639_1"].is_null() && b["file_path"] != *main)
+        .filter_map(|b| {
+            Some(json!({"small":picture(&b["file_path"],"w780")?,"large":picture(&b["file_path"],"w1280")?}))
+        })
+        .take(14)
+        .collect()
+}
+fn plays(v: &Value) -> bool {
+    v["site"] == "YouTube"
+        && v["key"].as_str().is_some_and(|k| {
+            k.len() == 11
+                && k.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
+/// Trailers first, then what else the studio published.
+fn reels(data: &Value) -> Vec<Value> {
+    let order = |v: &Value| {
+        [
+            "Trailer",
+            "Teaser",
+            "Behind the Scenes",
+            "Featurette",
+            "Clip",
+        ]
+        .iter()
+        .position(|t| v["type"] == *t)
+    };
+    let mut found: Vec<_> = list(&data["videos"]["results"])
+        .filter(|v| plays(v) && order(v).is_some())
+        .collect();
+    found.sort_by_key(|v| (order(v), v["official"] != true));
+    // One long list of near-identical teasers helps nobody.
+    let mut kinds: HashMap<String, usize> = HashMap::new();
+    found
+        .into_iter()
+        .filter(|v| {
+            let n = kinds.entry(v["type"].to_string()).or_default();
+            *n += 1;
+            *n <= 3
+        })
+        .take(8)
+        .map(|v| json!({"key":v["key"],"name":text(&v["name"],120),"kind":v["type"]}))
+        .collect()
+}
+/// The people behind the camera, one line each even when they had several jobs.
+fn crew(data: &Value) -> Vec<Value> {
+    const JOBS: &[(&str, &str)] = &[
+        ("Director", "Director"),
+        ("Screenplay", "Writer"),
+        ("Writer", "Writer"),
+        ("Novel", "Novel"),
+        ("Director of Photography", "Cinematography"),
+        ("Original Music Composer", "Music"),
+        ("Editor", "Editing"),
+        ("Production Design", "Production design"),
+        ("Costume Design", "Costumes"),
+    ];
+    let mut out: Vec<(u64, String, Vec<&str>)> = Vec::new();
+    for person in list(&data["created_by"]) {
+        if let (Some(id), Some(name)) = (person["id"].as_u64(), text(&person["name"], 90)) {
+            out.push((id, name, vec!["Creator"]));
+        }
+    }
+    for (job, label) in JOBS {
+        for p in list(&data["credits"]["crew"]).filter(|p| p["job"] == *job) {
+            let (Some(id), Some(name)) = (p["id"].as_u64(), text(&p["name"], 90)) else {
+                continue;
+            };
+            match out.iter_mut().find(|o| o.0 == id) {
+                Some(known) if !known.2.contains(label) => known.2.push(label),
+                Some(_) => (),
+                None => out.push((id, name, vec![label])),
+            }
+        }
+    }
+    out.truncate(8);
+    out.into_iter()
+        .map(|(id, name, jobs)| json!({"id":id,"name":name,"jobs":jobs.join(", ")}))
+        .collect()
+}
 fn trailer(data: &Value) -> Option<Value> {
     let score = |v: &Value| {
         (
@@ -82,15 +183,7 @@ fn trailer(data: &Value) -> Option<Value> {
         )
     };
     let best = list(&data["videos"]["results"])
-        .filter(|v| {
-            v["site"] == "YouTube"
-                && matches!(v["type"].as_str(), Some("Trailer" | "Teaser"))
-                && v["key"].as_str().is_some_and(|k| {
-                    k.len() == 11
-                        && k.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                })
-        })
+        .filter(|v| plays(v) && matches!(v["type"].as_str(), Some("Trailer" | "Teaser")))
         .max_by_key(|v| score(v))?;
     Some(json!({"key":best["key"],"name":text(&best["name"],120)}))
 }
@@ -127,7 +220,30 @@ fn shape(data: &Value, kind: &str) -> Value {
         .unwrap_or_else(|_| json!([]));
     let votes = data["vote_count"].as_u64().unwrap_or(0);
     json!({
+        // Enough to open the page from a notification, where nothing else is known yet.
+        "card":{"title":text(&data["title"],160).or_else(||text(&data["name"],160)),
+            "year":year_of(&data["release_date"]).or_else(||year_of(&data["first_air_date"])),
+            "overview":text(&data["overview"],1200),
+            "poster":picture(&data["poster_path"],"w500"),"backdrop":picture(&data["backdrop_path"],"w1280")},
         "tagline":text(&data["tagline"],200),
+        "logo":logo(data),
+        "stills":stills(data),
+        "reels":reels(data),
+        "crew":crew(data),
+        "collection":Some(&data["belongs_to_collection"])
+            .and_then(|c|Some(json!({"id":c["id"].as_u64()?,"name":text(&c["name"],120)?}))),
+        "facts":{
+            "released":text(&data["release_date"],10).or_else(||text(&data["first_air_date"],10)),
+            "ended":text(&data["last_air_date"],10).filter(|_|data["status"]=="Ended"||data["status"]=="Canceled"),
+            "studio":list(&data["production_companies"]).find_map(|c|text(&c["name"],80)),
+            "network":list(&data["networks"]).find_map(|c|text(&c["name"],80)),
+            "language":list(&data["spoken_languages"]).find(|l|l["iso_639_1"]==data["original_language"])
+                .and_then(|l|text(&l["english_name"],40)),
+            "country":list(&data["production_countries"]).find_map(|c|text(&c["name"],60)),
+            "budget":data["budget"].as_u64().filter(|n|*n>=10_000),
+            "takings":data["revenue"].as_u64().filter(|n|*n>=10_000),
+            "episodes":data["number_of_episodes"].as_u64().filter(|n|*n>0),
+        },
         "minutes":data["runtime"].as_u64().filter(|n|*n>0),
         "seasons":data["number_of_seasons"].as_u64().filter(|n|*n>0),
         "season_list":season_list(data, &today()),
@@ -264,8 +380,10 @@ fn with_kind(list: &Value, kind: &str) -> Value {
 
 pub async fn title(Path((kind, id)): Path<(String, u64)>) -> Result<Json<Value>, StatusCode> {
     let more = match kind.as_str() {
-        "movie" => "credits,videos,release_dates,recommendations",
-        "tv" => "aggregate_credits,videos,content_ratings,recommendations,external_ids",
+        "movie" => "credits,videos,release_dates,recommendations,images",
+        "tv" => {
+            "aggregate_credits,credits,videos,content_ratings,recommendations,external_ids,images"
+        }
         _ => return Err(StatusCode::NOT_FOUND),
     };
     let key = format!("{kind}/{id}");
@@ -277,6 +395,53 @@ pub async fn title(Path((kind, id)): Path<(String, u64)>) -> Result<Json<Value>,
     Ok(Json(found))
 }
 
+/// Every film of a series, in the order they came out.
+pub async fn collection(Path(id): Path<u64>) -> Result<Json<Value>, StatusCode> {
+    let key = format!("collection/{id}");
+    if let Some(found) = recall(&key) {
+        return Ok(Json(found));
+    }
+    let mut data = tmdb(key.clone(), "").await?;
+    if let Some(parts) = data["parts"].as_array_mut() {
+        // Announced films have no date yet and come last.
+        parts.sort_by_key(|p| {
+            let date = p["release_date"].as_str().unwrap_or("").to_owned();
+            (date.is_empty(), date)
+        });
+    }
+    let Json(titles) = tmdb_titles(&with_kind(&json!({"results":data["parts"]}), "movie"))?;
+    let found = json!({"name":text(&data["name"],120),"titles":titles});
+    keep(key, &found, 24 * HOUR);
+    Ok(Json(found))
+}
+/// One season's episodes, with a picture each.
+pub async fn episodes(Path((id, season)): Path<(u64, u32)>) -> Result<Json<Value>, StatusCode> {
+    let key = format!("episodes/{id}/{season}");
+    if let Some(found) = recall(&key) {
+        return Ok(Json(found));
+    }
+    let data = tmdb(format!("tv/{id}/season/{season}"), "").await?;
+    let found: Vec<_> = list(&data["episodes"])
+        .filter_map(|e| {
+            Some(
+                json!({"number":e["episode_number"].as_u64()?,"name":text(&e["name"],160),
+                "date":text(&e["air_date"],10),"minutes":e["runtime"].as_u64().filter(|n|*n>0),
+                "overview":text(&e["overview"],400),"still":picture(&e["still_path"],"w300")}),
+            )
+        })
+        .take(80)
+        .collect();
+    let found = json!(found);
+    keep(key, &found, 12 * HOUR);
+    Ok(Json(found))
+}
+/// Name, year and artwork for a notification. Null when TMDB is off or silent.
+pub(crate) async fn card(kind: &str, id: u64) -> Value {
+    match title(Path((kind.into(), id))).await {
+        Ok(Json(v)) => v["card"].clone(),
+        Err(_) => Value::Null,
+    }
+}
 fn person_shape(data: &Value) -> Value {
     let mut work: Vec<_> = list(&data["combined_credits"]["cast"])
         .chain(list(&data["combined_credits"]["crew"]).filter(|c| c["job"] == "Director"))
@@ -329,6 +494,7 @@ fn scores(data: &Value) -> Value {
         "critics":whole(from("Rotten Tomatoes"),"%"),
         "metacritic":whole(from("Metacritic"),"/100"),
         "awards":real(&data["Awards"],160),
+        "box_office":real(&data["BoxOffice"],20),
     })
 }
 pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode> {
@@ -408,7 +574,11 @@ mod tests {
                 "genres":[{"name":"Horror"}],
                 "credits":{"cast":[{"id":7301,"name":"Anthony Perkins","character":"Norman Bates","profile_path":"/a.jpg"},
                                    {"id":2,"name":"","character":"x"},{"id":3,"name":"No Photo","profile_path":"/../x"}],
-                           "crew":[{"job":"Director","name":"Alfred Hitchcock"},{"job":"Editor","name":"E"}]},
+                           "crew":[{"id":1,"job":"Director","name":"Alfred Hitchcock"},{"id":1,"job":"Editor","name":"Alfred Hitchcock"},{"id":4,"job":"Writer","name":"W"}]},
+                "budget":806947,"backdrop_path":"/main.jpg","belongs_to_collection":{"id":9,"name":"Psycho Collection"},
+                "images":{"logos":[{"file_path":"/x.svg","aspect_ratio":2.0,"iso_639_1":"en"},{"file_path":"/en.png","aspect_ratio":2.0,"iso_639_1":"en"},
+                        {"file_path":"/none.png","aspect_ratio":2.0,"vote_average":9.0}],
+                    "backdrops":[{"file_path":"/main.jpg"},{"file_path":"/a.jpg"},{"file_path":"/words.jpg","iso_639_1":"en"}]},
                 "videos":{"results":[{"site":"YouTube","type":"Trailer","key":"bad key","official":true},
                     {"site":"YouTube","type":"Teaser","key":"aaaaaaaaaaa","official":true,"size":1080},
                     {"site":"YouTube","type":"Trailer","key":"bbbbbbbbbbb","official":false,"size":480},
@@ -427,6 +597,19 @@ mod tests {
         assert_eq!(v["trailer"]["key"], "bbbbbbbbbbb");
         assert_eq!((&v["certificate"], &v["score"]), (&json!("R"), &json!(8.4)));
         assert_eq!(v["related"][0]["id"], "tmdb:movie:5");
+        // The unusable key and the other site are left out, and the trailer comes first.
+        let keys: Vec<_> = list(&v["reels"]).map(|r| r["key"].clone()).collect();
+        assert_eq!(keys, ["bbbbbbbbbbb", "aaaaaaaaaaa"]);
+        assert_eq!(
+            (&v["crew"][0]["jobs"], list(&v["crew"]).count()),
+            (&json!("Director, Editing"), 2)
+        );
+        assert_eq!(v["logo"]["src"], "https://image.tmdb.org/t/p/w500/en.png");
+        assert_eq!(list(&v["stills"]).count(), 1);
+        assert_eq!(
+            (&v["collection"]["id"], &v["facts"]["budget"]),
+            (&json!(9), &json!(806_947))
+        );
         assert!(shape(&json!({"vote_average":10.0,"vote_count":2}), "movie")["score"].is_null());
     }
     #[test]

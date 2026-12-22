@@ -51,7 +51,7 @@ pub(crate) async fn finish(
         _ => return Err(StatusCode::NOT_FOUND.into()),
     };
     // A request in progress could be publishing from the same transfer.
-    let _lock = CLAIM.try_lock().map_err(|_| StatusCode::LOCKED)?;
+    let _lock = turn().await?;
     let transfer: i64 = sqlx::query_scalar(&format!("SELECT transfer_id FROM {table} WHERE id=?"))
         .bind(id)
         .fetch_optional(&db)

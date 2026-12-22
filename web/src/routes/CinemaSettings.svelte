@@ -3,6 +3,8 @@
   import { CircleCheck, CircleAlert, CircleMinus, RefreshCw } from 'lucide-svelte';
   import { appFetch, whoami, type Person } from './session';
   import Prowlarr from './Prowlarr.svelte';
+  import Notifications from './Notifications.svelte';
+  import { turnOff } from './push';
   type Check = {name:string;state:'ok'|'off'|'bad';message:string};
   let {more}:{more:()=>void}=$props();
   let checks=$state.raw<Check[]>([]), busy=$state(false), problem=$state('');
@@ -22,6 +24,7 @@
 </script>
 <section class="page" aria-busy={busy}>
   <h1>Settings</h1>
+  <Notifications/>
   <div class="top">
     <h2>Connections</h2>
     <button class="fnoutline" onclick={check} disabled={busy}><RefreshCw size={16}/> {busy?'Checking…':'Check again'}</button>
@@ -38,13 +41,13 @@
   <Prowlarr/>
   {#if person}
     <h2>Account</h2>
-    <form class="top" method="POST" action="/auth/logout">
+    <form class="top" method="POST" action="/auth/logout" onsubmit={()=>void turnOff(true)}>
       <span>Signed in with Pocket ID as {person.email||person.name}.</span>
       <button class="fnoutline">Sign out</button>
     </form>
   {/if}
   <h2>Audiobooks and this device</h2>
-  <p>Audiobook sources, offline backups and download alerts are on the audiobook side of Request.</p>
+  <p>Audiobook sources, offline backups and app installation are on the audiobook side of Request.</p>
   <button class="fnoutline" onclick={more}>Open audiobook settings</button>
 </section>
 <style>

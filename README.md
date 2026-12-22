@@ -30,6 +30,10 @@ The disabled-by-default TorBox transfer API is an experimental building block, n
 
 [TV seasons](docs/TV-SEASONS.md) requests a finished season in one go. **Done watching** clears a movie or season from Jellyfin and TorBox.
 
+## Notifications
+
+[Notifications](docs/NOTIFICATIONS.md) tell a phone the moment a movie or season is ready, even with Request closed.
+
 ## Jellyfin streaming experiment
 
 A disabled-by-default, one-movie TorBox/Jellyfin STRM proof of concept is on the feature branch. This is not complete movie/TV support; see [docs/JELLYFIN-STRM.md](docs/JELLYFIN-STRM.md) for environment, test procedures and known playback limitations.

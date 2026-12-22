@@ -1,10 +1,12 @@
 <script lang="ts">
   import ReleaseChoice, {type Choice} from './ReleaseChoice.svelte';
   import TitleScores from './TitleScores.svelte';
-  import TitleCast from './TitleCast.svelte';
+  import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
   import CinemaSettings from './CinemaSettings.svelte';
+  import { push, turnOn, deviceHeader } from './push';
+  import { BellRing } from 'lucide-svelte';
   import { canDetail, loadInfo, loadScores, runtime, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
   import { AudioLines, ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Library, Download, Play, Trash2 } from 'lucide-svelte';
@@ -258,6 +260,21 @@
     void fetchBooks('new').then(rows=>releases=rows).catch(()=>{});
     return ()=>availabilityRequest?.abort();
   });
+  // The film's own lettering takes the place of ours, in the same space. Black lettering is turned white.
+  let lettering=$state<''|'art'|'ink'>('');
+  $effect(()=>{void subject;lettering=''});
+  function letter(img:HTMLImageElement){
+    let dark=false;
+    try{
+      const c=document.createElement('canvas');c.width=48;c.height=24;
+      const x=c.getContext('2d');x?.drawImage(img,0,0,48,24);
+      const d=x?.getImageData(0,0,48,24).data??new Uint8ClampedArray();
+      let light=0,seen=0;
+      for(let n=0;n<d.length;n+=4)if(d[n+3]>128){seen++;light+=(d[n]*3+d[n+1]*6+d[n+2])/10}
+      dark=seen>0&&light/seen<70;
+    }catch{/* Shown as it is. */}
+    lettering=dark?'ink':'art';
+  }
   let shade=$state('22, 19, 24');
   function tint(img:HTMLImageElement){
     try{
@@ -294,7 +311,29 @@
   // Open on the season being watched, or else the first one.
   $effect(()=>{
     const list=info?.season_list;
-    if(list?.length)untrack(()=>{season=readySeasons[0]??list[0].season});
+    if(list?.length)untrack(()=>{season=list.find(s=>s.season===wantSeason)?.season??readySeasons[0]??list[0].season;wantSeason=0});
+  });
+  // A tapped notification names a title: /?open=tv/77&season=2
+  let wantSeason=0;
+  async function openFrom(address:string){
+    const asked=new URL(address,location.origin).searchParams;
+    const [,kind,tmdb]=/^(movie|tv)\/(\d{1,9})$/.exec(asked.get('open')??'')??[];
+    if(!kind)return;
+    wantSeason=Number(asked.get('season'))||0;
+    const id='tmdb:'+kind+':'+tmdb;
+    if(focused?.id===id&&wantSeason)season=wantSeason;
+    void loadWatching();
+    try{
+      const {card}=await loadInfo({kind,tmdb});
+      if(card?.title)detail({id,kind,tmdb,title:card.title,year:card.year??undefined,overview:card.overview??undefined,
+        poster:card.poster??undefined,backdrop:card.backdrop??undefined});
+    }catch{/* The home page still opens. */}
+  }
+  onMount(()=>{
+    if(location.search.includes('open='))void openFrom(location.href).then(()=>window.history.replaceState(window.history.state,'','/'));
+    const heard=(e:MessageEvent)=>{if(typeof e.data?.open==='string')void openFrom(e.data.open)};
+    navigator.serviceWorker?.addEventListener('message',heard);
+    return ()=>navigator.serviceWorker?.removeEventListener('message',heard);
   });
   let clearing=$state(false);
   async function done(i:Item,w:Watching){
@@ -331,7 +370,7 @@
       let turns=9;
       for(let attempt=0;attempt<turns&&mounted;attempt++){
         const response=await appFetch(show?'/api/v1/shows/request':'/api/v1/movies/request',{
-          method:'POST',headers:{'Content-Type':'application/json'},
+          method:'POST',headers:{'Content-Type':'application/json',...deviceHeader()},
           body:JSON.stringify({...data,poll:attempt>0,...(next&&attempt===0?{next:true}:{})}),signal:AbortSignal.timeout(120000)
         });
         if(!response.ok){
@@ -359,7 +398,7 @@
           :'Waiting for TorBox to prepare the '+what+'…';
         await new Promise(resolve=>setTimeout(resolve,Math.min(10000,2500*(attempt+1))));
       }
-      requests[key]={...requests[key],busy:false,replaceable:true,message:'Still processing. Check again in a moment.'};
+      requests[key]={...requests[key],busy:false,replaceable:true,message:$push==='on'?'Still working on it. You’ll get a notification when it’s ready.':'Still working on it. Request keeps going, so check back later.'};
     }catch{
       requests[key]={busy:false,message:'The connection was interrupted. Check the request again.'};
     }
@@ -367,7 +406,7 @@
   function goSearch(){showSearch=true;void tick().then(()=>input?.focus())}
   function move(el:HTMLElement,n:number){const rail=el.parentElement?.nextElementSibling;rail?.scrollBy({left:n*rail.clientWidth*.83})}
 </script>
-<div class="fn" class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} style="--tone:{shade}">
+<div class="fn" class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!!subject&&!query.trim()} style="--tone:{shade}">
   <div class="fnbar" role="navigation" aria-label="Discovery">
     <button class="fnlogo" onclick={()=>switchTo('Home')}><AudioLines/>Request</button>
     <div class="fntabs">{#each tabs as t}
@@ -413,15 +452,16 @@
           {#if tapes.length}<button class="fnaction" onclick={()=>detail(tapes[Math.floor(Math.random()*tapes.length)])}><Shuffle size={18}/> Random rental</button>
           {:else}<p>{loading?'Stocking the shelves…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
         {:else if i}
-          <small>{i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?' · In Jellyfin':''}</small>
-          <h1 id="friday-title" tabindex="-1">{i.title}</h1>
+          <small class:quiet={!!subject&&!i.link}>{subject&&i.link?'':i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?(subject?'In Jellyfin':' · In Jellyfin'):''}</small>
+          <h1 id="friday-title" tabindex="-1" class:lettered={!!lettering}><span>{i.title}</span>
+            {#if subject&&info?.logo}{#key info.logo.src}<img src={info.logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" class:ink={lettering==='ink'} hidden={!lettering} onload={e=>letter(e.currentTarget as HTMLImageElement)}/>{/key}{/if}</h1>
           {#if subject}
             <p class="fnline">{info?.tagline??''}</p>
             <p class="fnfacts">{[i.year,info?.certificate,info?.seasons?info.seasons+(info.seasons===1?' season':' seasons'):'',(info?.minutes||i.minutes)?runtime(info?.minutes||i.minutes||0):'',(info?.genres.length?info.genres:i.genres||[]).slice(0,3).join(', ')].filter(Boolean).join('  ·  ')}</p>
             <TitleScores {info} {scores} loading={detailing}/>
           {:else}<b>{[i.book?.author||i.author,i.year,i.minutes?i.minutes+' min':'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>{/if}
           {#if i.overview}<p class:cut={!focused}>{i.overview}</p>{/if}
-          {#if subject}<p class="fnmakers">{#if info?.makers.length}{i.kind==='tv'?'Created by':'Directed by'} <strong>{info.makers.join(', ')}</strong>{/if}{#if scores?.awards}<span>{scores.awards}</span>{/if}</p>{/if}
+          {#if subject}<p class="fnmakers">{#if info?.makers.length}{i.kind==='tv'?'Created by':'Directed by'} <strong>{info.makers.join(', ')}</strong>{/if}</p>{/if}
           {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
           {@const w=mine(i)}
           {@const asked=requests[requestKey(i)]}
@@ -466,6 +506,8 @@
           </div>
           {#if asked}
             <p role="status">{asked.message}</p>
+            {#if asked.busy&&asked.choice&&$push==='on'}<p class="fnbell"><BellRing size={16}/> You can close Request. You’ll get a notification.</p>
+            {:else if asked.busy&&asked.choice&&$push==='off'}<button class="fnoutline" onclick={()=>turnOn()}><BellRing size={16}/> Notify me when it’s ready</button>{/if}
             <ReleaseChoice choice={asked.choice} next={asked.next} notes={asked.notes}
               replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
           {/if}
@@ -488,7 +530,7 @@
       {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
-  {#if subject&&!query.trim()}<TitleCast {info} loading={detailing&&!info} open={detail}/>{/if}
+  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} {scores} loading={detailing&&!info} {season} open={detail}/>{/if}
   {#each shelves as row}
     <div class="fnrow">
       <div class="fnheading">

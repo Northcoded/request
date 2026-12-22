@@ -23,11 +23,12 @@ use tokio::sync::Mutex;
 const DAYS: i64 = 30;
 const SIGN_IN_SECONDS: i64 = 600;
 // The home screen icon and app name. Phones fetch these without cookies.
-const PUBLIC: [&str; 4] = [
+const PUBLIC: [&str; 5] = [
     "/request.webmanifest",
     "/request-192.png",
     "/request-512.png",
     "/request-icon.svg",
+    "/request-badge.png",
 ];
 
 pub struct Config {

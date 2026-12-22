@@ -1,5 +1,6 @@
 //! One click for operator-approved movie and TV sources. No free-form URLs or hashes from clients.
 pub(crate) mod done;
+pub(crate) mod follow;
 pub(crate) mod shows;
 use super::*;
 use crate::{
@@ -23,6 +24,12 @@ const PLAN: &str = "TorBox refused Usenet. It needs the TorBox Pro plan.";
 const REVIEW: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 pub(crate) const CLOUD: &str = "Existing TorBox library (read only)";
 static CLAIM: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// One request changes things at a time. Two people asking at once simply take turns.
+async fn turn() -> Result<tokio::sync::MutexGuard<'static, ()>, StatusCode> {
+    tokio::time::timeout(Duration::from_secs(40), CLAIM.lock())
+        .await
+        .map_err(|_| StatusCode::LOCKED)
+}
 
 pub(crate) fn enabled() -> bool {
     configured()
@@ -1174,7 +1181,7 @@ pub(crate) async fn request(
         key: key.clone(),
         year: movie.year,
     };
-    let lock = CLAIM.try_lock().map_err(|_| StatusCode::LOCKED)?;
+    let lock = turn().await?;
     let existing: Option<i64> = sqlx::query_scalar(
         "SELECT id FROM stream_movies WHERE title_key=? AND release_year=?
          AND state NOT IN ('removed','failed') ORDER BY id DESC LIMIT 1",
