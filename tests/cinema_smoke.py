@@ -7,12 +7,15 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 
 from playwright.sync_api import sync_playwright
 
 
 class Jelly(BaseHTTPRequestHandler):
+    release_later_page = threading.Event()
+
     def do_GET(self):
         assert self.headers["Authorization"] == 'MediaBrowser Token="fixture-secret"'
         assert "X-Emby-Token" not in self.headers
@@ -23,21 +26,38 @@ class Jelly(BaseHTTPRequestHandler):
             self.wfile.write(bytes([255,216,255,217]))
             return
         assert self.path.startswith("/Items?")
-        rows = [] if "SearchTerm=" in self.path else [
-            dict(Id="a"*32, Type="Movie", Name="Local film", ProviderIds={"Tmdb": "7"}),
-            dict(Id="bad", Type="Movie", Name="Invalid id"),
-        ]
+        query = parse_qs(urlsplit(self.path).query)
+        start = int(query["StartIndex"][0])
+        limit = int(query["Limit"][0])
+        search = "SearchTerm" in query
+        rows = [] if search else [dict(Id="bad", Type="Movie")] * min(limit, 601-start)
+        if not search:
+            if start == 0:
+                rows[0] = dict(Id="a"*32, Type="Movie", Name="Local film", ProviderIds={"Tmdb": "7"})
+            elif start == 100:
+                assert query["Fields"] == ["ProviderIds"]
+                # A series may share a TMDB number with a movie. It is not that movie.
+                rows[0] = dict(Id="c"*32, Type="Series", Name="Different series",
+                               ProviderIds={"Tmdb": "11"})
+            elif start == 600:
+                assert query["Fields"] == ["ProviderIds"]
+                self.release_later_page.wait(12)
+                rows[0] = dict(Id="b"*32, Type="Movie", Name="Translated library title",
+                               ProviderIds={"Tmdb": "11"})
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(json.dumps(dict(Items=rows, TotalRecordCount=len(rows))).encode())
+        self.wfile.write(json.dumps(dict(Items=rows, TotalRecordCount=0 if search else 601)).encode())
 
 
 def fixture(route):
     series = "series" in route.request.url
     kind = "tv" if series else "movie"
-    route.fulfill(json=[dict(id="tmdb:"+kind+":7", tmdb="7", kind=kind,
-                             title="New series" if series else "Local film"),
-                        dict(id="tmdb:"+kind+":9", tmdb="9", kind=kind, year=2024, title="Friday special")])
+    rows = [dict(id="tmdb:"+kind+":7", tmdb="7", kind=kind,
+                 title="New series" if series else "Local film"),
+            dict(id="tmdb:"+kind+":9", tmdb="9", kind=kind, year=2024, title="Friday special")]
+    if route.request.url.endswith("/comedy"):
+        rows.append(dict(id="tmdb:movie:11", tmdb="11", kind="movie", title="Deep cut"))
+    route.fulfill(json=rows)
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTTPServer(("127.0.0.1", 0), Jelly) as jf:
@@ -88,6 +108,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         link = ui.get_by_role("link", name="Open in Jellyfin")
         link.wait_for()
         assert link.get_attribute("href").endswith("id="+"a"*32)
+        shelf = ui.locator(".fnrow").filter(has=page.get_by_role(
+            "heading", name="Late Night Comedies", exact=True))
+        shelf.get_by_role("button", name="Deep cut", exact=False).click()
+        ui.get_by_role("heading", name="Deep cut", exact=True).wait_for()
+        assert link.count() == 0  # The earlier series with the same ID is not a match.
+        Jelly.release_later_page.set()
+        link.wait_for()
+        assert link.get_attribute("href").endswith("id="+"b"*32)
+        # Playback appeared while details were open, without pressing Load more.
+        assert ui.get_by_role("heading", name="Deep cut", exact=True).is_visible()
         click("TV Shows")
         ui.get_by_role("heading", name="New series", exact=True).wait_for()
         assert link.count()==0
@@ -141,6 +171,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert not errors, errors
         browser.close()
     finally:
+        Jelly.release_later_page.set()
         app.terminate()
         app.wait(timeout=10)
         jf.shutdown()
