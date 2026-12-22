@@ -10,13 +10,15 @@ pub(super) fn window(reason: &str) -> Option<i64> {
         clients::NETWORK
         | clients::REJECTED
         | "qBittorrent connection failed"
-        | "slskd rejected transfer lookup" => Some(24 * HOUR),
+        | "slskd rejected transfer lookup"
+        | cloud::BUSY
+        | cloud::DOWN => Some(24 * HOUR),
         clients::INDEXING => Some(6 * HOUR),
         // A client can list nothing while it starts up. A transfer that stays
         // missing was never accepted or was removed there.
-        "Awaiting qBittorrent acknowledgement" | "Waiting for client acknowledgement" => {
-            Some(HOUR / 6)
-        }
+        "Awaiting qBittorrent acknowledgement"
+        | "Waiting for client acknowledgement"
+        | cloud::ACK => Some(HOUR / 6),
         _ => None,
     }
 }
@@ -89,6 +91,7 @@ mod tests {
             sent: true,
             peer_position: None,
             waits: 0,
+            source: None,
         };
         let state = || async {
             sqlx::query_as::<_, (String, i64, i64)>(

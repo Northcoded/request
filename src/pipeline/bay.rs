@@ -99,9 +99,16 @@ impl Worker {
             merge_m4b: false,
         };
         let dest = s.destination();
+        // Settled when the job starts, so changing the setting never moves a running download.
+        let torbox = match j.state.as_str() {
+            "requested" => cloud::enabled(),
+            _ => j.source.as_deref() == Some(cloud::NAME),
+        };
         let path = env("QBIT_SAVE_PATH");
         let save = path.trim_end_matches('/');
-        if !save.starts_with('/') || !save[1..].split('/').all(safe) {
+        if torbox {
+            // No shared folder is involved.
+        } else if !save.starts_with('/') || !save[1..].split('/').all(safe) {
             return Err(PATH);
         }
         match j.state.as_str() {
@@ -110,9 +117,11 @@ impl Worker {
                 if let Some(item) = self.clients.shelf().await?.owned(&s)? {
                     sqlx::query("UPDATE acquisition_jobs SET state='completed',item_id=?,source='Audiobookshelf',error=NULL,updated_at=unixepoch() WHERE id=? AND state='requested'").bind(item).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
                 } else {
-                    sqlx::query("UPDATE acquisition_jobs SET source='qBittorrent',state='queued',error=NULL,failures=0,updated_at=unixepoch() WHERE id=? AND state='requested'").bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
+                    sqlx::query("UPDATE acquisition_jobs SET source=?,state='queued',error=NULL,failures=0,updated_at=unixepoch() WHERE id=? AND state='requested'").bind(if torbox { cloud::NAME } else { "qBittorrent" }).bind(j.id).execute(&self.db).await.map_err(|_|DB)?;
                 }
             }
+            "queued" | "transferring" if torbox => self.cloud_step(j, hash).await?,
+            "verifying" if torbox => self.cloud_import(&mut s, j.id).await?,
             "queued" | "transferring" => {
                 let info = self.clients.qb_data("info", hash).await?;
                 let Some(t) = info.as_array().ok_or(BAD)?.iter().find(|t| {

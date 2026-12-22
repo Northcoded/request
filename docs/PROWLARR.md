@@ -9,6 +9,7 @@ Request searches Prowlarr for movies and, as an extra source, audiobooks. TV sea
 | `PROWLARR_URL` | `REQUEST_PROWLARR_URL` | empty, off | Base address, with a URL base such as `/prowlarr` if you use one. A private host name over HTTP is accepted |
 | `PROWLARR_API_KEY` | `REQUEST_PROWLARR_API_KEY` | empty, off | Prowlarr → Settings → General |
 | `MOVIE_INDEXERS` | `REQUEST_MOVIE_INDEXERS` | empty | Approved indexer IDs for movies, up to 20. Empty keeps movies inside your TorBox library |
+| `AUDIOBOOK_INDEXERS` | `REQUEST_AUDIOBOOK_INDEXERS` | empty | Approved indexer IDs for one-click audiobooks through [TorBox](TORBOX-AUDIOBOOKS.md) |
 
 **Settings → Advanced settings → Prowlarr** shows the connection, each indexer with its ID, and a test search with fixed public-domain titles. Anyone who can sign in can see indexer names and run the test. Keys, addresses and indexer logins stay on the server.
 

@@ -1,5 +1,6 @@
 mod bay;
 mod clients;
+pub(crate) mod cloud;
 pub mod collection;
 mod convert;
 mod fallback;
@@ -305,7 +306,8 @@ pub async fn search(
         serde_json::json!({"enabled":c.enabled.load(std::sync::atomic::Ordering::Relaxed),"results":hits}),
     ))
 }
-const LIGHT: &str = "j.state<>'verifying'";
+const LIGHT: &str = "j.state<>'verifying' AND NOT (j.state='transferring' AND coalesce(j.client_state,'')='copying')";
+const COPYING: &str = "j.state='transferring' AND coalesce(j.client_state,'')='copying'";
 const HEAVY: &str = "j.state='verifying'";
 struct Worker {
     _lock: std::fs::File,
@@ -356,6 +358,16 @@ pub async fn start(db: SqlitePool, mut stop: Stop) -> (Arc<Catalog>, Option<Join
         });
         // Finish the current pass. A client command must not be cut off before
         // its result is saved.
+        // Copying from TorBox takes its own lane for the same reason.
+        let copier = worker.clone();
+        let mut copy_stop = stop.clone();
+        let copies = tokio::spawn(async move {
+            // Safe to drop midway. The next start continues from the bytes on disk.
+            tokio::select! {
+                _ = copy_stop.wait_for(|v| *v) => {}
+                _ = copier.run(COPYING) => {}
+            }
+        });
         while !*stop.borrow() {
             worker.pass(LIGHT).await;
             tokio::select! {
@@ -364,6 +376,7 @@ pub async fn start(db: SqlitePool, mut stop: Stop) -> (Arc<Catalog>, Option<Join
             }
         }
         let _ = checks.await;
+        let _ = copies.await;
     });
     (catalog, Some(task))
 }
@@ -382,6 +395,7 @@ struct Job {
     sent: bool,
     peer_position: Option<i64>,
     waits: i64,
+    source: Option<String>,
 }
 impl Worker {
     async fn launch(db: &SqlitePool, catalog: &Arc<Catalog>) -> std::result::Result<Self, String> {
@@ -478,7 +492,7 @@ impl Worker {
         }
     }
     async fn tick(&self, lane: &str) -> Result<()> {
-        let jobs=sqlx::query_as::<_,Job>(&format!("SELECT j.transport,j.managed,j.command,r.book_author,r.title,j.id, CASE WHEN j.transfer_key IS NOT NULL THEN j.transfer_key WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.peer_position,j.waits FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND (j.paused=0 OR j.transport IS NOT NULL OR j.command IS NOT NULL) AND j.next_poll<=unixepoch() AND {lane} ORDER BY j.next_poll,j.id LIMIT 8")).fetch_all(&self.db).await.map_err(|_|DB)?;
+        let jobs=sqlx::query_as::<_,Job>(&format!("SELECT j.transport,j.managed,j.command,r.book_author,r.title,j.id, CASE WHEN j.transfer_key IS NOT NULL THEN j.transfer_key WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.peer_position,j.waits,j.source FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND (j.paused=0 OR j.transport IS NOT NULL OR j.command IS NOT NULL) AND j.next_poll<=unixepoch() AND {lane} ORDER BY j.next_poll,j.id LIMIT 8")).fetch_all(&self.db).await.map_err(|_|DB)?;
         let mut shelf = None;
         for j in jobs {
             if let Some(cmd) = j.transport.as_deref() {
@@ -509,7 +523,7 @@ impl Worker {
             }
             if j.managed
                 && matches!(j.state.as_str(), "queued" | "transferring")
-                && (result.is_ok() || result == Err("Transfer failed"))
+                && result.as_ref().err().is_none_or(|e| cloud::hopeless(e))
             {
                 let stalled=sqlx::query_scalar::<_,bool>("SELECT state='transferring' AND paused=0 AND transport IS NULL AND command IS NULL AND coalesce(client_state,'') NOT IN ('checking','moving','allocating','stopped') AND coalesce(progress_at,unixepoch())<=unixepoch()-900 FROM acquisition_jobs WHERE id=?").bind(j.id).fetch_one(&self.db).await.map_err(|_|DB)?;
                 if stalled && result.is_ok() {
@@ -552,7 +566,7 @@ impl Worker {
                     continue;
                 }
                 sqlx::query("UPDATE acquisition_jobs SET failures=failures+1,error=?,speed=NULL,state=CASE WHEN failures>=3 OR ? THEN 'failed' ELSE state END,next_poll=unixepoch()+5*(1<<failures),updated_at=unixepoch() WHERE id=? AND state=? AND command IS NULL AND transport IS NULL")
- .bind(reason).bind(j.state=="verifying"||matches!(reason, "Source changed"|"Transfer failed"|clients::LOGIN_DENIED|clients::LOGIN_BLOCKED|clients::LOGIN_COOKIE)).bind(j.id).bind(j.state).execute(&self.db).await.map_err(|_|DB)?;
+ .bind(reason).bind(j.state=="verifying"||cloud::hopeless(reason)||matches!(reason, "Source changed"|clients::LOGIN_DENIED|clients::LOGIN_BLOCKED|clients::LOGIN_COOKIE)).bind(j.id).bind(j.state).execute(&self.db).await.map_err(|_|DB)?;
             }
         }
         Ok(())

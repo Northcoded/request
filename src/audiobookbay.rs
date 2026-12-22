@@ -444,14 +444,17 @@ pub(crate) fn direct_configured() -> bool {
         && ["REQUEST_ENABLE_ACQUISITION", "REQUEST_ENABLE_BAY_DOWNLOADS"]
             .iter()
             .all(|k| std::env::var(k).as_deref() == Ok("true"))
-        && [
-            "REQUEST_QBIT_URL",
-            "REQUEST_QBIT_USERNAME",
-            "REQUEST_QBIT_PASSWORD",
-            "REQUEST_QBIT_SAVE_PATH",
-        ]
-        .iter()
-        .all(|k| std::env::var(k).is_ok_and(|s| !s.trim().is_empty()))
+        && (crate::pipeline::cloud::enabled() || qbit_configured())
+}
+fn qbit_configured() -> bool {
+    [
+        "REQUEST_QBIT_URL",
+        "REQUEST_QBIT_USERNAME",
+        "REQUEST_QBIT_PASSWORD",
+        "REQUEST_QBIT_SAVE_PATH",
+    ]
+    .iter()
+    .all(|k| std::env::var(k).is_ok_and(|s| !s.trim().is_empty()))
 }
 fn remember(items: &[ResultItem]) {
     if !direct_enabled() {

@@ -1,5 +1,6 @@
 //! Remote TorBox transfers. Do not persist credentials or expiring CDN URLs.
 //! Jellyfin's unauthenticated STRM resolver requires a separate security review.
+pub(crate) mod audio;
 pub(crate) mod movies;
 use axum::{
     Json,
@@ -58,13 +59,13 @@ fn api_url() -> Result<Url, StatusCode> {
     }
     Ok(url)
 }
-struct TorBox {
+pub(crate) struct TorBox {
     http: Client,
     base: Url,
     key: String,
 }
 impl TorBox {
-    fn new() -> Result<Self, StatusCode> {
+    pub(crate) fn new() -> Result<Self, StatusCode> {
         guard()?;
         let key =
             std::env::var("REQUEST_TORBOX_API_KEY").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -124,11 +125,11 @@ impl TorBox {
         }
         Ok(value["data"].clone())
     }
-    async fn submit(&self, hash: &str) -> Result<i64, StatusCode> {
+    async fn submit(&self, hash: &str, cached_only: bool) -> Result<i64, StatusCode> {
         let form = reqwest::multipart::Form::new()
             .text("magnet", format!("magnet:?xt=urn:btih:{hash}"))
             .text("seed", "3")
-            .text("add_only_if_cached", "true")
+            .text("add_only_if_cached", cached_only.to_string())
             .text("details", "true");
         let response = self
             .http
@@ -184,11 +185,12 @@ impl TorBox {
         let data = Self::decode(response).await?;
         let raw = data.as_str().ok_or(UPSTREAM)?;
         let url = Url::parse(raw).map_err(|_| UPSTREAM)?;
-        if url.scheme() != "https"
+        if (!audio::fixture(&url)
+            && (url.scheme() != "https"
+                || url.host_str().is_some_and(|h| h.parse::<IpAddr>().is_ok())))
             || url.host_str().is_none()
             || !url.username().is_empty()
             || url.password().is_some()
-            || url.host_str().is_some_and(|h| h.parse::<IpAddr>().is_ok())
             || raw.contains(&self.key)
             || url.query_pairs().any(|(_, v)| v.contains(&self.key))
         {
@@ -261,7 +263,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
 }
 /// Submits an already claimed row once and records what happened.
 async fn send(db: &SqlitePool, client: &TorBox, id: i64, hash: &str) -> Result<(), StatusCode> {
-    match client.submit(hash).await {
+    match client.submit(hash, true).await {
         Ok(remote) => {
             sqlx::query("UPDATE debrid_transfers SET state='queued',remote_id=?,updated_at=unixepoch() WHERE id=?")
                 .bind(remote).bind(id).execute(db).await

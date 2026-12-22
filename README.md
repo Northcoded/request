@@ -18,6 +18,10 @@ The disabled-by-default TorBox transfer API is an experimental building block, n
 
 [Prowlarr search](docs/PROWLARR.md) explains how movie releases are found, checked for fakes, ranked and replaced.
 
+## Audiobooks through TorBox
+
+[TorBox audiobooks](docs/TORBOX-AUDIOBOOKS.md) copies only audio files to the server and needs no torrent client.
+
 ## Jellyfin streaming experiment
 
 A disabled-by-default, one-movie TorBox/Jellyfin STRM proof of concept is on the feature branch. This is not complete movie/TV support; see [docs/JELLYFIN-STRM.md](docs/JELLYFIN-STRM.md) for environment, test procedures and known playback limitations.
