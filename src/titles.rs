@@ -127,6 +127,11 @@ fn shape(data: &Value, kind: &str) -> Value {
         .unwrap_or_else(|_| json!([]));
     let votes = data["vote_count"].as_u64().unwrap_or(0);
     json!({
+        // Enough to open the page from a notification, where nothing else is known yet.
+        "card":{"title":text(&data["title"],160).or_else(||text(&data["name"],160)),
+            "year":year_of(&data["release_date"]).or_else(||year_of(&data["first_air_date"])),
+            "overview":text(&data["overview"],1200),
+            "poster":picture(&data["poster_path"],"w500"),"backdrop":picture(&data["backdrop_path"],"w1280")},
         "tagline":text(&data["tagline"],200),
         "minutes":data["runtime"].as_u64().filter(|n|*n>0),
         "seasons":data["number_of_seasons"].as_u64().filter(|n|*n>0),
@@ -277,6 +282,13 @@ pub async fn title(Path((kind, id)): Path<(String, u64)>) -> Result<Json<Value>,
     Ok(Json(found))
 }
 
+/// Name, year and artwork for a notification. Null when TMDB is off or silent.
+pub(crate) async fn card(kind: &str, id: u64) -> Value {
+    match title(Path((kind.into(), id))).await {
+        Ok(Json(v)) => v["card"].clone(),
+        Err(_) => Value::Null,
+    }
+}
 fn person_shape(data: &Value) -> Value {
     let mut work: Vec<_> = list(&data["combined_credits"]["cast"])
         .chain(list(&data["combined_credits"]["crew"]).filter(|c| c["job"] == "Director"))

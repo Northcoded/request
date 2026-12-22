@@ -5,6 +5,8 @@
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
   import CinemaSettings from './CinemaSettings.svelte';
+  import { push, turnOn, deviceHeader } from './push';
+  import { BellRing } from 'lucide-svelte';
   import { canDetail, loadInfo, loadScores, runtime, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
   import { AudioLines, ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Library, Download, Play, Trash2 } from 'lucide-svelte';
@@ -294,7 +296,29 @@
   // Open on the season being watched, or else the first one.
   $effect(()=>{
     const list=info?.season_list;
-    if(list?.length)untrack(()=>{season=readySeasons[0]??list[0].season});
+    if(list?.length)untrack(()=>{season=list.find(s=>s.season===wantSeason)?.season??readySeasons[0]??list[0].season;wantSeason=0});
+  });
+  // A tapped notification names a title: /?open=tv/77&season=2
+  let wantSeason=0;
+  async function openFrom(address:string){
+    const asked=new URL(address,location.origin).searchParams;
+    const [,kind,tmdb]=/^(movie|tv)\/(\d{1,9})$/.exec(asked.get('open')??'')??[];
+    if(!kind)return;
+    wantSeason=Number(asked.get('season'))||0;
+    const id='tmdb:'+kind+':'+tmdb;
+    if(focused?.id===id&&wantSeason)season=wantSeason;
+    void loadWatching();
+    try{
+      const {card}=await loadInfo({kind,tmdb});
+      if(card?.title)detail({id,kind,tmdb,title:card.title,year:card.year??undefined,overview:card.overview??undefined,
+        poster:card.poster??undefined,backdrop:card.backdrop??undefined});
+    }catch{/* The home page still opens. */}
+  }
+  onMount(()=>{
+    if(location.search.includes('open='))void openFrom(location.href).then(()=>window.history.replaceState(window.history.state,'','/'));
+    const heard=(e:MessageEvent)=>{if(typeof e.data?.open==='string')void openFrom(e.data.open)};
+    navigator.serviceWorker?.addEventListener('message',heard);
+    return ()=>navigator.serviceWorker?.removeEventListener('message',heard);
   });
   let clearing=$state(false);
   async function done(i:Item,w:Watching){
@@ -331,7 +355,7 @@
       let turns=9;
       for(let attempt=0;attempt<turns&&mounted;attempt++){
         const response=await appFetch(show?'/api/v1/shows/request':'/api/v1/movies/request',{
-          method:'POST',headers:{'Content-Type':'application/json'},
+          method:'POST',headers:{'Content-Type':'application/json',...deviceHeader()},
           body:JSON.stringify({...data,poll:attempt>0,...(next&&attempt===0?{next:true}:{})}),signal:AbortSignal.timeout(120000)
         });
         if(!response.ok){
@@ -359,7 +383,7 @@
           :'Waiting for TorBox to prepare the '+what+'…';
         await new Promise(resolve=>setTimeout(resolve,Math.min(10000,2500*(attempt+1))));
       }
-      requests[key]={...requests[key],busy:false,replaceable:true,message:'Still processing. Check again in a moment.'};
+      requests[key]={...requests[key],busy:false,replaceable:true,message:$push==='on'?'Still working on it. You’ll get a notification when it’s ready.':'Still working on it. Request keeps going, so check back later.'};
     }catch{
       requests[key]={busy:false,message:'The connection was interrupted. Check the request again.'};
     }
@@ -466,6 +490,8 @@
           </div>
           {#if asked}
             <p role="status">{asked.message}</p>
+            {#if asked.busy&&asked.choice&&$push==='on'}<p class="fnbell"><BellRing size={16}/> You can close Request. You’ll get a notification.</p>
+            {:else if asked.busy&&asked.choice&&$push==='off'}<button class="fnoutline" onclick={()=>turnOn()}><BellRing size={16}/> Notify me when it’s ready</button>{/if}
             <ReleaseChoice choice={asked.choice} next={asked.next} notes={asked.notes}
               replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
           {/if}

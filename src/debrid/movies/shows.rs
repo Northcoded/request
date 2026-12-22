@@ -17,6 +17,12 @@ pub(crate) struct Show {
     next: bool,
 }
 
+impl Show {
+    pub(super) fn which(&self) -> (i64, u32) {
+        (self.tmdb, self.season)
+    }
+}
+
 fn missing_note(missing: &[u32]) -> Option<String> {
     let list: Vec<_> = missing.iter().map(u32::to_string).collect();
     match list.len() {
@@ -97,7 +103,7 @@ pub(crate) async fn request(
         key: format!("tv:{}:{}", show.tmdb, show.season),
         year: 0,
     };
-    let lock = CLAIM.try_lock().map_err(|_| StatusCode::LOCKED)?;
+    let lock = turn().await?;
     let existing = seasons::active(&db, show.tmdb, show.season).await?;
     if let Some(id) = existing
         && !show.next

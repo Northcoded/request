@@ -174,7 +174,7 @@ with tempfile.TemporaryDirectory() as directory:
     routes = sorted({re.sub(r"\{\w+\}", "1", r) for r in re.findall(r'"(/[a-z][^"]*)"', source)} - {"/healthz", "/readyz", "/api"})
     assert len(routes) > 35, routes
     built = sorted("/" + str(p.relative_to("web/build")) for p in Path("web/build").rglob("*") if p.is_file())
-    public = {"/request.webmanifest", "/request-192.png", "/request-512.png", "/request-icon.svg"}
+    public = {"/request.webmanifest", "/request-192.png", "/request-512.png", "/request-icon.svg", "/request-badge.png"}
     assert public < set(built), "Build the web app first"
     others = ["/", "/index.html", "/nothing", "/api/nothing", "//api/v1/queue", "/healthz/", "/healthz/../api/v1/queue",
               "/%61pi/v1/queue", "/auth/other", "/request-icon.svg/../index.html"]

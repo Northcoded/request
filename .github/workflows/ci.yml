@@ -47,7 +47,7 @@ jobs:
           node-version: 22
       - run: cargo build --locked
       - run: cd web && npm install --no-audit --no-fund && npm run build
-      - run: python3 -m pip install playwright && python3 -m playwright install chromium
+      - run: python3 -m pip install playwright cryptography && python3 -m playwright install chromium
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Every smoke test
         run: |

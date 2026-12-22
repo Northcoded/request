@@ -4,7 +4,7 @@ export type Card = {id:string;title:string;year?:number;kind:string;overview?:st
 export type Star = {id:number;name:string;role:string|null;photo:string|null};
 export type Season = {season:number;episodes:number|null;year:string|null;finished:boolean};
 export type Info = {
-  season_list?:Season[];
+  season_list?:Season[];card?:{title:string|null;year:number|null;overview:string|null;poster:string|null;backdrop:string|null};
   tagline:string|null;minutes:number|null;seasons:number|null;genres:string[];certificate:string|null;makers:string[];
   cast:Star[];trailer:{key:string;name:string|null}|null;related:Card[];imdb:string|null;score:number|null;votes:number;
 };

@@ -36,6 +36,7 @@
   });
   import MovieStream from "./MovieStream.svelte";
   import Prowlarr from "./Prowlarr.svelte";
+  import { refreshPush } from "./push";
   import SoulSearch from "./SoulSearch.svelte";
   import Soulseek, { type Folder } from "./Soulseek.svelte";
   import {
@@ -576,16 +577,6 @@
       const data: Snapshot = await api("queue");
       if (disposed || v !== version) return;
       const initialize = !queue || data.enabled !== queue.enabled;
-      if (queue && alerts && worker && Notification.permission === "granted") {
-        const previous = new Map(queue.requests.map(j=>[j.job_id,j.state]));
-        for (const j of data.requests) {
-          const old = previous.get(j.job_id);
-          if (!old || terminal.includes(old) || !["completed","failed"].includes(j.state)
-            || data.requests.some(k=>k.fallback_from===j.job_id)) continue;
-          void worker.showNotification(j.state==="completed" ? "Ready to listen" : "Download needs attention",
-            {body:j.title,tag:"request-"+j.job_id,icon:"/request-192.png"}).catch(()=>{});
-        }
-      }
       const restored = !!queue?.problem && !data.problem;
       queue = data;
       if (restored) providerLoad = loadProviders();
@@ -1198,22 +1189,19 @@
       .catch(() => {});
   }
   let bayEnabled = $state(false);
-  let alerts = $state(false);
-  let worker: ServiceWorkerRegistration | undefined;
   onMount(() => {
     cinema=!["books","downloads"].includes(new URLSearchParams(location.search).get("view")||"");
     void appFetch("/api/v1/debrid/capabilities").then(r=>r.json()).then(data=>{streaming=!!data.stream_poc;movieRequests=!!data.movie_requests;showRequests=!!data.show_requests}).catch(()=>{});
     if (new URLSearchParams(location.search).get("view")==="downloads") selected="Downloads";
     const clicked = (e:MessageEvent) => {
-      if (e.data==="downloads") {dialog.close(); navigate("Downloads");}
+      if (e.data?.open==="/?view=downloads") {dialog.close(); navigate("Downloads");}
+      else if (e.data?.open && !cinema) discover();
     };
     if (window.isSecureContext && "serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("message",clicked);
       void navigator.serviceWorker.register("/request-worker.js")
-        .then(()=>navigator.serviceWorker.ready).then(r=>worker=r).catch(()=>{});
-      try { alerts = "Notification" in window && Notification.permission==="granted" &&
-        localStorage.getItem("request.alerts")==="on"; } catch { alerts=false; }
-    }
+        .then(()=>refreshPush()).catch(()=>{});
+    } else void refreshPush();
     try {
       const ids = JSON.parse(localStorage.getItem(coverKey) ?? "{}");
       if (ids && typeof ids === "object" && !Array.isArray(ids)) requestedCovers = ids;
@@ -2080,7 +2068,7 @@
       </button>
     </section>
   {/if}
-  <Device shown={selected==="Settings"} bind:alerts />
+  <Device shown={selected==="Settings"} />
   {#if selected === "Home"}
     {#if shelfName!=="author"}
     <section class="hero" aria-label="Featured classics">

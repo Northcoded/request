@@ -20,7 +20,7 @@
 .fnscene.portrait{width:37%;right:7%;height:82%;top:7%;object-fit:contain;filter:drop-shadow(2px 14px 17px #0005)}
 .fnhero.paper,.reading .fnhero{--tone:246,240,228}
 .fnhero.full{align-items:flex-start;min-height:clamp(560px,41vw,780px)}
-.fnhero.full h1{margin:10px 0 8px;font-size:clamp(42px,5vw,86px)}
+.fnhero.full h1{margin:10px 0 8px -.075em;text-wrap:balance;font-size:clamp(42px,5vw,86px)}
 .fn .fnline{font:italic 500 clamp(17px,1.35vw,23px)/1.35 var(--face);min-height:1.35em;margin:0 0 10px}
 .fn .fnfacts{font-size:15px;font-weight:600;min-height:1.6em;margin:0 0 12px;opacity:1}
 .fn .fnmakers{font-size:15px;min-height:3.2em;margin:12px 0 0}
@@ -34,6 +34,7 @@
 .fn p{font-size:clamp(16px,1.25vw,21px);max-width:50ch;line-height:1.6;opacity:.91;color:inherit}
 .fn .cut{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .fn .fnback{display:flex;margin:0 0 22px;padding-left:0}
+.fn .fnbell{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--hot);margin:8px 0}
 .fnactions{gap:12px;flex-wrap:wrap;margin-top:24px}
 .fn .fnaction,.fn .fnoutline{font-weight:700;padding:13px 21px;border-radius:28px;background:var(--hot);color:var(--bg)}
 .fn .fnoutline{background:#8c878522;color:inherit;border:1px solid #9998}

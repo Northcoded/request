@@ -14,6 +14,7 @@ mod jellyfin;
 mod library;
 mod pipeline;
 mod prowlarr;
+mod push;
 mod stream;
 mod titles;
 use std::future::IntoFuture;
@@ -72,6 +73,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (pipeline, worker) = pipeline::start(db.clone(), stopping.clone()).await;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
+    tokio::spawn(debrid::movies::follow::run(db.clone()));
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
     let app = Router::new()
@@ -142,12 +144,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/providers", get(acquisition::providers))
         .route(
             "/api/v1/movies/request",
-            axum::routing::post(debrid::movies::request),
+            axum::routing::post(debrid::movies::follow::movie),
         )
         .route(
             "/api/v1/shows/request",
-            axum::routing::post(debrid::movies::shows::request),
+            axum::routing::post(debrid::movies::follow::show),
         )
+        .route("/api/v1/push", get(push::public_key).post(push::subscribe))
+        .route("/api/v1/push/off", axum::routing::post(push::unsubscribe))
+        .route("/api/v1/push/seen", axum::routing::post(push::seen))
+        .route("/api/v1/push/test", axum::routing::post(push::test))
         .route("/api/v1/checks", get(checks::all))
         .route("/api/v1/watching", get(debrid::movies::done::list))
         .route(
