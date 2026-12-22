@@ -1,0 +1,251 @@
+//! Book covers kept in the data folder. Open Library is slow, so each one is fetched from it once.
+use axum::{
+    extract::Path,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use reqwest::Url;
+use std::{
+    path::PathBuf,
+    sync::{LazyLock, OnceLock},
+    time::{Duration, SystemTime},
+};
+use tokio::sync::Semaphore;
+
+const LARGEST: usize = 4_000_000;
+/// Roughly 200 MB of covers. The oldest go first.
+const MOST: usize = 4000;
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+/// Open Library is a charity's server. Ask it for a few pictures at a time.
+static TURNS: Semaphore = Semaphore::const_new(5);
+static HTTP: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("Request/0.1 (https://github.com/Northcoded/request)")
+        .build()
+        .ok()
+});
+
+pub fn start(data: &std::path::Path) {
+    let folder = data.join("covers");
+    if let Err(why) = std::fs::create_dir_all(&folder) {
+        eprintln!("Covers can't be kept: {why}. They load from their source each time.");
+        return;
+    }
+    let _ = FOLDER.set(folder);
+    tokio::task::spawn_blocking(tidy);
+}
+
+fn tidy() {
+    let Some(files) = FOLDER.get().and_then(|f| std::fs::read_dir(f).ok()) else {
+        return;
+    };
+    let mut files: Vec<_> = files
+        .flatten()
+        .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
+        .collect();
+    files.sort();
+    for (_, path) in files.iter().take(files.len().saturating_sub(MOST)) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The kind of picture, judged by its first bytes and never by what a server says.
+pub fn kind(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn place(name: &str) -> Option<PathBuf> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+    (!name.is_empty() && name.len() <= 120 && name.bytes().all(plain))
+        .then(|| FOLDER.get().map(|f| f.join(name)))
+        .flatten()
+}
+/// A kept picture and its age.
+pub async fn kept(name: &str) -> Option<(Vec<u8>, Duration)> {
+    let path = place(name)?;
+    let bytes = tokio::fs::read(&path).await.ok()?;
+    kind(&bytes)?;
+    let changed = tokio::fs::metadata(&path).await.ok()?.modified().ok()?;
+    let age = SystemTime::now()
+        .duration_since(changed)
+        .unwrap_or_default();
+    Some((bytes, age))
+}
+pub async fn keep(name: &str, bytes: &[u8]) {
+    let Some(path) = place(name) else { return };
+    // Written beside it first, so a half-written picture is never served.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = path.with_extension(format!("part{n}"));
+    if tokio::fs::write(&part, bytes).await.is_err()
+        || tokio::fs::rename(&part, &path).await.is_err()
+    {
+        let _ = tokio::fs::remove_file(&part).await;
+    }
+}
+
+/// Open Library hands covers over from the Internet Archive. Nowhere else is followed.
+fn allowed(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(|h| {
+            h == "covers.openlibrary.org" || h == "archive.org" || h.ends_with(".archive.org")
+        })
+}
+async fn download(kind_of: &str, id: &str) -> Result<Vec<u8>, StatusCode> {
+    let bad = StatusCode::BAD_GATEWAY;
+    let http = HTTP.as_ref().ok_or(bad)?;
+    let mut url = Url::parse(&format!(
+        "https://covers.openlibrary.org/b/{kind_of}/{id}-L.jpg?default=false"
+    ))
+    .map_err(|_| bad)?;
+    for _ in 0..5 {
+        if !allowed(&url) {
+            return Err(bad);
+        }
+        let mut answer = http.get(url.clone()).send().await.map_err(|_| bad)?;
+        if answer.status().is_redirection() {
+            let to = answer
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or(bad)?;
+            url = url.join(to).map_err(|_| bad)?;
+            continue;
+        }
+        if answer.status() == StatusCode::NOT_FOUND {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        if answer.status() != StatusCode::OK {
+            return Err(bad);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = answer.chunk().await.map_err(|_| bad)? {
+            if bytes.len() + chunk.len() > LARGEST {
+                return Err(bad);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        return kind(&bytes).map(|_| bytes).ok_or(bad);
+    }
+    Err(bad)
+}
+fn valid(kind_of: &str, id: &str) -> bool {
+    let digits = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    digits
+        && match kind_of {
+            "id" => id.len() <= 12 && !id.starts_with('0'),
+            "isbn" => id.len() == 13,
+            _ => false,
+        }
+}
+async fn obtain(kind_of: &str, id: &str) -> Result<Vec<u8>, StatusCode> {
+    let name = format!("ol-{kind_of}-{id}");
+    if let Some((bytes, _)) = kept(&name).await {
+        return Ok(bytes);
+    }
+    let _turn = TURNS
+        .acquire()
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    // Someone else may have fetched it during the wait.
+    if let Some((bytes, _)) = kept(&name).await {
+        return Ok(bytes);
+    }
+    let bytes = download(kind_of, id).await?;
+    keep(&name, &bytes).await;
+    Ok(bytes)
+}
+
+pub async fn cover(Path((kind_of, id)): Path<(String, String)>) -> Response {
+    if !valid(&kind_of, &id) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    match obtain(&kind_of, &id).await {
+        // A numbered cover never changes.
+        Ok(bytes) => picture(bytes, "private, max-age=31536000, immutable"),
+        Err(StatusCode::NOT_FOUND) => (
+            StatusCode::NOT_FOUND,
+            [(header::CACHE_CONTROL, "private, max-age=86400")],
+        )
+            .into_response(),
+        Err(status) => status.into_response(),
+    }
+}
+pub fn picture(bytes: Vec<u8>, cache: &'static str) -> Response {
+    let Some(mime) = kind(&bytes) else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    (
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, cache),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+/// Has a shelf's covers ready before anyone opens it. One at a time, behind whoever is waiting for one.
+pub fn ahead(ids: Vec<i64>) {
+    tokio::spawn(async move {
+        let mut failed = 0;
+        for id in ids {
+            let id = id.to_string();
+            if valid("id", &id) && obtain("id", &id).await == Err(StatusCode::BAD_GATEWAY) {
+                failed += 1;
+                // Leave a struggling server alone.
+                if failed == 3 {
+                    return;
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn follows_only_the_archive() {
+        for (url, ok) in [
+            ("https://covers.openlibrary.org/b/id/1-L.jpg", true),
+            ("https://archive.org/download/a/b.jpg", true),
+            ("https://ia800505.us.archive.org/view.php?a=1", true),
+            ("http://archive.org/a", false),
+            ("https://archive.org:8443/a", false),
+            ("https://user@archive.org/a", false),
+            ("https://evilarchive.org/a", false),
+            ("https://archive.org.example.com/a", false),
+            ("https://127.0.0.1/a", false),
+        ] {
+            assert_eq!(allowed(&Url::parse(url).unwrap()), ok, "{url}");
+        }
+    }
+    #[test]
+    fn takes_only_plain_numbers() {
+        assert!(valid("id", "42") && valid("isbn", "9780593135204"));
+        for (k, i) in [
+            ("id", "0"),
+            ("id", ""),
+            ("id", "../1"),
+            ("isbn", "42"),
+            ("olid", "1"),
+        ] {
+            assert!(!valid(k, i), "{k}/{i}");
+        }
+    }
+}

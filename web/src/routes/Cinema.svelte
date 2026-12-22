@@ -88,7 +88,7 @@
     return works.filter(w=>w.title&&w.author_name?.length&&w.cover_i&&w.cover_i>0&&
       w.first_publish_year&&w.first_publish_year>=2015&&w.first_publish_year<=new Date().getFullYear())
       .map((w):Item=>({id:w.key,title:w.title,author:w.author_name.join(', '),year:w.first_publish_year,
-        kind:'book',poster:'https://covers.openlibrary.org/b/id/'+w.cover_i+'-L.jpg?default=false'}));
+        kind:'book',poster:'/api/v1/books/cover/id/'+w.cover_i}));
   }
   const fresh=$derived(distinctBooks(popular,audio));
   const newBooks=$derived(distinctBooks(releases,[...audio,...fresh]));
@@ -280,7 +280,7 @@
   $effect(()=>{if(!loading&&kept)void tick().then(()=>{if(window.scrollY<9)settle(kept)})});
   async function detail(i:Item){
     if(i.kind==='book'){
-      const cover=/\/b\/id\/(\d+)-/.exec(i.poster??'')?.[1];
+      const cover=/\/cover\/id\/(\d+)$/.exec(i.poster??'')?.[1];
       openBook(i.id,i.title,i.book?.author||i.author||'',i.year,cover?Number(cover):undefined);
       return;
     }

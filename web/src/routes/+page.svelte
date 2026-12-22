@@ -78,12 +78,12 @@
     ["Downloads", Download],
   ] as const;
   const modern = [
-    ["Project Hail Mary", "Andy Weir", "A teacher wakes up alone in deep space. To save Earth, he first has to work out why he’s there.", 2021, "Science fiction", "https://covers.openlibrary.org/b/isbn/9780593135204-L.jpg?default=false"],
-    ["The Thursday Murder Club", "Richard Osman", "Four retirees meet to puzzle over cold cases. Then a murder lands on their doorstep.", 2020, "Mystery", "https://covers.openlibrary.org/b/isbn/9781984880963-L.jpg?default=false"],
-    ["James", "Percival Everett", "Jim sets out to protect his family in a retelling of the river journey he shared with Huck Finn.", 2024, "Historical fiction", "https://covers.openlibrary.org/b/isbn/9780385550369-L.jpg?default=false"],
-    ["Tomorrow, and Tomorrow, and Tomorrow", "Gabrielle Zevin", "Two childhood friends reunite at a train station and begin a long, complicated life making games together.", 2022, "Fiction", "https://covers.openlibrary.org/b/isbn/9780593321201-L.jpg?default=false"],
-    ["The Women", "Kristin Hannah", "A young nurse leaves California to serve in Vietnam and comes home to a country that barely acknowledges her service.", 2024, "Historical fiction", "https://covers.openlibrary.org/b/isbn/9781250178633-L.jpg?default=false"],
-    ["Demon Copperhead", "Barbara Kingsolver", "A boy with a gift for drawing tells the story of growing up in foster care in Appalachia.", 2022, "Fiction", "https://covers.openlibrary.org/b/isbn/9780063251922-L.jpg?default=false"],
+    ["Project Hail Mary", "Andy Weir", "A teacher wakes up alone in deep space. To save Earth, he first has to work out why he’s there.", 2021, "Science fiction", "/api/v1/books/cover/isbn/9780593135204"],
+    ["The Thursday Murder Club", "Richard Osman", "Four retirees meet to puzzle over cold cases. Then a murder lands on their doorstep.", 2020, "Mystery", "/api/v1/books/cover/isbn/9781984880963"],
+    ["James", "Percival Everett", "Jim sets out to protect his family in a retelling of the river journey he shared with Huck Finn.", 2024, "Historical fiction", "/api/v1/books/cover/isbn/9780385550369"],
+    ["Tomorrow, and Tomorrow, and Tomorrow", "Gabrielle Zevin", "Two childhood friends reunite at a train station and begin a long, complicated life making games together.", 2022, "Fiction", "/api/v1/books/cover/isbn/9780593321201"],
+    ["The Women", "Kristin Hannah", "A young nurse leaves California to serve in Vietnam and comes home to a country that barely acknowledges her service.", 2024, "Historical fiction", "/api/v1/books/cover/isbn/9781250178633"],
+    ["Demon Copperhead", "Barbara Kingsolver", "A boy with a gift for drawing tells the story of growing up in foster care in Appalachia.", 2022, "Fiction", "/api/v1/books/cover/isbn/9780063251922"],
   ] as const;
   const picks = [
     [
@@ -163,7 +163,7 @@
     progress: number | null; finished: boolean; last_played: number;
   };
   type LibrarySnapshot = {
-    items: LibraryItem[]; synced: number; stale: boolean; progress_available: boolean;
+    items: LibraryItem[]; synced: number; stale: boolean; progress_available: boolean; refreshing?: boolean;
   };
   let collection = $state<LibrarySnapshot>();
   let syncing = $state(false), syncIssue = $state(""), libraryQuery = $state("");
@@ -212,6 +212,7 @@
       ((i.author && book.author_name.includes(i.author)) || (i.reader && i.reader === edition?.reader)
       || (i.series && i.series.split(" · Book ")[0] === edition?.series.split(" · Book ")[0]))).slice(0,5);
   }
+  let renewals = 0;
   async function refreshCollection(force = false) {
     if (syncing) return;
     syncing = true;
@@ -225,6 +226,9 @@
       if (!res.ok) throw Error();
       const next: LibrarySnapshot = await res.json();
       collection = next;
+      // The last copy came first. The new one follows.
+      if (next.refreshing && ++renewals < 8) setTimeout(() => void refreshCollection(), 2500);
+      else if (!next.refreshing) renewals = 0;
       if(force) missingCovers={};
       syncIssue = next.stale ? "Sync failed. Showing the last available library." : "";
       return next;
@@ -293,7 +297,7 @@
     const id=book.cover_i || requestedCovers[key];
     const sources = [
       item && "/api/v1/library/books/"+encodeURIComponent(item.id)+"/cover",
-      id && id>0 && "https://covers.openlibrary.org/b/id/"+id+"-L.jpg?default=false",
+      id && id>0 && "/api/v1/books/cover/id/"+id,
       classic?.[5],
     ];
     return sources.find((src):src is string=>!!src && !missingCovers[src]);
@@ -324,7 +328,7 @@
     );
     const sources = [
       job.state === "completed" && job.item_id && "/api/v1/activity/" + job.job_id + "/cover",
-      Number.isSafeInteger(id) && id > 0 && "https://covers.openlibrary.org/b/id/" + id + "-L.jpg?default=false",
+      Number.isSafeInteger(id) && id > 0 && "/api/v1/books/cover/id/" + id,
       classic?.[5],
     ];
     return sources.find((src): src is string => !!src && !missingCovers[src]);

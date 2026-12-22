@@ -27,6 +27,8 @@ pub struct Snapshot {
     synced: u64,
     stale: bool,
     progress_available: bool,
+    /// A newer copy is on its way. Ask again shortly.
+    refreshing: bool,
 }
 #[derive(Clone, Serialize)]
 struct Item {
@@ -203,6 +205,7 @@ async fn load() -> Result<Snapshot, &'static str> {
         items,
         synced: now(),
         stale: false,
+        refreshing: false,
         progress_available: progress.is_some(),
     })
 }
@@ -224,25 +227,59 @@ pub async fn books(
     {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
-    let mut last = cache.0.refresh.lock().await;
-    let recent = last.is_some_and(|time| time.elapsed() < Duration::from_secs(10));
-    if let Some(s) = cache.0.snapshot.read().await.as_ref()
-        && (recent || (!opts.refresh && !s.stale && now().saturating_sub(s.synced) < 300))
+    // Nobody waits for Audiobookshelf when there is something to show already.
+    let known = cache.0.snapshot.read().await.clone();
+    if !opts.refresh
+        && let Some(mut s) = known
     {
-        return Ok(Json(s.clone()));
+        if s.stale || now().saturating_sub(s.synced) >= 300 {
+            // Already being fetched, or tried moments ago, when the lock or the clock says so.
+            let resting = cache.0.refresh.try_lock().is_ok_and(|last| rested(&last));
+            if !resting {
+                s.refreshing = true;
+                tokio::spawn(async move { cache.reload().await });
+            }
+        }
+        return Ok(Json(s));
     }
-    if recent {
-        return Err(StatusCode::BAD_GATEWAY);
+    cache
+        .reload()
+        .await
+        .map(Json)
+        .ok_or(StatusCode::BAD_GATEWAY)
+}
+fn rested(last: &Option<Instant>) -> bool {
+    last.is_some_and(|time| time.elapsed() < Duration::from_secs(10))
+}
+
+impl Cache {
+    /// The newest copy. A second request during a fetch shares its result.
+    async fn reload(&self) -> Option<Snapshot> {
+        let mut last = self.0.refresh.lock().await;
+        if rested(&last) {
+            return self.0.snapshot.read().await.clone();
+        }
+        let result = tokio::time::timeout(Duration::from_secs(90), load()).await;
+        *last = Some(Instant::now());
+        let mut stored = self.0.snapshot.write().await;
+        if let Ok(Ok(snapshot)) = result {
+            *stored = Some(snapshot);
+        } else if let Some(previous) = stored.as_mut() {
+            previous.stale = true;
+        }
+        stored.clone()
     }
-    *last = Some(Instant::now());
-    let result = tokio::time::timeout(Duration::from_secs(90), load()).await;
-    let mut stored = cache.0.snapshot.write().await;
-    if let Ok(Ok(snapshot)) = result {
-        *stored = Some(snapshot);
-    } else if let Some(previous) = stored.as_mut() {
-        previous.stale = true;
+    /// Reads the library at startup, so the first visit finds it ready.
+    pub fn warm(&self) {
+        if crate::acquisition::enabled()
+            && ["ABS_URL", "ABS_LIBRARY_ID", "ABS_TOKEN"]
+                .iter()
+                .all(|k| !env(k).is_empty())
+        {
+            let cache = self.clone();
+            tokio::spawn(async move { cache.reload().await });
+        }
     }
-    stored.clone().map(Json).ok_or(StatusCode::BAD_GATEWAY)
 }
 
 pub async fn cover(

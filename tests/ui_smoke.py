@@ -283,7 +283,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Save preferences",exact=True).click()
         p.route("**/api/v1/audiobooks/audiobookbay?*",lambda r:r.fulfill(status=502))
         requests=[]
-        p.route("https://covers.openlibrary.org/**",lambda r:r.fulfill(path="web/static/covers/alice.webp"))
+        p.route("**/api/v1/books/cover/**",lambda r:r.fulfill(path="web/static/covers/alice.webp"))
         attempts=[]
         def works(r):
             attempts.append(1)
@@ -381,7 +381,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.route("**/api/v1/activity/*/cover", lambda r:
                 r.fulfill(status=404) if "/9/" in r.request.url else
                 r.fulfill(path="web/static/covers/dracula.webp"))
-        p.route("https://covers.openlibrary.org/**", lambda r:
+        p.route("**/api/v1/books/cover/**", lambda r:
                 r.fulfill(path="web/static/covers/alice.webp"))
         p.evaluate("""localStorage.setItem('request.coverIds.v1', '{"soul:7":42}')""")
         p.reload(wait_until="domcontentloaded")
@@ -396,8 +396,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         p.locator("nav").get_by_role("button", name="Downloads").click()
         p.locator(".thumb img[src='/covers/frankenstein.webp']").wait_for()
-        p.locator(".thumb img[src*='/b/id/42-L.jpg']").wait_for()
-        check_cover(".thumb img[src*='/b/id/42-L.jpg']")
+        p.locator(".thumb img[src*='/cover/id/42']").wait_for()
+        check_cover(".thumb img[src*='/cover/id/42']")
         first = p.locator(".job").first
         assert not first.get_by_text("Remove",exact=True).is_visible()
         first.get_by_text("Manage download",exact=True).click()
