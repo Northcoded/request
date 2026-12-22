@@ -1,7 +1,7 @@
 <script lang="ts">
   import ReleaseChoice, {type Choice} from './ReleaseChoice.svelte';
   import TitleScores from './TitleScores.svelte';
-  import TitleCast from './TitleCast.svelte';
+  import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
   import CinemaSettings from './CinemaSettings.svelte';
@@ -260,6 +260,21 @@
     void fetchBooks('new').then(rows=>releases=rows).catch(()=>{});
     return ()=>availabilityRequest?.abort();
   });
+  // The film's own lettering takes the place of ours, in the same space. Black lettering is turned white.
+  let lettering=$state<''|'art'|'ink'>('');
+  $effect(()=>{void subject;lettering=''});
+  function letter(img:HTMLImageElement){
+    let dark=false;
+    try{
+      const c=document.createElement('canvas');c.width=48;c.height=24;
+      const x=c.getContext('2d');x?.drawImage(img,0,0,48,24);
+      const d=x?.getImageData(0,0,48,24).data??new Uint8ClampedArray();
+      let light=0,seen=0;
+      for(let n=0;n<d.length;n+=4)if(d[n+3]>128){seen++;light+=(d[n]*3+d[n+1]*6+d[n+2])/10}
+      dark=seen>0&&light/seen<70;
+    }catch{/* Shown as it is. */}
+    lettering=dark?'ink':'art';
+  }
   let shade=$state('22, 19, 24');
   function tint(img:HTMLImageElement){
     try{
@@ -391,7 +406,7 @@
   function goSearch(){showSearch=true;void tick().then(()=>input?.focus())}
   function move(el:HTMLElement,n:number){const rail=el.parentElement?.nextElementSibling;rail?.scrollBy({left:n*rail.clientWidth*.83})}
 </script>
-<div class="fn" class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} style="--tone:{shade}">
+<div class="fn" class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!!subject&&!query.trim()} style="--tone:{shade}">
   <div class="fnbar" role="navigation" aria-label="Discovery">
     <button class="fnlogo" onclick={()=>switchTo('Home')}><AudioLines/>Request</button>
     <div class="fntabs">{#each tabs as t}
@@ -437,15 +452,16 @@
           {#if tapes.length}<button class="fnaction" onclick={()=>detail(tapes[Math.floor(Math.random()*tapes.length)])}><Shuffle size={18}/> Random rental</button>
           {:else}<p>{loading?'Stocking the shelves…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
         {:else if i}
-          <small>{i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?' · In Jellyfin':''}</small>
-          <h1 id="friday-title" tabindex="-1">{i.title}</h1>
+          <small class:quiet={!!subject&&!i.link}>{subject&&i.link?'':i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?(subject?'In Jellyfin':' · In Jellyfin'):''}</small>
+          <h1 id="friday-title" tabindex="-1" class:lettered={!!lettering}><span>{i.title}</span>
+            {#if subject&&info?.logo}{#key info.logo.src}<img src={info.logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" class:ink={lettering==='ink'} hidden={!lettering} onload={e=>letter(e.currentTarget as HTMLImageElement)}/>{/key}{/if}</h1>
           {#if subject}
             <p class="fnline">{info?.tagline??''}</p>
             <p class="fnfacts">{[i.year,info?.certificate,info?.seasons?info.seasons+(info.seasons===1?' season':' seasons'):'',(info?.minutes||i.minutes)?runtime(info?.minutes||i.minutes||0):'',(info?.genres.length?info.genres:i.genres||[]).slice(0,3).join(', ')].filter(Boolean).join('  ·  ')}</p>
             <TitleScores {info} {scores} loading={detailing}/>
           {:else}<b>{[i.book?.author||i.author,i.year,i.minutes?i.minutes+' min':'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>{/if}
           {#if i.overview}<p class:cut={!focused}>{i.overview}</p>{/if}
-          {#if subject}<p class="fnmakers">{#if info?.makers.length}{i.kind==='tv'?'Created by':'Directed by'} <strong>{info.makers.join(', ')}</strong>{/if}{#if scores?.awards}<span>{scores.awards}</span>{/if}</p>{/if}
+          {#if subject}<p class="fnmakers">{#if info?.makers.length}{i.kind==='tv'?'Created by':'Directed by'} <strong>{info.makers.join(', ')}</strong>{/if}</p>{/if}
           {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
           {@const w=mine(i)}
           {@const asked=requests[requestKey(i)]}
@@ -514,7 +530,7 @@
       {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
-  {#if subject&&!query.trim()}<TitleCast {info} loading={detailing&&!info} open={detail}/>{/if}
+  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} {scores} loading={detailing&&!info} {season} open={detail}/>{/if}
   {#each shelves as row}
     <div class="fnrow">
       <div class="fnheading">

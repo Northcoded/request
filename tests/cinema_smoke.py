@@ -211,8 +211,14 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         birds = dict(id="tmdb:movie:11",tmdb="11",kind="movie",year=1963,title="Related fixture")
         page.route("**/api/v1/cinema/title/movie/*", lambda r:r.fulfill(json=dict(tagline="A tagline",minutes=109,seasons=None,
             genres=["Horror"],certificate="14A",makers=["Some Director"],score=8.4,votes=900,imdb="tt0054215",related=[birds],
-            trailer=dict(key="aaaaaaaaaaa",name="Trailer"),cast=[dict(id=5,name="Lead Fixture",role="The Lead",photo=None)])))
+            trailer=dict(key="aaaaaaaaaaa",name="Trailer"),
+            stills=[dict(small="https://image.tmdb.org/t/p/w780/%d.jpg"%n,large="https://image.tmdb.org/t/p/w1280/%d.jpg"%n) for n in range(4)],
+            reels=[dict(key="aaaaaaaaaaa",name="Main trailer",kind="Trailer"),dict(key="bbbbbbbbbbb",name="On the set",kind="Behind the Scenes")],
+            crew=[dict(id=8,name="Some Editor",jobs="Editing")],collection=dict(id=9,name="Special Collection"),
+            facts=dict(released="1960-09-08",studio="Small Studio",budget=806947,takings=50000000,language="English"),cast=[dict(id=5,name="Lead Fixture",role="The Lead",photo=None)])))
         page.route("**/api/v1/cinema/ratings/tt0054215", lambda r:r.fulfill(json=dict(imdb=8.5,imdb_votes=740123,critics=97,metacritic=None,awards=None)))
+        page.route("**/api/v1/cinema/collection/9", lambda r:r.fulfill(json=dict(name="Special Collection",titles=[
+            dict(id="tmdb:movie:9",tmdb="9",kind="movie",year=2024,title="Friday special"),dict(birds,id="tmdb:movie:13",tmdb="13",title="Saturday special")])))
         page.route("**/api/v1/cinema/person/5", lambda r:r.fulfill(json=dict(name="Lead Fixture",photo=None,born="1932-04-04",died=None,
             place=None,about="Biography",titles=[dict(birds,id="tmdb:movie:12",tmdb="12",title="Early work")])))
         page.reload(wait_until="domcontentloaded")
@@ -223,13 +229,31 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         scores.get_by_text("Rotten Tomatoes").wait_for()
         text = scores.inner_text()
         assert "8.5" in text and "97" in text and "Metacritic" not in text, text
-        ui.get_by_text("1 h 49 min", exact=False).wait_for()
+        ui.get_by_text("1 h 49 min", exact=False).first.wait_for()
         ui.get_by_text("Some Director").wait_for()
         click("Trailer")
         frame = page.locator("dialog[open] iframe")
         assert frame.get_attribute("src").startswith("https://www.youtube-nocookie.com/embed/aaaaaaaaaaa")
         page.keyboard.press("Escape")
         frame.wait_for(state="detached")
+        # The page around it: the lights go down for a clip, stills open large, and the series is in order.
+        screen = ui.get_by_label("Trailers and clips")
+        assert page.locator("iframe").count() == 0, "Nothing may load from YouTube before someone presses play"
+        screen.get_by_role("button", name="Behind the scenes On the set").click()
+        assert "/bbbbbbbbbbb?" in screen.locator("iframe").get_attribute("src")
+        page.keyboard.press("Escape")
+        screen.locator("iframe").wait_for(state="detached")
+        ui.get_by_role("button", name="Still 4 of 4").click()
+        viewer = ui.locator("dialog.viewer")
+        viewer.get_by_text("4 / 4").wait_for()
+        page.keyboard.press("ArrowRight")
+        viewer.get_by_text("1 / 4").wait_for()
+        page.keyboard.press("Escape")
+        ticket = ui.get_by_label("Details").inner_text()
+        assert all(t in ticket for t in ("September 8, 1960", "Small Studio", "$806.9K", "$50M", "Some Editor")), ticket
+        run = ui.get_by_label("In this series")
+        run.get_by_text("You’re here").wait_for()
+        run.get_by_text("Saturday special").first.wait_for()
         ui.locator(".people .fntile").first.click()
         ui.locator(".person").get_by_text("Early work").first.wait_for()
         ui.locator(".fntile").filter(has_text="Related fixture").first.click()

@@ -3,12 +3,17 @@ import { appFetch } from './session';
 export type Card = {id:string;title:string;year?:number;kind:string;overview?:string;poster?:string;backdrop?:string;tmdb?:string;imdb?:string;genreIds?:number[];link?:string};
 export type Star = {id:number;name:string;role:string|null;photo:string|null};
 export type Season = {season:number;episodes:number|null;year:string|null;finished:boolean};
+export type Reel = {key:string;name:string|null;kind:string};
+export type Episode = {number:number;name:string|null;date:string|null;minutes:number|null;overview:string|null;still:string|null};
+type Facts = {released:string|null;ended:string|null;studio:string|null;network:string|null;language:string|null;country:string|null;budget:number|null;takings:number|null;episodes:number|null};
 export type Info = {
+  logo?:{src:string;ratio:number}|null;stills?:{small:string;large:string}[];reels?:Reel[];facts?:Facts;
+  crew?:{id:number;name:string;jobs:string}[];collection?:{id:number;name:string}|null;
   season_list?:Season[];card?:{title:string|null;year:number|null;overview:string|null;poster:string|null;backdrop:string|null};
   tagline:string|null;minutes:number|null;seasons:number|null;genres:string[];certificate:string|null;makers:string[];
   cast:Star[];trailer:{key:string;name:string|null}|null;related:Card[];imdb:string|null;score:number|null;votes:number;
 };
-export type Scores = {imdb:number|null;imdb_votes:number|null;critics:number|null;metacritic:number|null;awards:string|null};
+export type Scores = {imdb:number|null;imdb_votes:number|null;critics:number|null;metacritic:number|null;awards:string|null;box_office?:string|null};
 export type Person = {name:string;photo:string|null;born:string|null;died:string|null;place:string|null;about:string|null;titles:Card[]};
 
 // Kept for the visit, so going back to a title is instant. A failure is forgotten and can be retried.
@@ -29,5 +34,7 @@ function once<T>(path:string):Promise<T>{
 export const canDetail=(i:{kind:string;tmdb?:string}|undefined)=>!!i&&(i.kind==='movie'||i.kind==='tv')&&/^\d+$/.test(i.tmdb??'');
 export const loadInfo=(i:{kind:string;tmdb?:string})=>once<Info>('title/'+i.kind+'/'+i.tmdb);
 export const loadScores=(imdb:string)=>once<Scores>('ratings/'+imdb);
+export const loadCollection=(id:number)=>once<{name:string|null;titles:Card[]}>('collection/'+id);
+export const loadEpisodes=(tmdb:string,season:number)=>once<Episode[]>('episodes/'+tmdb+'/'+season);
 export const loadPerson=(id:number)=>once<Person>('person/'+id);
 export const runtime=(m:number)=>m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'');

@@ -90,6 +90,8 @@ class Fake(BaseHTTPRequestHandler):
                             dict(episode_number=e, runtime=45, air_date="2999-01-01" if n == 4 and e == 3 else "2020-01-01")
                             for e in range(1, 5 if n == 1 else 4)])
             return self.reply(show)
+        if path.startswith("/3/tv/77/season/"):
+            return self.reply(dict(episodes=[dict(episode_number=1, name="First night", air_date="2020-01-01", runtime=45, still_path="/a.jpg")]))
         # Prowlarr
         if path == "/api/v1/indexer":
             return self.reply([dict(id=1, name="Shows", enable=True, protocol="torrent", supportsSearch=True, capabilities=dict(
@@ -295,6 +297,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         assert pick.input_value() == "2", "Opens on the season being watched"
         ui.get_by_role("link", name="Open season 2").wait_for()
         ui.get_by_role("button", name="Done watching").wait_for()
+        ui.get_by_text("First night").wait_for()
         pick.select_option("4")
         assert ui.get_by_role("button", name="Still airing").is_disabled()
         assert ui.get_by_role("button", name="Done watching").count() == 0

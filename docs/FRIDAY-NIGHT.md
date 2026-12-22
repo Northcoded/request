@@ -74,3 +74,12 @@ POST /api/v1/movies/request accepts title, year, optional numeric tmdb, optional
 Request writes a scoped STRM, refreshes Jellyfin and checks the exact indexed path. The page follows progress for up to eight additional checks. Return to the movie and check again if scanning takes longer. The server asks TorBox for a fresh link and requests a short range through Jellyfin. Only a successful nonempty media response gets verified=true. Redirects are never followed with the server key. A player may still work when this check is inconclusive. This check does not test a specific TV or codec.
 
 Run python3 tests/movie_request_smoke.py after cargo build. Fixtures use loopback services and temporary directories. Browser coverage lives in tests/cinema_smoke.py.
+
+## Title pages
+
+A title's page is built from one TMDB answer and one OMDb answer, plus the film series or the season's episodes when there is one. No other key is needed.
+
+- **Colours and lettering** come from the title's own artwork. Dark lettering is turned white so it stays readable. Our own type shows until the lettering has loaded, in the same space.
+- **Trailers and clips:** nothing is loaded from YouTube until someone presses play. The rest of the page dims while it runs.
+- **Stills, crew, release details and awards** are left out when the source has none.
+- **Ratings** name their source and keep its own scale. The dials only make them comparable.
