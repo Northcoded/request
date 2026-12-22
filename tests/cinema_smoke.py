@@ -138,6 +138,48 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         link.wait_for()
         assert link.get_attribute("href").endswith("id=99")
         assert calls==[dict(title="Friday special",year=2024,tmdb=9,poll=p) for p in (False,True)]
+        # A refused copy offers the next one, and the answer explains the choice.
+        def copy(quality, name):
+            return dict(name=name, source="Indexer One", quality=quality, size=8200000000, seeders=48,
+                        matched="Movie ID, title and year", cached=True, checked=True)
+        calls.clear()
+        def refused(route):
+            calls.append(route.request.post_data_json)
+            if len(calls)==1:
+                return route.fulfill(status=422,json=dict(message="TorBox couldn't add this copy.",replaceable=False,
+                                                          next=copy("720p","second")))
+            route.fulfill(json=dict(state="available",verified=True,link="http://127.0.0.1:8096/web/index.html#!/details?id=98",
+                                    choice=copy("720p","second"),replaceable=True,notes=["Slow One didn't answer in time."]))
+        page.unroute("**/api/v1/movies/request")
+        page.route("**/api/v1/movies/request", refused)
+        page.reload(wait_until="domcontentloaded")
+        link.wait_for()
+        click("Movies")
+        ui.locator(".fntile").filter(has_text="Friday special").first.click()
+        click("Request movie")
+        ui.get_by_text("TorBox couldn't add this copy.").wait_for()
+        assert ui.get_by_text("720p · 8.2 GB · cached").count()==1
+        click("Try next best")
+        ui.get_by_text("Why this copy").click()
+        ui.get_by_text("Matched by movie ID, title and year").wait_for()
+        ui.get_by_text("Slow One didn't answer in time.").wait_for()
+        assert calls[1]["next"] is True and "next" not in calls[0]
+        click("Bad copy?")
+        ui.get_by_role("button", name="Keep it").click()
+        assert len(calls)==2 and page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        # Settings shows each indexer without a key, and can run a test search.
+        page.route("**/api/v1/prowlarr", lambda r:r.fulfill(json=dict(configured=True,connected=True,message="",version="2.1",
+            movies_ready=True,health=[],indexers=[dict(id=2,name="Indexer Two",state="failing",until=None,kind="torrent",
+            uses=["Movies"],by_id=True,approved=True,redirects=False)])))
+        page.route("**/api/v1/prowlarr/test", lambda r:r.fulfill(json=dict(ok=True,title="Night",message="4 suitable results",
+            indexers=[dict(name="Indexer Two",found=4,problem=None)])))
+        click("Settings")
+        page.get_by_text("Advanced settings", exact=True).click()
+        panel = page.locator("#prowlarr")
+        panel.get_by_text("Failing", exact=True).wait_for()
+        panel.get_by_role("button", name="Run test").click()
+        panel.get_by_text("4 suitable results").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors, errors
         browser.close()
     finally:

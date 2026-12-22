@@ -39,9 +39,14 @@ class Provider(BaseHTTPRequestHandler):
     def do_GET(self):
         calls.append(self.path)
         path = self.path.split("?")[0]
+        if path == "/api/v1/indexer":
+            return self.answer([dict(id=5, name="Books", enable=True, protocol="torrent", supportsSearch=True,
+                                     capabilities=dict(categories=[dict(id=3000, subCategories=[dict(id=3030)])]))])
+        if path == "/api/v1/indexerstatus":
+            return self.answer([])
         if path == "/api/v1/search":
-            assert self.headers["X-Api-Key"] == "fixture"
-            return self.answer([dict(title="North M4B", seeders=4, infoHash="c"*40)])
+            assert self.headers["X-Api-Key"] == "fixture" and "categories=3030" in self.path
+            return self.answer([dict(indexerId=5, protocol="torrent", title="North M4B", seeders=4, infoHash="c"*40)])
         if path in ("/torznab", "/newznab"):
             assert "apikey=fixture" in self.path and "cat=3030" in self.path
             if path == "/newznab" and "broken" in self.path:

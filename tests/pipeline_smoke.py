@@ -57,7 +57,11 @@ class Fixture(BaseHTTPRequestHandler):
             assert self.path.endswith("/cover?width=480")
             return self.reply(Path("web/static/covers/dracula.webp").read_bytes())
         if self.path.startswith("/api/v1/search?"):
-            return self.reply([dict(title="Book 2",infoHash=torrent,seeders=3)])
+            return self.reply([dict(indexerId=1,protocol="torrent",title="Book 2",infoHash=torrent,seeders=3)])
+        if self.path == "/api/v1/indexer":
+            return self.reply([dict(id=1,name="Books",enable=True,protocol="torrent",supportsSearch=True)])
+        if self.path == "/api/v1/indexerstatus":
+            return self.reply([])
         if self.path.startswith("/api/v2/torrents/info?hashes=" + torrent):
             if "qbittorrent" not in submitted:
                 return self.reply([])

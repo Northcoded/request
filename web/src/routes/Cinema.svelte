@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ReleaseChoice, {type Choice} from './ReleaseChoice.svelte';
   import { onMount, tick } from 'svelte';
   import { AudioLines, ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Library, Download, Play } from 'lucide-svelte';
   import { appFetch } from './session';
@@ -198,7 +199,7 @@
       shade=Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3)).map(x=>Math.round(x*.39)).join(',');
     }catch{shade='22, 19, 24'}
   }
-  type Progress = {busy:boolean; message:string; link?:string};
+  type Progress = {busy:boolean; message:string; link?:string; choice?:Choice; next?:Choice; notes?:string[]; replaceable?:boolean};
   let requests=$state<Record<string,Progress>>({});
   const messages:Record<number,string>={
     400:'Check the title and release year.',
@@ -210,33 +211,37 @@
     429:'The provider is busy. Try again later.',
     503:'Check your movie sources, Jellyfin and streaming paths.'
   };
+  const details=(r:{choice?:Choice;notes?:string[];replaceable?:boolean})=>({choice:r.choice,notes:r.notes,replaceable:!!r.replaceable});
   let mounted=true;
   onMount(()=>()=>{mounted=false});
-  async function requestMovie(i:Item){
+  async function requestMovie(i:Item,next=false){
     if(requests[i.id]?.busy)return;
     const data={title:i.title,year:i.year,tmdb:i.tmdb?Number(i.tmdb):null};
-    requests[i.id]={busy:true,message:'Checking Jellyfin and cached copies…'};
+    requests[i.id]={busy:true,message:next?'Finding another copy…':'Checking Jellyfin and cached copies…'};
     try{
       for(let attempt=0;attempt<9&&mounted;attempt++){
         const response=await appFetch('/api/v1/movies/request',{
           method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({...data,poll:attempt>0}),signal:AbortSignal.timeout(120000)
+          body:JSON.stringify({...data,poll:attempt>0,...(next&&attempt===0?{next:true}:{})}),signal:AbortSignal.timeout(120000)
         });
         if(!response.ok){
-          requests[i.id]={busy:false,message:messages[response.status]||'A provider could not be reached. Check again later.'};
+          const why=await response.json().catch(()=>null);
+          requests[i.id]={busy:false,message:why?.message||messages[response.status]||'A provider could not be reached. Check again later.',
+            next:why?.next??undefined,replaceable:!!why?.replaceable};
           return;
         }
         const result=await response.json();
         if(result.state==='available'&&/^https?:\/\//i.test(result.link)){
-          requests[i.id]={busy:false,link:result.link,message:result.verified
+          requests[i.id]={busy:false,link:result.link,...details(result),message:result.verified
             ?'Jellyfin returned video data.':'In Jellyfin. Playback could not be verified.'};
           return;
         }
         if(!['scanning','waiting'].includes(result.state))throw new Error();
+        Object.assign(requests[i.id],details(result),{replaceable:false});
         requests[i.id].message=result.state==='scanning'?'Waiting for Jellyfin to index the movie…':'Waiting for TorBox to prepare the movie…';
         await new Promise(resolve=>setTimeout(resolve,Math.min(10000,2500*(attempt+1))));
       }
-      requests[i.id]={busy:false,message:'Still processing. Check again in a moment.'};
+      requests[i.id]={...requests[i.id],busy:false,replaceable:true,message:'Still processing. Check again in a moment.'};
     }catch{
       requests[i.id]={busy:false,message:'The connection was interrupted. Check the request again.'};
     }
@@ -316,7 +321,11 @@
               <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check size={17}/> Saved{:else}<Plus size={17}/> My list{/if}</button>
             {/if}
           </div>
-          {#if requests[i.id]}<p role="status">{requests[i.id].message}</p>{/if}
+          {#if requests[i.id]}
+            <p role="status">{requests[i.id].message}</p>
+            <ReleaseChoice choice={requests[i.id].choice} next={requests[i.id].next} notes={requests[i.id].notes}
+              replaceable={requests[i.id].replaceable} busy={requests[i.id].busy} ontry={()=>requestMovie(i,true)}/>
+          {/if}
         {:else}
           <small>Request · {tab}</small>
           <h1>{tab==='My list'?'My list':tab==='Home'?'Open late.':tab}</h1>

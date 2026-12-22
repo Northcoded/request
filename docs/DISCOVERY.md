@@ -56,7 +56,7 @@ Switches default to false and credentials and service URLs default to empty. Con
 
 | Provider | Server variables | Behavior |
 | --- | --- | --- |
-| Prowlarr | `REQUEST_PROWLARR_URL`, `REQUEST_PROWLARR_API_KEY` | Base URL, audiobook category 3030 |
+| Prowlarr | `REQUEST_PROWLARR_URL`, `REQUEST_PROWLARR_API_KEY` | Base URL, audiobook category 3030. See [Prowlarr search](PROWLARR.md) |
 | Torznab | `REQUEST_TORZNAB_URL`, `REQUEST_TORZNAB_API_KEY` | Complete API endpoint, category 3030 |
 | Newznab | `REQUEST_NEWZNAB_URL`, `REQUEST_NEWZNAB_API_KEY` | Complete API endpoint, discovery only |
 | Soulseek | `REQUEST_SLSKD_URL`, `REQUEST_SLSKD_API_KEY` | slskd base URL, interactive searches only |

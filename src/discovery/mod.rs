@@ -174,10 +174,13 @@ impl Engine {
             tasks.spawn(async move {
                 (
                     name,
-                    tokio::time::timeout(
-                        Duration::from_secs(13),
-                        providers::fetch(&client, name, &q),
-                    )
+                    tokio::time::timeout(Duration::from_secs(13), async {
+                        if name == "Prowlarr" {
+                            return providers::prowlarr(&q).await;
+                        }
+                        let hits = providers::fetch(&client, name, &q).await?;
+                        Ok((hits, vec![]))
+                    })
                     .await
                     .unwrap_or(Err("Timed out")),
                 )
@@ -185,7 +188,12 @@ impl Engine {
         }
         while let Some(task) = tasks.join_next().await {
             match task {
-                Ok((_, Ok(hits))) => result.hits.extend(hits),
+                Ok((name, Ok((hits, notes)))) => {
+                    result.hits.extend(hits);
+                    result
+                        .issues
+                        .extend(notes.iter().map(|n| format!("{name} · {n}")));
+                }
                 Ok((name, Err(e))) => result.issues.push(format!("{name} · {e}")),
                 Err(_) => result.issues.push("Provider interrupted".into()),
             }

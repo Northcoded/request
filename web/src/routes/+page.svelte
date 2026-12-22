@@ -24,6 +24,7 @@
     if(to==="Browse"&&title) find(title,"all");
   }
   import MovieStream from "./MovieStream.svelte";
+  import Prowlarr from "./Prowlarr.svelte";
   import SoulSearch from "./SoulSearch.svelte";
   import Soulseek, { type Folder } from "./Soulseek.svelte";
   import {
@@ -2900,7 +2901,7 @@
           href="#providers"
         >
           Providers
-        </a><a href="#engines">Engines</a><a href="#connections">Connections</a>
+        </a><a href="#prowlarr">Prowlarr</a><a href="#engines">Engines</a><a href="#connections">Connections</a>
       </div>
       <section id="backups" class="prefs">
         <div class="line">
@@ -3068,6 +3069,7 @@
                 </small>
               </article>{/each}{/if}
         </div>
+        <Prowlarr />
         <h2 id="engines">Acquisition engines</h2>
         <button class="primary" onclick={loadEngines}>
           Check engines
@@ -3119,6 +3121,7 @@
                   <button class="primary" disabled={checkingEngines || !integration.configured} onclick={loadEngines}>
                     {checkingEngines ? "Checking…" : "Test Soulseek"}
                   </button>
+                {:else if integration.setting==="REQUEST_PROWLARR_URL"}<a href="#prowlarr">Status and test search</a>
                 {:else}<small>
                   Connection adapter pending
                 </small>{/if}

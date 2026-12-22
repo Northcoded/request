@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -59,6 +60,12 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
                REQUEST_ABS_TOKEN="private-test-token", REQUEST_ABS_LIBRARY_ID="home")
     proc = subprocess.Popen(["target/debug/request"],env=env)
     try:
+        for _ in range(100):
+            try:
+                urllib.request.urlopen("http://"+address+"/readyz",timeout=2)
+                break
+            except OSError:
+                time.sleep(.1)
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
         root = "http://" + address
         def client(width):
@@ -66,8 +73,8 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
             p.set_default_timeout(8000)
             p.route("**/api/v1/books/browse?*",lambda r:r.fulfill(json=[]))
             p.route("**/api/v1/providers",lambda r:r.fulfill(json=[]))
-            p.goto(root,wait_until="domcontentloaded")
-            p.get_by_text("Continue listening",exact=True).wait_for()
+            p.goto(root+"/?view=books",wait_until="domcontentloaded")
+            p.locator("main").get_by_text("Continue listening",exact=True).wait_for()
             assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             return p
         p = client(1280)
