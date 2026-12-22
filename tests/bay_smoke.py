@@ -1,6 +1,7 @@
 """Run after cargo build. Synthetic listing, real MP3s, loopback clients only."""
 import hashlib
 import json
+import ready
 import os
 import socket
 import sqlite3
@@ -136,7 +137,7 @@ with tempfile.TemporaryDirectory() as directory:
     process = subprocess.Popen(["target/debug/request"], env=env)
     base = f"http://{addr}/api/v1/"
     try:
-        time.sleep(.6)
+        ready.wait(addr)
         with urllib.request.urlopen(base+"providers") as r:
             assert any(v["id"] == "bay-download" for v in json.load(r))
         with urllib.request.urlopen(urllib.request.Request(base+"integrations/REQUEST_QBIT_URL/test",data=b"")) as r:

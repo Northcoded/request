@@ -1,5 +1,6 @@
 """Exercise search, monitoring and recommendations using only loopback fixtures."""
 import json
+import ready
 import os
 import socket
 import subprocess
@@ -96,7 +97,7 @@ with tempfile.TemporaryDirectory() as root:
             assert exc.code == status, exc
 
     try:
-        time.sleep(.6)
+        ready.wait(address)
         api("requests", dict(key="google:abc", title="South"))
         res = api("explore?q=North")
         assert not res["issues"] and len(res["hits"]) == 6, res
