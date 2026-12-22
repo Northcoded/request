@@ -66,8 +66,8 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
             p.set_default_timeout(8000)
             p.route("**/api/v1/books/browse?*",lambda r:r.fulfill(json=[]))
             p.route("**/api/v1/providers",lambda r:r.fulfill(json=[]))
-            p.goto(root,wait_until="domcontentloaded")
-            p.get_by_text("Continue listening",exact=True).wait_for()
+            p.goto(root+"/?view=books",wait_until="domcontentloaded")
+            p.locator("main").get_by_text("Continue listening",exact=True).wait_for()
             assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             return p
         p = client(1280)
