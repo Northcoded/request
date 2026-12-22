@@ -79,14 +79,6 @@ header {
   border-bottom: 1px solid;
   gap: clamp(10px, 1.8vw, 24px);
 }
-.brand {
-  font: bold 29px var(--serif);
-  letter-spacing: -1px;
-
-}
-.brand svg {
-  color: var(--accent);
-}
 nav {
   gap: clamp(12px, 2.3vw, 32px);
   margin-right:auto;
@@ -488,9 +480,6 @@ dialog [role="status"] {
   form {
     width: 50%;
     padding: 0 10px;
-  }
-  .brand {
-    font-size: 21px;
   }
 
   .lookup {flex:1;min-width:0}
@@ -909,15 +898,12 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
 .jacket {box-shadow:0 6px 15px #432d1b20}
 .jacket .binding {border-radius:1px}
 @media(min-width:1051px) {
-  .brand {margin-right:clamp(0px,calc(20vw - 210px),52px)}
   .line h2 {font-size:30px}
   .shelf small {font-size:14px}
   nav button {font-size:15px}
 }
 @media(max-width:640px) {
   .recording a {grid-column:2}
-  .brand {gap:4px}
-  .brand svg {width:24px}
   .lookup {gap:4px;padding:0 8px}
   .lookup > svg {display:none}
   .shelf .card {font-size:14px}

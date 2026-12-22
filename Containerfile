@@ -1,7 +1,7 @@
 FROM node:22-bookworm-slim AS web
 WORKDIR /build/web
 COPY web/ .
-RUN npm install --no-audit --no-fund && npm run build
+RUN npm ci --no-audit --no-fund && npm run build
 FROM rust:1-bookworm AS backend
 WORKDIR /build
 COPY Cargo.toml Cargo.lock .

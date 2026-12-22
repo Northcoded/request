@@ -92,6 +92,9 @@ pub async fn keep(name: &str, bytes: &[u8]) {
     {
         let _ = tokio::fs::remove_file(&part).await;
     }
+    if n % 200 == 199 {
+        tokio::task::spawn_blocking(tidy);
+    }
 }
 
 /// Open Library hands covers over from the Internet Archive. Nowhere else is followed.
