@@ -53,6 +53,12 @@
     ['Made for',money(facts?.budget)],['Took in',money(facts?.takings)||(item.kind==='movie'&&scores?.box_office?scores.box_office+' (US)':'')],
     ['Language',facts?.language??''],['From',facts?.country??''],
   ].filter(r=>r[1]));
+  // One line per job, however many people shared it.
+  const credits=$derived.by(()=>{
+    const jobs=new Map<string,string[]>();
+    for(const c of info?.crew??[])jobs.set(c.jobs,[...(jobs.get(c.jobs)??[]),c.name]);
+    return [...jobs];
+  });
   // The same title always prints the same bars and number.
   const serial=$derived(String(item.tmdb??0).padStart(7,'0'));
   const bars=$derived([...serial.repeat(4)].map((c,n)=>(Number(c)+n*3)%4+1));
@@ -129,7 +135,7 @@
     {#if info?.crew?.length}
       <div class="crew">
         <h2>Behind the camera</h2>
-        <ul>{#each info.crew as c (c.id)}<li><span>{c.jobs}</span><strong>{c.name}</strong></li>{/each}</ul>
+        <ul>{#each credits as [job,names] (job)}<li><span>{job}</span><strong>{names.join(', ')}</strong></li>{/each}</ul>
       </div>
     {/if}
   </section>
@@ -171,7 +177,7 @@
   b{background:none;padding:0;border-radius:0;color:inherit;text-transform:none}
 
   /* The screening: the picture lights the room, and pressing play dims everything else. */
-  .theatre{display:grid;gap:clamp(20px,2.6vw,48px);max-width:1500px}
+  .theatre{display:grid;gap:clamp(20px,2.6vw,48px)}
   .screen{position:relative;min-width:0}
   .playing .screen{z-index:41}
   .playing .programme{position:relative;z-index:41}
@@ -198,8 +204,8 @@
 
   /* The contact sheet: one strip of film, holes and all. */
   .strip{margin:0 calc(-1*var(--pad));background:#050505;padding:0;border-block:1px solid #ffffff14}
-  .film{display:grid;grid-auto-flow:column;grid-auto-columns:clamp(236px,25vw,430px);gap:12px;overflow-x:auto;padding:38px var(--pad);scroll-padding:var(--pad);scroll-snap-type:x proximity;scrollbar-width:none;
-    --hole:radial-gradient(#0000,#0000);background:
+  .film{display:grid;grid-auto-flow:column;grid-auto-columns:clamp(236px,25vw,430px);gap:12px;overflow-x:auto;padding:38px var(--pad);scroll-padding:var(--pad);scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:#d9cfbc55 transparent;
+    background:
     repeating-linear-gradient(90deg,transparent 0 11px,#d9cfbc 11px 25px,transparent 25px 36px) 0 11px/100% 14px no-repeat local,
     repeating-linear-gradient(90deg,transparent 0 11px,#d9cfbc 11px 25px,transparent 25px 36px) 0 calc(100% - 11px)/100% 14px no-repeat local}
   .film button{position:relative;display:block!important;padding:0!important;border-radius:3px!important;overflow:hidden;aspect-ratio:16/9;scroll-snap-align:start;background:#17171b}
@@ -224,7 +230,7 @@
   .ticket dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));gap:16px 22px;margin:0}
   .ticket dt{font-size:13px;color:#7a5a46}
   .ticket dd{margin:1px 0 0;font-weight:700;line-height:1.3}
-  .ticket .laurel{margin:22px 0 0;padding-top:16px;border-top:1px solid #2b1a1233;font:italic 700 19px/1.4 var(--face);opacity:1}
+  .ticket .laurel{max-width:none;margin:22px 0 0;padding-top:16px;border-top:1px solid #2b1a1233;font:italic 700 19px/1.4 var(--face);opacity:1}
   .tear{box-sizing:border-box;height:78px;border-top:2px dashed #2b1a1255;padding:18px clamp(26px,3vw,48px);display:flex;align-items:center;justify-content:space-between;gap:16px;font-weight:600;font-size:13px;font-variant-numeric:tabular-nums}
   .bars{display:flex;gap:2px;height:38px;overflow:hidden}.bars i{background:#2b1a12;flex:none}
   .crew ul{list-style:none;margin:0;padding:0}
@@ -233,9 +239,9 @@
   .crew li strong{text-align:right}
 
   /* The rest of the run. */
-  .run{margin:0 calc(-1*var(--pad));grid-auto-columns:clamp(206px,18.5vw,326px);gap:6px}
-  .run .fntile{position:relative;padding-left:clamp(56px,5.6vw,100px)!important}
-  .run .fntile>b{position:absolute;left:0;top:clamp(76px,8.6vw,164px);text-align:left;font:italic 900 clamp(92px,9.4vw,172px)/.8 var(--face);letter-spacing:-.08em;color:var(--bg);-webkit-text-stroke:2px #fff7e88c;pointer-events:none}
+  .run{margin:0 calc(-1*var(--pad));grid-auto-columns:clamp(216px,19.4vw,350px);gap:18px}
+  .run .fntile{position:relative;padding-left:clamp(62px,6.4vw,120px)!important}
+  .run .fntile>b{position:absolute;left:0;top:clamp(76px,8.6vw,164px);text-align:left;font:italic 900 clamp(92px,9.4vw,172px)/.8 var(--face);letter-spacing:-.08em;color:transparent;-webkit-text-stroke:2px #fff7e88c;pointer-events:none}
   .run .fnart{z-index:1}
   .run [aria-current]>b{-webkit-text-stroke-color:var(--hot)}
   .run [aria-current] .fnart{outline:3px solid var(--hot);outline-offset:3px}
