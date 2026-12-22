@@ -23,12 +23,14 @@ use tokio::sync::Mutex;
 const DAYS: i64 = 30;
 const SIGN_IN_SECONDS: i64 = 600;
 // The home screen icon and app name. Phones fetch these without cookies.
-const PUBLIC: [&str; 5] = [
+const PUBLIC: [&str; 6] = [
     "/request.webmanifest",
     "/request-192.png",
     "/request-512.png",
     "/request-icon.svg",
     "/request-badge.png",
+    // Lets an installed app replace its old worker before anyone signs in. It holds nothing private.
+    "/request-worker.js",
 ];
 
 pub struct Config {
@@ -43,7 +45,13 @@ pub struct Config {
 enum Mode {
     /// Local development only. See `start`.
     Open,
-    Lan(String, Result<Box<Config>, String>),
+    Lan {
+        host: String,
+        /// Also open at this name, through the home's HTTPS proxy.
+        name: Option<String>,
+        /// Everyone else signs in, when that is set up.
+        signin: Result<Box<Config>, String>,
+    },
     /// Locked for everyone, with the settings to fix.
     Missing(String),
     Ready(Box<Config>),
@@ -358,9 +366,54 @@ fn lan_mode(host: &str) -> Mode {
     {
         eprintln!("Sign-in disabled for direct LAN access at {host}. All users share control.");
         // With Pocket ID set up too, every other address works by signing in.
-        return Mode::Lan(host.to_owned(), Config::load().map(Box::new));
+        return Mode::Lan {
+            host: host.to_owned(),
+            name: open_name(),
+            signin: Config::load().map(Box::new),
+        };
     }
     Mode::Missing("Set REQUEST_LAN_HOST to a private IPv4 address and port.".into())
+}
+
+/// The public name, when it should open without signing in for people at home.
+fn open_name() -> Option<String> {
+    if env("LAN_PUBLIC_URL_OPEN") != "true" {
+        return None;
+    }
+    let url = reqwest::Url::parse(&env("PUBLIC_URL")).ok()?;
+    let name = url.domain()?.to_lowercase();
+    (url.scheme() == "https" && url.port().is_none()).then(|| {
+        eprintln!("Sign-in disabled at {name} for home-network visitors. All users share control.");
+        name
+    })
+}
+/// Came through the home's own HTTPS proxy, which vouches that the visitor is at home too.
+fn home_proxy_allowed(name: &str, request: &Request) -> bool {
+    let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
+        return false;
+    };
+    let headers = request.headers();
+    let text = |h: &str| headers.get(h).and_then(|v| v.to_str().ok());
+    let once = |h: &str| headers.get_all(h).iter().count() == 1;
+    // Every address on the way has to be a private one. A visitor from the internet signs in.
+    let visitors_home = once("x-forwarded-for")
+        && text("x-forwarded-for")
+            .is_some_and(|v| v.split(',').all(|a| a.trim().parse().is_ok_and(at_home)));
+    at_home(peer.ip())
+        && once("host")
+        && text("host").is_some_and(|h| h.eq_ignore_ascii_case(name))
+        && visitors_home
+        && headers.get_all(header::ORIGIN).iter().count() <= 1
+        && match text("origin") {
+            Some(origin) => origin == format!("https://{name}"),
+            None => matches!(*request.method(), Method::GET | Method::HEAD),
+        }
+}
+fn at_home(address: std::net::IpAddr) -> bool {
+    match address.to_canonical() {
+        std::net::IpAddr::V4(a) => a.is_private() || a.is_loopback(),
+        std::net::IpAddr::V6(a) => a.is_unique_local() || a.is_loopback(),
+    }
 }
 
 fn lan_allowed(host: &str, request: &Request) -> bool {
@@ -413,7 +466,10 @@ impl Auth {
     /// Pocket ID's settings, when sign-in is in use.
     fn config(&self) -> Option<&Config> {
         match &*self.mode {
-            Mode::Ready(config) | Mode::Lan(_, Ok(config)) => Some(config),
+            Mode::Ready(config)
+            | Mode::Lan {
+                signin: Ok(config), ..
+            } => Some(config),
             _ => None,
         }
     }
@@ -427,7 +483,7 @@ impl Auth {
     /// Long-lived streams check this, so signing out also ends them.
     pub async fn active(&self, person: &Option<Person>) -> bool {
         match person {
-            None => matches!(*self.mode, Mode::Open | Mode::Lan(..)),
+            None => matches!(*self.mode, Mode::Open | Mode::Lan { .. }),
             Some(p) => sqlx::query_scalar::<_, i64>(
                 "SELECT 1 FROM sessions WHERE id_hash=? AND expires_at>unixepoch()",
             )
@@ -493,12 +549,21 @@ async fn admit(auth: &Auth, request: &mut Request) -> Result<(), Response> {
         return Ok(());
     }
     let config = match &*auth.mode {
-        Mode::Lan(host, _) if lan_allowed(host, request) => {
+        Mode::Lan { host, name, .. }
+            if lan_allowed(host, request)
+                || name
+                    .as_ref()
+                    .is_some_and(|n| home_proxy_allowed(n, request)) =>
+        {
             request.extensions_mut().insert(None::<Person>);
             return Ok(());
         }
-        Mode::Lan(_, Ok(config)) => config,
-        Mode::Lan(_, Err(why)) => {
+        Mode::Lan {
+            signin: Ok(config), ..
+        } => config,
+        Mode::Lan {
+            signin: Err(why), ..
+        } => {
             return Err(if path.starts_with("/api/") || !reading {
                 StatusCode::FORBIDDEN.into_response()
             } else {
@@ -549,11 +614,11 @@ async fn admit(auth: &Auth, request: &mut Request) -> Result<(), Response> {
         request.extensions_mut().insert(Some(person));
         return Ok(());
     }
+    // A page load that a service worker passes on is no longer marked as one in Firefox,
+    // but it still asks for HTML. The app's own requests don't.
     let visiting = request.method() == Method::GET
-        && text("sec-fetch-mode").map_or_else(
-            || text("accept").is_some_and(|a| a.contains("text/html")),
-            |mode| mode == "navigate",
-        );
+        && (text("sec-fetch-mode") == Some("navigate")
+            || text("accept").is_some_and(|a| a.contains("text/html")));
     if !visiting {
         return Err((StatusCode::UNAUTHORIZED, "Sign in first").into_response());
     }
@@ -761,7 +826,7 @@ mod tests {
     #[test]
     fn lan_access_is_explicit_and_direct() {
         let host = "192.168.1.2:8787";
-        assert!(matches!(lan_mode(host), Mode::Lan(..)));
+        assert!(matches!(lan_mode(host), Mode::Lan { .. }));
         for bad in ["", "example.org", "8.8.8.8:8080", "0.0.0.0:0", "10.1.2.3"] {
             assert!(matches!(lan_mode(bad), Mode::Missing(_)));
         }
@@ -787,6 +852,50 @@ mod tests {
         let spoof = "10.1.1.1".parse().unwrap();
         req.headers_mut().insert("x-forwarded-for", spoof);
         assert!(!lan_allowed(host, &req));
+    }
+    #[test]
+    fn home_name_needs_a_home_visitor() {
+        let name = "request.example";
+        let make = |peer: &str, seen: &str, origin: Option<&str>| {
+            let mut req = Request::new(axum::body::Body::empty());
+            let peer: SocketAddr = peer.parse().unwrap();
+            req.extensions_mut().insert(ConnectInfo(peer));
+            req.headers_mut()
+                .insert(header::HOST, name.parse().unwrap());
+            if !seen.is_empty() {
+                req.headers_mut()
+                    .insert("x-forwarded-for", seen.parse().unwrap());
+            }
+            if let Some(origin) = origin {
+                *req.method_mut() = Method::POST;
+                req.headers_mut()
+                    .insert(header::ORIGIN, origin.parse().unwrap());
+            }
+            req
+        };
+        let ok = |r: &Request| home_proxy_allowed(name, r);
+        assert!(ok(&make("10.0.0.2:1", "192.168.1.9", None)));
+        assert!(ok(&make(
+            "10.0.0.2:1",
+            "192.168.1.9",
+            Some("https://request.example")
+        )));
+        assert!(!home_proxy_allowed(
+            "other.example",
+            &make("10.0.0.2:1", "192.168.1.9", None)
+        ));
+        for (peer, seen, origin) in [
+            ("203.0.113.5:1", "192.168.1.9", None),
+            ("10.0.0.2:1", "203.0.113.5", None),
+            ("10.0.0.2:1", "192.168.1.9, 203.0.113.5", None),
+            ("10.0.0.2:1", "203.0.113.5, 192.168.1.9", None),
+            ("10.0.0.2:1", "someone", None),
+            ("10.0.0.2:1", "", None),
+            ("10.0.0.2:1", "192.168.1.9", Some("https://other.example")),
+            ("10.0.0.2:1", "192.168.1.9", Some("http://request.example")),
+        ] {
+            assert!(!ok(&make(peer, seen, origin)), "{peer} {seen} {origin:?}");
+        }
     }
     #[test]
     fn only_returns_to_request() {

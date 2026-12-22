@@ -46,7 +46,9 @@ Everyone who reaches this port can use all household controls, including transfe
 
 With the Pocket ID settings complete, `https://YOUR-REQUEST-HOST` works at the same time and asks people to sign in. Only direct requests to the LAN address skip sign-in. Anything that arrives through a proxy has to sign in, whatever address it claims.
 
-Remove both LAN settings and recreate the container to restore Pocket ID. No data migration or credential deletion is required.
+To skip sign-in at the HTTPS address too, add `REQUEST_LAN_PUBLIC_URL_OPEN=true`. It applies when your proxy reports only private addresses in `X-Forwarded-For`, as Caddy does. Anyone else is sent to Pocket ID. A proxy in a rootless container can report every visitor as private, so use this only when the proxy's ports are not forwarded from the internet.
+
+Remove these LAN settings and recreate the container to restore Pocket ID. No data migration or credential deletion is required.
 
 ## Development
 

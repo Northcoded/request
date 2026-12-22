@@ -1,13 +1,7 @@
 // Never cache library data, queue responses or a previous version of the app.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
-self.addEventListener("fetch", event => {
-  if (event.request.mode !== "navigate" || new URL(event.request.url).pathname !== "/") return;
-  event.respondWith(fetch(event.request).catch(() => new Response(
-    '<!doctype html><meta name="viewport" content="width=device-width"><title>Request</title><body style="margin:10%;background:#101014;color:#fff7e8;font-family:sans-serif"><h1>Request is offline</h1><p>Connect to your home network or VPN to reach your library.</p><a style="color:#ff794c" href="/">Try again</a>',
-    {headers:{"Content-Type":"text/html;charset=utf-8"}}
-  )));
-});
+// Page loads are left to the browser. Passing them through here breaks signing in on Firefox.
 self.addEventListener("push", event => {
   let m = {};
   try { m = event.data.json(); } catch { /* A push must always show something, or phones revoke it. */ }
