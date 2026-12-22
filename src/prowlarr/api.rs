@@ -105,11 +105,12 @@ pub(crate) async fn test(Json(input): Json<Test>) -> Result<Json<Value>, StatusC
             "Night of the Living Dead (1968)",
         ),
         "tv" => (
-            Search::Season {
-                title: "The Beverly Hillbillies".into(),
+            Search::Season(super::season::Season {
+                titles: vec!["The Beverly Hillbillies".into()],
                 season: 1,
-                tvdb: None,
-            },
+                episodes: (1..=36).collect(),
+                ..Default::default()
+            }),
             "The Beverly Hillbillies, season 1",
         ),
         "audiobooks" => (

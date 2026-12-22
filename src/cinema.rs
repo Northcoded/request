@@ -47,6 +47,22 @@ pub(crate) async fn bounded(
     Ok(data.into())
 }
 
+/// TMDB, or a loopback stand-in for tests that run without sign-in.
+pub(crate) fn tmdb(path: &str) -> Result<Url, StatusCode> {
+    let fixture = std::env::var("REQUEST_TMDB_API_URL").ok().filter(|_| {
+        std::env::var("REQUEST_AUTH").as_deref() == Ok("off")
+            && std::env::var("REQUEST_BIND").is_ok_and(|b| b.starts_with("127.0.0.1:"))
+    });
+    let base = match fixture {
+        Some(raw) => Url::parse(&raw)
+            .ok()
+            .filter(|u| u.scheme() == "http" && u.host_str() == Some("127.0.0.1"))
+            .ok_or(OFF)?,
+        None => Url::parse("https://api.themoviedb.org/").map_err(|_| OFF)?,
+    };
+    base.join(&format!("3/{path}")).map_err(|_| OFF)
+}
+
 fn valid(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -191,7 +207,7 @@ pub async fn discover(
         _ => return Err(StatusCode::BAD_REQUEST),
     };
     let mut req = client()?
-        .get(format!("https://api.themoviedb.org/3/{path}"))
+        .get(tmdb(path)?)
         .bearer_auth(token.trim())
         .query(&[("language", "en-CA"), ("include_adult", "false")]);
     if shelf == "search" {
@@ -203,11 +219,15 @@ pub async fn discover(
 
 /// IMDb ID and runtime for a movie. Both only sharpen a search, so any trouble means None.
 pub(crate) async fn movie_facts(id: u64) -> (Option<u64>, Option<u64>) {
-    let (Ok(token), Ok(http)) = (secret("REQUEST_TMDB_TOKEN"), client()) else {
+    let (Ok(token), Ok(http), Ok(url)) = (
+        secret("REQUEST_TMDB_TOKEN"),
+        client(),
+        tmdb(&format!("movie/{id}")),
+    ) else {
         return (None, None);
     };
     let req = http
-        .get(format!("https://api.themoviedb.org/3/movie/{id}"))
+        .get(url)
         .timeout(Duration::from_secs(6))
         .bearer_auth(token.trim());
     let data = match bounded(req, 1_000_000).await {

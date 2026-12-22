@@ -26,6 +26,10 @@ The disabled-by-default TorBox transfer API is an experimental building block, n
 
 [Usenet](docs/USENET.md) adds movies and audiobooks that have no cached torrent, without a news server or download client.
 
+## TV seasons and Done watching
+
+[TV seasons](docs/TV-SEASONS.md) requests a finished season in one go. **Done watching** clears a movie or season from Jellyfin and TorBox.
+
 ## Jellyfin streaming experiment
 
 A disabled-by-default, one-movie TorBox/Jellyfin STRM proof of concept is on the feature branch. This is not complete movie/TV support; see [docs/JELLYFIN-STRM.md](docs/JELLYFIN-STRM.md) for environment, test procedures and known playback limitations.

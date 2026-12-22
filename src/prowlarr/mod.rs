@@ -2,6 +2,7 @@
 //! waits for the slowest one and reports a failed indexer as an empty list.
 pub(crate) mod api;
 pub(crate) mod score;
+pub(crate) mod season;
 pub(crate) mod torrent;
 
 use reqwest::{Client, StatusCode, Url};
@@ -152,6 +153,14 @@ impl Release {
             self.imdb,
         )
     }
+    pub(crate) fn rank_season(&self, wanted: &season::Season) -> Option<score::Rank> {
+        let popular = if self.torrent {
+            self.seeders
+        } else {
+            self.grabs
+        };
+        season::rank(wanted, &self.title, self.size, popular)
+    }
     pub(crate) fn download(&self) -> Option<(&str, &str)> {
         self.links
             .first()
@@ -168,18 +177,14 @@ struct Download {
 #[derive(Clone, Debug)]
 pub(crate) enum Search {
     Movie(score::Wanted),
-    Season {
-        title: String,
-        season: u32,
-        tvdb: Option<u64>,
-    },
+    Season(season::Season),
     Audiobook(String),
 }
 impl Search {
     pub(crate) fn category(&self) -> u32 {
         match self {
             Self::Movie(_) => MOVIES,
-            Self::Season { .. } => TV,
+            Self::Season(_) => TV,
             Self::Audiobook(_) => AUDIOBOOKS,
         }
     }
@@ -202,23 +207,21 @@ impl Search {
                 plan.push(("search", format!("{text} {}", m.year), false));
                 plan
             }
-            Self::Season {
-                title,
-                season,
-                tvdb,
-            } => {
+            Self::Season(s) => {
                 let mut plan = Vec::new();
-                if let Some(id) =
-                    tvdb.filter(|_| indexer.tv.contains("tvdbid") && indexer.tv.contains("season"))
+                if let Some(id) = s
+                    .tvdb
+                    .filter(|_| indexer.tv.contains("tvdbid") && indexer.tv.contains("season"))
                 {
                     plan.push((
                         "tvsearch",
-                        format!("{{TvdbId:{id}}}{{Season:{season}}}"),
+                        format!("{{TvdbId:{id}}}{{Season:{}}}", s.season),
                         true,
                     ));
                 }
-                let text = score::words(title).join(" ");
-                plan.push(("search", format!("{text} S{season:02}"), false));
+                let text = score::words(s.titles.first().map_or("", |t| t)).join(" ");
+                plan.push(("search", format!("{text} S{:02}", s.season), false));
+                plan.push(("search", format!("{text} complete"), false));
                 plan
             }
             Self::Audiobook(text) => vec![("search", plain(text), false)],
@@ -227,7 +230,7 @@ impl Search {
     pub(crate) fn wants(&self, r: &Release) -> bool {
         match self {
             Self::Movie(m) => r.rank(m).is_some(),
-            Self::Season { title, season, .. } => score::season_pack(title, *season, &r.title),
+            Self::Season(s) => r.rank_season(s).is_some(),
             Self::Audiobook(_) => score::audiobook(&r.title, r.size),
         }
     }
@@ -834,11 +837,12 @@ mod tests {
             [("movie", "{ImdbId:tt0000042}".into(), true), text.clone()]
         );
         assert_eq!(plan(&["q"]), [text]);
-        let tv = Search::Season {
-            title: "Show".into(),
+        let tv = Search::Season(season::Season {
+            titles: vec!["Show".into()],
             season: 2,
             tvdb: Some(5),
-        };
+            ..Default::default()
+        });
         assert_eq!(
             tv.plan(&indexer(&["tvdbId", "season"]))[0].1,
             "{TvdbId:5}{Season:2}"

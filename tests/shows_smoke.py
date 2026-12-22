@@ -1,0 +1,309 @@
+"""TV seasons and Done watching, against loopback TMDB, Prowlarr, TorBox and Jellyfin.
+Run from the repository root after both builds."""
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import Request, urlopen
+
+import fake_cdn
+from playwright.sync_api import sync_playwright
+
+GB = 10**9
+submits, deleted, searches, refreshed = [], [], [], []
+listed = {"most": 99}      # How many of Request's episodes Jellyfin shows
+
+
+def h(name):
+    return hashlib.sha1(name.encode()).hexdigest()
+
+
+def pack(show, season, episodes, size=GB):
+    return [dict(name="%s/Season %d/%s.S%02dE%02d.1080p.mkv" % (show, season, show, season, n), size=size) for n in episodes]
+
+
+def numbered(files):
+    return [dict(f, id=n + 40) for n, f in enumerate(files)]
+
+
+SHOW = "Our.Show"
+CACHE = {
+    h("full"): pack(SHOW, 1, range(1, 5)) + [dict(name="Our.Show/readme.nfo", size=900)],
+    h("half"): pack(SHOW, 1, (1, 2)),
+    h("virus"): pack(SHOW, 1, range(1, 5)) + [dict(name="Our.Show/codec.exe", size=9000)],
+    h("second"): pack(SHOW, 1, range(1, 5), GB // 2),
+    h("everything"): pack(SHOW, 2, range(1, 4)) + pack(SHOW, 3, range(1, 4)),
+}
+RELEASES = {
+    "Our.Show.S01.1080p.VIRUS": ("virus", 4 * GB, 9000),
+    "Our.Show.S01.1080p.HALF": ("half", 4 * GB, 8000),
+    "Our.Show.S01E01.1080p": ("single", GB, 9999),
+    "Our.Show.UK.S01.1080p": ("uk", 4 * GB, 9999),
+    "Our.Show.S01.1080p.WEB": ("full", 4 * GB, 50),
+    "Our.Show.S01.720p.WEB": ("second", 2 * GB, 20),
+    "Our.Show.S02-S03.1080p.WEB": ("everything", 6 * GB, 30),
+}
+account = {}
+
+
+class Fake(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def reply(self, value, status=200, kind="application/json"):
+        body = value if isinstance(value, bytes) else json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def torbox(self, data):
+        self.reply(dict(success=True, data=data))
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        path = url.path
+        if fake_cdn.serve(self):
+            return
+        # TMDB
+        if path == "/3/tv/77":
+            assert self.headers["Authorization"] == "Bearer tmdb-token"
+            show = dict(id=77, name="Our Show", original_name="Our Show", first_air_date="2019-03-01", origin_country=["US"],
+                        external_ids=dict(tvdb_id=5), next_episode_to_air=dict(season_number=4), number_of_seasons=4, seasons=[
+                            dict(season_number=n, episode_count=c, air_date=d) for n, c, d in
+                            ((0, 2, "2019-01-01"), (1, 4, "2019-03-01"), (2, 3, "2020-03-01"), (3, 3, "2021-03-01"), (4, 3, "2024-01-01"))])
+            for part in q["append_to_response"].split(","):
+                if part.startswith("season/"):
+                    n = int(part[7:])
+                    if n <= 4:
+                        show[part] = dict(air_date="2019-03-01", episodes=[
+                            dict(episode_number=e, runtime=45, air_date="2999-01-01" if n == 4 and e == 3 else "2020-01-01")
+                            for e in range(1, 5 if n == 1 else 4)])
+            return self.reply(show)
+        # Prowlarr
+        if path == "/api/v1/indexer":
+            return self.reply([dict(id=1, name="Shows", enable=True, protocol="torrent", supportsSearch=True, capabilities=dict(
+                tvSearchParams=["q", "season"], categories=[dict(id=5000)]))])
+        if path == "/api/v1/indexerstatus":
+            return self.reply([])
+        if path == "/api/v1/search":
+            assert q["categories"] == "5000", q
+            searches.append(q["query"])
+            return self.reply([dict(indexerId=1, protocol="torrent", title=t, infoHash=h(n), size=s, seeders=p)
+                               for t, (n, s, p) in RELEASES.items()])
+        # Jellyfin
+        if path == "/Items" and q["IncludeItemTypes"] == "Movie,Series":
+            rows = [dict(Id="d" * 32, Type="Series", Name="Other Show", ProviderIds=dict(Tmdb="88"))]
+            if "SearchTerm" in q:
+                rows = [dict(Id="e" * 32, Type="Series", Name="Our Show", ProviderIds=dict(Tmdb="77"))]
+            return self.reply(dict(Items=rows, TotalRecordCount=1))
+        if path == "/Items":
+            assert q["IncludeItemTypes"] == "Episode", q
+            files = sorted(shows.rglob("*.strm"))[:listed["most"]]
+            assert q["StartIndex"] == "0"
+            # Jellyfin sees the same folder somewhere else.
+            return self.reply(dict(Items=[dict(Id=h(f.name)[:32], SeasonId=h(f.parent.name)[:32],
+                                               Path="/media/shows/" + str(f.relative_to(shows))) for f in files]))
+        if path.startswith("/Shows/"):
+            return self.reply(dict(Items=[dict(Id="1" * 32, LocationType="Virtual")]))
+        if path.startswith("/Videos/"):
+            return self.reply(b"video", 206, "video/mp4")
+        # TorBox
+        if path.endswith("/requestdl"):
+            return self.torbox(fake_cdn.link(self.server.server_port, "torbox-key"))
+        if path.endswith("/checkcached"):
+            return self.torbox([dict(hash=x, files=CACHE[x]) for x in q["hash"].split(",") if x in CACHE])
+        assert path.endswith("/mylist"), path
+        if "id" in q:
+            return self.torbox(account.get(int(q["id"])))
+        self.torbox([])
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path == "/Library/Refresh":
+            refreshed.append(1)
+            return self.reply({})
+        if self.path.endswith("/controltorrent"):
+            body = json.loads(raw)
+            assert body["operation"] == "delete"
+            deleted.append(account.pop(body["torrent_id"])["hash"])
+            return self.torbox(None)
+        found = next(x for x in CACHE if x.encode() in raw)
+        submits.append(found)
+        n = len(submits)
+        account[n] = dict(id=n, hash=found, name="x", download_present=True, files=numbered(CACHE[found]))
+        self.torbox(dict(torrent_id=n))
+
+
+with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Fake) as fake, sync_playwright() as pw:
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    data = Path(tmp).resolve()
+    shows, movies = data / "shows", data / "movies"
+    shows.mkdir()
+    movies.mkdir()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        address = "127.0.0.1:%d" % sock.getsockname()[1]
+    base, host = "http://" + address, "http://127.0.0.1:%d" % fake.server_port
+    env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
+    env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=str(data),
+               REQUEST_TMDB_API_URL=host + "/", REQUEST_TMDB_TOKEN="tmdb-token",
+               REQUEST_TORBOX_API_URL=host + "/", REQUEST_TORBOX_API_KEY="torbox-key",
+               REQUEST_STREAM_MOVIES_DIR=str(movies), REQUEST_JELLYFIN_MOVIES_PATH="/media/movies",
+               REQUEST_STREAM_SHOWS_DIR=str(shows), REQUEST_JELLYFIN_SHOWS_PATH="/media/shows",
+               REQUEST_STREAM_BASE_URL=base, REQUEST_JELLYFIN_URL=host, REQUEST_JELLYFIN_API_KEY="jelly",
+               REQUEST_MOVIE_INDEXERS="9", REQUEST_TV_INDEXERS="1", REQUEST_PROWLARR_URL=host, REQUEST_PROWLARR_API_KEY="prowl")
+    for name in ("CINEMA", "MOVIE_REQUESTS", "TORBOX", "STREAM_POC"):
+        env["REQUEST_ENABLE_" + name] = "true"
+    log = open(data / "log", "w+")
+    app = subprocess.Popen(["target/debug/request"], env=env, stdout=log, stderr=log)
+    answers = []
+
+    def api(path, body=None, code=200, post=False):
+        payload = json.dumps(body).encode() if body is not None else b"" if post else None
+        req = Request(base + "/api/v1/" + path, data=payload, headers={"Content-Type": "application/json", "Origin": base})
+        try:
+            with urlopen(req, timeout=60) as res:
+                status, raw = res.status, res.read().decode()
+        except HTTPError as e:
+            status, raw = e.code, e.read().decode()
+        answers.append(raw)
+        assert status == code, (path, body, status, raw)
+        return json.loads(raw) if raw else None
+
+    def season(n, code=200, **more):
+        return api("shows/request", dict(tmdb=77, season=n, **more), code)
+
+    def finish(n):
+        w = next(w for w in api("watching") if w["season"] == n)
+        return api("watching/season/%d/done" % w["id"], post=True)["message"]
+
+    try:
+        for _ in range(100):
+            try:
+                urlopen(base + "/readyz", timeout=2)
+                break
+            except OSError:
+                time.sleep(.1)
+        assert api("debrid/capabilities")["show_requests"]
+        info = api("cinema/title/tv/77")["season_list"]
+        assert [(s["season"], s["finished"]) for s in info] == [(1, True), (2, True), (3, True), (4, False)], info
+
+        # Refused before anything is searched or added.
+        assert "still airing" in season(4, 409)["message"]
+        assert "no episode list" in season(9, 409)["message"]
+        season(0, 400)
+        season(1, 409, poll=True)
+        assert not searches and not submits
+
+        # The full, safe pack wins over an infected one, half a season, a single episode and another show.
+        listed["most"] = 2
+        found = season(1)
+        assert found["state"] == "scanning" and (found["listed"], found["total"]) == (2, 4), found
+        assert submits == [h("full")] and found["choice"]["quality"] == "1080p", found
+        assert found["choice"]["matched"] == "Title and season" and found["choice"]["checked"]
+        folder = shows / "Our Show (2019) [tmdbid-77]" / "Season 01"
+        files = sorted(folder.iterdir())
+        assert [f.name for f in files] == ["Our Show S01E0%d.strm" % n for n in range(1, 5)]
+        assert "torbox-key" not in files[0].read_text() and len({f.read_text() for f in files}) == 4
+        listed["most"] = 99
+        found = season(1, poll=True)
+        assert found["state"] == "available" and found["verified"] and found["total"] == 4, found
+        assert found["link"].endswith("id=" + h("Season 01")[:32]), found
+        assert len(submits) == 1 and len(searches) == 1
+
+        # Every episode plays, with seeking.
+        for f in files:
+            req = Request(f.read_text().strip(), headers={"Range": "bytes=100-199"})
+            with urlopen(req, timeout=9) as res:
+                assert res.status == 206 and res.read() == fake_cdn.DATA[100:200]
+        token = files[0].read_text().strip()
+
+        # Next best replaces the season in place.
+        found = season(1, next=True)
+        assert submits[-1] == h("second") and found["choice"]["quality"] == "720p", found
+        assert len(list(folder.iterdir())) == 4
+        try:
+            urlopen(token, timeout=9)
+            raise AssertionError("A replaced episode still plays")
+        except HTTPError as e:
+            assert e.code == 404
+
+        # Two seasons from one pack. The first to finish must not delete the other's files.
+        assert season(2)["state"] == "available" and submits[-1] == h("everything")
+        count = len(submits)
+        assert season(3)["state"] == "available" and len(submits) == count
+        assert len(list(shows.rglob("*.strm"))) == 10
+        (folder.parent / "notes.txt").write_text("mine")
+        assert "another season uses them" in finish(2) and not deleted
+        assert "Jellyfin and TorBox" in finish(3) and deleted == [h("everything")]
+        assert "Jellyfin and TorBox" in finish(1) and deleted[-1] == h("second")
+        # Only Request's own files go.
+        assert [p.name for p in shows.rglob("*") if p.is_file()] == ["notes.txt"] and not folder.exists()
+        assert api("watching") == [] and refreshed
+
+        # Watched seasons can be requested again.
+        assert season(2)["state"] == "available" and submits[-1] == h("everything")
+        # A file someone changed is never deleted.
+        changed = next(shows.rglob("*S02E01.strm"))
+        original = changed.read_text()
+        changed.write_text("something else")
+        w = api("watching")[0]
+        assert "Nothing was removed" in api("watching/season/%d/done" % w["id"], code=409, post=True)["message"]
+        assert len(list(shows.rglob("*.strm"))) == 3
+        changed.write_text(original)
+        api("watching/other/1/done", code=404, post=True)
+
+        # The page, in a real browser at phone width.
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers="block", viewport=dict(width=390, height=844))
+        page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("https://**", lambda r: r.abort())
+        page.route("**/api/v1/books/browse?*", lambda r: r.fulfill(json=[]))
+        page.route("**/api/v1/cinema/discover/**", lambda r: r.fulfill(json=[dict(
+            id="tmdb:tv:77", tmdb="77", kind="tv", title="Our Show", year=2019)] if "series" in r.request.url else []))
+        page.goto(base, wait_until="domcontentloaded")
+        ui = page.locator(".fn")
+        ui.get_by_role("button", name="TV Shows", exact=True).first.click()
+        ui.locator(".fntile").filter(has_text="Our Show").first.click()
+        pick = ui.get_by_label("Season")
+        pick.wait_for()
+        assert pick.input_value() == "2", "Opens on the season being watched"
+        ui.get_by_role("link", name="Open season 2").wait_for()
+        ui.get_by_role("button", name="Done watching").wait_for()
+        pick.select_option("4")
+        assert ui.get_by_role("button", name="Still airing").is_disabled()
+        assert ui.get_by_role("button", name="Done watching").count() == 0
+        pick.select_option("3")
+        ui.get_by_role("button", name="Request season 3").click()
+        ui.get_by_text("All 3 files are ready.", exact=False).wait_for()
+        ui.get_by_role("link", name="Open season 3").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=os.environ.get("SHOT", str(data / "shot.png")))
+        ui.get_by_role("button", name="Done watching").click()
+        ui.get_by_text("another season uses them", exact=False).wait_for()
+        ui.get_by_role("button", name="Request season 3").wait_for()
+        assert not errors, errors
+        browser.close()
+
+        log.flush()
+        everything = "\n".join(answers) + (data / "log").read_text()
+        for secret in ("torbox-key", "tmdb-token", "prowl\""):
+            assert secret not in everything, secret
+        print("Shows smoke passed: season choice, episodes, seeking, next best, shared packs, done watching, page")
+    finally:
+        app.terminate()
+        app.wait(timeout=12)
+        fake.shutdown()

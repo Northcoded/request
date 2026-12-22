@@ -2,7 +2,7 @@
 
 Usenet indexers join in once [Usenet through TorBox](USENET.md) is on.
 
-Request searches Prowlarr for movies and, as an extra source, audiobooks. TV season matching exists for the test search only. There is no TV request yet. Checked against Prowlarr's source from 19 December 2026.
+Request searches Prowlarr for movies, [TV seasons](TV-SEASONS.md) and, as an extra source, audiobooks. Checked against Prowlarr's source from 19 December 2026.
 
 ## Set up
 
@@ -11,6 +11,7 @@ Request searches Prowlarr for movies and, as an extra source, audiobooks. TV sea
 | `PROWLARR_URL` | `REQUEST_PROWLARR_URL` | empty, off | Base address, with a URL base such as `/prowlarr` if you use one. A private host name over HTTP is accepted |
 | `PROWLARR_API_KEY` | `REQUEST_PROWLARR_API_KEY` | empty, off | Prowlarr → Settings → General |
 | `MOVIE_INDEXERS` | `REQUEST_MOVIE_INDEXERS` | empty | Approved indexer IDs for movies, up to 20. Empty keeps movies inside your TorBox library |
+| `TV_INDEXERS` | `REQUEST_TV_INDEXERS` | empty | Approved indexer IDs for TV seasons. Empty uses `MOVIE_INDEXERS` |
 | `AUDIOBOOK_INDEXERS` | `REQUEST_AUDIOBOOK_INDEXERS` | empty | Approved indexer IDs for one-click audiobooks through [TorBox](TORBOX-AUDIOBOOKS.md) |
 
 **Settings → Advanced settings → Prowlarr** shows the connection, each indexer with its ID, and a test search with fixed public-domain titles. Anyone who can sign in can see indexer names and run the test. Keys, addresses and indexer logins stay on the server.

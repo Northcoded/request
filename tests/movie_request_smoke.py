@@ -20,6 +20,7 @@ submits = []
 scans = []
 ranges = []
 inspections = []
+removed = []
 
 
 def torrent(n, title, fingerprint):
@@ -90,8 +91,12 @@ class Fake(BaseHTTPRequestHandler):
             assert "X-Emby-Token" not in self.headers
             scans.append(1)
             return self.reply({})
-        assert self.path.endswith("/createtorrent")
         raw=self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path.endswith("/controltorrent"):
+            assert json.loads(raw)==dict(torrent_id=21,operation="delete")
+            removed.append(21)
+            return self.reply(dict(success=True,data=None))
+        assert self.path.endswith("/createtorrent")
         assert cached.encode() in raw and b"add_only_if_cached" in raw and b"true" in raw
         submits.append(1)
         self.reply(dict(success=True,data=dict(torrent_id=21)))
@@ -153,6 +158,16 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0),F
             assert e.code==403,e
         else:
             raise AssertionError("Existing cloud item must remain read-only")
+        # Done watching. Files that were in the account before Request stay there.
+        with urlopen(base+"/api/v1/watching",timeout=9) as r:
+            rows={w["title"]:w for w in json.load(r)}
+        assert rows["Second Film"]["key"]=="secondfilm" and rows["Second Film"]["link"].startswith(host)
+        done=lambda title:request("/api/v1/watching/movie/%d/done"%rows[title]["id"],{})["message"]
+        assert "stays there" in done("Garden Film") and not removed
+        assert done("Second Film")=="Removed from Jellyfin and TorBox." and removed==[21]
+        assert not list(root.iterdir())
+        with urlopen(base+"/api/v1/watching",timeout=9) as r:
+            assert json.load(r)==[]
     finally:
         app.terminate()
         app.wait(timeout=10)

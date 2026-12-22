@@ -19,7 +19,7 @@
         <summary>Why this copy</summary>
         <ul>
           <li>Matched by {choice.matched.replace(/^[A-Z](?=[a-z])/,c=>c.toLowerCase())}</li>
-          <li>{choice.via==='usenet'?'TorBox downloads it from Usenet first. Its files are checked before it reaches Jellyfin':choice.checked?'File list checked: one full-length video, no programs':'File list wasn’t available before it was added'}</li>
+          <li>{choice.via==='usenet'?'TorBox downloads it from Usenet first. Its files are checked before it reaches Jellyfin':choice.checked?choice.matched.includes('season')?'File list checked: the season’s episodes, no programs':'File list checked: one full-length video, no programs':'File list wasn’t available before it was added'}</li>
           {#if choice.seeders!=null}<li>{choice.seeders} {choice.seeders===1?'person was':'people were'} sharing it</li>{/if}
           <li class="name">{choice.name}</li>
         </ul>

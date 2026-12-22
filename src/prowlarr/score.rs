@@ -112,17 +112,21 @@ pub(crate) struct Wanted {
 /// Compared field by field, so an earlier field always outweighs a later one.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Rank {
-    language: bool,
+    pub(super) language: bool,
+    /// Nothing is missing. Always true for a movie.
+    pub(crate) whole: bool,
     pub(crate) quality: Quality,
-    sensible_size: bool,
-    seeders: u64,
-    smaller: Reverse<u64>,
+    /// Holds only what was asked for. Always true for a movie.
+    pub(super) exact: bool,
+    pub(super) sensible_size: bool,
+    pub(super) seeders: u64,
+    pub(super) smaller: Reverse<u64>,
 }
 
 impl Rank {
     /// What a person notices: the right language, then picture quality.
-    pub(crate) fn level(&self) -> (bool, Quality) {
-        (self.language, self.quality)
+    pub(crate) fn level(&self) -> (bool, bool, Quality) {
+        (self.language, self.whole, self.quality)
     }
 }
 
@@ -181,7 +185,7 @@ pub(crate) fn dangerous(name: &str) -> bool {
 }
 
 /// Site tags such as "[Group]" or "www.example.org - " come before many real titles.
-fn untagged(raw: &str) -> &str {
+pub(super) fn untagged(raw: &str) -> &str {
     let mut rest = raw.trim();
     while let Some((_, after)) = rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
         rest = after.trim_start_matches([' ', '.', '-', '_']);
@@ -204,7 +208,11 @@ fn episode(word: &str) -> bool {
     })
 }
 
-fn quality(tags: &[String]) -> Quality {
+pub(super) fn english(tags: &[String]) -> bool {
+    let has = |names: &[&str]| tags.iter().any(|t| names.contains(&t.as_str()));
+    !has(FOREIGN) || has(ENGLISH)
+}
+pub(super) fn quality(tags: &[String]) -> Quality {
     let has = |names: &[&str]| tags.iter().any(|t| names.contains(&t.as_str()));
     if has(&["1080p", "1080i"]) {
         Quality::Hd1080
@@ -287,7 +295,7 @@ pub(crate) fn plausible_size(quality: Quality, minutes: Option<u64>, bytes: u64)
     let rate = megabits(minutes, bytes);
     (low..=high).contains(&rate)
 }
-fn megabits(minutes: Option<u64>, bytes: u64) -> f64 {
+pub(super) fn megabits(minutes: Option<u64>, bytes: u64) -> f64 {
     bytes as f64 * 8.0 / 1e6 / (minutes.unwrap_or(110).clamp(1, 1000) * 60) as f64
 }
 
@@ -320,12 +328,13 @@ pub(crate) fn rank(
     if bytes > 0 && !plausible_size(quality, wanted.minutes, bytes) {
         return None;
     }
-    let has = |names: &[&str]| tags.iter().any(|t| names.contains(&t.as_str()));
     let ideal = quality.rates().1;
     let rate = megabits(wanted.minutes, bytes);
     Some(Rank {
-        language: !has(FOREIGN) || has(ENGLISH),
+        language: english(&tags),
+        whole: true,
         quality,
+        exact: true,
         sensible_size: bytes > 0 && rate >= ideal / 4.0 && rate <= ideal * 2.0,
         // Exact counts are noisy and easily faked. Doubling is the smallest useful difference.
         seeders: u64::from(64 - seeders.leading_zeros()),
@@ -358,43 +367,6 @@ pub(crate) fn unsafe_files(files: &[(String, u64)]) -> Option<&'static str> {
             "It contains no video."
         },
     )
-}
-
-/// A whole-season torrent, for the TV flow that comes later. Single episodes do not count.
-pub(crate) fn season_pack(show: &str, season: u32, raw: &str) -> bool {
-    let parts = words(untagged(raw));
-    let title = words(show);
-    if title.is_empty() || !parts.starts_with(&title) || dangerous(raw) {
-        return false;
-    }
-    let mut rest = &parts[title.len()..];
-    if rest
-        .first()
-        .is_some_and(|w| w.len() == 4 && w.parse::<u32>().is_ok())
-    {
-        rest = &rest[1..];
-    }
-    let Some(first) = rest.first() else {
-        return false;
-    };
-    let number = |s: &str| s.parse::<u32>().ok();
-    let (matched, after) = if first == "season" {
-        (
-            rest.get(1).and_then(|w| number(w)),
-            rest.get(2..).unwrap_or(&[]),
-        )
-    } else {
-        (first.strip_prefix('s').and_then(number), &rest[1..])
-    };
-    let single = |w: &String| {
-        w == "episode"
-            || w.strip_prefix('e')
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    };
-    // "S01-S05" is a different, much larger request.
-    matched == Some(season)
-        && !after.first().is_some_and(|w| episode(w) || single(w))
-        && !after.iter().any(|w| JUNK.contains(&w.as_str()))
 }
 
 /// Audiobook titles vary too much for a strict match. Only refuse what is clearly wrong.
@@ -545,25 +517,5 @@ mod tests {
         assert_eq!(pick(&[("a/Other.Film.1999.mkv", 5 * GB)]), None);
         assert_eq!(pick(&[("a/8f3kd9.mkv", 5 * GB), ("a/x.exe", 1)]), None);
         assert_eq!(pick(&[("a/8f3kd9.rar", 5 * GB)]), None);
-    }
-    #[test]
-    fn season_packs() {
-        for good in [
-            "Our.Show.S02.1080p.BluRay",
-            "Our Show 2019 S02 COMPLETE",
-            "Our Show Season 2 1080p",
-        ] {
-            assert!(season_pack("Our Show", 2, good), "{good}");
-        }
-        for bad in [
-            "Our.Show.S02E01.1080p",
-            "Our.Show.S02.E01",
-            "Our.Show.S03.1080p",
-            "Our.Show.S02-S05.1080p",
-            "Our.Show.2.S02",
-            "Our.Show",
-        ] {
-            assert!(!season_pack("Our Show", 2, bad), "{bad}");
-        }
     }
 }

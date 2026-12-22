@@ -1,0 +1,9 @@
+# TV seasons, on top of the movie streaming settings. See docs/TV-SEASONS.md.
+services:
+  request:
+    environment:
+      REQUEST_STREAM_SHOWS_DIR: /streams/shows
+      REQUEST_JELLYFIN_SHOWS_PATH: "${JELLYFIN_SHOWS_PATH:?Set the shows directory as seen by Jellyfin}"
+      REQUEST_TV_INDEXERS: "${TV_INDEXERS:-}"
+    volumes:
+      - "${HOST_REQUEST_SHOWS:?Set a dedicated host directory registered as an additional Shows folder}:/streams/shows:rw,z"
