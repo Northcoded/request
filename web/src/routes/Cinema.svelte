@@ -1,5 +1,9 @@
 <script lang="ts">
   import ReleaseChoice, {type Choice} from './ReleaseChoice.svelte';
+  import TitleScores from './TitleScores.svelte';
+  import TitleCast from './TitleCast.svelte';
+  import Trailer from './Trailer.svelte';
+  import { canDetail, loadInfo, loadScores, runtime, type Info, type Scores } from './titles';
   import { onMount, tick } from 'svelte';
   import { AudioLines, ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Library, Download, Play } from 'lucide-svelte';
   import { appFetch } from './session';
@@ -7,6 +11,7 @@
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
   type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book};
+  type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
   type Shelf = {name:string;items:Item[];note?:string;wide?:boolean};
   let {books,picks,modern,leave,streaming,movieRequests,problem}:{
     books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number)=>void;streaming:boolean;movieRequests:boolean;problem:string
@@ -17,12 +22,14 @@
   let results=$state.raw<Item[]>([]), library=$state.raw<Item[]>([]), local=$state.raw<Item[]>([]);
   let online=$state.raw<Record<string,Item[]>>({}), saved=$state<Record<string,Item>>({});
   let hasTmdb=$state(false), hasJelly=$state(false), more=$state(false), page=0, paging=$state(false);
+  let jellyLinks=$state.raw(new Map<string,string>()), availabilityWarning=$state(false);
+  let availabilityRequest:AbortController|undefined;
   const storageKey='request.shelf.v1';
   const url='/api/v1/cinema/';
   const words=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   const hits=(i:Item,q:string)=>words([i.title,i.year,i.book?.author||i.author,i.book?.reader,...(i.genres||[])].join(' ')).includes(words(q));
-  function keys(i:Item) {
-    return [i.id,...(i.tmdb?[i.kind+':tmdb:'+i.tmdb]:[]),...(i.imdb?['imdb:'+i.imdb]:[])];
+  function keys(i:Pick<Item,'id'|'kind'|'tmdb'|'imdb'>) {
+    return [i.id,...(i.tmdb?[i.kind+':tmdb:'+i.tmdb]:[]),...(i.imdb?[i.kind+':imdb:'+i.imdb]:[])];
   }
   function unique(xs:Item[],limit=100) {
     const found=new Set<string>(),out:Item[]=[];
@@ -36,7 +43,9 @@
   const known=$derived(new Map(library.flatMap(i=>keys(i).map(k=>[k,i] as const))));
   function enrich(i:Item):Item {
     const match=keys(i).map(k=>known.get(k)).find(Boolean);
-    return match?{...i,...match,poster:match.poster||i.poster,backdrop:match.backdrop||i.backdrop}:i;
+    if(match)return {...i,...match,poster:match.poster||i.poster,backdrop:match.backdrop||i.backdrop};
+    const link=keys(i).map(k=>jellyLinks.get(k)).find(Boolean);
+    return link?{...i,link}:i;
   }
   const audio=$derived(books.map((b):Item=>({id:'book:'+b.id,title:b.title,kind:'book',overview:b.description,book:b,
     poster:'/api/v1/library/books/'+encodeURIComponent(b.id)+'/cover',minutes:Math.round(b.seconds/60),link:b.url})));
@@ -78,19 +87,44 @@
   ]);
   const listening=$derived(audio.filter(i=>i.book?.progress&&!i.book.finished).sort((a,b)=>(b.book?.last_played||0)-(a.book?.last_played||0)));
   const bookPool=$derived(distinctBooks([...listening,...fresh,...newBooks,...staff,...audio,...classics]));
-  const movies=$derived(unique([...(online.movies||[]).map(enrich),...library.filter(i=>i.kind==='movie'),...local.filter(i=>i.kind==='movie').slice(0,70)]));
-  const shows=$derived(unique([...(online.series||[]).map(enrich),...library.filter(i=>i.kind==='tv'),...local.filter(i=>i.kind==='tv').slice(0,70)]));
+  const movies=$derived(unique([...(online.movies||[]).map(enrich),...library.filter(i=>i.kind==='movie'),...local.filter(i=>i.kind==='movie').slice(0,70).map(enrich)]));
+  const shows=$derived(unique([...(online.series||[]).map(enrich),...library.filter(i=>i.kind==='tv'),...local.filter(i=>i.kind==='tv').slice(0,70).map(enrich)]));
   const comedies=$derived(unique([...(online.comedy||[]).map(enrich),...movies.filter(i=>i.genreIds?.includes(35)||i.genres?.includes('Comedy'))]));
   const vintage=$derived(unique([...(online.classics||[]).map(enrich),...movies.filter(i=>i.year&&i.year<=1960)]));
   const tapes=$derived(unique([...movies,...comedies,...vintage]));
   const watchlist=$derived(Object.values(saved).map(enrich).reverse());
   const inventory=$derived([...library,...bookPool,...movies,...shows,...tapes,...local]);
   const searchItems=$derived(query.trim()?unique([
-    ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim()))
+    ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim())).map(enrich)
   ],120):[]);
+  // The page shows at once with what is already known. The rest lands in space kept for it.
+  let info=$state.raw<Info>(), scores=$state.raw<Scores>(), detailing=$state(false), trail=$state.raw<Item[]>([]);
+  const subject=$derived(focused&&canDetail(focused)?focused.kind+'/'+focused.tmdb:'');
+  $effect(()=>{
+    const key=subject;
+    info=undefined;scores=undefined;detailing=!!key;
+    if(!key)return;
+    let current=true;
+    const [kind,tmdb]=key.split('/');
+    void (async()=>{
+      try{
+        const found=await loadInfo({kind,tmdb});
+        if(!current)return;
+        info=found;
+        if(found.imdb){const s=await loadScores(found.imdb).catch(()=>undefined);if(current)scores=s}
+      }catch{/* The basic page still works without details. */}
+      finally{if(current)detailing=false}
+    })();
+    return ()=>{current=false};
+  });
+  let ahead:ReturnType<typeof setTimeout>|undefined;
+  function prepare(i:Item){
+    clearTimeout(ahead);
+    if(canDetail(i))ahead=setTimeout(()=>void loadInfo(i).catch(()=>{}),140);
+  }
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   const pool=$derived(reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
-  const spotlight=$derived(focused || pool[0]);
+  const spotlight=$derived(focused ? enrich(focused) : pool[0]);
   const short=(i:Item)=>!!i.minutes&&i.minutes<90;
   const late=new Date().getHours()>=21;
   const shelves=$derived.by(()=>{
@@ -102,7 +136,8 @@
       const similar=related.filter(i=>!keys(i).some(k=>ids.includes(k)));
       const common=similar.filter(i=>i.genreIds?.some(g=>focused?.genreIds?.includes(g))||i.genres?.some(g=>focused?.genres?.includes(g)));
       rows=[{name:'From page to screen',items:inventory.filter(i=>i.kind!==focused?.kind && words(i.title)===words(focused?.title||''))},
-        {name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,wide:focused.kind!=='book'}];
+        ...(info?.related.length?[{name:'More like '+focused.title,items:info.related.map(enrich),wide:true}]
+          :detailing?[]:[{name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,wide:focused.kind!=='book'}])];
     } else if(store)rows=[
       {name:'Staff Picks',items:tapes.filter((_,n)=>n%3===0).slice(0,12)},
       {name:'Comedy aisle',items:comedies},{name:'From the vault',items:vintage},{name:'The back wall',items:tapes}];
@@ -134,7 +169,27 @@
     }catch(e){if(String(e)!=='Error: 503')warning='Jellyfin is unavailable. Check its address and key.'}
     finally{paging=false}
   }
+  async function indexJellyfin(signal:AbortSignal){
+    const links=new Map<string,string>();
+    let next:number|null=0;
+    try{
+      // Index just the provider IDs and links; keep browsing results paginated.
+      while(next!==null&&!signal.aborted){
+        const data:{items:JellyMatch[];next_page:number|null}=await get(
+          'library?match_only=true&page='+next,AbortSignal.any([signal,AbortSignal.timeout(16000)]));
+        if(signal.aborted)return;
+        for(const item of data.items){
+          for(const key of keys(item))if(!links.has(key))links.set(key,item.link);
+        }
+        jellyLinks=new Map(links);
+        next=data.next_page;
+      }
+    }catch{if(!signal.aborted)availabilityWarning=true}
+  }
   async function load(){
+    availabilityRequest?.abort();
+    const ctrl=availabilityRequest=new AbortController();
+    jellyLinks=new Map();availabilityWarning=false;
     loading=true;warning='';page=0;library=[];hasJelly=false;more=false;online={};hasTmdb=false;
     async function shelf(name:string){
       const list=await get<Item[]>('discover/'+name);
@@ -146,13 +201,21 @@
         if(checks.some(c=>c.status==='rejected'))warning='Some TMDB shelves could not load.';
       }catch(e){if(String(e)!=='Error: 503')warning='TMDB is unavailable. Check your read token or connection.'}
     }
-    await Promise.all([nextPage(),discover(),get<Item[]>('local').then(v=>{if(Array.isArray(v))local=v}).catch(e=>{if(String(e)!=='Error: 404')warning='Could not read the local catalogue.'})]);
+    const firstPage=nextPage().then(()=>{if(more&&!ctrl.signal.aborted)void indexJellyfin(ctrl.signal)});
+    await Promise.all([firstPage,discover(),get<Item[]>('local').then(v=>{if(Array.isArray(v))local=v}).catch(e=>{if(String(e)!=='Error: 404')warning='Could not read the local catalogue.'})]);
     loading=false;
   }
   function switchTo(name:string){
-    tab=name;focused=undefined;showSearch=false;query='';window.scrollTo(0,0);
+    tab=name;focused=undefined;trail=[];showSearch=false;query='';window.scrollTo(0,0);
+  }
+  function back(){
+    const last=trail.at(-1);
+    if(!last){switchTo(tab);return}
+    trail=trail.slice(0,-1);focused=undefined;
+    const rest=trail;detail(last);trail=rest;
   }
   function detail(i:Item){
+    if(focused&&focused.id!==i.id)trail=[...trail,focused].slice(-20);
     focused=i;showSearch=false;query='';window.scrollTo(0,0);
     void tick().then(()=>document.getElementById('friday-title')?.focus());
   }
@@ -190,6 +253,7 @@
     void load();
     void fetchBooks('trending').then(rows=>popular=rows).catch(()=>{});
     void fetchBooks('new').then(rows=>releases=rows).catch(()=>{});
+    return ()=>availabilityRequest?.abort();
   });
   let shade=$state('22, 19, 24');
   function tint(img:HTMLImageElement){
@@ -276,7 +340,7 @@
   {:else}
     {@const i=spotlight}
     {@const shop=store&&!focused}
-    <div class="fnhero" class:shop class:paper={i?.kind==='book'}>
+    <div class="fnhero" class:shop class:paper={i?.kind==='book'} class:full={!!subject}>
       {#if shop||!i}
         <img class="fnscene" src="/friday-night.webp" alt=""/>
       {:else if i.backdrop||i.poster}
@@ -285,7 +349,7 @@
         {/key}
       {/if}
       <div class="fncopy">
-        {#if focused}<button class="fnback" onclick={()=>switchTo(tab)}><ArrowLeft size={16}/> {tab}</button>{/if}
+        {#if focused}<button class="fnback" onclick={back}><ArrowLeft size={16}/> {trail.at(-1)?.title??tab}</button>{/if}
         {#if shop}
           <small>Request presents</small>
           <h1>Video Store</h1>
@@ -295,8 +359,13 @@
         {:else if i}
           <small>{i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?' · In Jellyfin':''}</small>
           <h1 id="friday-title" tabindex="-1">{i.title}</h1>
-          <b>{[i.book?.author||i.author,i.year,i.minutes?i.minutes+' min':'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>
+          {#if subject}
+            <p class="fnline">{info?.tagline??''}</p>
+            <p class="fnfacts">{[i.year,info?.certificate,info?.seasons?info.seasons+(info.seasons===1?' season':' seasons'):'',(info?.minutes||i.minutes)?runtime(info?.minutes||i.minutes||0):'',(info?.genres.length?info.genres:i.genres||[]).slice(0,3).join(', ')].filter(Boolean).join('  ·  ')}</p>
+            <TitleScores {info} {scores} loading={detailing}/>
+          {:else}<b>{[i.book?.author||i.author,i.year,i.minutes?i.minutes+' min':'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>{/if}
           {#if i.overview}<p class:cut={!focused}>{i.overview}</p>{/if}
+          {#if subject}<p class="fnmakers">{#if info?.makers.length}{i.kind==='tv'?'Created by':'Directed by'} <strong>{info.makers.join(', ')}</strong>{/if}{#if scores?.awards}<span>{scores.awards}</span>{/if}</p>{/if}
           <div class="fnactions">
             {#if i.link&&/^https?:\/\//i.test(i.link)}
               <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open in {i.book?'Audiobookshelf':'Jellyfin'}</a>
@@ -316,6 +385,7 @@
             {:else if streaming&&i.kind==='movie'}
               <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
             {/if}
+            {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled>Trailer</button>{/if}
             {#if i.kind!=='book'}
               {@const kept=keys(i).some(k=>saved[k])}
               <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check size={17}/> Saved{:else}<Plus size={17}/> My list{/if}</button>
@@ -336,13 +406,16 @@
     </div>
   {/if}
   {#if reading||focused?.kind==='book'}<div class="fninfo"><button class="fnaction" onclick={()=>leave('Home')}>Browse audiobooks →</button></div>{/if}
-  {#if !persisted||warning||problem}
+  {#if !persisted||warning||availabilityWarning||problem}
     <div class="fninfo" role="status">
       {#if !persisted}Browser storage unavailable. Changes may be lost.{/if}
       {#if problem}Downloads are off. {problem}{/if}
-      {#if warning}{warning} <button disabled={loading} onclick={load}>Retry</button>{/if}
+      {#if warning}{warning} {/if}
+      {#if availabilityWarning}Could not check all Jellyfin matches. {/if}
+      {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
+  {#if subject&&!query.trim()}<TitleCast {info} loading={detailing&&!info} open={detail}/>{/if}
   {#each shelves as row}
     <div class="fnrow">
       <div class="fnheading">
@@ -353,7 +426,7 @@
       <div class="fnrail" class:land={row.wide} class:gridresults={!!query.trim()}>
         {#each row.items as card}
           {@const src=row.wide?card.backdrop||card.poster:card.poster}
-          <button class="fntile" onclick={()=>detail(card)}>
+          <button class="fntile" onclick={()=>detail(card)} onpointerenter={()=>prepare(card)} onpointerleave={()=>clearTimeout(ahead)} onfocus={()=>prepare(card)}>
             <span class="fnart">{card.title}
               {#if src}{#key src}<img src={src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/key}{/if}
               {#if card.book?.progress&&!card.book.finished}<span class="fnprogress" style="width:{card.book.progress*100}%"></span>{/if}

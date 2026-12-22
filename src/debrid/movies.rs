@@ -889,6 +889,7 @@ pub(crate) async fn request(
         let Json(library) = crate::cinema::library(axum::extract::Query(crate::cinema::Search {
             q: original,
             page: 0,
+            match_only: false,
         }))
         .await?;
         let items = library["items"].as_array().ok_or(UPSTREAM)?;

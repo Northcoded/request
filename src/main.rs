@@ -14,6 +14,7 @@ mod library;
 mod pipeline;
 mod prowlarr;
 mod stream;
+mod titles;
 use std::future::IntoFuture;
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
@@ -76,6 +77,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/cinema/library", get(cinema::library))
         .route("/api/v1/cinema/art/{id}/{kind}", get(cinema::image))
         .route("/api/v1/cinema/discover/{shelf}", get(cinema::discover))
+        .route("/api/v1/cinema/title/{kind}/{id}", get(titles::title))
+        .route("/api/v1/cinema/person/{id}", get(titles::person))
+        .route("/api/v1/cinema/ratings/{imdb}", get(titles::ratings))
         .route_service(
             "/api/v1/cinema/local",
             tower_http::services::ServeFile::new("/catalog/titles.json"),

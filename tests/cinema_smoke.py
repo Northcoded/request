@@ -7,12 +7,15 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 
 from playwright.sync_api import sync_playwright
 
 
 class Jelly(BaseHTTPRequestHandler):
+    release_later_page = threading.Event()
+
     def do_GET(self):
         assert self.headers["Authorization"] == 'MediaBrowser Token="fixture-secret"'
         assert "X-Emby-Token" not in self.headers
@@ -23,21 +26,38 @@ class Jelly(BaseHTTPRequestHandler):
             self.wfile.write(bytes([255,216,255,217]))
             return
         assert self.path.startswith("/Items?")
-        rows = [] if "SearchTerm=" in self.path else [
-            dict(Id="a"*32, Type="Movie", Name="Local film", ProviderIds={"Tmdb": "7"}),
-            dict(Id="bad", Type="Movie", Name="Invalid id"),
-        ]
+        query = parse_qs(urlsplit(self.path).query)
+        start = int(query["StartIndex"][0])
+        limit = int(query["Limit"][0])
+        search = "SearchTerm" in query
+        rows = [] if search else [dict(Id="bad", Type="Movie")] * min(limit, 601-start)
+        if not search:
+            if start == 0:
+                rows[0] = dict(Id="a"*32, Type="Movie", Name="Local film", ProviderIds={"Tmdb": "7"})
+            elif start == 100:
+                assert query["Fields"] == ["ProviderIds"]
+                # A series may share a TMDB number with a movie. It is not that movie.
+                rows[0] = dict(Id="c"*32, Type="Series", Name="Different series",
+                               ProviderIds={"Tmdb": "11"})
+            elif start == 600:
+                assert query["Fields"] == ["ProviderIds"]
+                self.release_later_page.wait(12)
+                rows[0] = dict(Id="b"*32, Type="Movie", Name="Translated library title",
+                               ProviderIds={"Tmdb": "11"})
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(json.dumps(dict(Items=rows, TotalRecordCount=len(rows))).encode())
+        self.wfile.write(json.dumps(dict(Items=rows, TotalRecordCount=0 if search else 601)).encode())
 
 
 def fixture(route):
     series = "series" in route.request.url
     kind = "tv" if series else "movie"
-    route.fulfill(json=[dict(id="tmdb:"+kind+":7", tmdb="7", kind=kind,
-                             title="New series" if series else "Local film"),
-                        dict(id="tmdb:"+kind+":9", tmdb="9", kind=kind, year=2024, title="Friday special")])
+    rows = [dict(id="tmdb:"+kind+":7", tmdb="7", kind=kind,
+                 title="New series" if series else "Local film"),
+            dict(id="tmdb:"+kind+":9", tmdb="9", kind=kind, year=2024, title="Friday special")]
+    if route.request.url.endswith("/comedy"):
+        rows.append(dict(id="tmdb:movie:11", tmdb="11", kind="movie", title="Deep cut"))
+    route.fulfill(json=rows)
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTTPServer(("127.0.0.1", 0), Jelly) as jf:
@@ -88,6 +108,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         link = ui.get_by_role("link", name="Open in Jellyfin")
         link.wait_for()
         assert link.get_attribute("href").endswith("id="+"a"*32)
+        shelf = ui.locator(".fnrow").filter(has=page.get_by_role(
+            "heading", name="Late Night Comedies", exact=True))
+        shelf.get_by_role("button", name="Deep cut", exact=False).click()
+        ui.get_by_role("heading", name="Deep cut", exact=True).wait_for()
+        assert link.count() == 0  # The earlier series with the same ID is not a match.
+        Jelly.release_later_page.set()
+        link.wait_for()
+        assert link.get_attribute("href").endswith("id="+"b"*32)
+        # Playback appeared while details were open, without pressing Load more.
+        assert ui.get_by_role("heading", name="Deep cut", exact=True).is_visible()
         click("TV Shows")
         ui.get_by_role("heading", name="New series", exact=True).wait_for()
         assert link.count()==0
@@ -97,7 +127,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         click("Search everything")
         ui.get_by_label("Find a title").fill("Friday special")
         ui.locator(".fntile").first.click()
-        ui.locator(".fnoutline").click()
+        ui.locator(".fnoutline[aria-pressed]").click()
         page.reload(wait_until="domcontentloaded")
         link.wait_for()
         click("My list")
@@ -167,6 +197,36 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         click("Bad copy?")
         ui.get_by_role("button", name="Keep it").click()
         assert len(calls)==2 and page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        # A title page fills in cast, scores, a trailer and related films without moving what is there.
+        birds = dict(id="tmdb:movie:11",tmdb="11",kind="movie",year=1963,title="Related fixture")
+        page.route("**/api/v1/cinema/title/movie/*", lambda r:r.fulfill(json=dict(tagline="A tagline",minutes=109,seasons=None,
+            genres=["Horror"],certificate="14A",makers=["Some Director"],score=8.4,votes=900,imdb="tt0054215",related=[birds],
+            trailer=dict(key="aaaaaaaaaaa",name="Trailer"),cast=[dict(id=5,name="Lead Fixture",role="The Lead",photo=None)])))
+        page.route("**/api/v1/cinema/ratings/tt0054215", lambda r:r.fulfill(json=dict(imdb=8.5,imdb_votes=740123,critics=97,metacritic=None,awards=None)))
+        page.route("**/api/v1/cinema/person/5", lambda r:r.fulfill(json=dict(name="Lead Fixture",photo=None,born="1932-04-04",died=None,
+            place=None,about="Biography",titles=[dict(birds,id="tmdb:movie:12",tmdb="12",title="Early work")])))
+        page.reload(wait_until="domcontentloaded")
+        link.wait_for()
+        click("Movies")
+        ui.locator(".fntile").filter(has_text="Friday special").first.click()
+        scores = ui.get_by_label("Ratings")
+        scores.get_by_text("Rotten Tomatoes").wait_for()
+        text = scores.inner_text()
+        assert "8.5" in text and "97" in text and "Metacritic" not in text, text
+        ui.get_by_text("1 h 49 min", exact=False).wait_for()
+        ui.get_by_text("Some Director").wait_for()
+        click("Trailer")
+        frame = page.locator("dialog[open] iframe")
+        assert frame.get_attribute("src").startswith("https://www.youtube-nocookie.com/embed/aaaaaaaaaaa")
+        page.keyboard.press("Escape")
+        frame.wait_for(state="detached")
+        ui.locator(".people .fntile").first.click()
+        ui.locator(".person").get_by_text("Early work").first.wait_for()
+        ui.locator(".fntile").filter(has_text="Related fixture").first.click()
+        assert ui.locator("h1").inner_text()=="Related fixture"
+        click("Friday special")
+        assert ui.locator("h1").inner_text()=="Friday special"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         # Settings shows each indexer without a key, and can run a test search.
         page.route("**/api/v1/prowlarr", lambda r:r.fulfill(json=dict(configured=True,connected=True,message="",version="2.1",
             movies_ready=True,health=[],indexers=[dict(id=2,name="Indexer Two",state="failing",until=None,kind="torrent",
@@ -183,6 +243,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert not errors, errors
         browser.close()
     finally:
+        Jelly.release_later_page.set()
         app.terminate()
         app.wait(timeout=10)
         jf.shutdown()

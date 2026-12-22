@@ -18,8 +18,16 @@ Redeploy an image built from this change. Both integrations are optional.
 
 * An absent or empty `REQUEST_TMDB_TOKEN` disables online movie and series discovery. The server uses the token as a bearer credential for fixed TMDB endpoints. TMDB receives title searches of two or more characters, including book queries typed into universal search. The browser requests artwork directly from TMDB. Results use en-CA. Consult [TMDB's terms](https://www.themoviedb.org/api-terms-of-use) before use. This product uses the TMDB API but is not endorsed or certified by TMDB.
 * `REQUEST_ENABLE_CINEMA` defaults off. Setting it to `true` enables **household-wide** Jellyfin catalogue access with the existing server key. Every Request user can see returned titles and images irrespective of individual Jellyfin viewing restrictions. Leave off for restricted libraries. Use a trusted private deployment if sign-in is disabled. The Jellyfin base URL must work for the server and browser. Use HTTPS or a private IPv4 HTTP address at the site root. Opening an item uses the browser's own Jellyfin session.
-* Matching uses provider IDs from loaded pages and search results. Load more at the bottom for additional Jellyfin pages. My list is stored on this browser, shared across people using this browser profile. It does not lock items against expiry, download files or sync across devices. Clearing site data clears the list.
+* Matching uses provider IDs and media type. Beyond the first library page, Request checks lightweight ID-only pages in the background and adds confirmed Jellyfin links without downloading full item details. Use Load more to browse additional full library pages. My list is stored on this browser, shared across people using this browser profile. It does not lock items against expiry, download files or sync across devices. Clearing site data clears the list.
 * Opening a title makes no transfers. The optional movie request flow below replaces the manual setup button for dated movies. The manual panel remains available in Settings.
+
+## Title pages
+
+Opening a movie or series with a TMDB ID adds its cast, director or creators, runtime, Canadian or US certificate, trailer and related titles from TMDB. Choosing a person shows what they are known for. The page opens first and the rest fills in. Hovering over a title starts loading it early.
+
+Set `OMDB_API_KEY` in Arcane and pass it to the container as `REQUEST_OMDB_API_KEY: "${OMDB_API_KEY:-}"` to add IMDb, Rotten Tomatoes critic and Metacritic scores. Without it, only the TMDB score appears. A free key allows 1,000 lookups a day. Request keeps scores in memory for a day and waits 15 minutes after a refused key or a used-up allowance. OMDb accepts its key only in the address, so keep outbound URL logging off.
+
+A trailer contacts YouTube's privacy-enhanced player only after someone presses Trailer.
 
 ## Optional offline shortlist
 
