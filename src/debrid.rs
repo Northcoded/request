@@ -290,7 +290,7 @@ pub(crate) async fn capabilities() -> Json<Value> {
     Json(
         json!({"provider":"torbox","enabled":enabled(),"configured":configured(),
         "torrents":configured(),"usenet":usenet::enabled(),"playback":false,
-        "movie_requests":movies::enabled(), "stream_poc":configured() && crate::stream::enabled()}),
+        "movie_requests":movies::enabled(),"show_requests":movies::shows::enabled(), "stream_poc":configured() && crate::stream::enabled()}),
     )
 }
 pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>>, StatusCode> {
@@ -455,6 +455,31 @@ pub(crate) async fn delete(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::NO_CONTENT)
+}
+/// Whether TorBox still has every one of these files.
+pub(crate) async fn holds(
+    db: &SqlitePool,
+    id: i64,
+    files: &std::collections::HashSet<i64>,
+) -> Result<bool, StatusCode> {
+    let row = transfer(db, id).await?;
+    let Some(remote) = row["remote_id"]
+        .as_i64()
+        .filter(|_| row["state"] == "ready")
+    else {
+        return Ok(false);
+    };
+    let item = match TorBox::new()?.item(kind_of(&row), remote).await {
+        Err(StatusCode::NOT_FOUND) => return Ok(false),
+        other => other?,
+    };
+    let here: std::collections::HashSet<i64> = item["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f["id"].as_i64())
+        .collect();
+    Ok(item["download_present"] == true && files.is_subset(&here))
 }
 /// Validate a manually selected movie file against a ready, Request-owned TorBox item.
 /// This POC deliberately does not guess between multiple similarly named video files.

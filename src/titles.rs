@@ -33,7 +33,7 @@ fn keep(key: String, value: &Value, time: Duration) {
 async fn tmdb(path: String, more: &str) -> Result<Value, StatusCode> {
     let token = secret("REQUEST_TMDB_TOKEN")?;
     let request = client()?
-        .get(format!("https://api.themoviedb.org/3/{path}"))
+        .get(crate::cinema::tmdb(&path)?)
         .bearer_auth(token.trim())
         .query(&[
             ("language", "en-CA"),
@@ -130,6 +130,7 @@ fn shape(data: &Value, kind: &str) -> Value {
         "tagline":text(&data["tagline"],200),
         "minutes":data["runtime"].as_u64().filter(|n|*n>0),
         "seasons":data["number_of_seasons"].as_u64().filter(|n|*n>0),
+        "season_list":season_list(data, &today()),
         "genres":list(&data["genres"]).filter_map(|g|text(&g["name"],40)).take(3).collect::<Vec<_>>(),
         "certificate":certificate(data),
         "makers":makers,
@@ -140,6 +141,114 @@ fn shape(data: &Value, kind: &str) -> Value {
         // A handful of votes says little, so leave the score out.
         "score":data["vote_average"].as_f64().filter(|n|*n>0. && votes>=20).map(|n|(n*10.).round()/10.),
         "votes":votes,
+    })
+}
+/// Today in UTC as "2026-12-22", which compares like TMDB's dates.
+fn today() -> String {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86400) as i64;
+    date(days)
+}
+/// Days since 1970 as a calendar date.
+fn date(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+/// Regular seasons that have begun. Specials are left out.
+fn season_list(data: &Value, today: &str) -> Vec<Value> {
+    let airing = data["next_episode_to_air"]["season_number"].as_u64();
+    list(&data["seasons"])
+        .filter_map(|s| {
+            let n = s["season_number"].as_u64().filter(|n| *n > 0)?;
+            let start = s["air_date"]
+                .as_str()
+                .filter(|d| !d.is_empty() && *d <= today)?;
+            Some(
+                json!({"season":n,"episodes":s["episode_count"],"year":start.get(..4),
+                "finished":airing.is_none_or(|a|a!=n)}),
+            )
+        })
+        .collect()
+}
+fn year_of(date: &Value) -> Option<i64> {
+    date.as_str()?.get(..4)?.parse().ok()
+}
+/// Everything needed to find one season, or a plain reason why it cannot be requested.
+pub(crate) async fn season(
+    id: i64,
+    number: u32,
+) -> Result<crate::prowlarr::season::Season, &'static str> {
+    let key = format!("season/{id}/{number}");
+    let part = format!("season/{number}");
+    let data = match recall(&key) {
+        Some(found) => found,
+        None => {
+            let found = tmdb(format!("tv/{id}"), &format!("external_ids,{part}"))
+                .await
+                .map_err(|e| {
+                    if e == StatusCode::SERVICE_UNAVAILABLE {
+                        "TV requests need a TMDB token. Set TMDB_READ_TOKEN."
+                    } else {
+                        "TMDB can't be reached right now. Try again shortly."
+                    }
+                })?;
+            keep(key, &found, HOUR);
+            found
+        }
+    };
+    season_of(&data, &data[&part], number, &today())
+}
+fn season_of(
+    show: &Value,
+    season: &Value,
+    number: u32,
+    today: &str,
+) -> Result<crate::prowlarr::season::Season, &'static str> {
+    let mut titles: Vec<String> = [&show["name"], &show["original_name"]]
+        .into_iter()
+        .filter_map(|t| text(t, 160))
+        .collect();
+    titles.dedup();
+    let rows: Vec<_> = list(&season["episodes"]).collect();
+    if titles.is_empty() || rows.is_empty() {
+        return Err("TMDB has no episode list for this season.");
+    }
+    if !rows.iter().all(|e| {
+        e["air_date"]
+            .as_str()
+            .is_some_and(|d| !d.is_empty() && d <= today)
+    }) {
+        return Err("This season is still airing. Request it once the last episode is out.");
+    }
+    let mut lengths: Vec<u64> = rows
+        .iter()
+        .filter_map(|e| e["runtime"].as_u64().filter(|n| *n > 0))
+        .collect();
+    lengths.sort_unstable();
+    Ok(crate::prowlarr::season::Season {
+        titles,
+        year: year_of(&show["first_air_date"]),
+        season_year: year_of(&season["air_date"]).or_else(|| year_of(&rows[0]["air_date"])),
+        countries: list(&show["origin_country"])
+            .filter_map(|c| Some(c.as_str()?.to_ascii_lowercase()))
+            .map(|c| if c == "gb" { "uk".into() } else { c })
+            .collect(),
+        season: number,
+        tvdb: show["external_ids"]["tvdb_id"].as_u64(),
+        minutes: lengths.get(lengths.len() / 2).copied(),
+        episodes: rows
+            .iter()
+            .filter_map(|e| u32::try_from(e["episode_number"].as_u64()?).ok())
+            .collect(),
     })
 }
 /// Recommendations usually name their own type. Fill it in when they do not.
@@ -227,7 +336,7 @@ pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode
     if !(7..=10).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let token = secret("REQUEST_OMDB_API_KEY")?;
+    let token = secret("REQUEST_OMDB_API_KEY").or_else(|_| secret("OMDB_API_KEY"))?;
     let key = format!("omdb/{imdb}");
     if let Some(found) = recall(&key) {
         return Ok(Json(found));
@@ -329,6 +438,35 @@ mod tests {
             (&v["certificate"], &v["imdb"]),
             (&json!("14+"), &json!("tt1"))
         );
+    }
+    #[test]
+    fn seasons_must_be_finished() {
+        assert_eq!(
+            [date(0), date(19_782), date(20_809)],
+            ["1970-01-01", "2024-02-29", "2026-12-22"]
+        );
+        let show = json!({"name":"Our Show","original_name":"Our Show","first_air_date":"2019-03-01",
+            "origin_country":["GB"],"external_ids":{"tvdb_id":5},"next_episode_to_air":{"season_number":3},
+            "seasons":[{"season_number":0,"air_date":"2019-01-01"},{"season_number":2,"episode_count":2,"air_date":"2021-01-01"},
+                {"season_number":3,"episode_count":9,"air_date":"2026-12-01"},{"season_number":4,"air_date":null}]});
+        let list = season_list(&show, "2026-12-22");
+        assert_eq!(list.len(), 2);
+        assert!(list[0]["finished"] == true && list[1]["finished"] == false);
+        let mut part = json!({"air_date":"2021-01-01","episodes":[{"episode_number":1,"air_date":"2021-01-01","runtime":45},
+            {"episode_number":2,"air_date":"2021-01-08"}]});
+        let s = season_of(&show, &part, 2, "2026-12-22").unwrap();
+        assert_eq!(
+            (s.titles.len(), s.tvdb, s.minutes, s.episodes.len()),
+            (1, Some(5), Some(45), 2)
+        );
+        assert_eq!((s.countries[0].as_str(), s.season_year), ("uk", Some(2021)));
+        part["episodes"][1]["air_date"] = json!("2027-01-01");
+        assert!(
+            season_of(&show, &part, 2, "2026-12-22")
+                .unwrap_err()
+                .contains("still airing")
+        );
+        assert!(season_of(&show, &Value::Null, 2, "2026-12-22").is_err());
     }
     #[test]
     fn missing_scores_stay_missing() {

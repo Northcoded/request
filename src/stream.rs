@@ -1,6 +1,7 @@
 //! Opt-in single-movie STRM proof of concept.
 //! A path capability authorizes one previously approved Request-owned file.
 //! Browser sessions are not required on the narrowly scoped /stream/:token route.
+pub(crate) mod seasons;
 use axum::{
     Json,
     extract::{Path as RoutePath, State},
@@ -120,9 +121,9 @@ pub(crate) fn scoped_network_base(setting: &str) -> Result<Url, StatusCode> {
 fn playback_base() -> Result<Url, StatusCode> {
     scoped_network_base("REQUEST_STREAM_BASE_URL")
 }
-fn jellyfin_path(_root: &Path) -> Result<PathBuf, StatusCode> {
-    let raw = std::env::var("REQUEST_JELLYFIN_MOVIES_PATH")
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+/// A folder as Jellyfin sees it.
+fn mapped(setting: &str) -> Result<PathBuf, StatusCode> {
+    let raw = std::env::var(setting).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let path = PathBuf::from(raw);
     if !path.is_absolute() || path == Path::new("/") {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
@@ -131,7 +132,8 @@ fn jellyfin_path(_root: &Path) -> Result<PathBuf, StatusCode> {
 }
 pub(crate) fn preflight() -> Result<(), StatusCode> {
     playback_base()?;
-    Jellyfin::new(&root("REQUEST_STREAM_MOVIES_DIR")?)?;
+    root("REQUEST_STREAM_MOVIES_DIR")?;
+    Jellyfin::movies()?;
     Ok(())
 }
 
@@ -139,7 +141,7 @@ pub(crate) async fn probe(id: &str) -> bool {
     if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return false;
     }
-    let Ok(jelly) = Jellyfin::new(Path::new("/")) else {
+    let Ok(jelly) = Jellyfin::movies() else {
         return false;
     };
     let Ok(url) = jelly.base.join(&format!("Videos/{id}/stream?static=true")) else {
@@ -179,7 +181,10 @@ struct Jellyfin {
     mapped_root: PathBuf,
 }
 impl Jellyfin {
-    fn new(request_root: &Path) -> Result<Self, StatusCode> {
+    fn movies() -> Result<Self, StatusCode> {
+        Self::new(mapped("REQUEST_JELLYFIN_MOVIES_PATH")?)
+    }
+    fn new(mapped_root: PathBuf) -> Result<Self, StatusCode> {
         Ok(Self {
             http: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -188,7 +193,7 @@ impl Jellyfin {
                 .map_err(|_| DB)?,
             base: scoped_network_base("REQUEST_JELLYFIN_URL")?,
             authorization: crate::jellyfin::authorization()?,
-            mapped_root: jellyfin_path(request_root)?,
+            mapped_root,
         })
     }
     async fn refresh(&self) -> Result<(), StatusCode> {
@@ -208,6 +213,35 @@ impl Jellyfin {
         }
         Ok(())
     }
+    /// One page of the library with file paths. New arrivals come first, so the usual answer is
+    /// on the first page.
+    async fn page(&self, kind: &str, page: usize, size: usize) -> Result<Vec<Value>, StatusCode> {
+        let url = self.base.join("Items").map_err(|_| BAD_UPSTREAM)?;
+        let response = self
+            .http
+            .get(url)
+            .header("Authorization", self.authorization.clone())
+            .query(&[
+                ("Recursive", "true".to_owned()),
+                ("IncludeItemTypes", kind.to_owned()),
+                ("Fields", "Path".to_owned()),
+                ("SortBy", "DateCreated".to_owned()),
+                ("SortOrder", "Descending".to_owned()),
+                ("StartIndex", (page * size).to_string()),
+                ("Limit", size.to_string()),
+            ])
+            .send()
+            .await
+            .map_err(|_| BAD_UPSTREAM)?;
+        if !response.status().is_success() {
+            return Err(BAD_UPSTREAM);
+        }
+        let mut data: Value = response.json().await.map_err(|_| BAD_UPSTREAM)?;
+        match data["Items"].take() {
+            Value::Array(items) => Ok(items),
+            _ => Err(BAD_UPSTREAM),
+        }
+    }
     async fn find(&self, local_path: &Path, root: &Path) -> Result<Option<String>, StatusCode> {
         let relative = local_path.strip_prefix(root).map_err(|_| DB)?;
         let expected = self
@@ -216,31 +250,9 @@ impl Jellyfin {
             .to_string_lossy()
             .to_string();
         let tail = format!("/{}", relative.to_string_lossy());
-        let url = self.base.join("Items").map_err(|_| BAD_UPSTREAM)?;
         for page in 0..100usize {
-            let response = self
-                .http
-                .get(url.clone())
-                .header("Authorization", self.authorization.clone())
-                .query(&[
-                    ("Recursive", "true".to_owned()),
-                    ("IncludeItemTypes", "Movie".to_owned()),
-                    ("Fields", "Path".to_owned()),
-                    // New arrivals first, so the usual answer is on the first page.
-                    ("SortBy", "DateCreated".to_owned()),
-                    ("SortOrder", "Descending".to_owned()),
-                    ("StartIndex", (page * 100).to_string()),
-                    ("Limit", "100".to_owned()),
-                ])
-                .send()
-                .await
-                .map_err(|_| BAD_UPSTREAM)?;
-            if !response.status().is_success() {
-                return Err(BAD_UPSTREAM);
-            }
-            let data: Value = response.json().await.map_err(|_| BAD_UPSTREAM)?;
-            let items = data["Items"].as_array().ok_or(BAD_UPSTREAM)?;
-            for item in items {
+            let items = self.page("Movie", page, 100).await?;
+            for item in &items {
                 // The folder name holds Request's own number, so its end is enough even when
                 // Jellyfin sees the folder somewhere else.
                 if item["Path"]
@@ -319,7 +331,7 @@ pub(crate) async fn create(
     }
     let files_root = root("REQUEST_STREAM_MOVIES_DIR")?;
     let base = playback_base()?;
-    let jellyfin = Jellyfin::new(&files_root)?;
+    let jellyfin = Jellyfin::movies()?;
     let movie_key = movie_key(&input.title);
     let filename = crate::debrid::video_file_name(&db, input.transfer_id, input.file_id).await?;
     if !input.checked && !movie_filename_matches(&filename, &input.title, input.year) {
@@ -384,7 +396,7 @@ pub(crate) async fn create(
         .await
         .map_err(|_| DB)?;
     // A scan can be asynchronous; 'available' requires a later exact path match.
-    scanned(id);
+    scanned((false, id));
     if jellyfin.refresh().await.is_err() {
         sqlx::query("UPDATE stream_movies SET state='repairing' WHERE id=?")
             .bind(id)
@@ -394,18 +406,44 @@ pub(crate) async fn create(
     }
     Ok((StatusCode::CREATED, Json(record(&db, id).await?)))
 }
-/// When Request last asked Jellyfin to scan for each movie.
-static SCANS: LazyLock<Mutex<HashMap<i64, Instant>>> = LazyLock::new(Default::default);
-fn scans() -> std::sync::MutexGuard<'static, HashMap<i64, Instant>> {
+/// Whether it is a season, and its number.
+type Scan = (bool, i64);
+/// When Request last asked Jellyfin to scan for each title.
+static SCANS: LazyLock<Mutex<HashMap<Scan, Instant>>> = LazyLock::new(Default::default);
+fn scans() -> std::sync::MutexGuard<'static, HashMap<Scan, Instant>> {
     SCANS.lock().unwrap_or_else(|e| e.into_inner())
 }
-fn scanned(id: i64) {
+fn scanned(id: Scan) {
     let mut scans = scans();
     scans.retain(|_, at| at.elapsed() < Duration::from_secs(3600));
     scans.insert(id, Instant::now());
 }
 
-/// Why a published movie is not playable yet, in words for the person waiting.
+/// Jellyfin does not list it yet. Asks for another scan when the last one is old or was before a
+/// restart, and calls it a problem after four minutes.
+async fn waiting(jellyfin: &Jellyfin, id: Scan) -> Option<Problem> {
+    let age = scans().get(&id).map(Instant::elapsed);
+    if age.is_none_or(|a| a > Duration::from_secs(600)) {
+        if jellyfin.refresh().await.is_err() {
+            return Some(Problem::Jellyfin);
+        }
+        scanned(id);
+        return None;
+    }
+    (age > Some(Duration::from_secs(240))).then_some(Problem::NotListed)
+}
+/// The file still holds the token Request put there.
+fn owns(path: &Path, hash: Option<&str>) -> bool {
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let token = text.trim().rsplit('/').next().unwrap_or("");
+    text.len() <= 1024
+        && is_capability_path(&format!("/stream/{token}"))
+        && Some(token_hash(token).as_str()) == hash
+}
+
+/// Why a published title is not playable yet, in words for the person waiting.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Problem {
     /// Jellyfin works, but does not list the movie.
@@ -418,11 +456,16 @@ pub(crate) enum Problem {
     TorBox,
 }
 impl Problem {
-    pub(crate) fn message(&self) -> String {
+    pub(crate) fn message(&self, show: bool) -> String {
+        let (what, library, path) = if show {
+            ("season", "Shows", "REQUEST_JELLYFIN_SHOWS_PATH")
+        } else {
+            ("movie", "Movies", "REQUEST_JELLYFIN_MOVIES_PATH")
+        };
         match self {
             Self::NotListed => format!(
-                "Jellyfin hasn't added this movie. In Jellyfin, check that the Movies library includes {}, then scan it.",
-                std::env::var("REQUEST_JELLYFIN_MOVIES_PATH").unwrap_or_default()
+                "Jellyfin hasn't added this {what}. In Jellyfin, check that the {library} library includes {}, then scan it.",
+                std::env::var(path).unwrap_or_default()
             ),
             Self::Jellyfin => "Jellyfin didn't answer Request. Check that it's running and that its API key still works.".into(),
             Self::File => "Request's file for Jellyfin is missing or can't be read. Check the streams folder.".into(),
@@ -468,7 +511,7 @@ pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Value, Option<Prob
     let problem = if !intact {
         Some(Problem::File)
     } else {
-        let jellyfin = Jellyfin::new(&movies)?;
+        let jellyfin = Jellyfin::movies()?;
         match jellyfin.find(&local, &movies).await {
             Ok(Some(found)) => {
                 let transfer = entry["transfer_id"].as_i64().ok_or(DB)?;
@@ -480,16 +523,7 @@ pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Value, Option<Prob
                     Err(_) => Some(Problem::TorBox),
                 }
             }
-            Ok(None) => {
-                let age = scans().get(&id).map(Instant::elapsed);
-                // Ask once more when the last scan is old or was before a restart.
-                if age.is_none_or(|a| a > Duration::from_secs(600)) {
-                    scanned(id);
-                    jellyfin.refresh().await.err().map(|_| Problem::Jellyfin)
-                } else {
-                    (age > Some(Duration::from_secs(240))).then_some(Problem::NotListed)
-                }
-            }
+            Ok(None) => waiting(&jellyfin, (false, id)).await,
             Err(_) => Some(Problem::Jellyfin),
         }
     };
@@ -515,9 +549,9 @@ pub(crate) async fn refresh(
     if entry["state"] == "failed" {
         return Err(StatusCode::CONFLICT);
     }
-    let root = root("REQUEST_STREAM_MOVIES_DIR")?;
-    Jellyfin::new(&root)?.refresh().await?;
-    scanned(id);
+    root("REQUEST_STREAM_MOVIES_DIR")?;
+    Jellyfin::movies()?.refresh().await?;
+    scanned((false, id));
     status(State(db), RoutePath(id)).await
 }
 pub(crate) async fn playback(
@@ -532,7 +566,10 @@ pub(crate) async fn playback(
     }
     let record: Option<(i64, i64, i64)> = sqlx::query_as(
         "SELECT id,transfer_id,file_id FROM stream_movies
-         WHERE token_hash=? AND state IN ('preparing','available','repairing')",
+         WHERE token_hash=?1 AND state IN ('preparing','available','repairing')
+         UNION ALL SELECT s.id,s.transfer_id,e.file_id FROM stream_episodes e
+         JOIN stream_seasons s ON s.id=e.season_id
+         WHERE e.token_hash=?1 AND s.state IN ('preparing','available','repairing')",
     )
     .bind(token_hash(&token))
     .fetch_optional(&db)
@@ -543,7 +580,7 @@ pub(crate) async fn playback(
         Ok(answer) => Ok(answer),
         Err(error) => {
             eprintln!(
-                "Jellyfin asked for movie {id}, but TorBox didn't supply it (HTTP {}).",
+                "Jellyfin asked for title {id}, but TorBox didn't supply it (HTTP {}).",
                 error.as_u16()
             );
             Err(
@@ -577,35 +614,33 @@ pub(crate) async fn remove(
     }
     let dir = root("REQUEST_STREAM_MOVIES_DIR")?;
     let path = PathBuf::from(file_path);
-    let parent = path.parent().ok_or(StatusCode::CONFLICT)?;
-    let parent_meta = parent
-        .symlink_metadata()
-        .map_err(|_| StatusCode::CONFLICT)?;
-    let file_meta = path.symlink_metadata().map_err(|_| StatusCode::CONFLICT)?;
-    if parent.parent() != Some(dir.as_path())
-        || !parent_meta.is_dir()
-        || parent_meta.file_type().is_symlink()
-        || parent.canonicalize().ok().as_deref() != Some(parent)
-        || !file_meta.is_file()
-        || file_meta.file_type().is_symlink()
-    {
-        return Err(StatusCode::CONFLICT);
+    // Someone may have cleaned up by hand. Then only the record is left to close.
+    if path.symlink_metadata().is_ok() {
+        let parent = path.parent().ok_or(StatusCode::CONFLICT)?;
+        let parent_meta = parent
+            .symlink_metadata()
+            .map_err(|_| StatusCode::CONFLICT)?;
+        let file_meta = path.symlink_metadata().map_err(|_| StatusCode::CONFLICT)?;
+        if parent.parent() != Some(dir.as_path())
+            || !parent_meta.is_dir()
+            || parent_meta.file_type().is_symlink()
+            || parent.canonicalize().ok().as_deref() != Some(parent)
+            || !file_meta.is_file()
+            || file_meta.file_type().is_symlink()
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        if !owns(&path, Some(&hash)) {
+            return Err(StatusCode::CONFLICT);
+        }
+        fs::remove_file(&path).map_err(|_| DB)?;
+        // Only remove our own, newly created empty directory. Never touch siblings.
+        let _ = fs::remove_dir(parent);
     }
-    let strm = fs::read_to_string(&path).map_err(|_| StatusCode::CONFLICT)?;
-    if strm.len() > 1024 {
-        return Err(StatusCode::CONFLICT);
-    }
-    let token = strm.trim().rsplit('/').next().ok_or(StatusCode::CONFLICT)?;
-    if !is_capability_path(&format!("/stream/{token}")) || token_hash(token) != hash {
-        return Err(StatusCode::CONFLICT);
-    }
-    fs::remove_file(&path).map_err(|_| DB)?;
-    // Only remove our own, newly created empty directory. Never touch siblings.
-    let _ = fs::remove_dir(parent);
     sqlx::query("UPDATE stream_movies SET state='removed',token_hash=NULL,jellyfin_item_id=NULL,updated_at=unixepoch() WHERE id=?")
         .bind(id).execute(&db).await.map_err(|_| DB)?;
     // A failed scan does not undo the safe removal.
-    if let Ok(jellyfin) = Jellyfin::new(&dir) {
+    if let Ok(jellyfin) = Jellyfin::movies() {
         let _ = jellyfin.refresh().await;
     }
     Ok(StatusCode::NO_CONTENT)

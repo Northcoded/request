@@ -3,9 +3,10 @@
   import TitleScores from './TitleScores.svelte';
   import TitleCast from './TitleCast.svelte';
   import Trailer from './Trailer.svelte';
+  import Seasons from './Seasons.svelte';
   import { canDetail, loadInfo, loadScores, runtime, type Info, type Scores } from './titles';
-  import { onMount, tick } from 'svelte';
-  import { AudioLines, ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Library, Download, Play } from 'lucide-svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { AudioLines, ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Library, Download, Play, Trash2 } from 'lucide-svelte';
   import { appFetch } from './session';
   import './cinema.css';
 
@@ -13,8 +14,8 @@
   type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book};
   type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
   type Shelf = {name:string;items:Item[];note?:string;wide?:boolean};
-  let {books,picks,modern,leave,streaming,movieRequests,problem}:{
-    books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number)=>void;streaming:boolean;movieRequests:boolean;problem:string
+  let {books,picks,modern,leave,streaming,movieRequests,showRequests=false,problem}:{
+    books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number)=>void;streaming:boolean;movieRequests:boolean;showRequests?:boolean;problem:string
   }=$props();
   const tabs=['Home','Movies','TV Shows','Audiobooks','Video Store'];
   let tab=$state('Home'), query=$state(''), showSearch=$state(false), focused=$state<Item>(), input=$state<HTMLInputElement>();
@@ -263,59 +264,102 @@
       shade=Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3)).map(x=>Math.round(x*.39)).join(',');
     }catch{shade='22, 19, 24'}
   }
-  type Progress = {busy:boolean; message:string; link?:string; choice?:Choice; next?:Choice; notes?:string[]; replaceable?:boolean};
+  type Progress = {cleared?:boolean; busy:boolean; message:string; link?:string; choice?:Choice; next?:Choice; notes?:string[]; replaceable?:boolean};
   let requests=$state<Record<string,Progress>>({});
   const messages:Record<number,string>={
     400:'Check the title and release year.',
-    403:'Movie requests are disabled.',
+    403:'Requests are disabled.',
     404:'No matching cached copy found. Try again later.',
     409:'This request needs attention. Check the existing transfer in Settings.',
     422:'No single full-length match could be confirmed. Review the files in Settings.',
-    423:'Another movie is being checked. Try again shortly.',
+    423:'Another title is being checked. Try again shortly.',
     429:'The provider is busy. Try again later.',
     503:'Check your movie sources, Jellyfin and streaming paths.'
   };
+  // What Request itself put in Jellyfin, so it can also clear it out again.
+  type Watching = {kind:'movie'|'season';id:number;title:string;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null};
+  let watching=$state.raw<Watching[]>([]), season=$state(1);
+  const movieKey=(t:string)=>t.replace(/[^a-z0-9]/gi,'').toLowerCase();
+  async function loadWatching(){
+    try{const r=await appFetch('/api/v1/watching',{signal:AbortSignal.timeout(12000)});if(r.ok)watching=await r.json()}catch{/* The buttons return with the next request. */}
+  }
+  $effect(()=>{if(movieRequests)void loadWatching()});
+  const seasonal=(i:Item)=>showRequests&&i.kind==='tv'&&!!subject&&!!info?.season_list?.length;
+  const requestKey=(i:Item)=>seasonal(i)?i.id+':'+season:i.id;
+  const mine=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='season'&&w.tmdb===i.tmdb&&w.season===season)
+    :i.kind==='movie'?watching.find(w=>w.kind==='movie'&&w.year===i.year&&w.key===movieKey(i.title)):undefined;
+  const readySeasons=$derived(watching.filter(w=>w.kind==='season'&&w.tmdb===focused?.tmdb&&w.state==='available').map(w=>w.season??0));
+  // Open on the season being watched, or else the first one.
+  $effect(()=>{
+    const list=info?.season_list;
+    if(list?.length)untrack(()=>{season=readySeasons[0]??list[0].season});
+  });
+  let clearing=$state(false);
+  async function done(i:Item,w:Watching){
+    if(clearing)return;
+    clearing=true;
+    const key=requestKey(i);
+    let message='The connection was interrupted. Check again.';
+    try{
+      const r=await appFetch('/api/v1/watching/'+w.kind+'/'+w.id+'/done',{method:'POST',signal:AbortSignal.timeout(60000)});
+      const answer=await r.json().catch(()=>null);
+      message=answer?.message||(r.status===423?messages[423]:'Nothing was removed. Try again shortly.');
+      if(r.ok){
+        watching=watching.filter(x=>x!==w);
+        if(w.kind==='movie'){
+          const gone=(x:{link?:string})=>!!x.link&&(x.link===w.link||x.link===i.link);
+          library=library.filter(x=>!gone(x));
+          jellyLinks=new Map([...jellyLinks].filter(([,link])=>!gone({link})));
+          if(focused)focused={...focused,link:undefined};
+        }
+      }
+    }catch{/* The message already says so. */}
+    requests[key]={busy:false,message,cleared:!watching.includes(w)};
+    clearing=false;
+  }
   const details=(r:{choice?:Choice;notes?:string[];replaceable?:boolean})=>({choice:r.choice,notes:r.notes,replaceable:!!r.replaceable});
   let mounted=true;
   onMount(()=>()=>{mounted=false});
   async function requestMovie(i:Item,next=false){
-    if(requests[i.id]?.busy)return;
-    const data={title:i.title,year:i.year,tmdb:i.tmdb?Number(i.tmdb):null};
-    requests[i.id]={busy:true,message:next?'Finding another copy…':'Checking Jellyfin and cached copies…'};
+    const show=seasonal(i), key=requestKey(i), what=show?'season':'movie';
+    if(requests[key]?.busy)return;
+    const data=show?{tmdb:Number(i.tmdb),season}:{title:i.title,year:i.year,tmdb:i.tmdb?Number(i.tmdb):null};
+    requests[key]={busy:true,message:next?'Finding another copy…':'Checking Jellyfin and cached copies…'};
     try{
       let turns=9;
       for(let attempt=0;attempt<turns&&mounted;attempt++){
-        const response=await appFetch('/api/v1/movies/request',{
+        const response=await appFetch(show?'/api/v1/shows/request':'/api/v1/movies/request',{
           method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({...data,poll:attempt>0,...(next&&attempt===0?{next:true}:{})}),signal:AbortSignal.timeout(120000)
         });
         if(!response.ok){
           const why=await response.json().catch(()=>null);
-          requests[i.id]={busy:false,message:why?.message||messages[response.status]||'A provider could not be reached. Check again later.',
+          requests[key]={busy:false,message:why?.message||messages[response.status]||'A provider could not be reached. Check again later.',
             next:why?.next??undefined,replaceable:!!why?.replaceable};
           return;
         }
         const result=await response.json();
         if(result.state==='available'&&/^https?:\/\//i.test(result.link)){
-          requests[i.id]={busy:false,link:result.link,...details(result),message:result.verified
-            ?'Jellyfin returned video data.':'In Jellyfin. Playback could not be verified.'};
+          requests[key]={busy:false,link:result.link,...details(result),message:result.verified
+            ?(result.total?'All '+result.total+' files are ready. The first one returned video data.':'Jellyfin returned video data.'):'In Jellyfin. Playback could not be verified.'};
+          void loadWatching();
           return;
         }
         if(!['scanning','waiting'].includes(result.state))throw new Error();
-        Object.assign(requests[i.id],details(result),{replaceable:false});
+        Object.assign(requests[key],details(result),{replaceable:false});
         const usenet=result.choice?.via==='usenet';
         // A Usenet download can take several minutes. Keep watching for up to about 15.
         if(usenet)turns=90;
         // A big Jellyfin library can take a few minutes to scan.
         else if(result.state==='scanning')turns=36;
-        requests[i.id].message=result.state==='scanning'?'Waiting for Jellyfin to index the movie…'
+        requests[key].message=result.state==='scanning'?(result.listed>0?'Jellyfin has added '+result.listed+' of '+result.total+' episodes…':'Waiting for Jellyfin to index the '+what+'…')
           :usenet?'TorBox is downloading it from Usenet'+(result.progress>0?' · '+Math.floor(result.progress*100)+'%':'…')
-          :'Waiting for TorBox to prepare the movie…';
+          :'Waiting for TorBox to prepare the '+what+'…';
         await new Promise(resolve=>setTimeout(resolve,Math.min(10000,2500*(attempt+1))));
       }
-      requests[i.id]={...requests[i.id],busy:false,replaceable:true,message:'Still processing. Check again in a moment.'};
+      requests[key]={...requests[key],busy:false,replaceable:true,message:'Still processing. Check again in a moment.'};
     }catch{
-      requests[i.id]={busy:false,message:'The connection was interrupted. Check the request again.'};
+      requests[key]={busy:false,message:'The connection was interrupted. Check the request again.'};
     }
   }
   function goSearch(){showSearch=true;void tick().then(()=>input?.focus())}
@@ -374,17 +418,31 @@
           {:else}<b>{[i.book?.author||i.author,i.year,i.minutes?i.minutes+' min':'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>{/if}
           {#if i.overview}<p class:cut={!focused}>{i.overview}</p>{/if}
           {#if subject}<p class="fnmakers">{#if info?.makers.length}{i.kind==='tv'?'Created by':'Directed by'} <strong>{info.makers.join(', ')}</strong>{/if}{#if scores?.awards}<span>{scores.awards}</span>{/if}</p>{/if}
+          {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
+          {@const w=mine(i)}
+          {@const asked=requests[requestKey(i)]}
           <div class="fnactions">
-            {#if i.link&&/^https?:\/\//i.test(i.link)}
+            {#if seasonal(i)}
+              {@const link=w?.state==='available'?w.link:asked?.link}
+              {@const open=info?.season_list?.find(s=>s.season===season)?.finished===false}
+              {#if link&&/^https?:\/\//i.test(link)}
+                <a class="fnaction" href={link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open season {season}</a>
+              {:else}
+                <button class="fnaction" disabled={asked?.busy||open} onclick={()=>requestMovie(i)}>
+                  {asked?.busy?'Checking…':open?'Still airing':(asked&&!asked.cleared)||w?'Check again':'Request season '+season}
+                </button>
+                {#if i.link&&/^https?:\/\//i.test(i.link)}<a class="fnoutline" href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin</a>{/if}
+              {/if}
+            {:else if i.link&&/^https?:\/\//i.test(i.link)}
               <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open in {i.book?'Audiobookshelf':'Jellyfin'}</a>
             {:else if i.kind==='book'}
               <button class="fnaction" onclick={()=>leave('Browse',i.title)}>Find audiobook</button>
             {:else if movieRequests&&i.kind==='movie'&&i.year}
-              {#if requests[i.id]?.link}
-                <a class="fnaction" href={requests[i.id].link} target="_blank" rel="noreferrer"><Play size={16}/> Open in Jellyfin</a>
+              {#if asked?.link}
+                <a class="fnaction" href={asked.link} target="_blank" rel="noreferrer"><Play size={16}/> Open in Jellyfin</a>
               {:else}
-                <button class="fnaction" disabled={requests[i.id]?.busy} onclick={()=>requestMovie(i)}>
-                  {requests[i.id]?.busy?'Checking…':requests[i.id]?'Check again':'Request movie'}
+                <button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i)}>
+                  {asked?.busy?'Checking…':asked&&!asked.cleared?'Check again':'Request movie'}
                 </button>
               {/if}
               {#if !focused}<button class="fnoutline" onclick={()=>detail(i)}>View details</button>{/if}
@@ -393,16 +451,19 @@
             {:else if streaming&&i.kind==='movie'}
               <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
             {/if}
+            {#if w&&!asked?.busy&&focused}
+              <button class="fnoutline" disabled={clearing} onclick={()=>done(i,w)}><Trash2 size={16}/> {clearing?'Removing…':'Done watching'}</button>
+            {/if}
             {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled>Trailer</button>{/if}
             {#if i.kind!=='book'}
               {@const kept=keys(i).some(k=>saved[k])}
               <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check size={17}/> Saved{:else}<Plus size={17}/> My list{/if}</button>
             {/if}
           </div>
-          {#if requests[i.id]}
-            <p role="status">{requests[i.id].message}</p>
-            <ReleaseChoice choice={requests[i.id].choice} next={requests[i.id].next} notes={requests[i.id].notes}
-              replaceable={requests[i.id].replaceable} busy={requests[i.id].busy} ontry={()=>requestMovie(i,true)}/>
+          {#if asked}
+            <p role="status">{asked.message}</p>
+            <ReleaseChoice choice={asked.choice} next={asked.next} notes={asked.notes}
+              replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
           {/if}
         {:else}
           <small>Request · {tab}</small>

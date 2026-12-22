@@ -30,7 +30,7 @@ If TorBox refuses because of the plan, Request says so and leaves Usenet alone f
 
 - TorBox allows 60 new Usenet downloads an hour.
 - If TorBox's answer to a new download is lost, Request cannot look it up the way it can for torrents. It asks before trying another copy.
-- TV is not included yet.
+- A TV season can take much longer than a movie. The page watches for about 15 minutes. Check again later.
 
 ## Verify
 
