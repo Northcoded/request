@@ -265,9 +265,38 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         ui.locator(".people .fntile").first.click()
         ui.locator(".person").get_by_text("Early work").first.wait_for()
         ui.locator(".fntile").filter(has_text="Related fixture").first.click()
-        assert ui.locator("h1").inner_text()=="Related fixture"
+        ui.locator("h1").filter(has_text="Related fixture").wait_for()
         click("Friday special")
-        assert ui.locator("h1").inner_text()=="Friday special"
+        ui.locator("h1").filter(has_text="Friday special").wait_for()
+        # The browser's own Back and Forward follow the same path, and Back returns to the same spot.
+        page.go_forward()
+        ui.locator("h1").filter(has_text="Related fixture").wait_for()
+        page.go_back()
+        ui.locator("h1").filter(has_text="Friday special").wait_for()
+        click("Movies")
+        ui.get_by_role("heading", name="Movies to explore").wait_for()
+        page.wait_for_function("!document.documentElement.dataset.move")
+        tile = ui.locator(".fnrail[data-row='Movies to explore'] .fntile").first
+        tile.scroll_into_view_if_needed()
+        page.evaluate("scrollBy({top:60,behavior:'instant'})")
+        spot = page.evaluate("Math.round(scrollY)")
+        name = tile.locator("strong").inner_text()
+        assert spot > 0
+        tile.click()
+        ui.locator(".fnback").wait_for()
+        ui.locator("h1").filter(has_text=name).wait_for()
+        page.wait_for_function("scrollY===0")
+        page.go_back()
+        page.wait_for_function("y=>Math.abs(scrollY-y)<3", arg=spot)
+        ui.locator(".fnrail[data-row='Movies to explore'] .fntile").first.click()
+        # Back closes a book without leaving the page behind it.
+        click("Audiobooks")
+        ui.locator(".fntile").filter(has_text="Modern fixture").first.click()
+        page.locator("dialog.bookpage").get_by_role("heading", name="Modern fixture").wait_for()
+        page.go_back()
+        page.locator("dialog.bookpage").wait_for(state="hidden")
+        ui.get_by_role("heading", name="New this year").wait_for()
+        page.wait_for_function("!document.documentElement.dataset.move")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         # Settings shows each indexer without a key, and can run a test search.
         page.route("**/api/v1/prowlarr", lambda r:r.fulfill(json=dict(configured=True,connected=True,message="",version="2.1",

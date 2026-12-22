@@ -1,3 +1,8 @@
+<script module lang="ts">
+  type Kept = {tab:string;focused?:unknown;trail:unknown[];query:string;showSearch:boolean;y:number;rails:Record<string,number>};
+  // Each place the person has been, by its number in the browser's history. Survives a visit to the audiobook side.
+  const views:Kept[]=[];
+</script>
 <script lang="ts">
   import ReleaseChoice, {type Choice} from './ReleaseChoice.svelte';
   import TitleScores from './TitleScores.svelte';
@@ -12,16 +17,20 @@
   import { onMount, tick, untrack } from 'svelte';
   import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass } from 'lucide-svelte';
   import { appFetch } from './session';
+  import { along, arrive, picture, scene } from './motion';
   import './cinema.css';
+  import './motion.css';
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
   type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book};
   type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
   type Shelf = {name:string;items:Item[];note?:string;wide?:boolean};
-  let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,problem}:{
+  let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,problem,returning=false}:{
+    returning?:boolean;
     start?:string;searching?:boolean;openBook:(id:string,title:string,author:string,year?:number,cover?:number)=>void;books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number,from?:string)=>void;streaming:boolean;movieRequests:boolean;showRequests?:boolean;problem:string
   }=$props();
-  let tab=$state(untrack(()=>start)), query=$state(''), showSearch=$state(untrack(()=>lookingFor)), focused=$state<Item>(), input=$state<HTMLInputElement>();
+  const kept=untrack(()=>returning?views[window.history.state?.at]:undefined);
+  let tab=$state(kept?.tab??untrack(()=>start)), query=$state(kept?.query??''), showSearch=$state(kept?.showSearch??untrack(()=>lookingFor)), focused=$state.raw<Item|undefined>(kept?.focused as Item|undefined), input=$state<HTMLInputElement>();
   let loading=$state(true), searching=$state(false), warning=$state(''), persisted=$state(true);
   let results=$state.raw<Item[]>([]), library=$state.raw<Item[]>([]), local=$state.raw<Item[]>([]);
   let online=$state.raw<Record<string,Item[]>>({}), saved=$state<Record<string,Item>>({});
@@ -102,7 +111,7 @@
     ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim())).map(enrich)
   ],120):[]);
   // The page shows at once with what is already known. The rest lands in space kept for it.
-  let info=$state.raw<Info>(), scores=$state.raw<Scores>(), detailing=$state(false), trail=$state.raw<Item[]>([]);
+  let info=$state.raw<Info>(), scores=$state.raw<Scores>(), detailing=$state(false), trail=$state.raw<Item[]>((kept?.trail??[]) as Item[]);
   const subject=$derived(focused&&canDetail(focused)?focused.kind+'/'+focused.tmdb:'');
   $effect(()=>{
     const key=subject;
@@ -125,6 +134,7 @@
   function prepare(i:Item){
     clearTimeout(ahead);
     if(canDetail(i))ahead=setTimeout(()=>void loadInfo(i).catch(()=>{}),140);
+    if(i.kind!=='book')void picture(enrich(i).backdrop||enrich(i).poster,true,0);
   }
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   const pool=$derived(reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
@@ -210,26 +220,84 @@
     await Promise.all([firstPage,discover(),get<Item[]>('local').then(v=>{if(Array.isArray(v))local=v}).catch(e=>{if(String(e)!=='Error: 404')warning='Could not read the local catalogue.'})]);
     loading=false;
   }
-  const leave=(to:string,title?:string,year?:number)=>leaveFor(to,title,year,tab);
+  const leave=(to:string,title?:string,year?:number)=>{keep();leaveFor(to,title,year,tab)};
+  // Where the person is, was, and how far they had scrolled, so Back returns to exactly there.
+  let at=0, screen=$state<HTMLElement>(), pressed:HTMLElement|undefined;
+  const rails=()=>[...(screen?.querySelectorAll<HTMLElement>('.fnrail[data-row]')??[])];
+  const here=():Kept=>({tab,focused,trail,query,showSearch,y:window.scrollY,
+    rails:Object.fromEntries(rails().filter(r=>r.scrollLeft>0).map(r=>[r.dataset.row!,r.scrollLeft]))});
+  function keep(){views[at]=here()}
+  function step(){
+    keep();
+    at=views.length;views.push({tab,trail:[],query:'',showSearch:false,y:0,rails:{}});
+    window.history.pushState({at},'');
+  }
+  function settle(v:Kept){
+    for(const r of rails())r.scrollTo({left:v.rails[r.dataset.row!]??0,behavior:'instant'});
+    window.scrollTo({top:v.y,behavior:'instant'});
+  }
+  const banner=()=>screen?.querySelector<HTMLElement>('.fnhero.full .fnscene');
+  const top=()=>window.scrollTo({top:0,behavior:'instant'});
   function switchTo(name:string){
-    tab=name;focused=undefined;trail=[];showSearch=false;query='';window.scrollTo(0,0);
+    if(name===tab&&!focused&&!query&&!showSearch){window.scrollTo({top:0,behavior:'smooth'});return}
+    const move=name===tab?'out':along(tab,name);
+    step();
+    void scene(move,()=>{tab=name;focused=undefined;trail=[];showSearch=false;query='';top()});
   }
   function back(){
-    const last=trail.at(-1);
-    if(!last){switchTo(tab);return}
-    trail=trail.slice(0,-1);focused=undefined;
-    const rest=trail;detail(last);trail=rest;
+    if(at>0&&views[at-1])window.history.back();
+    else switchTo(tab);
   }
-  function detail(i:Item){
+  function returnTo(e:PopStateEvent){
+    const next=e.state?.at, v=views[next];
+    if(!v||next===at)return;
+    keep();
+    const left=focused, move=next<at?(left?'out':along(tab,v.tab)):v.focused?'in':along(tab,v.tab);
+    at=next;
+    const tile=()=>left?[...(screen?.querySelectorAll<HTMLElement>('.fntile')??[])].find(t=>{
+      const box=t.getBoundingClientRect();
+      return t.dataset.id===left.id&&box.bottom>0&&box.top<innerHeight&&box.right>0&&box.left<innerWidth;
+    }):undefined;
+    void scene(move,()=>{
+      tab=v.tab;focused=v.focused as Item|undefined;trail=v.trail as Item[];query=v.query;showSearch=v.showSearch;
+    },left?banner:undefined,()=>{
+      settle(v);
+      const t=tile();t?.focus({preventScroll:true});
+      return v.focused?banner():t?.querySelector<HTMLElement>('.fnart');
+    },(e as PopStateEvent&{hasUAVisualTransition?:boolean}).hasUAVisualTransition).then(()=>settle(v));
+  }
+  onMount(()=>{
+    window.history.scrollRestoration='manual';
+    if(kept)at=window.history.state.at;
+    else{at=views.length;views.push(here());window.history.replaceState({at},'')}
+    const press=(e:Event)=>{pressed=(e.target as HTMLElement).closest<HTMLElement>('.fntile')??undefined};
+    const el=screen;
+    el?.addEventListener('click',press,true);
+    window.addEventListener('popstate',returnTo);
+    return ()=>{el?.removeEventListener('click',press,true);window.removeEventListener('popstate',returnTo)};
+  });
+  // Coming back from the audiobook side, the shelves have to load before there is anywhere to scroll to.
+  $effect(()=>{if(!loading&&kept)void tick().then(()=>{if(window.scrollY<9)settle(kept)})});
+  async function detail(i:Item){
     if(i.kind==='book'){
       const cover=/\/b\/id\/(\d+)-/.exec(i.poster??'')?.[1];
       openBook(i.id,i.title,i.book?.author||i.author||'',i.year,cover?Number(cover):undefined);
       return;
     }
-    if(focused&&focused.id!==i.id)trail=[...trail,focused].slice(-20);
-    focused=i;showSearch=false;query='';window.scrollTo(0,0);
-    void tick().then(()=>document.getElementById('friday-title')?.focus());
+    const tile=pressed?.querySelector<HTMLElement>('.fnart');
+    pressed=undefined;
+    const full=enrich(i), mine=++opening;
+    const img=await picture(full.backdrop||full.poster,true);
+    if(mine!==opening||!mounted)return;
+    const path=focused&&focused.id!==i.id?[...trail,focused].slice(-20):trail;
+    step();
+    await scene('in',()=>{
+      if(img)tint(img);
+      trail=path;focused=i;showSearch=false;query='';top();
+    },()=>tile?.isConnected?tile:undefined,banner);
+    document.getElementById('friday-title')?.focus({preventScroll:true});
   }
+  let opening=0;
   function toggle(i:Item){
     const found=keys(i).find(k=>saved[k]);
     if(found) {
@@ -428,7 +496,7 @@
   function goSearch(){showSearch=true;void tick().then(()=>input?.focus())}
   function move(el:HTMLElement,n:number){const rail=el.parentElement?.nextElementSibling;rail?.scrollBy({left:n*rail.clientWidth*.83})}
 </script>
-<div class="fn" class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!!subject&&!query.trim()} style="--tone:{shade}">
+<div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!!subject&&!query.trim()} style="--tone:{shade}">
   <TopBar current={tab} go={switchTo} search={goSearch} {leave}/>
   {#if showSearch}
     <div class="fnsearch"><Search/><input bind:this={input} bind:value={query} maxlength="120" aria-label="Find a title" placeholder="Movies, series and books" onkeydown={e=>{if(e.key==='Escape'){showSearch=false;query=''}}}/>
@@ -450,7 +518,7 @@
         <img class="fnscene" src="/friday-night.webp" alt=""/>
       {:else if i.backdrop||i.poster}
         {#key i.id}
-          <img class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>{if(i.kind!=="book")tint(e.currentTarget as HTMLImageElement)}} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
+          <img use:arrive class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>{if(i.kind!=="book")tint(e.currentTarget as HTMLImageElement)}} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
         {/key}
       {/if}
       <div class="fncopy">
@@ -520,6 +588,7 @@
           </div>
           {#if asked}
             <p role="status">{asked.message}</p>
+            {#if asked.busy}<span class="fnwork" aria-hidden="true"></span>{/if}
             {#if asked.busy&&asked.choice&&$push==='on'}<p class="fnbell"><BellRing size={16}/> You can close Request. You’ll get a notification.</p>
             {:else if ((asked.busy&&asked.choice)||(asked.cleared&&seasonal(i)&&finale(i)))&&$push==='off'}<button class="fnoutline" onclick={()=>turnOn()}><BellRing size={16}/> Notify me when it’s ready</button>{/if}
             <ReleaseChoice choice={asked.choice} next={asked.next} notes={asked.notes}
@@ -552,12 +621,12 @@
         <button aria-label={'Previous '+row.name} onclick={e=>move(e.currentTarget,-1)}><ChevronLeft/></button>
         <button aria-label={'Next '+row.name} onclick={e=>move(e.currentTarget,1)}><ChevronRight/></button>
       </div>
-      <div class="fnrail" class:land={row.wide} class:gridresults={!!query.trim()}>
+      <div class="fnrail" data-row={row.name} class:land={row.wide} class:gridresults={!!query.trim()}>
         {#each row.items as card}
           {@const src=row.wide?card.backdrop||card.poster:card.poster}
-          <button class="fntile" onclick={()=>detail(card)} onpointerenter={()=>prepare(card)} onpointerleave={()=>clearTimeout(ahead)} onfocus={()=>prepare(card)}>
+          <button class="fntile" data-id={card.id} onclick={()=>detail(card)} onpointerenter={()=>prepare(card)} onpointerleave={()=>clearTimeout(ahead)} onfocus={()=>prepare(card)}>
             <span class="fnart">{card.title}
-              {#if src}{#key src}<img src={src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/key}{/if}
+              {#if src}{#key src}<img use:arrive src={src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/key}{/if}
               {#if card.book?.progress&&!card.book.finished}<span class="fnprogress" style="width:{card.book.progress*100}%"></span>{/if}
             </span>
             <strong>{card.title}</strong>
@@ -567,6 +636,12 @@
       </div>
     </div>
   {/each}
+  {#if loading&&!shelves.length&&!focused&&!query.trim()&&!['Settings','My list'].includes(tab)}
+    {#each [0,1] as n (n)}<div class="fnrow fnblank" aria-hidden="true">
+      <div class="fnheading"><i></i></div>
+      <div class="fnrail">{#each {length:9} as _,k (k)}<span class="fntile"><span class="fnart" style="animation-delay:{k*90}ms"></span></span>{/each}</div>
+    </div>{/each}
+  {/if}
   {#if more&&tab!=='Settings'&&!reading&&!focused&&!query.trim()}<div class="fninfo"><button disabled={paging} onclick={nextPage}>Load more from Jellyfin</button></div>{/if}
   {#if hasTmdb}<div class="fncredit"><img width="86" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" referrerpolicy="no-referrer"/> This product uses the TMDB API but is not endorsed or certified by TMDB.</div>{/if}
 </div>
