@@ -168,8 +168,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         click("Open audiobook settings")
         page.locator("main").wait_for()
         page.go_back()
-        ui.wait_for()
-        assert page.url.startswith(base) and not page.locator("main").is_visible()
+        page.locator("main").wait_for(state="hidden")
+        assert page.url.startswith(base)
         page.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True,"movie_requests":True}))
         calls=[]
         def movie(route):
