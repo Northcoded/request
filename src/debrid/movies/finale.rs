@@ -1,0 +1,175 @@
+//! "Tell me when the season's done." Waits for the last episode, then requests the whole season.
+use super::*;
+use crate::push::{self, To};
+use axum::http::HeaderMap;
+
+/// Looking for a finished season costs one search on every indexer, so twice a day is plenty.
+const AGAIN: i64 = 12 * 3600;
+/// After the finale, how long to keep looking for a full season.
+const PATIENCE: i64 = 30 * 86400;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Wait {
+    tmdb: i64,
+    season: u32,
+}
+
+pub(crate) async fn add(
+    State(db): State<SqlitePool>,
+    headers: HeaderMap,
+    Json(wait): Json<Wait>,
+) -> Result<Json<Value>, Refusal> {
+    if !shows::enabled() {
+        return Err(StatusCode::FORBIDDEN.into());
+    }
+    if wait.tmdb <= 0 || !(1..=100).contains(&wait.season) {
+        return Err(StatusCode::BAD_REQUEST.into());
+    }
+    let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM finales")
+        .fetch_one(&db)
+        .await
+        .map_err(|_| DB)?;
+    if waiting >= 100 {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "That's 100 seasons already. Let one go first.",
+        ));
+    }
+    let card = crate::titles::card("tv", wait.tmdb as u64).await;
+    let Some(name) = card["title"].as_str() else {
+        return Err(refuse(
+            UPSTREAM,
+            "TMDB can't be reached right now. Try again shortly.",
+        ));
+    };
+    sqlx::query(
+        "INSERT INTO finales(tmdb,season,name,poster,backdrop,device) VALUES(?,?,?,?,?,?)
+         ON CONFLICT(tmdb,season) DO UPDATE SET device=coalesce(excluded.device,device)",
+    )
+    .bind(wait.tmdb)
+    .bind(wait.season)
+    .bind(name)
+    .bind(card["poster"].as_str())
+    .bind(card["backdrop"].as_str())
+    .bind(push::device(&headers))
+    .execute(&db)
+    .await
+    .map_err(|_| DB)?;
+    Ok(Json(json!({"message":format!(
+        "Got it. Once the last episode of season {} is out, Request gets the whole season.", wait.season)})))
+}
+
+pub(super) async fn list(db: &SqlitePool) -> Result<Vec<Value>, StatusCode> {
+    type Row = (i64, i64, i64, String, Option<String>, Option<String>, bool);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id,tmdb,season,name,poster,backdrop,ended_at IS NOT NULL FROM finales ORDER BY name,season",
+    )
+    .fetch_all(db)
+    .await
+    .map_err(|_| DB)?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, tmdb, season, title, poster, backdrop, ended)| {
+            json!({"kind":"finale","id":id,"tmdb":tmdb.to_string(),"season":season,"title":title,
+                "poster":poster,"backdrop":backdrop,"state":if ended {"ended"} else {"airing"},"link":null})
+        })
+        .collect())
+}
+pub(super) async fn cancel(db: &SqlitePool, id: i64) -> Result<Json<Value>, Refusal> {
+    let gone = sqlx::query("DELETE FROM finales WHERE id=?")
+        .bind(id)
+        .execute(db)
+        .await
+        .map_err(|_| DB)?;
+    if gone.rows_affected() == 0 {
+        return Err(StatusCode::NOT_FOUND.into());
+    }
+    Ok(Json(
+        json!({"message":"Okay, Request won't wait for this one."}),
+    ))
+}
+
+type Due = (i64, i64, u32, String, Option<String>, Option<i64>);
+/// Looks at one season that is due. Called from the same loop that follows requests.
+pub(super) async fn check(db: &SqlitePool) {
+    if !shows::enabled() {
+        return;
+    }
+    let due: Option<Due> = sqlx::query_as(
+        "SELECT id,tmdb,season,name,device,unixepoch()-ended_at FROM finales WHERE next_at<=unixepoch()
+         ORDER BY next_at LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+    let Some((id, tmdb, season, name, device, ended)) = due else {
+        return;
+    };
+    // Written first, so a crash or a slow search can never turn into a tight loop.
+    later(db, id, AGAIN).await;
+    crate::titles::forget_season(tmdb, season);
+    match crate::titles::season(tmdb, season).await {
+        Err(crate::titles::AIRING) => return,
+        Err(_) => return later(db, id, 3600).await,
+        Ok(_) => (),
+    }
+    if ended.is_none() {
+        let _ = sqlx::query("UPDATE finales SET ended_at=unixepoch() WHERE id=?")
+            .bind(id)
+            .execute(db)
+            .await;
+    }
+    let answer = shows::request(
+        State(db.clone()),
+        Json(shows::Show::asked(tmdb, season, false)),
+    )
+    .await;
+    match &answer {
+        Ok(Json(v)) => {
+            let ready = v["state"] == "available";
+            let message = if ready {
+                Some(follow::season_ready(tmdb, season, &name, v).await)
+            } else {
+                // From here on it is an ordinary request that finishes by itself.
+                follow::hand_over(db, tmdb, season, &name, device.as_deref()).await;
+                None
+            };
+            if close(db, id).await
+                && let Some(message) = message
+            {
+                push::send(db, To::Asker(device.as_deref()), message).await;
+            }
+        }
+        Err(refusal) if follow::passing(refusal) => later(db, id, 1800).await,
+        // Nobody has put the full season together yet, or this copy was no good.
+        Err(_) if ended.is_none_or(|age| age < PATIENCE) => (),
+        Err(_) => {
+            if close(db, id).await {
+                let message = follow::season_trouble(
+                    tmdb,
+                    season,
+                    &name,
+                    "The season ended a month ago, but no full copy has turned up. Request stopped looking.",
+                )
+                .await;
+                push::send(db, To::Asker(device.as_deref()), message).await;
+            }
+        }
+    }
+}
+async fn later(db: &SqlitePool, id: i64, seconds: i64) {
+    let _ = sqlx::query("UPDATE finales SET next_at=unixepoch()+? WHERE id=?")
+        .bind(seconds)
+        .bind(id)
+        .execute(db)
+        .await;
+}
+async fn close(db: &SqlitePool, id: i64) -> bool {
+    sqlx::query("DELETE FROM finales WHERE id=?")
+        .bind(id)
+        .execute(db)
+        .await
+        .is_ok_and(|r| r.rows_affected() == 1)
+}

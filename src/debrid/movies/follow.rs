@@ -48,7 +48,7 @@ pub(crate) async fn show(
 }
 
 /// The outcome says nothing about the copy, only that this was a bad moment to ask.
-fn passing(refusal: &Refusal) -> bool {
+pub(super) fn passing(refusal: &Refusal) -> bool {
     matches!(refusal.status.as_u16(), 423 | 429 | 503 | 504)
 }
 
@@ -95,6 +95,40 @@ async fn note(db: &SqlitePool, subject: Subject, device: Option<String>, answer:
     }
 }
 
+fn season_body(tmdb: i64, season: u32) -> (String, Value) {
+    (
+        format!("tv:{tmdb}:{season}"),
+        json!({"tmdb":tmdb,"season":season,"poll":true}),
+    )
+}
+/// Follows a season that Request asked for by itself. Nobody has the page open.
+pub(super) async fn hand_over(
+    db: &SqlitePool,
+    tmdb: i64,
+    season: u32,
+    name: &str,
+    device: Option<&str>,
+) {
+    let (key, body) = season_body(tmdb, season);
+    let _ = sqlx::query(
+        "INSERT INTO follows(kind,subject,body,name,device,page_at) VALUES('tv',?,?,?,?,0)
+         ON CONFLICT(subject) DO UPDATE SET device=coalesce(excluded.device,device)",
+    )
+    .bind(key)
+    .bind(body.to_string())
+    .bind(name)
+    .bind(device)
+    .execute(db)
+    .await;
+}
+pub(super) async fn season_ready(tmdb: i64, season: u32, name: &str, answer: &Value) -> Value {
+    let (key, body) = season_body(tmdb, season);
+    ready_message(&key, &body, name, answer).await
+}
+pub(super) async fn season_trouble(tmdb: i64, season: u32, name: &str, why: &str) -> Value {
+    let (key, body) = season_body(tmdb, season);
+    trouble(&key, &body, name, why).await
+}
 fn address(body: &Value) -> String {
     let id = body["tmdb"].as_u64();
     match (id, body["season"].as_u64()) {
@@ -167,6 +201,7 @@ pub(crate) async fn run(db: SqlitePool) {
         if !super::enabled() {
             continue;
         }
+        finale::check(&db).await;
         // Often at first, then once a minute for a long Usenet download.
         let due: Vec<Follow> = sqlx::query_as(
             "SELECT id,kind,subject,body,name,device,misses,unixepoch()-created_at FROM follows

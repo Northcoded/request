@@ -298,6 +298,15 @@ fn season_list(data: &Value, today: &str) -> Vec<Value> {
 fn year_of(date: &Value) -> Option<i64> {
     date.as_str()?.get(..4)?.parse().ok()
 }
+/// Asks TMDB again the next time, instead of repeating what it said earlier.
+pub(crate) fn forget_season(id: i64, number: u32) {
+    CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&format!("season/{id}/{number}"));
+}
+pub(crate) const AIRING: &str =
+    "This season is still airing. Request it once the last episode is out.";
 /// Everything needed to find one season, or a plain reason why it cannot be requested.
 pub(crate) async fn season(
     id: i64,
@@ -338,12 +347,16 @@ fn season_of(
     if titles.is_empty() || rows.is_empty() {
         return Err("TMDB has no episode list for this season.");
     }
-    if !rows.iter().all(|e| {
-        e["air_date"]
-            .as_str()
-            .is_some_and(|d| !d.is_empty() && d <= today)
-    }) {
-        return Err("This season is still airing. Request it once the last episode is out.");
+    // TMDB may list only the episodes so far, so its next air date counts as well.
+    let more = show["next_episode_to_air"]["season_number"].as_u64() == Some(u64::from(number));
+    if more
+        || !rows.iter().all(|e| {
+            e["air_date"]
+                .as_str()
+                .is_some_and(|d| !d.is_empty() && d <= today)
+        })
+    {
+        return Err(AIRING);
     }
     let mut lengths: Vec<u64> = rows
         .iter()
@@ -652,6 +665,11 @@ mod tests {
             season_of(&show, &part, 2, "2026-12-22")
                 .unwrap_err()
                 .contains("still airing")
+        );
+        part["episodes"][1]["air_date"] = json!("2021-01-08");
+        assert_eq!(
+            season_of(&show, &part, 3, "2026-12-22").unwrap_err(),
+            AIRING
         );
         assert!(season_of(&show, &Value::Null, 2, "2026-12-22").is_err());
     }

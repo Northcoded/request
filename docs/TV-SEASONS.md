@@ -21,13 +21,19 @@ Movie streaming must already work, and `TMDB_READ_TOKEN` must be set. TV needs i
 
 ## How a season is chosen
 
-- TMDB supplies the episode list. A season that is still airing can't be requested yet.
+- TMDB supplies the episode list. A season that is still airing can be [asked for in advance](#get-it-when-its-finished).
 - A release must name the show and the season. Another country or start year in the title means another show. Packs of several seasons count too, but a pack of just this season goes first at the same quality.
 - The file list is read before anything is added. It must hold each episode as its own video, with no programs, password notes or archives. Releases without a file list are skipped. Usenet posts are checked after TorBox downloads them.
 - One missing episode in eight is allowed, because TMDB sometimes splits an episode that was released as one. The page names what is missing, and a complete copy always goes first.
 - After that, the order is the same as for movies.
 
 Episodes need `S01E02` or `1x02` in their names. Anime that only counts episodes from the start of the show won't match.
+
+## Get it when it's finished
+
+A season that is still on the air has **Get it when it's finished** instead of a request button. Request asks TMDB twice a day whether the last episode is out. It searches nothing until then. Afterwards it looks for the full season twice a day, adds it and sends a [notification](NOTIFICATIONS.md) to the device that asked. It stops looking 30 days after the finale and says so.
+
+Everything you're waiting for is at the top of the **TV Shows** tab.
 
 ## Done watching
 
@@ -39,6 +45,7 @@ The button appears on anything Request put in Jellyfin. It works at once, withou
 ## API
 
 - `POST /api/v1/shows/request` with `{"tmdb":1,"season":2}`. Add `"poll":true` to follow it, or `"next":true` for the next best copy.
+- `POST /api/v1/shows/finale` with `{"tmdb":1,"season":3}` waits for a season to finish. `POST /api/v1/watching/finale/{id}/done` stops waiting.
 - `GET /api/v1/watching` lists what Request published.
 - `GET /api/v1/checks` tests every connection and folder, as shown in Settings.
 - `POST /api/v1/watching/{movie|season}/{id}/done` clears one of them.

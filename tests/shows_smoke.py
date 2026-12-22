@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -18,7 +19,7 @@ import fake_cdn
 from playwright.sync_api import sync_playwright
 
 GB = 10**9
-submits, deleted, searches, refreshed, added = [], [], [], [], []
+submits, deleted, searches, refreshed, added, over = [], [], [], [], [], []
 listed = {"most": 99}      # How many of Request's episodes Jellyfin shows
 
 
@@ -41,6 +42,7 @@ CACHE = {
     h("virus"): pack(SHOW, 1, range(1, 5)) + [dict(name="Our.Show/codec.exe", size=9000)],
     h("second"): pack(SHOW, 1, range(1, 5), GB // 2),
     h("everything"): pack(SHOW, 2, range(1, 4)) + pack(SHOW, 3, range(1, 4)),
+    h("fourth"): pack(SHOW, 4, range(1, 4)),
 }
 RELEASES = {
     "Our.Show.S01.1080p.VIRUS": ("virus", 4 * GB, 9000),
@@ -49,6 +51,7 @@ RELEASES = {
     "Our.Show.UK.S01.1080p": ("uk", 4 * GB, 9999),
     "Our.Show.S01.1080p.WEB": ("full", 4 * GB, 50),
     "Our.Show.S01.720p.WEB": ("second", 2 * GB, 20),
+    "Our.Show.S04.1080p.WEB": ("fourth", 3 * GB, 40),
     "Our.Show.S02-S03.1080p.WEB": ("everything", 6 * GB, 30),
 }
 account = {}
@@ -79,7 +82,7 @@ class Fake(BaseHTTPRequestHandler):
         if path == "/3/tv/77":
             assert self.headers["Authorization"] == "Bearer tmdb-token"
             show = dict(id=77, name="Our Show", original_name="Our Show", first_air_date="2019-03-01", origin_country=["US"],
-                        external_ids=dict(tvdb_id=5), next_episode_to_air=dict(season_number=4), number_of_seasons=4, seasons=[
+                        external_ids=dict(tvdb_id=5), next_episode_to_air=None if over else dict(season_number=4), number_of_seasons=4, seasons=[
                             dict(season_number=n, episode_count=c, air_date=d) for n, c, d in
                             ((0, 2, "2019-01-01"), (1, 4, "2019-03-01"), (2, 3, "2020-03-01"), (3, 3, "2021-03-01"), (4, 3, "2024-01-01"))])
             for part in q["append_to_response"].split(","):
@@ -87,7 +90,7 @@ class Fake(BaseHTTPRequestHandler):
                     n = int(part[7:])
                     if n <= 4:
                         show[part] = dict(air_date="2019-03-01", episodes=[
-                            dict(episode_number=e, runtime=45, air_date="2999-01-01" if n == 4 and e == 3 else "2020-01-01")
+                            dict(episode_number=e, runtime=45, air_date="2999-01-01" if n == 4 and e == 3 and not over else "2020-01-01")
                             for e in range(1, 5 if n == 1 else 4)])
             return self.reply(show)
         if path.startswith("/3/tv/77/season/"):
@@ -299,7 +302,10 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         ui.get_by_role("button", name="Done watching").wait_for()
         ui.get_by_text("First night").wait_for()
         pick.select_option("4")
-        assert ui.get_by_role("button", name="Still airing").is_disabled()
+        # A season still on the air can be asked for in advance.
+        ui.get_by_role("button", name="Get it when it’s finished").click()
+        ui.get_by_text("Request gets the whole season", exact=False).wait_for()
+        ui.get_by_role("button", name="Waiting for the finale").wait_for()
         assert ui.get_by_role("button", name="Done watching").count() == 0
         pick.select_option("3")
         ui.get_by_role("button", name="Request season 3").click()
@@ -310,8 +316,33 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         ui.get_by_role("button", name="Done watching").click()
         ui.get_by_text("another season uses them", exact=False).wait_for()
         ui.get_by_role("button", name="Request season 3").wait_for()
+        ui.get_by_role("button", name="TV Shows", exact=True).first.click()
+        ui.get_by_role("heading", name="Waiting for the finale").wait_for()
         assert not errors, errors
         browser.close()
+
+        # Until the last episode is out, nothing is searched. Afterwards the whole season arrives by itself.
+        def look():
+            db = sqlite3.connect(data / "request.db", timeout=20)
+            db.execute("UPDATE finales SET next_at=0")
+            db.commit()
+            db.close()
+            time.sleep(8)
+        api("shows/finale", dict(tmdb=77, season=0), 400)
+        api("shows/finale", dict(tmdb=77, season=4))
+        waits = [w for w in api("watching") if w["kind"] == "finale"]
+        assert [(w["title"], w["season"], w["state"]) for w in waits] == [("Our Show", 4, "airing")]
+        count = len(submits)
+        look()
+        assert len(submits) == count and [w["state"] for w in api("watching") if w["kind"] == "finale"] == ["airing"]
+        over.append(1)
+        look()
+        now = api("watching")
+        assert submits[-1] == h("fourth") and not [w for w in now if w["kind"] == "finale"], now
+        assert [w["state"] for w in now if w["season"] == 4] == ["available"], now
+        api("shows/finale", dict(tmdb=77, season=4))
+        w = next(w for w in api("watching") if w["kind"] == "finale")
+        assert "won't wait" in api("watching/finale/%d/done" % w["id"], post=True)["message"]
 
         log.flush()
         everything = "\n".join(answers) + (data / "log").read_text()

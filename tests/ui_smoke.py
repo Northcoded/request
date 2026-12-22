@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             tab.on("pageerror", lambda error: errors.append(error))
             tab.goto("http://" + address+"?view=books", wait_until="domcontentloaded")
             tab.wait_for_function("document.querySelector('input') !== null")
-        assert p.locator("nav button").all_inner_texts()==["Home","Library","Downloads"]
+        assert p.locator("nav button").all_inner_texts()==["For you","Library","Downloads"]
         # Exercise the isolated movie panel in a fresh tab before other settings mocks.
         movie_page = ctx.new_page()
         movie_page.set_default_timeout(7000)
@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         movie_page.route("**/api/v1/stream-poc/movies",publish_fixture)
         movie_page.route("**/api/v1/stream-poc/movies/8", lambda r:r.fulfill(json=dict(
             id=8,title="Sample Movie",year=2024,state="available")))
-        movie_page.get_by_role("button",name="Settings",exact=True).click()
+        movie_page.get_by_role("button",name="Audiobook settings",exact=True).click()
         panel=movie_page.locator(".stream-test")
         panel.locator("summary").click()
         panel.get_by_text("Check files",exact=True).click()
@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         for width in (1366, 768, 360):
             p.set_viewport_size(dict(width=width, height=880))
             assert p.evaluate("document.documentElement.scrollWidth") <= width
-        assert p.locator("nav").evaluate("n => getComputedStyle(n).backgroundColor") == "rgb(252, 249, 241)"
+        assert p.locator("nav").evaluate("n => getComputedStyle(n).backgroundColor") == "rgb(35, 26, 21)"
         p.wait_for_function("document.querySelector('.hero img')?.naturalWidth > 0")
         assert p.locator('[data-classics] .jacket img').count()==6
         assert p.locator('[data-modern] .card').count()==6
@@ -106,12 +106,12 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.reload(wait_until="domcontentloaded")
         # Wait for hydration and persisted bookmarks before using the SSR navigation.
         p.locator(".bookmark[aria-pressed=true]").wait_for()
-        p.get_by_role("button", name="Library",exact=True).click()
+        p.locator("nav").get_by_role("button", name="Library",exact=True).click()
         p.locator(".card").filter(has_text="Dracula").wait_for()
         check_cover(".collection-item .jacket img")
         p.get_by_role("button", name="Remove bookmark").click()
         p.locator(".card").first.wait_for(state="hidden")
-        p.get_by_role("button", name="Home", exact=True).click()
+        p.locator("nav").get_by_role("button", name="For you", exact=True).click()
         p.get_by_role("button", name="Next spotlight").click()
         p.locator("h1").filter(has_text="The Time Machine").wait_for()
         p.get_by_role("button", name="Previous spotlight").click()
@@ -123,7 +123,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("button", name="Follow", exact=True).click()
         p.get_by_role("button", name="Unfollow Jo Snow").click()
         p.get_by_role("button", name="Unfollow Jo Snow").wait_for(state="hidden")
-        q.get_by_role("button", name="Downloads").click()
+        q.locator("nav").get_by_role("button", name="Downloads").click()
         q.get_by_text("Live", exact=True).wait_for()
         p.get_by_text('Book details',exact=True).click()
         p.locator('dialog').get_by_text('Find recordings').click()
@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         q.get_by_text('Retry',exact=True).first.click()
         q.get_by_text('Attempt 2',exact=False).first.wait_for()
         p.keyboard.press('Escape')
-        p.get_by_role('button',name='Downloads').click()
+        p.locator('nav').get_by_role('button',name='Downloads').click()
         p.get_by_text('Attempt 2',exact=False).first.wait_for()
         p.get_by_text('Timeline').first.click()
         p.get_by_text('requested ·',exact=False).first.wait_for()
@@ -175,7 +175,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Follow progress in Downloads.", exact=False).wait_for()
         p.route("**/api/v1/integrations",lambda r:r.fulfill(json=[dict(name="qBittorrent",setting="REQUEST_QBIT_URL",configured=True),dict(name="Soulseek",setting="REQUEST_SLSKD_URL",configured=True)]))
         p.route("**/api/v1/integrations/REQUEST_QBIT_URL/test",lambda r:r.fulfill(json=dict(reachable=True,message="Web UI access verified.")))
-        p.get_by_role("button", name="Settings", exact=True).click()
+        p.get_by_role("button", name="Audiobook settings", exact=True).click()
         p.get_by_text("Advanced settings",exact=True).click()
         p.route("**/api/v1/engines",lambda r:r.fulfill(json=[dict(name="slskd",configured=True,reachable=False,message="HTTP 401 · Check SLSKD_API_KEY")]))
         p.get_by_text("Test Soulseek",exact=True).click()
@@ -271,13 +271,13 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Download via slskd",exact=True).click()
         p.locator("h1").filter(has_text="Downloads").wait_for()
         assert calls==["GET","POST"],calls
-        p.get_by_role("button",name="Settings",exact=True).click()
+        p.get_by_role("button",name="Audiobook settings",exact=True).click()
         p.get_by_text("Advanced settings",exact=True).click()
         p.get_by_label("Show other sources").check()
         p.get_by_text("Save preferences",exact=True).click()
         p.get_by_role("button",name="Browse books",exact=True).click()
         p.get_by_role("button",name="LibriVox",exact=True).wait_for()
-        p.get_by_role("button",name="Settings",exact=True).click()
+        p.get_by_role("button",name="Audiobook settings",exact=True).click()
         p.get_by_text("Advanced settings",exact=True).click()
         p.get_by_label("Show other sources").uncheck()
         p.get_by_text("Save preferences",exact=True).click()
@@ -355,7 +355,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_label("Search catalog").press("Enter")
         p.get_by_text("Listen in Audiobookshelf",exact=False).wait_for()
         assert not p.get_by_text("Download",exact=True).count()
-        p.get_by_role("button", name="Home", exact=True).click()
+        p.locator("nav").get_by_role("button", name="For you", exact=True).click()
         p.locator(".hero").get_by_text("Listen in Audiobookshelf", exact=False).wait_for()
         assert len(requests) == 1
         p.route("**/api/v1/library/matches?*",lambda r:r.fulfill(json=[]))
@@ -386,7 +386,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.evaluate("""localStorage.setItem('request.coverIds.v1', '{"soul:7":42}')""")
         p.reload(wait_until="domcontentloaded")
         p.locator(".bookmark:enabled").wait_for()
-        p.get_by_role("button", name="Library",exact=True).click()
+        p.locator("nav").get_by_role("button", name="Library",exact=True).click()
         p.locator(".library-book").nth(1).scroll_into_view_if_needed()
         p.wait_for_function("""Array.from(document.querySelectorAll('.library-book img'))
             .filter(i => i.naturalWidth > 0).length === 2""")
@@ -394,7 +394,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert p.locator(".library-book img").first.get_attribute("src") == "/api/v1/activity/11/cover"
         assert p.locator(".library-book img").last.get_attribute("src") == "/covers/pride-and-prejudice.webp"
         assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-        p.get_by_role("button", name="Downloads").click()
+        p.locator("nav").get_by_role("button", name="Downloads").click()
         p.locator(".thumb img[src='/covers/frankenstein.webp']").wait_for()
         p.locator(".thumb img[src*='/b/id/42-L.jpg']").wait_for()
         check_cover(".thumb img[src*='/b/id/42-L.jpg']")

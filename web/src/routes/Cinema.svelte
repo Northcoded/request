@@ -4,12 +4,13 @@
   import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
+  import TopBar from './TopBar.svelte';
   import CinemaSettings from './CinemaSettings.svelte';
   import { push, turnOn, deviceHeader } from './push';
   import { BellRing } from 'lucide-svelte';
   import { canDetail, loadInfo, loadScores, runtime, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
-  import { AudioLines, ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Library, Download, Play, Trash2 } from 'lucide-svelte';
+  import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass } from 'lucide-svelte';
   import { appFetch } from './session';
   import './cinema.css';
 
@@ -17,11 +18,10 @@
   type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book};
   type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
   type Shelf = {name:string;items:Item[];note?:string;wide?:boolean};
-  let {books,picks,modern,leave,streaming,movieRequests,showRequests=false,problem}:{
-    books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number)=>void;streaming:boolean;movieRequests:boolean;showRequests?:boolean;problem:string
+  let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,problem}:{
+    start?:string;searching?:boolean;openBook:(id:string,title:string,author:string,year?:number,cover?:number)=>void;books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number,from?:string)=>void;streaming:boolean;movieRequests:boolean;showRequests?:boolean;problem:string
   }=$props();
-  const tabs=['Home','Movies','TV Shows','Audiobooks','Video Store'];
-  let tab=$state('Home'), query=$state(''), showSearch=$state(false), focused=$state<Item>(), input=$state<HTMLInputElement>();
+  let tab=$state(untrack(()=>start)), query=$state(''), showSearch=$state(untrack(()=>lookingFor)), focused=$state<Item>(), input=$state<HTMLInputElement>();
   let loading=$state(true), searching=$state(false), warning=$state(''), persisted=$state(true);
   let results=$state.raw<Item[]>([]), library=$state.raw<Item[]>([]), local=$state.raw<Item[]>([]);
   let online=$state.raw<Record<string,Item[]>>({}), saved=$state<Record<string,Item>>({});
@@ -147,7 +147,7 @@
       {name:'Comedy aisle',items:comedies},{name:'From the vault',items:vintage},{name:'The back wall',items:tapes}];
     else if(reading)rows=[{name:'Continue listening',items:listening},...bookRows,{name:'Perfect for a long drive',items:audio.filter(i=>(i.minutes||0)>300)},
       {name:'Your shelves',items:audio},{name:'Classics worth revisiting',items:classics.slice(0,4)}];
-    else if(tab==='TV Shows')rows=[{name:'Series in Jellyfin',items:library.filter(i=>i.kind==='tv'),wide:true},
+    else if(tab==='TV Shows')rows=[{name:'Waiting for the finale',note:'Request gets these once they’re finished.',items:finales,wide:true},{name:'Series in Jellyfin',items:library.filter(i=>i.kind==='tv'),wide:true},
       {name:'Series to explore',items:shows},{name:'A little mystery',items:shows.filter(i=>i.genreIds?.includes(9648)||i.genres?.includes('Mystery'))}];
     else if(tab==='Settings')rows=[];
     else if(tab==='My list') rows=[{name:'Saved on this device',items:watchlist}];
@@ -210,6 +210,7 @@
     await Promise.all([firstPage,discover(),get<Item[]>('local').then(v=>{if(Array.isArray(v))local=v}).catch(e=>{if(String(e)!=='Error: 404')warning='Could not read the local catalogue.'})]);
     loading=false;
   }
+  const leave=(to:string,title?:string,year?:number)=>leaveFor(to,title,year,tab);
   function switchTo(name:string){
     tab=name;focused=undefined;trail=[];showSearch=false;query='';window.scrollTo(0,0);
   }
@@ -220,6 +221,11 @@
     const rest=trail;detail(last);trail=rest;
   }
   function detail(i:Item){
+    if(i.kind==='book'){
+      const cover=/\/b\/id\/(\d+)-/.exec(i.poster??'')?.[1];
+      openBook(i.id,i.title,i.book?.author||i.author||'',i.year,cover?Number(cover):undefined);
+      return;
+    }
     if(focused&&focused.id!==i.id)trail=[...trail,focused].slice(-20);
     focused=i;showSearch=false;query='';window.scrollTo(0,0);
     void tick().then(()=>document.getElementById('friday-title')?.focus());
@@ -296,7 +302,7 @@
     503:'Check your movie sources, Jellyfin and streaming paths.'
   };
   // What Request itself put in Jellyfin, so it can also clear it out again.
-  type Watching = {kind:'movie'|'season';id:number;title:string;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null};
+  type Watching = {poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale';id:number;title:string;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null};
   let watching=$state.raw<Watching[]>([]), season=$state(1);
   const movieKey=(t:string)=>t.replace(/[^a-z0-9]/gi,'').toLowerCase();
   async function loadWatching(){
@@ -305,8 +311,10 @@
   $effect(()=>{if(movieRequests)void loadWatching()});
   const seasonal=(i:Item)=>showRequests&&i.kind==='tv'&&!!subject&&!!info?.season_list?.length;
   const requestKey=(i:Item)=>seasonal(i)?i.id+':'+season:i.id;
+  const finale=(i:Item)=>watching.find(w=>w.kind==='finale'&&w.tmdb===i.tmdb&&w.season===season);
   const mine=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='season'&&w.tmdb===i.tmdb&&w.season===season)
     :i.kind==='movie'?watching.find(w=>w.kind==='movie'&&w.year===i.year&&w.key===movieKey(i.title)):undefined;
+  const finales=$derived(watching.filter(w=>w.kind==='finale').map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
   const readySeasons=$derived(watching.filter(w=>w.kind==='season'&&w.tmdb===focused?.tmdb&&w.state==='available').map(w=>w.season??0));
   // Open on the season being watched, or else the first one.
   $effect(()=>{
@@ -336,6 +344,20 @@
     return ()=>navigator.serviceWorker?.removeEventListener('message',heard);
   });
   let clearing=$state(false);
+  async function waitFor(i:Item){
+    if(clearing)return;
+    clearing=true;
+    const key=requestKey(i);
+    let message='The connection was interrupted. Try again.';
+    try{
+      const r=await appFetch('/api/v1/shows/finale',{method:'POST',headers:{'Content-Type':'application/json',...deviceHeader()},
+        body:JSON.stringify({tmdb:Number(i.tmdb),season}),signal:AbortSignal.timeout(20000)});
+      message=(await r.json().catch(()=>null))?.message||'That didn’t work. Try again shortly.';
+      if(r.ok)await loadWatching();
+    }catch{/* The message already says so. */}
+    requests[key]={busy:false,message,cleared:true};
+    clearing=false;
+  }
   async function done(i:Item,w:Watching){
     if(clearing)return;
     clearing=true;
@@ -407,19 +429,7 @@
   function move(el:HTMLElement,n:number){const rail=el.parentElement?.nextElementSibling;rail?.scrollBy({left:n*rail.clientWidth*.83})}
 </script>
 <div class="fn" class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!!subject&&!query.trim()} style="--tone:{shade}">
-  <div class="fnbar" role="navigation" aria-label="Discovery">
-    <button class="fnlogo" onclick={()=>switchTo('Home')}><AudioLines/>Request</button>
-    <div class="fntabs">{#each tabs as t}
-      <button aria-current={tab===t?'page':undefined} onclick={()=>switchTo(t)}>{t}</button>
-    {/each}</div>
-    <div class="fntools">
-      <button aria-label="Search everything" onclick={goSearch}><Search/></button>
-      <button aria-label="My list" onclick={()=>switchTo('My list')}><Heart/></button>
-      <button aria-label="Audiobook library" onclick={()=>leave('Library')}><Library/></button>
-      <button aria-label="Downloads" onclick={()=>leave('Downloads')}><Download/></button>
-      <button aria-label="Settings" aria-current={tab==='Settings'?'page':undefined} onclick={()=>switchTo('Settings')}><Settings/></button>
-    </div>
-  </div>
+  <TopBar current={tab} go={switchTo} search={goSearch} {leave}/>
   {#if showSearch}
     <div class="fnsearch"><Search/><input bind:this={input} bind:value={query} maxlength="120" aria-label="Find a title" placeholder="Movies, series and books" onkeydown={e=>{if(e.key==='Escape'){showSearch=false;query=''}}}/>
       <button aria-label="Close search" onclick={()=>{showSearch=false;query=''}}><X/></button>
@@ -459,7 +469,7 @@
             <p class="fnline">{info?.tagline??''}</p>
             <p class="fnfacts">{[i.year,info?.certificate,info?.seasons?info.seasons+(info.seasons===1?' season':' seasons'):'',(info?.minutes||i.minutes)?runtime(info?.minutes||i.minutes||0):'',(info?.genres.length?info.genres:i.genres||[]).slice(0,3).join(', ')].filter(Boolean).join('  ·  ')}</p>
             <TitleScores {info} {scores} loading={detailing}/>
-          {:else}<b>{[i.book?.author||i.author,i.year,i.minutes?i.minutes+' min':'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>{/if}
+          {:else}<b>{[i.book?.author||i.author,i.year,i.minutes?runtime(i.minutes):'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>{/if}
           {#if i.overview}<p class:cut={!focused}>{i.overview}</p>{/if}
           {#if subject}<p class="fnmakers">{#if info?.makers.length}{i.kind==='tv'?'Created by':'Directed by'} <strong>{info.makers.join(', ')}</strong>{/if}</p>{/if}
           {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
@@ -472,15 +482,19 @@
               {#if link&&/^https?:\/\//i.test(link)}
                 <a class="fnaction" href={link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open season {season}</a>
               {:else}
-                <button class="fnaction" disabled={asked?.busy||open} onclick={()=>requestMovie(i)}>
-                  {asked?.busy?'Checking…':open?'Still airing':(asked&&!asked.cleared)||w?'Check again':'Request season '+season}
-                </button>
+                {#if open}
+                  {@const f=finale(i)}
+                  {#if f}<button class="fnoutline" disabled={clearing} onclick={()=>done(i,f)}><Hourglass size={16}/> Waiting for the finale · Stop</button>
+                  {:else}<button class="fnaction" disabled={clearing} onclick={()=>waitFor(i)}><Hourglass size={16}/> Get it when it’s finished</button>{/if}
+                {:else}<button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i)}>
+                  {asked?.busy?'Checking…':(asked&&!asked.cleared)||w?'Check again':'Request season '+season}
+                </button>{/if}
                 {#if i.link&&/^https?:\/\//i.test(i.link)}<a class="fnoutline" href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin</a>{/if}
               {/if}
             {:else if i.link&&/^https?:\/\//i.test(i.link)}
               <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open in {i.book?'Audiobookshelf':'Jellyfin'}</a>
             {:else if i.kind==='book'}
-              <button class="fnaction" onclick={()=>leave('Browse',i.title)}>Find audiobook</button>
+              <button class="fnaction" onclick={()=>detail(i)}>Open the book</button>
             {:else if movieRequests&&i.kind==='movie'&&i.year}
               {#if asked?.link}
                 <a class="fnaction" href={asked.link} target="_blank" rel="noreferrer"><Play size={16}/> Open in Jellyfin</a>
@@ -490,7 +504,7 @@
                 </button>
               {/if}
               {#if !focused}<button class="fnoutline" onclick={()=>detail(i)}>View details</button>{/if}
-            {:else if !focused}
+            {:else if !focused&&i.kind!=='book'}
               <button class="fnaction" onclick={()=>detail(i)}>View details</button>
             {:else if streaming&&i.kind==='movie'}
               <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
@@ -507,7 +521,7 @@
           {#if asked}
             <p role="status">{asked.message}</p>
             {#if asked.busy&&asked.choice&&$push==='on'}<p class="fnbell"><BellRing size={16}/> You can close Request. You’ll get a notification.</p>
-            {:else if asked.busy&&asked.choice&&$push==='off'}<button class="fnoutline" onclick={()=>turnOn()}><BellRing size={16}/> Notify me when it’s ready</button>{/if}
+            {:else if ((asked.busy&&asked.choice)||(asked.cleared&&seasonal(i)&&finale(i)))&&$push==='off'}<button class="fnoutline" onclick={()=>turnOn()}><BellRing size={16}/> Notify me when it’s ready</button>{/if}
             <ReleaseChoice choice={asked.choice} next={asked.next} notes={asked.notes}
               replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
           {/if}
