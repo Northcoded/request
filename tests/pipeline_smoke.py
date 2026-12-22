@@ -1,6 +1,7 @@
 """All upstream services are loopback fixtures. Requires ffmpeg and ffprobe."""
 import hashlib
 import json
+import ready
 import os
 import socket
 import sqlite3
@@ -147,7 +148,7 @@ with tempfile.TemporaryDirectory() as temp:
             return json.load(response)
     proc = start()
     try:
-        time.sleep(.6)
+        ready.wait(address)
         assert call("sources?key=librivox:1")["results"][0]["engine"] == "local"
         route="audiobooks/audiobookbay/approved"
         approved=call(route)

@@ -1,5 +1,6 @@
 """Run after building Request. No external clients or peer connections."""
 import json
+import ready
 import base64
 import urllib.parse
 import os
@@ -121,7 +122,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert e.code==status,e
     process=subprocess.Popen(["target/debug/request"],env=env)
     try:
-        time.sleep(.6)
+        ready.wait(addr)
         assert any(e["id"]=="soul-download" for e in api("providers"))
         for code,hint in [(401,"SLSKD_API_KEY"),(403,"permissions"),(404,"base URL"),(502,"proxy logs")]:
             fixture.status_code=code
