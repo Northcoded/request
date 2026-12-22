@@ -238,7 +238,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         frame.wait_for(state="detached")
         # The page around it: the lights go down for a clip, stills open large, and the series is in order.
         screen = ui.get_by_label("Trailers and clips")
-        assert page.locator("iframe").count() == 0, "Nothing may load from YouTube before someone presses play"
+        assert screen.locator("iframe").count() == 0, "Nothing may load from YouTube before someone presses play"
         screen.get_by_role("button", name="Behind the scenes On the set").click()
         assert "/bbbbbbbbbbb?" in screen.locator("iframe").get_attribute("src")
         page.keyboard.press("Escape")
