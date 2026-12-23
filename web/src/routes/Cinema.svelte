@@ -135,10 +135,10 @@
         if(!current)return;
         info=found;
         if(found.imdb){
-          // Named awards arrive with the scores or not at all, so nothing moves after it is shown.
-          const named=Promise.race([loadAwards(found.imdb).catch(()=>[]),new Promise<Honour[]>(go=>setTimeout(go,2500,[]))]);
-          const [s,h]=await Promise.all([loadScores(found.imdb).catch(()=>undefined),named]);
-          if(current){scores=s;honours=h}
+          // Wikidata can take a few seconds. The plain count stands in until the names arrive.
+          void loadAwards(found.imdb).then(h=>{if(current)honours=h}).catch(()=>{});
+          const s=await loadScores(found.imdb).catch(()=>undefined);
+          if(current)scores=s;
         }
       }catch{/* The basic page still works without details. */}
       finally{if(current)detailing=false}

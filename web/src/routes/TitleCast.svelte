@@ -15,11 +15,10 @@
   }
   function close(){chosen=undefined;person=undefined;trouble=false}
   $effect(()=>{void info;close()});
-  // Who made it, apart from the maker named in the banner.
-  const makers=$derived.by(()=>{
-    const jobs=new Map<string,string[]>();
-    for(const c of info?.crew??[])for(const job of c.jobs.split(', '))if(job!=='Director'&&job!=='Creator')jobs.set(job,[...(jobs.get(job)??[]),c.name]);
-    return [...jobs];
+  // The people who made it follow the cast, as faces too.
+  const faces=$derived.by(()=>{
+    const cast=info?.cast??[], known=new Set(cast.map(s=>s.id));
+    return [...cast,...(info?.crew??[]).filter(c=>!known.has(c.id)).slice(0,6).map((c):Star=>({id:c.id,name:c.name,role:c.jobs,photo:c.photo??null}))];
   });
   // TMDB's small portrait is 185 wide and the next one is about 421.
   const big=(p:string)=>p.includes('/w185/')?p+' 185w, '+p.replace('/w185/','/h632/')+' 421w':undefined;
@@ -30,7 +29,7 @@
   <section class="fnrow" aria-label="Cast" aria-busy={loading}>
     <div class="fnheading"><h2>Cast and crew</h2></div>
     <div use:ahead class="fnrail people">
-      {#each info?.cast??[] as s (s.id)}
+      {#each faces as s (s.id)}
         <button class="fntile" aria-expanded={chosen===s.id} onclick={()=>meet(s)}>
           <span class="fnart"><span aria-hidden="true">{initials(s.name)}</span>
             {#if s.photo}<img src={s.photo} srcset={big(s.photo)} sizes="(max-width:680px) 132px, 12vw" alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}
@@ -39,7 +38,6 @@
         </button>
       {:else}{#each Array(8) as _}<div class="fntile" aria-hidden="true"><span class="fnart blank"></span><strong> </strong><span> </span></div>{/each}{/each}
     </div>
-    {#if makers.length}<p class="makers">{#each makers as [job,names] (job)}<span>{job} <strong>{names.join(', ')}</strong></span>{/each}</p>{/if}
     {#if chosen!=null}
       <div class="person" bind:this={panel} aria-live="polite">
         <button class="shut" aria-label="Close" onclick={close}><X size={20}/></button>
@@ -67,8 +65,6 @@
 {/if}
 <style>
   .people{grid-auto-columns:clamp(132px,12vw,220px)}
-  .makers{display:flex;flex-wrap:wrap;gap:6px 26px;margin:4px var(--pad) 0!important;font-size:14.5px;max-width:none!important}
-  .makers span{opacity:.86}
   .people .fnart{aspect-ratio:4/5}
   .people .fnart img{object-position:50% 22%}
   .people .fntile[aria-expanded=true] .fnart{outline:3px solid var(--hot);outline-offset:3px}

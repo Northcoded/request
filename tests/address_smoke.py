@@ -22,7 +22,7 @@ def info(route):
         return route.fulfill(status=502)
     card = {k: row.get(k) for k in ("title", "year", "overview", "poster", "backdrop")}
     seasons = [dict(season=n, episodes=8, year="2024", finished=True) for n in (1, 2)] if kind == "tv" else []
-    route.fulfill(json=dict(card=card, genres=[], makers=[], cast=[], related=[], stills=[], reels=[], crew=[],
+    route.fulfill(json=dict(card=card, genres=[], makers=[], cast=[], related=[], crew=[],
                             season_list=seasons, facts={}, seasons=2, minutes=100))
 
 
