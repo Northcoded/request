@@ -99,17 +99,6 @@ fn logo(data: &Value) -> Option<Value> {
         json!({"src":picture(&best["file_path"],"original")?,"small":picture(&best["file_path"],"w300"),"ratio":best["aspect_ratio"]}),
     )
 }
-/// Pictures without lettering, best liked first.
-fn stills(data: &Value) -> Vec<Value> {
-    let main = &data["backdrop_path"];
-    list(&data["images"]["backdrops"])
-        .filter(|b| b["iso_639_1"].is_null() && b["file_path"] != *main)
-        .filter_map(|b| {
-            Some(json!({"small":picture(&b["file_path"],"w780")?,"large":picture(&b["file_path"],"w1280")?}))
-        })
-        .take(14)
-        .collect()
-}
 fn plays(v: &Value) -> bool {
     v["site"] == "YouTube"
         && v["key"].as_str().is_some_and(|k| {
@@ -117,36 +106,6 @@ fn plays(v: &Value) -> bool {
                 && k.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         })
-}
-/// Trailers first, then what else the studio published.
-fn reels(data: &Value) -> Vec<Value> {
-    let order = |v: &Value| {
-        [
-            "Trailer",
-            "Teaser",
-            "Behind the Scenes",
-            "Featurette",
-            "Clip",
-        ]
-        .iter()
-        .position(|t| v["type"] == *t)
-    };
-    let mut found: Vec<_> = list(&data["videos"]["results"])
-        .filter(|v| plays(v) && order(v).is_some())
-        .collect();
-    found.sort_by_key(|v| (order(v), v["official"] != true));
-    // One long list of near-identical teasers helps nobody.
-    let mut kinds: HashMap<String, usize> = HashMap::new();
-    found
-        .into_iter()
-        .filter(|v| {
-            let n = kinds.entry(v["type"].to_string()).or_default();
-            *n += 1;
-            *n <= 3
-        })
-        .take(8)
-        .map(|v| json!({"key":v["key"],"name":text(&v["name"],120),"kind":v["type"]}))
-        .collect()
 }
 /// The people behind the camera, one line each even when they had several jobs.
 fn crew(data: &Value) -> Vec<Value> {
@@ -161,10 +120,15 @@ fn crew(data: &Value) -> Vec<Value> {
         ("Production Design", "Production design"),
         ("Costume Design", "Costumes"),
     ];
-    let mut out: Vec<(u64, String, Vec<&str>)> = Vec::new();
+    let mut out: Vec<(u64, String, Vec<&str>, Option<String>)> = Vec::new();
     for person in list(&data["created_by"]) {
         if let (Some(id), Some(name)) = (person["id"].as_u64(), text(&person["name"], 90)) {
-            out.push((id, name, vec!["Creator"]));
+            out.push((
+                id,
+                name,
+                vec!["Creator"],
+                picture(&person["profile_path"], "w185"),
+            ));
         }
     }
     for (job, label) in JOBS {
@@ -175,13 +139,13 @@ fn crew(data: &Value) -> Vec<Value> {
             match out.iter_mut().find(|o| o.0 == id) {
                 Some(known) if !known.2.contains(label) => known.2.push(label),
                 Some(_) => (),
-                None => out.push((id, name, vec![label])),
+                None => out.push((id, name, vec![label], picture(&p["profile_path"], "w185"))),
             }
         }
     }
     out.truncate(8);
     out.into_iter()
-        .map(|(id, name, jobs)| json!({"id":id,"name":name,"jobs":jobs.join(", ")}))
+        .map(|(id, name, jobs, photo)| json!({"id":id,"name":name,"jobs":jobs.join(", "),"photo":photo}))
         .collect()
 }
 fn trailer(data: &Value) -> Option<Value> {
@@ -237,8 +201,6 @@ fn shape(data: &Value, kind: &str) -> Value {
             "poster":picture(&data["poster_path"],"w500"),"backdrop":picture(&data["backdrop_path"],"w1280")},
         "tagline":text(&data["tagline"],200),
         "logo":logo(data),
-        "stills":stills(data),
-        "reels":reels(data),
         "crew":crew(data),
         "collection":Some(&data["belongs_to_collection"])
             .and_then(|c|Some(json!({"id":c["id"].as_u64()?,"name":text(&c["name"],120)?}))),
@@ -699,7 +661,7 @@ pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode>
          {{ ?f p:P1411 ?s. ?s ps:P1411 ?a. BIND(0 AS ?won) }} \
          ?a rdfs:label ?name. FILTER(LANG(?name)=\"en\") }} GROUP BY ?won ?name LIMIT 200"
     );
-    let answer = client()?
+    let mut response = client()?
         .get("https://query.wikidata.org/sparql")
         .query(&[("query", query.as_str()), ("format", "json")])
         // Wikidata asks every program to say what it is.
@@ -707,16 +669,21 @@ pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode>
             "User-Agent",
             "Request/0.1 (https://github.com/Northcoded/request)",
         )
-        .timeout(Duration::from_secs(6))
         .send()
-        .await;
-    let mut response = match answer {
-        Ok(r) if r.status().is_success() => r,
-        _ => {
-            keep("awards/rest".into(), &Value::Null, Duration::from_secs(120));
-            return Err(BAD);
+        .await
+        .map_err(|_| BAD)?;
+    if !response.status().is_success() {
+        // Only a refusal is worth waiting out. A slow answer can simply be asked for again.
+        let refused = matches!(response.status().as_u16(), 403 | 429);
+        if refused {
+            keep("awards/rest".into(), &Value::Null, HOUR / 6);
         }
-    };
+        return Err(if refused {
+            StatusCode::TOO_MANY_REQUESTS
+        } else {
+            BAD
+        });
+    }
     let found = json!(honours(&small_json(&mut response).await?));
     keep(key, &found, 24 * HOUR);
     Ok(Json(found))
@@ -744,6 +711,29 @@ pub(crate) async fn test_scores() -> (bool, &'static str) {
             "OMDb refused the key. Check it, activate it from OMDb's email, or wait if the daily limit is used up.",
         ),
         Err(_) => (false, "OMDb can't be reached from the container."),
+    }
+}
+
+/// Asks who gave a famous film its awards, for the checks in Settings.
+pub(crate) async fn test_awards() -> (bool, &'static str) {
+    {
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        cache.remove("awards/rest");
+        cache.remove("awards/tt0073195");
+    }
+    match awards(Path("tt0073195".into())).await {
+        Ok(Json(v)) if list(&v).any(|a| a["body"] == "Oscar") => {
+            (true, "Wikidata names who gave each award.")
+        }
+        Ok(_) => (
+            false,
+            "Wikidata answered without any awards for a film that has them.",
+        ),
+        Err(StatusCode::TOO_MANY_REQUESTS) => (false, "Wikidata refused the request."),
+        Err(_) => (
+            false,
+            "Wikidata didn't answer in time, or can't be reached from the container.",
+        ),
     }
 }
 
@@ -781,8 +771,6 @@ mod tests {
         assert_eq!((&v["certificate"], &v["score"]), (&json!("R"), &json!(8.4)));
         assert_eq!(v["related"][0]["id"], "tmdb:movie:5");
         // The unusable key and the other site are left out, and the trailer comes first.
-        let keys: Vec<_> = list(&v["reels"]).map(|r| r["key"].clone()).collect();
-        assert_eq!(keys, ["bbbbbbbbbbb", "aaaaaaaaaaa"]);
         assert_eq!(
             (&v["crew"][0]["jobs"], list(&v["crew"]).count()),
             (&json!("Director, Editing"), 2)
@@ -791,7 +779,6 @@ mod tests {
             v["logo"]["src"],
             "https://image.tmdb.org/t/p/original/en.png"
         );
-        assert_eq!(list(&v["stills"]).count(), 1);
         assert_eq!(
             (&v["collection"]["id"], &v["facts"]["budget"]),
             (&json!(9), &json!(806_947))

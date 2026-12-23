@@ -225,8 +225,6 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
                 dict(id="tmdb:movie:%d"%n,tmdb=str(n),kind="movie",title="Row %d"%n,poster="https://image.tmdb.org/t/p/w500/%d.jpg"%n) for n in range(50,66)],
             trailer=dict(key="aaaaaaaaaaa",name="Trailer"),
             logo=dict(src="https://image.tmdb.org/t/p/original/lettering.png",ratio=4),
-            stills=[dict(small="https://image.tmdb.org/t/p/w780/%d.jpg"%n,large="https://image.tmdb.org/t/p/w1280/%d.jpg"%n) for n in range(4)],
-            reels=[dict(key="aaaaaaaaaaa",name="Main trailer",kind="Trailer"),dict(key="bbbbbbbbbbb",name="On the set",kind="Behind the Scenes")],
             crew=[dict(id=8,name="Some Editor",jobs="Editing")],collection=dict(id=9,name="Special Collection"),
             facts=dict(released="1960-09-08",studio="Small Studio",budget=806947,takings=50000000,language="English"),cast=[dict(id=5,name="Lead Fixture",role="The Lead",photo=None)])))
         page.route("**/api/v1/cinema/ratings/tt0054215", lambda r:r.fulfill(json=dict(imdb=8.5,imdb_votes=740123,critics=97,metacritic=None,awards="Won 2 Oscars. 20 wins & 40 nominations total")))
@@ -263,7 +261,6 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert frame.get_attribute("src").startswith("https://www.youtube-nocookie.com/embed/aaaaaaaaaaa")
         page.keyboard.press("Escape")
         frame.wait_for(state="detached")
-        # The page around it: the lights go down for a clip, stills open large, and the series is in order.
         # The whole story opens, stays open, and closes again.
         click("More")
         page.wait_for_timeout(150)
@@ -276,27 +273,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         rail.scroll_into_view_if_needed()
         page.wait_for_function("e => e.querySelectorAll('img')[3].loading === 'eager'", arg=rail.element_handle())
         assert rail.locator("img").nth(15).get_attribute("loading") == "lazy"
-        screen = ui.get_by_label("Trailers and clips")
         assert page.evaluate("""() => {
             const cast = document.querySelector('section[aria-label="Cast"]'), hero = document.querySelector('.fnhero');
             return hero.nextElementSibling === cast;
         }"""), "The cast comes straight after the banner"
-        assert screen.locator("iframe").count() == 0, "Nothing may load from YouTube before someone presses play"
-        screen.get_by_role("button", name="On the set").click()
-        assert "/bbbbbbbbbbb?" in screen.locator("iframe").get_attribute("src")
-        page.keyboard.press("Escape")
-        screen.locator("iframe").wait_for(state="detached")
-        ui.get_by_role("button", name="Still 4 of 4").click()
-        viewer = ui.locator("dialog.viewer")
-        viewer.get_by_text("4 / 4").wait_for()
-        page.keyboard.press("ArrowRight")
-        viewer.get_by_text("1 / 4").wait_for()
-        page.keyboard.press("Escape")
+        assert page.locator("iframe").count() == 0, "Nothing may load from YouTube before someone presses Trailer"
         money = ui.get_by_label("Box office")
         said = money.text_content()
         assert all(t in said for t in ("62×", "its budget", "$806.9K", "$50M")), said
         assert "up" in money.get_attribute("class").split()
-        ui.get_by_text("Some Editor").wait_for()
+        ui.locator(".people .fntile").filter(has_text="Some Editor").get_by_text("Editing").wait_for()
         run = ui.get_by_label("In this series")
         run.get_by_text("You’re here").wait_for()
         run.get_by_text("Saturday special").first.wait_for()
@@ -400,7 +386,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
             row = dict(id="tmdb:movie:4242", tmdb="4242", kind="movie", title="Late arrival", year=2024, overview="x")
             tab.route("**/api/v1/cinema/discover/**", later(films, json=[row]))
             logo = dict(src="https://image.tmdb.org/t/p/original/lettering.png", small="https://image.tmdb.org/t/p/w300/lettering.png", ratio=4)
-            tab.route("**/api/v1/cinema/title/**", later(.2, json=dict(genres=[], makers=[], cast=[], related=[], stills=[], reels=[], crew=[],
+            tab.route("**/api/v1/cinema/title/**", later(.2, json=dict(genres=[], makers=[], cast=[], related=[], crew=[],
                                                                       season_list=[], facts={}, logo=logo if has_logo else None)))
             tab.add_init_script("(" + SEEN + ")()")
             tab.goto(base, wait_until="commit")
