@@ -11,7 +11,7 @@
   ]);
   const mood=(n:number)=>n>=70?'high':n>=50?'mid':'low';
 </script>
-<dl class="scores" aria-label="Ratings" aria-busy={loading}>
+{#if rows.length||loading}<dl class="scores" aria-label="Ratings" aria-busy={loading}>
   {#each rows as r,n (r.name)}
     <div class="score {mood(r.full)}" style="--n:{n}">
       <dd>
@@ -25,23 +25,23 @@
       <dt>{r.name}<span>{r.note}</span></dt>
     </div>
   {:else}{#if loading}{#each [1,2,3] as n (n)}<div class="score"><div class="wait"></div></div>{/each}{/if}{/each}
-</dl>
+</dl>{/if}
 <style>
-  .scores{display:flex;overflow-x:auto;scrollbar-width:none;gap:clamp(16px,2vw,30px);height:76px;margin:10px 0 16px;align-items:center}
+  .scores{display:flex;overflow-x:auto;scrollbar-width:none;gap:clamp(16px,2vw,30px);height:60px;margin:6px 0 12px;align-items:center}
   .scores::-webkit-scrollbar{display:none}
   .score{flex:none;display:flex;align-items:center;gap:11px;--tint:#fff7e8}
   .high{--tint:#86d9a4}.mid{--tint:#f4c65a}.low{--tint:#ff8a63}
   dd,dt{margin:0;white-space:nowrap}
-  dd{position:relative;display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:#0a0a0e8c;backdrop-filter:blur(8px)}
+  dd{position:relative;display:grid;place-items:center;width:54px;height:54px;border-radius:50%;background:#0a0a0e8c;backdrop-filter:blur(8px)}
   svg{position:absolute;inset:0;rotate:-90deg}
   circle{fill:none;stroke:#ffffff26;stroke-width:4}
   .arc{stroke:var(--tint);stroke-linecap:round;animation:sweep .9s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--n)*90ms)}
   @keyframes sweep{from{stroke-dasharray:0 100}}
-  strong{font:700 19px/1 'DM Sans',sans-serif;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:#fff7e8}
+  strong{font:700 17px/1 'DM Sans',sans-serif;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:#fff7e8}
   i{font-style:normal;font-size:11px;font-weight:600;margin-left:1px;opacity:.8}
   dt{font-size:14px;font-weight:700;line-height:1.3}
   dt span{display:block;font-weight:500;opacity:.72;font-size:12.5px}
   .said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  .wait{width:64px;height:64px;border-radius:50%;background:#ffffff12}
+  .wait{width:54px;height:54px;border-radius:50%;background:#ffffff12}
   @media(prefers-reduced-motion:reduce){.arc{animation:none}}
 </style>

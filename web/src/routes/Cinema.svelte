@@ -6,10 +6,12 @@
 <script lang="ts">
   import ReleaseChoice, {type Choice} from './ReleaseChoice.svelte';
   import TitleScores from './TitleScores.svelte';
+  import TitleFacts from './TitleFacts.svelte';
   import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
   import Finished from './Finished.svelte';
+  import Blurb from './Blurb.svelte';
   import TopBar from './TopBar.svelte';
   import CinemaSettings from './CinemaSettings.svelte';
   import { push, turnOn, deviceHeader } from './push';
@@ -589,8 +591,7 @@
             <p class="fnfacts">{[i.year,info?.certificate,info?.seasons?info.seasons+(info.seasons===1?' season':' seasons'):'',(info?.minutes||i.minutes)?runtime(info?.minutes||i.minutes||0):'',(info?.genres.length?info.genres:i.genres||[]).slice(0,3).join(', ')].filter(Boolean).join('  ·  ')}</p>
             <TitleScores {info} {scores} loading={detailing}/>
           {:else}<b>{[i.book?.author||i.author,i.year,i.minutes?runtime(i.minutes):'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>{/if}
-          {#if i.overview}<p class:cut={!focused}>{i.overview}</p>{/if}
-          {#if subject}<p class="fnmakers">{#if info?.makers.length}{i.kind==='tv'?'Created by':'Directed by'} <strong>{info.makers.join(', ')}</strong>{/if}</p>{/if}
+          {#if i.overview}<Blurb text={i.overview} full={!!focused}/>{/if}
           {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
           {@const w=mine(i)}
           {@const asked=requests[requestKey(i)]}
@@ -655,6 +656,7 @@
           <button class="fnaction" onclick={goSearch}><Search size={18}/> Search titles</button>
         {/if}
       </div>
+      {#if subject}<TitleFacts kind={i?.kind??''} {info} {scores} look={new URLSearchParams(window.location.search).get('look')??'strip'}/>{/if}
     </div>
   {/if}
   {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false}:w)}}/>{/if}
@@ -668,7 +670,7 @@
       {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
-  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} {scores} loading={detailing&&!info} {season} open={detail}/>{/if}
+  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} open={detail}/>{/if}
   {#each shelves as row}
     <div class="fnrow">
       <div class="fnheading">

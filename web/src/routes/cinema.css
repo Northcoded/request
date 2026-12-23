@@ -1,3 +1,4 @@
+@font-face{font-family:"League Gothic";src:url(/fonts/LeagueGothic_400Regular.woff);font-display:swap}
 .fn{--pad:clamp(18px,5vw,100px);--bg:#101014;--ink:#fff7e8;--hot:#ff794c;--face:'Playfair Display',Georgia,serif;background:var(--bg);color:var(--ink);min-height:100vh;padding-bottom:60px;font:15px/1.5 'DM Sans',sans-serif;overflow:clip}
 .fn.reading{--bg:#16100d;--ink:#fff3df;--hot:#ff9f5a}
 .fn.store{--bg:#190f1a}
@@ -27,11 +28,17 @@
 .fn.lit .fnhero{background:none}
 .fn.lit .fnhero:after{display:none}
 .fn.lit .fnscene:not(.portrait){-webkit-mask:linear-gradient(0deg,transparent,#000 46%),linear-gradient(90deg,transparent,#0001 9%,#0003 19%,#0006 30%,#000a 42%,#000d 53%,#000 66%);-webkit-mask-composite:source-in;mask:linear-gradient(0deg,transparent,#000 46%) intersect,linear-gradient(90deg,transparent,#0001 9%,#0003 19%,#0006 30%,#000a 42%,#000d 53%,#000 66%)}
-.fn.lit .fnhero.full{min-height:clamp(620px,50vw,900px);margin-bottom:clamp(20px,3vw,50px)}
-.fn.lit .fncopy{width:min(66%,900px)}
+/* A title's banner is one screen: everything needed to decide, and nothing below the fold. */
+.fn.lit .fnhero.full{min-height:clamp(560px,min(44vw,calc(100svh - 78px)),820px);margin-bottom:clamp(26px,2.6vw,46px)}
+.fnhero.full.titled h1{min-height:clamp(84px,7vw,128px);font-size:clamp(38px,4.3vw,74px);margin:6px 0 14px -.04em}
+.fnhero.full .fnletters{max-width:min(100%,600px)}
+.fn.lit .fnhero.full{flex-direction:column}
+.fn.lit .fnhero.full .fncopy{padding:26px 0 34px var(--pad)}
+.fn.lit .fnrow{margin-bottom:clamp(30px,3vw,52px)}
+.fn.lit .fncopy{width:min(60%,800px)}
 .fnhero.titled h1{position:relative;display:grid;align-content:end;min-height:clamp(104px,10vw,180px)}
 .fnhero.titled h1 span{transition:opacity .35s ease}
-.fnhero.titled h1:is(.waiting,.lettered) span{opacity:0}
+.fnhero.titled h1:is(.waiting,.lettered) span{opacity:0;position:absolute}
 .fnhero.titled h1.lettered span{transition:none}
 .fnletters{position:absolute;left:.075em;top:0;width:calc(100% - .075em);height:100%;opacity:0;transition:opacity .4s ease;filter:drop-shadow(0 4px 18px #0008)}
 .fnletters.ink{filter:brightness(0) invert(1) drop-shadow(0 4px 18px #0008)}
@@ -92,15 +99,15 @@
 .fnheading span{display:none}
 }
 @media(max-width:680px){
-.fn .fnletters{font-size:22px;gap:4px}
-.fnletters svg{width:21px}
+.fn .fnlogo{font-size:22px;gap:4px}
+.fnlogo svg{width:21px}
 .fntools button,.fnheading button{padding:6px}
 .fntabs button{font-size:13px}
 .fncopy{width:100%;padding:190px var(--pad) 35px}
 .fnscene{width:100%;height:290px}
 .fnhero.full h1{font-size:38px}
-.fn .fnline{min-height:2.7em}
-.fn .fnfacts{min-height:3.2em;margin-bottom:4px}
+.fn .fnline{min-height:1.35em}
+.fn .fnfacts{min-height:1.6em;margin-bottom:4px}
 .fn .fnmakers{min-height:3.2em}
 .fnscene.portrait{height:160px;right:30%;width:40%;top:13px}
 .fnhero:after{background:linear-gradient(0deg,var(--bg) 1%,transparent 25%),linear-gradient(180deg,transparent 75px,rgb(var(--tone)) 250px)}
@@ -110,9 +117,11 @@
 .fnrail{gap:12px}
 }
 @media(max-width:680px){
-.fn.lit .fncopy{width:100%;padding-top:215px}
+.fn.lit .fnhero.full .fncopy{width:100%;padding:205px var(--pad) 22px}
+.fn.lit .fnhero.full{flex-direction:column}
 .fn.lit .fnscene:not(.portrait){height:340px;-webkit-mask:linear-gradient(0deg,transparent,#000 62%);mask:linear-gradient(0deg,transparent,#000 62%)}
 .fn.lit .fnhero.full{min-height:0;margin-bottom:10px}
-.fnhero.titled h1{min-height:92px}
+.fnhero.titled h1,.fnhero.full.titled h1{min-height:78px}
+.fnhero.full .fnletters{max-width:290px}
 }
 @media(prefers-reduced-motion:no-preference){.fnrail{scroll-behavior:smooth}}
