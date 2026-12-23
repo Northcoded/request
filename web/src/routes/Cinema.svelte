@@ -139,7 +139,18 @@
   }
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   const pool=$derived(reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
-  const spotlight=$derived(focused ? enrich(focused) : pool[0]);
+  // A banner picks its film once the main list is in, and then keeps it. Whatever arrives later joins the shelves.
+  let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,string>>({});
+  const list=$derived(reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
+  const choosing=$derived(!focused&&!store&&!!list&&!listed[list]);
+  // The same film has one ID from TMDB and another once it is found in Jellyfin.
+  const who=(i:Item)=>canDetail(i)?i.kind+'/'+i.tmdb:i.id;
+  const spotlight=$derived(focused ? enrich(focused) : choosing ? undefined : pool.find(i=>who(i)===pinned[tab])??pool[0]);
+  $effect(()=>{
+    const i=spotlight;
+    if(!focused&&!store&&i&&untrack(()=>pinned[tab])!==who(i))pinned={...untrack(()=>pinned),[tab]:who(i)};
+  });
+  const inList=(name:string)=>{if(!listed[name])listed={...listed,[name]:true}};
   const short=(i:Item)=>!!i.minutes&&i.minutes<90;
   const late=new Date().getHours()>=21;
   const shelves=$derived.by(()=>{
@@ -208,14 +219,20 @@
     jellyLinks=new Map();availabilityWarning=false;
     loading=true;warning='';page=0;library=[];hasJelly=false;more=false;online={};hasTmdb=false;
     async function shelf(name:string){
-      const list=await get<Item[]>('discover/'+name);
-      online={...online,[name]:list};
+      try{const list=await get<Item[]>('discover/'+name);online={...online,[name]:list}}
+      finally{
+        // Without TMDB the banner shows something from Jellyfin, so give that a chance to answer.
+        if(online[name]?.length)inList(name);else void firstPage.then(()=>inList(name));
+      }
     }
     async function discover(){
       try{await shelf('movies');hasTmdb=true;
         const checks=await Promise.allSettled(['series','classics','comedy'].map(shelf));
         if(checks.some(c=>c.status==='rejected'))warning='Some TMDB shelves could not load.';
-      }catch(e){if(String(e)!=='Error: 503')warning='TMDB is unavailable. Check your read token or connection.'}
+      }catch(e){
+        if(String(e)!=='Error: 503')warning='TMDB is unavailable. Check your read token or connection.';
+        void firstPage.then(()=>inList('series'));
+      }
     }
     const firstPage=nextPage().then(()=>{if(more&&!ctrl.signal.aborted)void indexJellyfin(ctrl.signal)});
     await Promise.all([firstPage,discover(),get<Item[]>('local').then(v=>{if(Array.isArray(v))local=v}).catch(e=>{if(String(e)!=='Error: 404')warning='Could not read the local catalogue.'})]);
@@ -331,38 +348,49 @@
   onMount(()=>{
     try{saved=JSON.parse(localStorage.getItem(storageKey)||'{}')||{}}catch{persisted=false}
     void load();
-    void fetchBooks('trending').then(rows=>popular=rows).catch(()=>{});
+    void fetchBooks('trending').then(rows=>popular=rows).catch(()=>{}).finally(()=>inList('books'));
+    // A slow source doesn't hold the banner up for long.
+    const enough=setTimeout(()=>{for(const name of ['movies','series','books'])inList(name)},3500);
     void fetchBooks('new').then(rows=>releases=rows).catch(()=>{});
-    return ()=>availabilityRequest?.abort();
+    return ()=>{clearTimeout(enough);availabilityRequest?.abort()};
   });
-  // The film's own lettering takes the place of ours, in the same space. Black lettering is turned white.
-  let lettering=$state<''|'art'|'ink'>('');
-  // The banner of each tab gets it too, not only a title's own page.
-  const bannerKey=$derived(canDetail(spotlight)&&!(store&&!focused)?spotlight.kind+'/'+spotlight.tmdb:'');
-  let logo=$state.raw<Info['logo']>();
+  // The film's own lettering takes the place of ours, in the same space. The title stays blank until it is known
+  // which of the two it will be, so one never turns into the other.
+  const bannerKey=$derived(canDetail(spotlight)&&!(store&&!focused)?spotlight!.kind+'/'+spotlight!.tmdb:'');
+  type Lettering={key:string;as:'wait'|'text'|'art';logo?:Info['logo'];ink?:boolean;full?:boolean};
+  let lettering=$state.raw<Lettering>({key:'',as:'wait'});
+  const title=$derived<Lettering>(!bannerKey?{key:'',as:'text'}:lettering.key===bannerKey?lettering:{key:bannerKey,as:'wait'});
   $effect(()=>{
     const key=bannerKey;
+    if(!key)return;
+    const [kind,tmdb]=key.split('/');
+    const words=()=>{if(untrack(()=>title).as==='wait')lettering={key,as:'text'}};
     let current=true;
-    if(!key)logo=undefined;
-    else{
-      const [kind,tmdb]=key.split('/');
-      loadInfo({kind,tmdb}).then(v=>{if(current)logo=v.logo},()=>{if(current)logo=undefined});
-    }
-    return ()=>{current=false};
+    loadInfo({kind,tmdb}).then(v=>{
+      if(!current||untrack(()=>title).as!=='wait')return;
+      if(v.logo)lettering={key,as:'wait',logo:v.logo};else words();
+    },()=>{if(current)words()});
+    const enough=setTimeout(words,3000);
+    return ()=>{current=false;clearTimeout(enough)};
   });
-  const logoSrc=$derived(logo?.src);
-  $effect(()=>{void logoSrc;lettering=''});
-  function letter(img:HTMLImageElement){
-    let dark=false;
+  /** The small copy shows as soon as it is in. The full one fades in over it. */
+  async function letter(img:HTMLImageElement,key:string,full:boolean){
+    await img.decode().catch(()=>{});
+    const now=lettering;
+    if(now.key!==key||now.as==='text')return;
+    lettering={...now,as:'art',ink:now.as==='art'?now.ink:isInk(img),full:now.full||full};
+  }
+  function noLetter(key:string){if(lettering.key===key&&lettering.as==='wait')lettering={key,as:'text'}}
+  /** Black lettering is turned white. */
+  function isInk(img:HTMLImageElement){
     try{
       const c=document.createElement('canvas');c.width=48;c.height=24;
       const x=c.getContext('2d');x?.drawImage(img,0,0,48,24);
       const d=x?.getImageData(0,0,48,24).data??new Uint8ClampedArray();
       let light=0,seen=0;
       for(let n=0;n<d.length;n+=4)if(d[n+3]>128){seen++;light+=(d[n]*3+d[n+1]*6+d[n+2])/10}
-      dark=seen>0&&light/seen<70;
-    }catch{/* Shown as it is. */}
-    lettering=dark?'ink':'art';
+      return seen>0&&light/seen<70;
+    }catch{return false/* Shown as it is. */}
   }
   let shade=$state('22, 19, 24');
   function tint(img:HTMLImageElement){
@@ -535,10 +563,10 @@
     {@const i=spotlight}
     {@const shop=store&&!focused}
     <div class="fnhero" class:shop class:paper={i?.kind==='book'} class:full={!!subject} class:titled={!!bannerKey}>
-      {#if shop||!i}
+      {#if shop||(!i&&!choosing)}
         <img class="fnscene" src="/friday-night.webp" alt=""/>
-      {:else if i.backdrop||i.poster}
-        {#key i.id}
+      {:else if i&&(i.backdrop||i.poster)}
+        {#key who(i)}
           <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>{if(i.kind!=="book")tint(e.currentTarget as HTMLImageElement)}} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
         {/key}
       {/if}
@@ -552,8 +580,10 @@
           {:else}<p>{loading?'Stocking the shelves…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
         {:else if i}
           <small class:quiet={!!subject&&!i.link}>{subject&&i.link?'':i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?(subject?'In Jellyfin':' · In Jellyfin'):''}</small>
-          <h1 id="friday-title" tabindex="-1" class:lettered={!!lettering}><span>{i.title}</span>
-            {#if bannerKey&&logo}{#key logo.src}<img src={logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" class:ink={lettering==='ink'} hidden={!lettering} onload={e=>letter(e.currentTarget as HTMLImageElement)}/>{/key}{/if}</h1>
+          <h1 id="friday-title" tabindex="-1" class:waiting={title.as==='wait'} class:lettered={title.as==='art'}><span>{i.title}</span>
+            {#if title.logo}{@const logo=title.logo}{@const key=title.key}{#key logo.src}<i class="fnletters" class:ink={title.ink} class:full={title.full} aria-hidden="true">
+              {#if logo.small}<img src={logo.small} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" onload={e=>letter(e.currentTarget as HTMLImageElement,key,false)}/>{/if}
+              <img class="sharp" src={logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" onload={e=>letter(e.currentTarget as HTMLImageElement,key,true)} onerror={()=>noLetter(key)}/></i>{/key}{/if}</h1>
           {#if subject}
             <p class="fnline" class:none={info&&!info.tagline}>{info?.tagline??''}</p>
             <p class="fnfacts">{[i.year,info?.certificate,info?.seasons?info.seasons+(info.seasons===1?' season':' seasons'):'',(info?.minutes||i.minutes)?runtime(info?.minutes||i.minutes||0):'',(info?.genres.length?info.genres:i.genres||[]).slice(0,3).join(', ')].filter(Boolean).join('  ·  ')}</p>
@@ -615,6 +645,9 @@
             <ReleaseChoice choice={asked.choice} next={asked.next} notes={asked.notes}
               replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
           {/if}
+        {:else if choosing}
+          <h1 class="fnunseen">{tab}</h1>
+          <div class="fnsoon" role="status" aria-label="Loading"><i></i><i></i><i></i></div>
         {:else}
           <small>Request · {tab}</small>
           <h1>{tab==='My list'?'My list':tab==='Home'?'Open late.':tab}</h1>

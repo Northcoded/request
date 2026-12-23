@@ -7,7 +7,7 @@ export type Reel = {key:string;name:string|null;kind:string};
 export type Episode = {number:number;name:string|null;date:string|null;minutes:number|null;overview:string|null;still:string|null};
 type Facts = {released:string|null;ended:string|null;studio:string|null;network:string|null;language:string|null;country:string|null;budget:number|null;takings:number|null;episodes:number|null};
 export type Info = {
-  logo?:{src:string;ratio:number}|null;stills?:{small:string;large:string}[];reels?:Reel[];facts?:Facts;
+  logo?:{src:string;small?:string|null;ratio:number}|null;stills?:{small:string;large:string}[];reels?:Reel[];facts?:Facts;
   crew?:{id:number;name:string;jobs:string}[];collection?:{id:number;name:string}|null;
   season_list?:Season[];card?:{title:string|null;year:number|null;overview:string|null;poster:string|null;backdrop:string|null};
   tagline:string|null;minutes:number|null;seasons:number|null;genres:string[];certificate:string|null;makers:string[];
