@@ -25,7 +25,7 @@
   </div>
 {:else if cost||took}<p class="opens">{cost?money(cost)+' to make':money(took)+' earned'}</p>{/if}
 <style>
-  .office{--stamp:var(--hot);display:grid;grid-template-columns:1fr 1fr;width:236px;max-width:100%;margin-top:18px;border:3px solid var(--stamp);background:var(--bg);text-transform:uppercase}
+  .office{--stamp:var(--hot);display:grid;grid-template-columns:1fr 1fr;width:236px;max-width:100%;container-type:inline-size;margin-top:18px;border:3px solid var(--stamp);background:var(--bg);text-transform:uppercase}
   .up{--stamp:#4fd685}.down{--stamp:#ff6a55}
   .office p{margin:0!important;padding:7px 10px 8px;min-width:0;max-width:none!important;line-height:1!important;opacity:1!important}
   .office .verdict{grid-column:1/-1;background:var(--stamp);color:var(--bg);padding:6px 9px 8px 8px}
@@ -33,7 +33,7 @@
   .label{display:block;font-size:10.5px;font-weight:800;font-stretch:112%;letter-spacing:.02em;line-height:1.35;white-space:nowrap}
   strong{display:block;font-weight:900;line-height:.86;letter-spacing:-.02em;word-spacing:.09em;white-space:nowrap;margin-top:3px}
   /* Each word is drawn as wide as the stamp. */
-  .s3{font-size:74px;font-stretch:125%}.s4{font-size:70px;font-stretch:108%}.s9{font-size:47px;font-stretch:72%}.s10{font-size:47px;font-stretch:68%}.s11{font-size:47px;font-stretch:62%}
+  .s3{font-size:min(74px,31.4cqw);font-stretch:125%}.s4{font-size:min(70px,29.7cqw);font-stretch:108%}.s9{font-size:min(47px,19.9cqw);font-stretch:72%}.s10{font-size:min(47px,19.9cqw);font-stretch:68%}.s11{font-size:min(47px,19.9cqw);font-stretch:62%}
   b{all:unset;display:block;font-weight:900;font-stretch:78%;font-size:30px;line-height:.95;letter-spacing:-.02em;white-space:nowrap;color:var(--stamp)}
   p:last-child b{color:var(--ink)}
   .opens{margin:12px 0 0!important;font-size:15px!important;font-weight:700}

@@ -27,6 +27,8 @@ Opening a movie or series with a TMDB ID adds its cast, director or creators, ru
 
 Set `OMDB_API_KEY` in Arcane and pass it to the container as `REQUEST_OMDB_API_KEY: "${OMDB_API_KEY:-}"` to add IMDb, Rotten Tomatoes critic and Metacritic scores. Without it, only the TMDB score appears. A free key allows 1,000 lookups a day. Request keeps scores in memory for a day and waits 15 minutes after a refused key or a used-up allowance. OMDb accepts its key only in the address, so keep outbound URL logging off.
 
+Set `GUARDIAN_API_KEY` the same way, with `REQUEST_GUARDIAN_API_KEY: "${GUARDIAN_API_KEY:-}"`, to show the Guardian's or Observer's review: its stars, its own one-line summary, the critic and a link. A developer key from open-platform.theguardian.com is free for non-commercial use. A review appears only when it is certain to be about that title, by IMDb number, or by exact name together with the year. Many older and smaller films have none. Each title is looked up once a day at most, and Settings has a check for the key.
+
 A trailer contacts YouTube's privacy-enhanced player only after someone presses Trailer.
 
 ## Optional offline shortlist

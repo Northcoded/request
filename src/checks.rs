@@ -62,15 +62,30 @@ async fn awards() -> Value {
     row(name, if ok { "ok" } else { "bad" }, message)
 }
 
+async fn reviews() -> Value {
+    let name = "Guardian reviews";
+    if !set("REQUEST_GUARDIAN_API_KEY") && !set("GUARDIAN_API_KEY") {
+        return row(name, "off", "Add a free Guardian key to show its reviews.");
+    }
+    let (ok, message) = crate::reviews::test().await;
+    row(name, if ok { "ok" } else { "bad" }, message)
+}
+
 pub(crate) async fn all() -> Json<Vec<Value>> {
-    let (torbox, jellyfin, tmdb, omdb, awards) =
-        tokio::join!(torbox(), crate::stream::checks(), tmdb(), omdb(), awards());
+    let (torbox, jellyfin, tmdb, omdb, awards, reviews) = tokio::join!(
+        torbox(),
+        crate::stream::checks(),
+        tmdb(),
+        omdb(),
+        awards(),
+        reviews()
+    );
     let mut rows = vec![torbox];
     rows.extend(
         jellyfin
             .into_iter()
             .map(|(name, state, message)| row(name, state, message)),
     );
-    rows.extend([tmdb, omdb, awards]);
+    rows.extend([tmdb, omdb, awards, reviews]);
     Json(rows)
 }

@@ -9,6 +9,7 @@
   import TitleGenres from './TitleGenres.svelte';
   import TitleMoney from './TitleMoney.svelte';
   import TitleHonours from './TitleHonours.svelte';
+  import TitleReview from './TitleReview.svelte';
   import TitleBill from './TitleBill.svelte';
   import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
@@ -19,7 +20,7 @@
   import CinemaSettings from './CinemaSettings.svelte';
   import { push, turnOn, deviceHeader } from './push';
   import { BellRing } from 'lucide-svelte';
-  import { canDetail, loadInfo, loadScores, loadAwards, runtime, type Honour, type Info, type Scores } from './titles';
+  import { canDetail, loadInfo, loadScores, loadAwards, loadReview, runtime, type Review, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
   import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass } from 'lucide-svelte';
   import { appFetch } from './session';
@@ -121,11 +122,11 @@
     ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim())).map(enrich)
   ],120):[]);
   // The page shows at once with what is already known. The rest lands in space kept for it.
-  let honours=$state.raw<Honour[]>([]), info=$state.raw<Info>(), scores=$state.raw<Scores>(), detailing=$state(false), trail=$state.raw<Item[]>((kept?.trail??[]) as Item[]);
+  let review=$state.raw<Review|null>(null), honours=$state.raw<Honour[]>([]), info=$state.raw<Info>(), scores=$state.raw<Scores>(), detailing=$state(false), trail=$state.raw<Item[]>((kept?.trail??[]) as Item[]);
   const subject=$derived(focused&&canDetail(focused)?focused.kind+'/'+focused.tmdb:'');
   $effect(()=>{
     const key=subject;
-    info=undefined;scores=undefined;honours=[];detailing=!!key;
+    info=undefined;scores=undefined;honours=[];review=null;detailing=!!key;
     if(!key)return;
     let current=true;
     const [kind,tmdb]=key.split('/');
@@ -134,6 +135,7 @@
         const found=await loadInfo({kind,tmdb});
         if(!current)return;
         info=found;
+        void loadReview({kind,tmdb}).then(r=>{if(current)review=r}).catch(()=>{});
         if(found.imdb){
           // Wikidata can take a few seconds. The plain count stands in until the names arrive.
           void loadAwards(found.imdb).then(h=>{if(current)honours=h}).catch(()=>{});
@@ -733,6 +735,7 @@
               {#if info?.tagline||!info&&detailing}<p class="fnline">{info?.tagline??''}</p>{/if}
               {#if i.overview}<Blurb text={i.overview} full/>{/if}
               <TitleGenres {info}/>
+              {#if review}<TitleReview {review}/>{/if}
               {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
               {@render acting(i)}
             </div>
@@ -774,7 +777,7 @@
       {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
-  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} open={detail}/>{/if}
+  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {review} open={detail}/>{/if}
   {#each shelves as row}
     <div class="fnrow">
       <div class="fnheading">

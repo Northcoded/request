@@ -1,11 +1,12 @@
 <script lang="ts">
   import { ahead } from './motion';
   // Under the banner: the cast, the episodes, the rest of the series.
+  import TitleReview from './TitleReview.svelte';
   import TitleCast from './TitleCast.svelte';
-  import { loadCollection, loadEpisodes, runtime, type Card, type Episode, type Info } from './titles';
+  import { loadCollection, loadEpisodes, runtime, type Card, type Episode, type Info, type Review } from './titles';
   type Subject={title:string;kind:string;tmdb?:string;year?:number;backdrop?:string};
-  let {item,info,loading,season,open}:
-    {item:Subject;info?:Info;loading:boolean;season:number;open:(c:Card)=>void}=$props();
+  let {item,info,loading,season,open,review=null}:
+    {review?:Review|null;item:Subject;info?:Info;loading:boolean;season:number;open:(c:Card)=>void}=$props();
   // The rest of the run.
   let series=$state.raw<{name:string|null;titles:Card[]}>(), episodes=$state.raw<Episode[]>();
   $effect(()=>{
@@ -38,6 +39,7 @@
 </script>
 
 <TitleCast {info} {loading} {open}/>
+{#if review}<div class="below"><TitleReview {review}/></div>{/if}
 
 {#if item.kind==='tv'&&info?.season_list?.length&&episodes?.length!==0}
   <section class="block" aria-label="Episodes" aria-busy={!episodes}>
@@ -70,6 +72,9 @@
 {/if}
 
 <style>
+  /* On a phone the first screen is full, so the review sits under the cast. */
+  .below{display:none}
+  @media(max-width:619px){.below{display:block;margin:10px var(--pad) 40px}}
   .block{margin:0 0 clamp(30px,3vw,52px)}
   .block h2{margin:0}
   img{display:block}
