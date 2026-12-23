@@ -20,11 +20,11 @@
 <style>
   .only{margin:16px 0 0;font-size:16px}
   fieldset{border:0;padding:0;margin:16px 0 0;min-width:0}
-  legend{padding:0;font-size:13px;font-weight:700;margin-bottom:8px}
+  legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .row{display:flex;gap:9px;overflow-x:auto;padding:3px 3px 8px;margin:-3px;scrollbar-width:thin;scrollbar-color:#9995 transparent}
-  label{position:relative;flex:none;display:flex;align-items:center;gap:9px;min-height:46px;padding:0 16px 0 14px;border-radius:14px;border:1px solid #ffffff2e;background:#00000040;cursor:pointer;transition:background-color .2s,border-color .2s,color .2s}
+  label{position:relative;flex:none;display:flex;align-items:center;gap:9px;min-height:46px;padding:0 16px 0 14px;border:2px solid #ffffff4d;background:#00000040;cursor:pointer;transition:background-color .2s,border-color .2s,color .2s}
   label:hover{border-color:var(--hot)}
-  label b{all:unset;font-variant-numeric:lining-nums;font:italic 800 23px/1 var(--face)}
+  label b{all:unset;font-variant-numeric:lining-nums;font:900 22px/1 var(--face)}
   label span{font-size:13px;opacity:.85;white-space:nowrap}
   label.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
   label:has(:focus-visible){outline:2px solid var(--hot);outline-offset:2px}

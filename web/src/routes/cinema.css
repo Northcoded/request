@@ -1,4 +1,3 @@
-@font-face{font-family:"League Gothic";src:url(/fonts/LeagueGothic_400Regular.woff);font-display:swap}
 .fn{--pad:clamp(18px,5vw,100px);--bg:#101014;--ink:#fff7e8;--hot:#ff794c;--face:'Playfair Display',Georgia,serif;background:var(--bg);color:var(--ink);min-height:100vh;padding-bottom:60px;font:15px/1.5 'DM Sans',sans-serif;overflow:clip}
 .fn.reading{--bg:#16100d;--ink:#fff3df;--hot:#ff9f5a}
 .fn.store{--bg:#190f1a}
@@ -7,7 +6,7 @@
 .fn :focus-visible{outline:2px solid var(--hot);outline-offset:2px}
 .fnbar,.fntools,.fntabs,.fnactions,.fnheading,.fnsearch,.fncredit{display:flex;align-items:center}
 .fnbar{padding:10px var(--pad);gap:3vw;background:var(--bg);border-bottom:1px solid #94857844;position:relative;z-index:2}
-.fn .fnlogo{font:italic 800 29px var(--face);padding-left:0;letter-spacing:-1px}
+.fn .fnlogo{font:italic 800 29px 'Playfair Display',Georgia,serif;padding-left:0;letter-spacing:-1px}
 .fnlogo svg{color:var(--hot);width:31px;height:31px}
 .fntools,.fnheading button:first-of-type{margin-left:auto}
 .fntools svg{width:19px}
@@ -20,22 +19,6 @@
 .fnhero:after{content:"";width:100%;z-index:-1;background:linear-gradient(0deg,var(--bg),transparent 37%),linear-gradient(90deg,rgb(var(--tone)) 21%,rgba(var(--tone),.8) 36%,transparent 82%)}
 .fnscene.portrait{width:37%;right:7%;height:82%;top:7%;object-fit:contain;filter:drop-shadow(2px 14px 17px #0005)}
 .fnhero.paper,.reading .fnhero{--tone:38,25,18}
-.fnhero.full{align-items:flex-start;min-height:clamp(560px,41vw,780px)}
-.fnhero.full h1{margin:10px 0 14px -.075em;text-wrap:balance;font-size:clamp(42px,5vw,86px)}
-/* A title's own page takes on its colours. */
-.fn small.quiet{visibility:hidden}
-.fn.lit{background:linear-gradient(180deg,rgb(var(--tone)) 0,color-mix(in srgb,rgb(var(--tone)) 55%,var(--bg)) 1100px,color-mix(in srgb,rgb(var(--tone)) 30%,var(--bg)) 100%)}
-.fn.lit .fnhero{background:none}
-.fn.lit .fnhero:after{display:none}
-.fn.lit .fnscene:not(.portrait){-webkit-mask:linear-gradient(0deg,transparent,#000 46%),linear-gradient(90deg,transparent,#0001 9%,#0003 19%,#0006 30%,#000a 42%,#000d 53%,#000 66%);-webkit-mask-composite:source-in;mask:linear-gradient(0deg,transparent,#000 46%) intersect,linear-gradient(90deg,transparent,#0001 9%,#0003 19%,#0006 30%,#000a 42%,#000d 53%,#000 66%)}
-/* A title's banner is one screen: everything needed to decide, and nothing below the fold. */
-.fn.lit .fnhero.full{min-height:clamp(560px,min(44vw,calc(100svh - 78px)),820px);margin-bottom:clamp(26px,2.6vw,46px)}
-.fnhero.full.titled h1{min-height:clamp(84px,7vw,128px);font-size:clamp(38px,4.3vw,74px);margin:6px 0 14px -.04em}
-.fnhero.full .fnletters{max-width:min(100%,600px)}
-.fn.lit .fnhero.full{flex-direction:column}
-.fn.lit .fnhero.full .fncopy{padding:26px 0 34px var(--pad)}
-.fn.lit .fnrow{margin-bottom:clamp(30px,3vw,52px)}
-.fn.lit .fncopy{width:min(60%,800px)}
 .fnhero.titled h1{position:relative;display:grid;align-content:end;min-height:clamp(104px,10vw,180px)}
 .fnhero.titled h1 span{transition:opacity .35s ease}
 .fnhero.titled h1:is(.waiting,.lettered) span{opacity:0;position:absolute}
@@ -54,11 +37,6 @@
 .fnsoon i:first-child{height:clamp(70px,8vw,130px);width:min(440px,76%);border-radius:14px;margin-bottom:12px}
 .fnsoon i:last-child{width:min(400px,64%)}
 @keyframes lettering{from{opacity:0}}
-.fn .fnline{font:italic 500 clamp(17px,1.35vw,23px)/1.35 var(--face);min-height:1.35em;margin:0 0 10px}
-.fn .fnline.none{display:none}
-.fn .fnfacts{font-size:15px;font-weight:600;min-height:1.6em;margin:0 0 12px;opacity:1}
-.fn .fnmakers{font-size:15px;min-height:1.6em;margin:12px 0 0}
-.fnmakers span{display:block;opacity:.78}
 .fnhero.shop{--tone:29,13,28}
 .fncopy{width:min(55%,820px);padding:48px 0 70px var(--pad);overflow-wrap:anywhere}
 .fn small{color:var(--hot);text-transform:uppercase;font-weight:bold;font-size:12px;letter-spacing:.19em}
@@ -105,10 +83,6 @@
 .fntabs button{font-size:13px}
 .fncopy{width:100%;padding:190px var(--pad) 35px}
 .fnscene{width:100%;height:290px}
-.fnhero.full h1{font-size:38px}
-.fn .fnline{min-height:1.35em}
-.fn .fnfacts{min-height:1.6em;margin-bottom:4px}
-.fn .fnmakers{min-height:3.2em}
 .fnscene.portrait{height:160px;right:30%;width:40%;top:13px}
 .fnhero:after{background:linear-gradient(0deg,var(--bg) 1%,transparent 25%),linear-gradient(180deg,transparent 75px,rgb(var(--tone)) 250px)}
 .fn h1{font-size:40px}
@@ -117,11 +91,6 @@
 .fnrail{gap:12px}
 }
 @media(max-width:680px){
-.fn.lit .fnhero.full .fncopy{width:100%;padding:205px var(--pad) 22px}
-.fn.lit .fnhero.full{flex-direction:column}
-.fn.lit .fnscene:not(.portrait){height:340px;-webkit-mask:linear-gradient(0deg,transparent,#000 62%);mask:linear-gradient(0deg,transparent,#000 62%)}
-.fn.lit .fnhero.full{min-height:0;margin-bottom:10px}
 .fnhero.titled h1,.fnhero.full.titled h1{min-height:78px}
-.fnhero.full .fnletters{max-width:290px}
 }
 @media(prefers-reduced-motion:no-preference){.fnrail{scroll-behavior:smooth}}

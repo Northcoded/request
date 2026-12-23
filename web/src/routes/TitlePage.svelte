@@ -1,6 +1,6 @@
 <script lang="ts">
   import { sharpen } from './motion';
-  // Under the banner: the episodes, one row of clips and stills, the cast, the rest of the series.
+  // Under the banner: the cast, the episodes, one row of clips and stills, the rest of the series.
   import { ChevronLeft, ChevronRight, Play, X } from 'lucide-svelte';
   import TitleCast from './TitleCast.svelte';
   import { loadCollection, loadEpisodes, runtime, type Card, type Episode, type Info, type Reel } from './titles';
@@ -59,6 +59,8 @@
   });
 </script>
 
+<TitleCast {info} {loading} {open}/>
+
 {#if item.kind==='tv'&&info?.season_list?.length&&episodes?.length!==0}
   <section class="block" aria-label="Episodes" aria-busy={!episodes}>
     <div class="top"><h2>Season {season}</h2>{#if soon}<p>{soon}</p>{/if}</div>
@@ -113,8 +115,6 @@
   </dialog>
 {/if}
 
-<TitleCast {info} {loading} {open}/>
-
 {#if info?.collection&&(!series||series.titles.length>1)}
   <section class="fnrow" aria-label="In this series" aria-busy={!series}>
     <div class="fnheading"><h2>{series?.name??info.collection.name}</h2></div>
@@ -140,7 +140,7 @@
   /* Episodes: one row to swipe. */
   .nights{list-style:none;margin:0;padding:0 var(--pad) 8px;display:grid;grid-auto-flow:column;grid-auto-columns:clamp(222px,18.5vw,330px);gap:18px;overflow-x:auto;scroll-padding:var(--pad);scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:#9995 transparent}
   .nights li{min-width:0;scroll-snap-align:start}
-  .pic{display:block;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#ffffff12;margin-bottom:10px}
+  .pic{display:block;aspect-ratio:16/9;border-radius:0;overflow:hidden;background:#ffffff12;margin-bottom:10px}
   .pic img{width:100%;height:100%;object-fit:cover}
   .nights strong{display:block;line-height:1.35}
   .nights small{display:block;font:500 13px/1.6 'DM Sans',sans-serif!important;color:inherit!important;letter-spacing:0!important;text-transform:none!important;opacity:.72}
@@ -148,7 +148,7 @@
 
   /* Clips and stills: the trailer leads, everything else sits beside it at half its height. */
   .gallery{--h:clamp(190px,23vw,430px);display:grid;grid-template-rows:repeat(2,calc((var(--h) - 12px)/2));grid-auto-flow:column;grid-auto-columns:max-content;gap:12px;overflow-x:auto;padding:4px var(--pad) 8px;scroll-padding:var(--pad);scrollbar-width:thin;scrollbar-color:#9995 transparent}
-  .screen{grid-row:1/3;height:var(--h);aspect-ratio:16/9;position:relative;border-radius:14px;overflow:hidden;background:#08080b}
+  .screen{grid-row:1/3;height:var(--h);aspect-ratio:16/9;position:relative;border-radius:0;overflow:hidden;background:#08080b}
   .playing .screen,.playing .under{position:relative;z-index:41}
   .dark{position:fixed!important;inset:0;z-index:40;background:#040406eb!important;border-radius:0!important;animation:dim .7s ease}
   @keyframes dim{from{opacity:0}}
@@ -160,7 +160,7 @@
   .go{position:relative;z-index:1;display:grid;place-items:center;width:clamp(58px,5vw,82px);aspect-ratio:1;border-radius:50%;background:var(--hot);color:#160d0a;padding-left:.25em;transition:scale .25s}
   .curtain:hover .go{scale:1.07}
   .bill{position:absolute;z-index:1;left:20px;right:16px;bottom:16px;text-align:left;font-weight:700;font-size:17px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-  .clip,.still{height:100%;aspect-ratio:16/9;padding:0!important;border-radius:10px!important;overflow:hidden;display:block!important;background:#ffffff12}
+  .clip,.still{height:100%;aspect-ratio:16/9;padding:0!important;border-radius:0!important;overflow:hidden;display:block!important;background:#ffffff12}
   .clip{display:flex!important;flex-direction:column;align-items:flex-start!important;justify-content:space-between!important;padding:14px!important;text-align:left;color:inherit}
   .clip{position:relative}
   .clip img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.3}
@@ -174,7 +174,7 @@
   .under{display:flex;gap:20px;padding:6px var(--pad)}
   .viewer{border:0;padding:0;margin:auto;background:none;max-width:min(96vw,1500px);width:max-content;color:#fff7e8;overflow:visible}
   .viewer::backdrop{background:#040406f2}
-  .viewer img{max-width:100%;max-height:82vh;border-radius:6px;animation:develop .4s ease}
+  .viewer img{max-width:100%;max-height:82vh;border-radius:0;animation:develop .4s ease}
   @keyframes develop{from{opacity:0}}
   .turn{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:10px;font-variant-numeric:tabular-nums}
   .turn button{min-width:48px;min-height:48px}

@@ -6,7 +6,9 @@
 <script lang="ts">
   import ReleaseChoice, {type Choice} from './ReleaseChoice.svelte';
   import TitleScores from './TitleScores.svelte';
-  import TitleFacts from './TitleFacts.svelte';
+  import TitleGenres from './TitleGenres.svelte';
+  import TitleHonours from './TitleHonours.svelte';
+  import TitleBill from './TitleBill.svelte';
   import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
@@ -21,7 +23,9 @@
   import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass } from 'lucide-svelte';
   import { appFetch } from './session';
   import { along, arrive, picture, scene, sharpen } from './motion';
+  import { colourOf, plain, type Colour } from './colour';
   import './cinema.css';
+  import './title.css';
   import './motion.css';
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
@@ -307,12 +311,14 @@
     const tile=pressed?.querySelector<HTMLElement>('.fnart');
     pressed=undefined;
     const full=enrich(i), mine=++opening;
-    const img=await picture(full.backdrop||full.poster,true);
+    // The details usually arrive with the picture, so the page can open complete.
+    const known=canDetail(full)?Promise.race([loadInfo(full).catch(()=>{}),new Promise(go=>setTimeout(go,350))]):undefined;
+    const [img]=await Promise.all([picture(full.backdrop||full.poster,true),known]);
     if(mine!==opening||!mounted)return;
     const path=focused&&focused.id!==i.id?[...trail,focused].slice(-20):trail;
     step();
     await scene('in',()=>{
-      if(img)tint(img);
+      if(img)tint(img,full);else colour=plain;
       trail=path;focused=i;showSearch=false;query='';top();
     },()=>tile?.isConnected?tile:undefined,banner);
     document.getElementById('friday-title')?.focus({preventScroll:true});
@@ -394,13 +400,27 @@
       return seen>0&&light/seen<70;
     }catch{return false/* Shown as it is. */}
   }
-  let shade=$state('22, 19, 24');
-  function tint(img:HTMLImageElement){
-    try{
-      const canvas=document.createElement('canvas');canvas.width=canvas.height=1;
-      const ctx=canvas.getContext('2d');if(!ctx)return;ctx.drawImage(img,0,0,1,1);
-      shade=Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3)).map(x=>Math.round(x*.39)).join(',');
-    }catch{shade='22, 19, 24'}
+  // The picture's average for the tabs, and its strongest colour for a title's own page.
+  let shade=$state('22, 19, 24'), colour=$state.raw<Colour>(plain);
+  const colours=new Map<string,{shade:string;colour:Colour}>();
+  function tint(img:HTMLImageElement,i:Item){
+    const key=who(i);
+    let found=colours.get(key);
+    if(!found){
+      found={shade:'22, 19, 24',colour:plain};
+      try{
+        const canvas=document.createElement('canvas');canvas.width=48;canvas.height=27;
+        const ctx=canvas.getContext('2d');
+        if(ctx){
+          ctx.drawImage(img,0,0,48,27);
+          const px=ctx.getImageData(0,0,48,27).data, sum=[0,0,0];
+          for(let n=0;n<px.length;n+=4)for(const c of [0,1,2])sum[c]+=px[n+c];
+          found={shade:sum.map(x=>Math.round(x/(px.length/4)*.39)).join(','),colour:colourOf(px)};
+        }
+      }catch{/* A picture that can't be read gets the plain colours. */}
+      colours.set(key,found);
+    }
+    ({shade,colour}=found);
   }
   type Progress = {cleared?:boolean; busy:boolean; message:string; link?:string; choice?:Choice; next?:Choice; notes?:string[]; replaceable?:boolean};
   let requests=$state<Record<string,Progress>>({});
@@ -547,7 +567,69 @@
   function goSearch(){showSearch=true;void tick().then(()=>input?.focus())}
   function move(el:HTMLElement,n:number){const rail=el.parentElement?.nextElementSibling;rail?.scrollBy({left:n*rail.clientWidth*.83})}
 </script>
-<div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!!subject&&!query.trim()} style="--tone:{shade}">
+{#snippet goBack()}<button class="fnback" onclick={back}><ArrowLeft size={16}/> {trail.at(-1)?.title??tab}</button>{/snippet}
+{#snippet lettered(i:Item)}
+  <h1 id="friday-title" tabindex="-1" class:waiting={title.as==='wait'} class:lettered={title.as==='art'} class:long={i.title.length>22}><span>{i.title}</span>
+    {#if title.logo}{@const logo=title.logo}{@const key=title.key}{#key logo.src}<i class="fnletters" class:ink={title.ink} class:full={title.full} aria-hidden="true" style="--r:{logo.ratio||3}">
+      {#if logo.small}<img src={logo.small} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" onload={e=>letter(e.currentTarget as HTMLImageElement,key,false)}/>{/if}
+      <img class="sharp" src={logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" onload={e=>letter(e.currentTarget as HTMLImageElement,key,true)} onerror={()=>noLetter(key)}/></i>{/key}{/if}</h1>
+{/snippet}
+{#snippet acting(i:Item)}
+  {@const w=mine(i)}
+  {@const asked=requests[requestKey(i)]}
+  <div class="fnactions">
+    {#if seasonal(i)}
+      {@const link=w?.state==='available'?w.link:asked?.link}
+      {@const open=info?.season_list?.find(s=>s.season===season)?.finished===false}
+      {#if link&&/^https?:\/\//i.test(link)}
+        <a class="fnaction" href={link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open season {season}</a>
+      {:else}
+        {#if open}
+          {@const f=finale(i)}
+          {#if f}<button class="fnoutline" disabled={clearing} onclick={()=>done(i,f)}><Hourglass size={16}/> Waiting for the finale · Stop</button>
+          {:else}<button class="fnaction" disabled={clearing} onclick={()=>waitFor(i)}><Hourglass size={16}/> Get it when it’s finished</button>{/if}
+        {:else}<button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i)}>
+          {asked?.busy?'Checking…':(asked&&!asked.cleared)||w?'Check again':'Request season '+season}
+        </button>{/if}
+        {#if i.link&&/^https?:\/\//i.test(i.link)}<a class="fnoutline" href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin</a>{/if}
+      {/if}
+    {:else if i.link&&/^https?:\/\//i.test(i.link)}
+      <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open in {i.book?'Audiobookshelf':'Jellyfin'}</a>
+    {:else if i.kind==='book'}
+      <button class="fnaction" onclick={()=>detail(i)}>Open the book</button>
+    {:else if movieRequests&&i.kind==='movie'&&i.year}
+      {#if asked?.link}
+        <a class="fnaction" href={asked.link} target="_blank" rel="noreferrer"><Play size={16}/> Open in Jellyfin</a>
+      {:else}
+        <button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i)}>
+          {asked?.busy?'Checking…':asked&&!asked.cleared?'Check again':'Request movie'}
+        </button>
+      {/if}
+      {#if !focused}<button class="fnoutline" onclick={()=>detail(i)}>View details</button>{/if}
+    {:else if !focused&&i.kind!=='book'}
+      <button class="fnaction" onclick={()=>detail(i)}>View details</button>
+    {:else if streaming&&i.kind==='movie'}
+      <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
+    {/if}
+    {#if w&&!asked?.busy&&focused}
+      <button class="fnoutline" disabled={clearing} onclick={()=>done(i,w)}><Trash2 size={16}/> {clearing?'Removing…':'Done watching'}</button>
+    {/if}
+    {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled>Trailer</button>{/if}
+    {#if i.kind!=='book'}
+      {@const kept=keys(i).some(k=>saved[k])}
+      <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check size={17}/> Saved{:else}<Plus size={17}/> My list{/if}</button>
+    {/if}
+  </div>
+  {#if asked}
+    <p role="status">{asked.message}</p>
+    {#if asked.busy}<span class="fnwork" aria-hidden="true"></span>{/if}
+    {#if asked.busy&&asked.choice&&$push==='on'}<p class="fnbell"><BellRing size={16}/> You can close Request. You’ll get a notification.</p>
+    {:else if ((asked.busy&&asked.choice)||(asked.cleared&&seasonal(i)&&finale(i)))&&$push==='off'}<button class="fnoutline" onclick={()=>turnOn()}><BellRing size={16}/> Notify me when it’s ready</button>{/if}
+    <ReleaseChoice choice={asked.choice} next={asked.next} notes={asked.notes}
+      replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
+  {/if}
+{/snippet}
+<div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!!subject&&!query.trim()} style="--tone:{shade};--l:{colour.l};--s:{colour.s};--hue:{colour.h}">
   <TopBar current={tab} go={switchTo} search={goSearch} {leave}/>
   {#if showSearch}
     <div class="fnsearch"><Search/><input bind:this={input} bind:value={query} maxlength="120" aria-label="Find a title" placeholder="Movies, series and books" onkeydown={e=>{if(e.key==='Escape'){showSearch=false;query=''}}}/>
@@ -569,83 +651,36 @@
         <img class="fnscene" src="/friday-night.webp" alt=""/>
       {:else if i&&(i.backdrop||i.poster)}
         {#key who(i)}
-          <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>{if(i.kind!=="book")tint(e.currentTarget as HTMLImageElement)}} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
+          <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>{if(i.kind!=="book")tint(e.currentTarget as HTMLImageElement,i)}} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
         {/key}
       {/if}
       <div class="fncopy">
-        {#if focused}<button class="fnback" onclick={back}><ArrowLeft size={16}/> {trail.at(-1)?.title??tab}</button>{/if}
-        {#if shop}
+        {#if focused&&!subject}{@render goBack()}{/if}
+        {#if i&&subject}
+          {@render lettered(i)}
+          <TitleBill kind={i.kind} year={i.year} minutes={i.minutes} {info}/>
+          <div class="fnunder">
+            <div class="fnact">
+              {#if info?.tagline||!info&&detailing}<p class="fnline">{info?.tagline??''}</p>{/if}
+              {#if i.overview}<Blurb text={i.overview} full/>{/if}
+              <TitleGenres {info}/>
+              {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
+              {@render acting(i)}
+            </div>
+            <div class="fnside"><TitleScores {info} {scores} loading={detailing}/><TitleHonours {info} {scores}/></div>
+          </div>
+        {:else if shop}
           <small>Request presents</small>
           <h1>Video Store</h1>
           <p>Open late. No rewind fees.</p>
           {#if tapes.length}<button class="fnaction" onclick={()=>detail(tapes[Math.floor(Math.random()*tapes.length)])}><Shuffle size={18}/> Random rental</button>
           {:else}<p>{loading?'Stocking the shelves…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
         {:else if i}
-          <small class:quiet={!!subject&&!i.link}>{subject&&i.link?'':i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?(subject?'In Jellyfin':' · In Jellyfin'):''}</small>
-          <h1 id="friday-title" tabindex="-1" class:waiting={title.as==='wait'} class:lettered={title.as==='art'}><span>{i.title}</span>
-            {#if title.logo}{@const logo=title.logo}{@const key=title.key}{#key logo.src}<i class="fnletters" class:ink={title.ink} class:full={title.full} aria-hidden="true">
-              {#if logo.small}<img src={logo.small} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" onload={e=>letter(e.currentTarget as HTMLImageElement,key,false)}/>{/if}
-              <img class="sharp" src={logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" onload={e=>letter(e.currentTarget as HTMLImageElement,key,true)} onerror={()=>noLetter(key)}/></i>{/key}{/if}</h1>
-          {#if subject}
-            <p class="fnline" class:none={info&&!info.tagline}>{info?.tagline??''}</p>
-            <p class="fnfacts">{[i.year,info?.certificate,info?.seasons?info.seasons+(info.seasons===1?' season':' seasons'):'',(info?.minutes||i.minutes)?runtime(info?.minutes||i.minutes||0):'',(info?.genres.length?info.genres:i.genres||[]).slice(0,3).join(', ')].filter(Boolean).join('  ·  ')}</p>
-            <TitleScores {info} {scores} loading={detailing}/>
-          {:else}<b>{[i.book?.author||i.author,i.year,i.minutes?runtime(i.minutes):'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>{/if}
+          <small>{i.kind==='book'?'Audiobooks':i.kind==='tv'?'TV Shows':late?'Late night feature':'Featured movie'} {i.link&&!i.book?' · In Jellyfin':''}</small>
+          {@render lettered(i)}
+          <b>{[i.book?.author||i.author,i.year,i.minutes?runtime(i.minutes):'',...(i.genres||[]).slice(0,3)].filter(Boolean).join('  ·  ')}</b>
           {#if i.overview}<Blurb text={i.overview} full={!!focused}/>{/if}
-          {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
-          {@const w=mine(i)}
-          {@const asked=requests[requestKey(i)]}
-          <div class="fnactions">
-            {#if seasonal(i)}
-              {@const link=w?.state==='available'?w.link:asked?.link}
-              {@const open=info?.season_list?.find(s=>s.season===season)?.finished===false}
-              {#if link&&/^https?:\/\//i.test(link)}
-                <a class="fnaction" href={link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open season {season}</a>
-              {:else}
-                {#if open}
-                  {@const f=finale(i)}
-                  {#if f}<button class="fnoutline" disabled={clearing} onclick={()=>done(i,f)}><Hourglass size={16}/> Waiting for the finale · Stop</button>
-                  {:else}<button class="fnaction" disabled={clearing} onclick={()=>waitFor(i)}><Hourglass size={16}/> Get it when it’s finished</button>{/if}
-                {:else}<button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i)}>
-                  {asked?.busy?'Checking…':(asked&&!asked.cleared)||w?'Check again':'Request season '+season}
-                </button>{/if}
-                {#if i.link&&/^https?:\/\//i.test(i.link)}<a class="fnoutline" href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin</a>{/if}
-              {/if}
-            {:else if i.link&&/^https?:\/\//i.test(i.link)}
-              <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open in {i.book?'Audiobookshelf':'Jellyfin'}</a>
-            {:else if i.kind==='book'}
-              <button class="fnaction" onclick={()=>detail(i)}>Open the book</button>
-            {:else if movieRequests&&i.kind==='movie'&&i.year}
-              {#if asked?.link}
-                <a class="fnaction" href={asked.link} target="_blank" rel="noreferrer"><Play size={16}/> Open in Jellyfin</a>
-              {:else}
-                <button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i)}>
-                  {asked?.busy?'Checking…':asked&&!asked.cleared?'Check again':'Request movie'}
-                </button>
-              {/if}
-              {#if !focused}<button class="fnoutline" onclick={()=>detail(i)}>View details</button>{/if}
-            {:else if !focused&&i.kind!=='book'}
-              <button class="fnaction" onclick={()=>detail(i)}>View details</button>
-            {:else if streaming&&i.kind==='movie'}
-              <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
-            {/if}
-            {#if w&&!asked?.busy&&focused}
-              <button class="fnoutline" disabled={clearing} onclick={()=>done(i,w)}><Trash2 size={16}/> {clearing?'Removing…':'Done watching'}</button>
-            {/if}
-            {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled>Trailer</button>{/if}
-            {#if i.kind!=='book'}
-              {@const kept=keys(i).some(k=>saved[k])}
-              <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check size={17}/> Saved{:else}<Plus size={17}/> My list{/if}</button>
-            {/if}
-          </div>
-          {#if asked}
-            <p role="status">{asked.message}</p>
-            {#if asked.busy}<span class="fnwork" aria-hidden="true"></span>{/if}
-            {#if asked.busy&&asked.choice&&$push==='on'}<p class="fnbell"><BellRing size={16}/> You can close Request. You’ll get a notification.</p>
-            {:else if ((asked.busy&&asked.choice)||(asked.cleared&&seasonal(i)&&finale(i)))&&$push==='off'}<button class="fnoutline" onclick={()=>turnOn()}><BellRing size={16}/> Notify me when it’s ready</button>{/if}
-            <ReleaseChoice choice={asked.choice} next={asked.next} notes={asked.notes}
-              replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
-          {/if}
+          {@render acting(i)}
         {:else if choosing}
           <h1 class="fnunseen">{tab}</h1>
           <div class="fnsoon" role="status" aria-label="Loading"><i></i><i></i><i></i></div>
@@ -656,7 +691,7 @@
           <button class="fnaction" onclick={goSearch}><Search size={18}/> Search titles</button>
         {/if}
       </div>
-      {#if subject}<TitleFacts kind={i?.kind??''} {info} {scores} look={new URLSearchParams(window.location.search).get('look')??'strip'}/>{/if}
+      {#if focused&&subject}{@render goBack()}{/if}
     </div>
   {/if}
   {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false}:w)}}/>{/if}

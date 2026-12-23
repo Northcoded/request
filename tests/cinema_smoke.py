@@ -227,7 +227,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
             reels=[dict(key="aaaaaaaaaaa",name="Main trailer",kind="Trailer"),dict(key="bbbbbbbbbbb",name="On the set",kind="Behind the Scenes")],
             crew=[dict(id=8,name="Some Editor",jobs="Editing")],collection=dict(id=9,name="Special Collection"),
             facts=dict(released="1960-09-08",studio="Small Studio",budget=806947,takings=50000000,language="English"),cast=[dict(id=5,name="Lead Fixture",role="The Lead",photo=None)])))
-        page.route("**/api/v1/cinema/ratings/tt0054215", lambda r:r.fulfill(json=dict(imdb=8.5,imdb_votes=740123,critics=97,metacritic=None,awards=None)))
+        page.route("**/api/v1/cinema/ratings/tt0054215", lambda r:r.fulfill(json=dict(imdb=8.5,imdb_votes=740123,critics=97,metacritic=None,awards="Won 2 Oscars. 20 wins & 40 nominations total")))
         page.route("**/api/v1/cinema/collection/9", lambda r:r.fulfill(json=dict(name="Special Collection",titles=[
             dict(id="tmdb:movie:9",tmdb="9",kind="movie",year=2024,title="Friday special"),dict(birds,id="tmdb:movie:13",tmdb="13",title="Saturday special")])))
         page.route("**/api/v1/cinema/person/5", lambda r:r.fulfill(json=dict(name="Lead Fixture",photo=None,born="1932-04-04",died=None,
@@ -242,8 +242,18 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         scores.get_by_text("Rotten Tomatoes").wait_for()
         text = scores.inner_text()
         assert "8.5" in text and "97" in text and "Metacritic" not in text, text
-        ui.get_by_text("1 h 49 min", exact=False).first.wait_for()
-        ui.get_by_text("Some Director").wait_for()
+        bill = ui.get_by_label("Details").inner_text().upper()
+        assert all(t in bill for t in ("SOME DIRECTOR", "109 MINUTES", "SMALL STUDIO")), bill
+        assert "RATED" in ui.locator(".stamp").inner_text().upper() and "14A" in ui.locator(".stamp").inner_text()
+        ui.get_by_label("Genres").get_by_role("img", name="Horror").wait_for()
+        awards = " ".join(ui.get_by_label("Awards").inner_text().split())
+        assert awards == "2 Oscars 20 wins 40 nominations", awards
+        # Every genre with its own lettering has it in the file, and it is not blank.
+        lettering = page.evaluate("fetch('/genres.svg').then(r=>r.text())")
+        import re
+        source = open("web/src/routes/TitleGenres.svelte").read()
+        genres = re.findall(r"'?([A-Z][A-Za-z -]*)'?:[\d.]+", re.search(r"drawn[^{]*{([^}]*)}", source)[1])
+        assert len(genres) == 24 and all('<symbol id="%s"' % g.lower().replace(" ", "-") in lettering for g in genres), genres
         click("Trailer")
         frame = page.locator("dialog[open] iframe")
         assert frame.get_attribute("src").startswith("https://www.youtube-nocookie.com/embed/aaaaaaaaaaa")
@@ -251,8 +261,12 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         frame.wait_for(state="detached")
         # The page around it: the lights go down for a clip, stills open large, and the series is in order.
         screen = ui.get_by_label("Trailers and clips")
+        assert page.evaluate("""() => {
+            const cast = document.querySelector('section[aria-label="Cast"]'), hero = document.querySelector('.fnhero');
+            return hero.nextElementSibling === cast;
+        }"""), "The cast comes straight after the banner"
         assert screen.locator("iframe").count() == 0, "Nothing may load from YouTube before someone presses play"
-        screen.get_by_role("button", name="Behind the scenes On the set").click()
+        screen.get_by_role("button", name="On the set").click()
         assert "/bbbbbbbbbbb?" in screen.locator("iframe").get_attribute("src")
         page.keyboard.press("Escape")
         screen.locator("iframe").wait_for(state="detached")
@@ -262,8 +276,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.keyboard.press("ArrowRight")
         viewer.get_by_text("1 / 4").wait_for()
         page.keyboard.press("Escape")
-        ticket = ui.get_by_label("Details").inner_text()
-        assert all(t in ticket for t in ("September 8, 1960", "Small Studio", "$806.9K", "$50M", "Some Editor")), ticket
+        money = ui.locator(".money").text_content()
+        assert "$806.9K" in money and "$50M" in money, money
+        ui.get_by_text("Some Editor").wait_for()
         run = ui.get_by_label("In this series")
         run.get_by_text("You’re here").wait_for()
         run.get_by_text("Saturday special").first.wait_for()

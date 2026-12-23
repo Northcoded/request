@@ -20,6 +20,8 @@
     for(const c of info?.crew??[])for(const job of c.jobs.split(', '))if(job!=='Director'&&job!=='Creator')jobs.set(job,[...(jobs.get(job)??[]),c.name]);
     return [...jobs];
   });
+  // TMDB's small portrait is 185 wide and the next one is about 421.
+  const big=(p:string)=>p.includes('/w185/')?p+' 185w, '+p.replace('/w185/','/h632/')+' 421w':undefined;
   const year=(d:string|null)=>d?.slice(0,4);
   const initials=(n:string)=>n.split(/\s+/).map(w=>w[0]).filter(Boolean).slice(0,2).join('');
 </script>
@@ -30,7 +32,7 @@
       {#each info?.cast??[] as s (s.id)}
         <button class="fntile" aria-expanded={chosen===s.id} onclick={()=>meet(s)}>
           <span class="fnart"><span aria-hidden="true">{initials(s.name)}</span>
-            {#if s.photo}<img src={s.photo} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}
+            {#if s.photo}<img src={s.photo} srcset={big(s.photo)} sizes="(max-width:680px) 132px, 12vw" alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}
           </span>
           <strong>{s.name}</strong><span>{s.role??' '}</span>
         </button>
@@ -63,10 +65,11 @@
   </section>
 {/if}
 <style>
-  .people{grid-auto-columns:clamp(112px,9.6vw,180px)}
+  .people{grid-auto-columns:clamp(132px,12vw,220px)}
   .makers{display:flex;flex-wrap:wrap;gap:6px 26px;margin:4px var(--pad) 0!important;font-size:14.5px;max-width:none!important}
   .makers span{opacity:.86}
   .people .fnart{aspect-ratio:4/5}
+  .people .fnart img{object-position:50% 22%}
   .people .fntile[aria-expanded=true] .fnart{outline:3px solid var(--hot);outline-offset:3px}
   .blank{background:#ffffff12}
   .person{position:relative;margin:8px var(--pad) 0;padding:22px 0 0;border-top:1px solid #9995}
