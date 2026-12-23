@@ -504,7 +504,10 @@ pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode
     }
     // OMDb only accepts its key in the address, so this request must never be logged.
     let mut response = client()?
-        .get("https://www.omdbapi.com/")
+        .get(crate::cinema::provider(
+            "REQUEST_OMDB_API_URL",
+            "https://www.omdbapi.com/",
+        )?)
         .query(&[("i", imdb.as_str()), ("apikey", token.trim())])
         .send()
         .await
@@ -560,9 +563,42 @@ const PRIZES: &[(&str, &str)] = &[
     ("Hugo Award", "Hugo Award"),
     ("Independent Spirit Award", "Spirit Award"),
 ];
+/// "Academy Award for Best Picture" is an Oscar, for Best Picture. Its place in the list says how famous it is.
+fn giver(name: &str) -> (usize, String, Option<&str>) {
+    let (giver, category) = match name.split_once(" for ") {
+        Some((giver, category)) => (giver.trim(), Some(category.trim())),
+        None => (name, None),
+    };
+    let known = PRIZES.iter().position(|(long, _)| *long == giver);
+    let body = known.map_or(giver, |n| PRIZES[n].1).to_owned();
+    (known.unwrap_or(PRIZES.len()), body, category)
+}
+/// The award OMDb leads with: "Nominated for 1 Oscar. 71 wins & 132 nominations total".
+struct Headline {
+    rank: usize,
+    body: &'static str,
+    won: bool,
+    count: u64,
+}
+fn headline(said: &str) -> Option<Headline> {
+    let first = said.split('.').next()?.trim();
+    let (won, rest) = match first.strip_prefix("Won ") {
+        Some(rest) => (true, rest),
+        None => (false, first.strip_prefix("Nominated for ")?),
+    };
+    let (count, name) = rest.split_once(' ')?;
+    let count = count.parse::<u64>().ok()?.clamp(1, 60);
+    let rank = PRIZES.iter().position(|(_, short)| name.contains(short))?;
+    Some(Headline {
+        rank,
+        body: PRIZES[rank].1,
+        won,
+        count,
+    })
+}
 /// Groups Wikidata's awards, such as "Academy Award for Best Picture", by who gives them.
 /// Each prize is whether it was won, and its name.
-fn honours(given: &[(bool, String)]) -> Vec<Value> {
+fn honours(given: &[(bool, String)], lead: Option<&Headline>) -> Vec<Value> {
     struct Prize {
         rank: usize,
         body: String,
@@ -575,18 +611,13 @@ fn honours(given: &[(bool, String)]) -> Vec<Value> {
     for (won, name) in given {
         let won = *won;
         let name = name.replace('’', "'");
-        let (giver, category) = match name.split_once(" for ") {
-            Some((giver, category)) => (giver.trim(), Some(category.trim())),
-            None => (name.as_str(), None),
-        };
-        let known = PRIZES.iter().position(|(long, _)| *long == giver);
-        let body = known.map_or(giver, |n| PRIZES[n].1).to_owned();
+        let (rank, body, category) = giver(&name);
         let at = prizes
             .iter()
             .position(|p| p.body == body)
             .unwrap_or_else(|| {
                 prizes.push(Prize {
-                    rank: known.unwrap_or(PRIZES.len()),
+                    rank,
                     body,
                     won: 0,
                     nominated: 0,
@@ -625,6 +656,32 @@ fn honours(given: &[(bool, String)]) -> Vec<Value> {
                 prize.best = Some(this);
             }
         }
+    }
+    // OMDb counts its leading award in full, and Wikidata may have missed some or all of it.
+    if let Some(lead) = lead {
+        let at = prizes
+            .iter()
+            .position(|p| p.body == lead.body)
+            .unwrap_or_else(|| {
+                prizes.push(Prize {
+                    rank: lead.rank,
+                    body: lead.body.to_owned(),
+                    won: 0,
+                    nominated: 0,
+                    best: None,
+                });
+                prizes.len() - 1
+            });
+        let count = if lead.won {
+            &mut prizes[at].won
+        } else {
+            &mut prizes[at].nominated
+        };
+        *count = lead.count.max(*count);
+    }
+    // Beside an award that everyone knows, the small ones are left to the total.
+    if prizes.iter().any(|p| p.rank < PRIZES.len()) {
+        prizes.retain(|p| p.rank < PRIZES.len());
     }
     // Wins matter most within an award that everyone knows, and a known award beats an obscure one.
     prizes.sort_by_key(|p| (p.rank, std::cmp::Reverse((p.won, p.nominated))));
@@ -693,36 +750,44 @@ fn item(v: &Value) -> Option<&str> {
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     })
 }
-/// The prizes listed for a title: find it by its IMDb number, read its lists, then name what is in them.
-async fn prizes(imdb: &str) -> Result<Vec<(bool, String)>, StatusCode> {
-    let search = format!("haswbstatement:P345={imdb}");
+const LISTS: [(bool, &str); 2] = [(true, "P166"), (false, "P1411")];
+
+async fn find(what: &str, most: &str) -> Result<Vec<String>, StatusCode> {
     let found = wikidata(&[
         ("action", "query"),
         ("list", "search"),
-        ("srlimit", "1"),
-        ("srsearch", &search),
+        ("srprop", ""),
+        ("srlimit", most),
+        ("srsearch", what),
     ])
     .await?;
-    let Some(title) = item(&found["query"]["search"][0]["title"]) else {
-        return Ok(Vec::new());
-    };
-    let mut given: Vec<(bool, String)> = Vec::new();
-    for (won, list_of) in [(true, "P166"), (false, "P1411")] {
-        let data = wikidata(&[
-            ("action", "wbgetclaims"),
-            ("entity", title),
-            ("property", list_of),
-            ("props", ""),
-        ])
-        .await?;
-        given.extend(
-            list(&data["claims"][list_of])
-                .filter(|c| c["rank"] != "deprecated")
-                .filter_map(|c| item(&c["mainsnak"]["datavalue"]["value"]["id"]))
-                .map(|id| (won, id.to_owned()))
-                .take(200),
-        );
-    }
+    Ok(list(&found["query"]["search"])
+        .filter_map(|hit| item(&hit["title"]).map(str::to_owned))
+        .collect())
+}
+/// One of the two award lists on a page, only what was for this title when the page is a person's.
+async fn listed(page: &str, list_of: &str, work: Option<&str>) -> Result<Vec<String>, StatusCode> {
+    let data = wikidata(&[
+        ("action", "wbgetclaims"),
+        ("entity", page),
+        ("property", list_of),
+        ("props", ""),
+    ])
+    .await?;
+    Ok(list(&data["claims"][list_of])
+        .filter(|c| c["rank"] != "deprecated")
+        .filter(|c| {
+            work.is_none_or(|w| {
+                list(&c["qualifiers"]["P1686"]).any(|q| q["datavalue"]["value"]["id"] == w)
+            })
+        })
+        .filter_map(|c| item(&c["mainsnak"]["datavalue"]["value"]["id"]))
+        .take(200)
+        .map(str::to_owned)
+        .collect())
+}
+/// Puts a name to each award.
+async fn named(given: Vec<(bool, String)>) -> Result<Vec<(bool, String)>, StatusCode> {
     let mut ids: Vec<&str> = given.iter().map(|(_, id)| id.as_str()).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -748,6 +813,47 @@ async fn prizes(imdb: &str) -> Result<Vec<(bool, String)>, StatusCode> {
         .filter_map(|(won, id)| Some((won, names.get(&id)?.clone())))
         .collect())
 }
+/// The prizes listed for a title. When the award it is best known for isn't on its own page,
+/// the people who were up for it are asked: their pages say which film it was for.
+async fn prizes(imdb: &str, lead: Option<&Headline>) -> Result<Vec<(bool, String)>, StatusCode> {
+    // A re-release can carry the same IMDb number. The original was written down first.
+    let hits = find(&format!("haswbstatement:P345={imdb}"), "5").await?;
+    let Some(title) = hits
+        .iter()
+        .min_by_key(|id| id[1..].parse::<u64>().unwrap_or(u64::MAX))
+    else {
+        return Ok(Vec::new());
+    };
+    let mut given = Vec::new();
+    for (won, list_of) in LISTS {
+        let ids = listed(title, list_of, None).await?;
+        given.extend(ids.into_iter().map(|id| (won, id)));
+    }
+    let mut out = named(given).await?;
+    let Some(lead) = lead.filter(|l| !out.iter().any(|(_, name)| giver(name).1 == l.body)) else {
+        return Ok(out);
+    };
+    let mut more: Vec<(bool, String)> = Vec::new();
+    for (won, list_of) in LISTS {
+        let who = format!("linksto:{title} haswbstatement:{list_of} haswbstatement:P31=Q5");
+        for person in find(&who, "6").await? {
+            for id in listed(&person, list_of, Some(title)).await? {
+                // Shared by several people, it is still one award.
+                if !more.contains(&(won, id.clone())) {
+                    more.push((won, id));
+                }
+            }
+        }
+    }
+    // Only the missing award is taken from there. An actor's own prizes aren't the film's.
+    out.extend(
+        named(more)
+            .await?
+            .into_iter()
+            .filter(|(_, name)| giver(name).1 == lead.body),
+    );
+    Ok(out)
+}
 /// Which awards a title won or was nominated for. Wikidata needs no key.
 pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode> {
     if !is_imdb(&imdb) {
@@ -762,7 +868,9 @@ pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode>
     if recall("awards/rest").is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    let found = json!(honours(&prizes(&imdb).await?));
+    let said = ratings(Path(imdb.clone())).await.ok();
+    let lead = said.and_then(|Json(v)| headline(v["awards"].as_str()?));
+    let found = json!(honours(&prizes(&imdb, lead.as_ref()).await?, lead.as_ref()));
     keep(key, &found, 24 * HOUR);
     Ok(Json(found))
 }
@@ -937,6 +1045,7 @@ mod tests {
                 (true, "Palme d'Or"),
             ]
             .map(|(won, name)| (won, name.to_owned())),
+            None,
         );
         // The category shown is one that was won, even when a bigger one was only nominated.
         assert_eq!(
@@ -951,8 +1060,22 @@ mod tests {
             v[2],
             json!({"body":"BAFTA","won":0,"nominated":2,"best":"Best Film"})
         );
-        assert_eq!(v[3]["body"], "Some Festival Prize");
-        assert!(honours(&[]).is_empty());
+        assert_eq!(v.len(), 3, "a small prize beside famous ones");
+        let small = [(true, "MTV Movie Award for Best Villain".to_owned())];
+        assert_eq!(honours(&small, None)[0]["body"], "MTV Movie Award");
+        let lead = headline("Nominated for 1 Oscar. 71 wins & 132 nominations total");
+        assert_eq!(
+            honours(&small, lead.as_ref()),
+            [json!({"body":"Oscar","won":0,"nominated":1,"best":null})]
+        );
+        let lead = headline("Won 3 Primetime Emmys. 9 wins total").unwrap();
+        assert_eq!((lead.body, lead.won, lead.count), ("Emmy", true, 3));
+        assert_eq!(
+            headline("Nominated for 2 BAFTA Film Awards").unwrap().body,
+            "BAFTA"
+        );
+        assert!(headline("4 wins & 2 nominations total").is_none());
+        assert!(honours(&[], None).is_empty());
         assert!(item(&json!("Q42")).is_some() && item(&json!("Q4|Q5")).is_none());
         assert!(is_imdb("tt0054215") && !is_imdb("tt00\" }") && !is_imdb("nm0054215"));
     }
