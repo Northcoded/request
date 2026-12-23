@@ -389,6 +389,15 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert banner(has_logo=False) == ["Late arrival:text"]
         assert banner(small=None, sharp=None) == ["Late arrival:text"]
         browser.close()
+    except Exception:
+        # What the page showed, for a failure that can't be repeated at will.
+        try:
+            print("Page errors:", errors)
+            print("Banner:", page.locator(".fnhero").first.inner_text(timeout=2000).replace("\n", " | "))
+            print("Notes:", page.locator(".fninfo").all_inner_texts(), "Tab:", page.locator("[aria-current]").all_inner_texts())
+        except Exception as why:
+            print("No page to describe:", why)
+        raise
     finally:
         Jelly.release_later_page.set()
         app.terminate()

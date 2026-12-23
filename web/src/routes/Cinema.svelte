@@ -143,10 +143,12 @@
   let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,string>>({});
   const list=$derived(reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
   const choosing=$derived(!focused&&!store&&!!list&&!listed[list]);
-  const spotlight=$derived(focused ? enrich(focused) : choosing ? undefined : pool.find(i=>i.id===pinned[tab])??pool[0]);
+  // The same film has one ID from TMDB and another once it is found in Jellyfin.
+  const who=(i:Item)=>canDetail(i)?i.kind+'/'+i.tmdb:i.id;
+  const spotlight=$derived(focused ? enrich(focused) : choosing ? undefined : pool.find(i=>who(i)===pinned[tab])??pool[0]);
   $effect(()=>{
     const i=spotlight;
-    if(!focused&&!store&&i&&untrack(()=>pinned[tab])!==i.id)pinned={...untrack(()=>pinned),[tab]:i.id};
+    if(!focused&&!store&&i&&untrack(()=>pinned[tab])!==who(i))pinned={...untrack(()=>pinned),[tab]:who(i)};
   });
   const inList=(name:string)=>{if(!listed[name])listed={...listed,[name]:true}};
   const short=(i:Item)=>!!i.minutes&&i.minutes<90;
@@ -564,7 +566,7 @@
       {#if shop||(!i&&!choosing)}
         <img class="fnscene" src="/friday-night.webp" alt=""/>
       {:else if i&&(i.backdrop||i.poster)}
-        {#key i.id}
+        {#key who(i)}
           <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>{if(i.kind!=="book")tint(e.currentTarget as HTMLImageElement)}} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
         {/key}
       {/if}
