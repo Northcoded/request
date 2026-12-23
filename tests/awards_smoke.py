@@ -10,7 +10,7 @@ NAMES = dict(Q1="Academy Award for Best Picture", Q2="Academy Award for Best Fil
 LISTS = {("Q189505", "P166"): ["Q2"], ("Q189505", "P1411"): ["Q1", "Q2", "Q3"], ("Q700", "P166"): ["Q4"]}
 FILMS = {"tt0073195": ["Q189505"], "tt4154796": ["Q900", "Q700"]}  # The second hit is the original of a re-release.
 PEOPLE = ["Q801", "Q802"]
-asked, mode = [], {"code": 200}
+asked, mode = [], {"code": 200, "people": 200}
 
 
 def claim(prop, q, rank="normal", work=None):
@@ -28,13 +28,16 @@ class Fake(BaseHTTPRequestHandler):
         asked.append(q)
         assert url.path == "/w/api.php" and "github.com" in self.headers["User-Agent"], (self.path, self.headers)
         if q["action"] == "query":
-            what = q["srsearch"]
-            hits = PEOPLE if what == "linksto:Q700 haswbstatement:P1411 haswbstatement:P31=Q5" else FILMS.get(what.split("P345=")[-1], [])
-            out = dict(query=dict(search=[dict(ns=0, title=x) for x in hits]))
-        elif q["action"] == "wbgetclaims":
-            p, who = q["property"], q["entity"]
-            own = [claim(p, "Q5", work="Q700"), claim(p, "Q1", work="Q55")] if who in PEOPLE else [claim(p, x) for x in LISTS.get((who, p), [])]
-            out = dict(claims={p: own + [claim(p, "Q9", "deprecated"), dict(mainsnak=dict(snaktype="somevalue"), rank="normal")]})
+            what = q["gsrsearch"]
+            if what == "linksto:Q700 haswbstatement:P1411|P166 haswbstatement:P31=Q5":
+                if mode["people"] != 200:
+                    return self.answer(mode["people"], {})
+                hits = {x: dict(P1411=[claim("P1411", "Q1", work="Q55"), claim("P1411", "Q5", work="Q700")]) for x in PEOPLE}
+            else:
+                hits = {x: {p: [claim(p, y) for y in LISTS.get((x, p), [])] + [claim(p, "Q9", "deprecated"), dict(mainsnak=dict(snaktype="somevalue"), rank="normal")]
+                            for p in ("P166", "P1411")} for x in FILMS.get(what.split("P345=")[-1], [])}
+            out = dict(query=dict(pages=[dict(ns=0, title=x, revisions=[dict(slots=dict(main=dict(
+                contentmodel="wikibase-item", content=json.dumps(dict(type="item", id=x, claims=c)))))]) for x, c in hits.items()])) if hits else dict(batchcomplete=True)
         else:
             assert q["languagefallback"] == "1"
             out = dict(entities={i: dict(id=i, labels=dict(en=dict(language="en", value=NAMES[i]))) for i in q["ids"].split("|")}, success=1)
@@ -80,18 +83,28 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
                       dict(body="Golden Globe", won=0, nominated=1, best="Best Director")])
         found = awards("tt0073195")
         assert found == jaws, found
-        assert len(asked) == 4
-        assert awards("tt0073195") == jaws and len(asked) == 4  # Remembered.
-        assert awards("tt0000001") == (200, []) and len(asked) == 5  # Unknown there.
+        assert len(asked) == 2
+        assert awards("tt0073195") == jaws and len(asked) == 2  # Remembered.
+        assert awards("tt0000001") == (200, []) and len(asked) == 3  # Unknown there.
         mode["code"] = 500
-        assert awards("tt0000002")[0] >= 500 and awards("tt0000002")[0] >= 500 and len(asked) == 7  # Asked again.
+        assert awards("tt0000002")[0] >= 500 and awards("tt0000002")[0] >= 500 and len(asked) == 5  # Asked again.
         mode["code"] = 429
-        assert awards("tt0000002")[0] == 429 and len(asked) == 8
-        assert awards("tt0000003")[0] == 429 and len(asked) == 8  # A refusal is left alone for a while.
+        assert awards("tt0000002")[0] == 429 and len(asked) == 6
+        assert awards("tt0000003")[0] == 429 and len(asked) == 6  # A refusal is left alone for a while.
         # Its own page only has a small prize. The nomination is on the pages of the people who were up for it.
         mode["code"] = 200
-        with urlopen("http://%s/api/v1/checks" % address, timeout=30):
-            pass
+        def check():
+            with urlopen("http://%s/api/v1/checks" % address, timeout=60) as r:
+                return next(x for x in json.loads(r.read()) if x["name"] == "Award names")
+        # A refusal half way still leaves the film's leading award, and Settings says what happened.
+        mode["people"] = 429
+        row = check()
+        assert row["state"] == "bad" and "refused the next" in row["message"], row
+        assert awards("tt4154796") == (200, [dict(body="Oscar", won=0, nominated=1, best=None)])
+        mode["people"] = 200
+        before = len(asked)
+        row = check()
+        assert row["state"] == "ok" and len(asked) == before + 4, row
         found = awards("tt4154796")
         assert found == (200, [dict(body="Oscar", won=0, nominated=1, best="Best Visual Effects")]), found
         print("awards smoke passed")

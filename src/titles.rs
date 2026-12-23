@@ -726,10 +726,10 @@ async fn wikidata(ask: &[(&str, &str)]) -> Result<Value, StatusCode> {
         }
         _ => return Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
-    // A film with a hundred nominations comes to a few hundred kilobytes.
+    // A famous actor's page comes to a few hundred kilobytes, and there may be eight.
     let mut raw = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(failed)? {
-        if raw.len() + chunk.len() > 3_000_000 {
+        if raw.len() + chunk.len() > 16_000_000 {
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
         }
         raw.extend_from_slice(&chunk);
@@ -752,39 +752,43 @@ fn item(v: &Value) -> Option<&str> {
 }
 const LISTS: [(bool, &str); 2] = [(true, "P166"), (false, "P1411")];
 
-async fn find(what: &str, most: &str) -> Result<Vec<String>, StatusCode> {
+/// Everything written on the pages a search finds, in one request.
+async fn pages(what: &str, most: &str) -> Result<Vec<Value>, StatusCode> {
     let found = wikidata(&[
         ("action", "query"),
-        ("list", "search"),
-        ("srprop", ""),
-        ("srlimit", most),
-        ("srsearch", what),
+        ("formatversion", "2"),
+        ("generator", "search"),
+        ("gsrlimit", most),
+        ("gsrsearch", what),
+        ("prop", "revisions"),
+        ("rvprop", "content"),
+        ("rvslots", "main"),
     ])
     .await?;
-    Ok(list(&found["query"]["search"])
-        .filter_map(|hit| item(&hit["title"]).map(str::to_owned))
+    Ok(list(&found["query"]["pages"])
+        .filter_map(|p| p["revisions"][0]["slots"]["main"]["content"].as_str())
+        .filter_map(|page| serde_json::from_str::<Value>(page).ok())
+        .filter(|page| item(&page["id"]).is_some())
         .collect())
 }
-/// One of the two award lists on a page, only what was for this title when the page is a person's.
-async fn listed(page: &str, list_of: &str, work: Option<&str>) -> Result<Vec<String>, StatusCode> {
-    let data = wikidata(&[
-        ("action", "wbgetclaims"),
-        ("entity", page),
-        ("property", list_of),
-        ("props", ""),
-    ])
-    .await?;
-    Ok(list(&data["claims"][list_of])
-        .filter(|c| c["rank"] != "deprecated")
-        .filter(|c| {
-            work.is_none_or(|w| {
-                list(&c["qualifiers"]["P1686"]).any(|q| q["datavalue"]["value"]["id"] == w)
-            })
-        })
-        .filter_map(|c| item(&c["mainsnak"]["datavalue"]["value"]["id"]))
-        .take(200)
-        .map(str::to_owned)
-        .collect())
+/// The awards on a page. On a person's page, only those that were for this title.
+fn listed(page: &Value, work: Option<&str>) -> Vec<(bool, String)> {
+    let mut out = Vec::new();
+    for (won, list_of) in LISTS {
+        out.extend(
+            list(&page["claims"][list_of])
+                .filter(|c| c["rank"] != "deprecated")
+                .filter(|c| {
+                    work.is_none_or(|w| {
+                        list(&c["qualifiers"]["P1686"]).any(|q| q["datavalue"]["value"]["id"] == w)
+                    })
+                })
+                .filter_map(|c| item(&c["mainsnak"]["datavalue"]["value"]["id"]))
+                .take(200)
+                .map(|id| (won, id.to_owned())),
+        );
+    }
+    out
 }
 /// Puts a name to each award.
 async fn named(given: Vec<(bool, String)>) -> Result<Vec<(bool, String)>, StatusCode> {
@@ -813,46 +817,49 @@ async fn named(given: Vec<(bool, String)>) -> Result<Vec<(bool, String)>, Status
         .filter_map(|(won, id)| Some((won, names.get(&id)?.clone())))
         .collect())
 }
-/// The prizes listed for a title. When the award it is best known for isn't on its own page,
-/// the people who were up for it are asked: their pages say which film it was for.
-async fn prizes(imdb: &str, lead: Option<&Headline>) -> Result<Vec<(bool, String)>, StatusCode> {
+/// The prizes listed for a title, and whether that is all of them. When the award it is best known
+/// for isn't on its own page, the people who were up for it are asked: theirs say which film it was for.
+async fn prizes(
+    imdb: &str,
+    lead: Option<&Headline>,
+) -> Result<(Vec<(bool, String)>, bool), StatusCode> {
     // A re-release can carry the same IMDb number. The original was written down first.
-    let hits = find(&format!("haswbstatement:P345={imdb}"), "5").await?;
-    let Some(title) = hits
+    let hits = pages(&format!("haswbstatement:P345={imdb}"), "3").await?;
+    let Some((title, page)) = hits
         .iter()
-        .min_by_key(|id| id[1..].parse::<u64>().unwrap_or(u64::MAX))
+        .filter_map(|p| Some((item(&p["id"])?, p)))
+        .min_by_key(|(id, _)| id[1..].parse::<u64>().unwrap_or(u64::MAX))
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), true));
     };
-    let mut given = Vec::new();
-    for (won, list_of) in LISTS {
-        let ids = listed(title, list_of, None).await?;
-        given.extend(ids.into_iter().map(|id| (won, id)));
-    }
-    let mut out = named(given).await?;
+    let mut out = named(listed(page, None)).await?;
     let Some(lead) = lead.filter(|l| !out.iter().any(|(_, name)| giver(name).1 == l.body)) else {
-        return Ok(out);
+        return Ok((out, true));
     };
-    let mut more: Vec<(bool, String)> = Vec::new();
-    for (won, list_of) in LISTS {
-        let who = format!("linksto:{title} haswbstatement:{list_of} haswbstatement:P31=Q5");
-        for person in find(&who, "6").await? {
-            for id in listed(&person, list_of, Some(title)).await? {
+    let from_people = async {
+        let who = format!("linksto:{title} haswbstatement:P1411|P166 haswbstatement:P31=Q5");
+        let mut more: Vec<(bool, String)> = Vec::new();
+        for person in pages(&who, "8").await? {
+            for prize in listed(&person, Some(title)) {
                 // Shared by several people, it is still one award.
-                if !more.contains(&(won, id.clone())) {
-                    more.push((won, id));
+                if !more.contains(&prize) {
+                    more.push(prize);
                 }
             }
         }
-    }
+        named(more).await
+    };
+    // What the film's own page says still counts when this part fails.
+    let found = from_people.await;
+    let all = found.is_ok();
     // Only the missing award is taken from there. An actor's own prizes aren't the film's.
     out.extend(
-        named(more)
-            .await?
+        found
+            .unwrap_or_default()
             .into_iter()
             .filter(|(_, name)| giver(name).1 == lead.body),
     );
-    Ok(out)
+    Ok((out, all))
 }
 /// Which awards a title won or was nominated for. Wikidata needs no key.
 pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode> {
@@ -870,8 +877,9 @@ pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode>
     }
     let said = ratings(Path(imdb.clone())).await.ok();
     let lead = said.and_then(|Json(v)| headline(v["awards"].as_str()?));
-    let found = json!(honours(&prizes(&imdb, lead.as_ref()).await?, lead.as_ref()));
-    keep(key, &found, 24 * HOUR);
+    let (given, all) = prizes(&imdb, lead.as_ref()).await?;
+    let found = json!(honours(&given, lead.as_ref()));
+    keep(key, &found, if all { 24 * HOUR } else { HOUR / 6 });
     Ok(Json(found))
 }
 
@@ -900,20 +908,25 @@ pub(crate) async fn test_scores() -> (bool, &'static str) {
     }
 }
 
-/// Asks who gave a famous film its awards, for the checks in Settings.
+/// Asks what one film was up for, for the checks in Settings. Its Oscar nomination is only on the
+/// pages of the people who were nominated, so this tries every step.
 pub(crate) async fn test_awards() -> (bool, &'static str) {
     {
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         cache.remove("awards/rest");
-        cache.remove("awards/tt0073195");
+        cache.remove("awards/tt4154796");
     }
-    match awards(Path("tt0073195".into())).await {
-        Ok(Json(v)) if list(&v).any(|a| a["body"] == "Oscar") => {
+    match awards(Path("tt4154796".into())).await {
+        Ok(Json(v)) if list(&v).any(|a| a["body"] == "Oscar" && a["best"].is_string()) => {
             (true, "Wikidata names who gave each award.")
         }
         Ok(_) => (
             false,
-            "Wikidata answered without any awards for a film that has them.",
+            if recall("awards/rest").is_some() {
+                "Wikidata allowed the first lookup and refused the next. Try again in a few minutes."
+            } else {
+                "Wikidata answered, but without what a film was nominated for."
+            },
         ),
         Err(StatusCode::TOO_MANY_REQUESTS) => (false, "Wikidata refused the request."),
         Err(StatusCode::GATEWAY_TIMEOUT) => (false, "Wikidata didn't answer in time."),
