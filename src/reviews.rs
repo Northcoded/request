@@ -132,9 +132,45 @@ fn choose(data: &Value, of: &Subject) -> Value {
         .map_or(Value::Null, |f| f.1)
 }
 
+/// The words to look for. Punctuation means something in the Guardian's searches, and it may print
+/// an apostrophe differently, so a title such as "Avengers: Endgame" is asked for word by word.
+fn terms(title: &str) -> String {
+    let all: Vec<String> = title
+        .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '’'))
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .map(str::to_lowercase)
+        .collect();
+    let strong: Vec<_> = all
+        .iter()
+        .filter(|w| {
+            !w.contains(['\'', '’'])
+                && !matches!(
+                    w.as_str(),
+                    "a" | "an"
+                        | "and"
+                        | "at"
+                        | "for"
+                        | "in"
+                        | "of"
+                        | "on"
+                        | "or"
+                        | "the"
+                        | "to"
+                        | "with"
+                        | "not"
+                )
+        })
+        .cloned()
+        .collect();
+    if strong.is_empty() {
+        return format!("\"{}\"", all.join(" "));
+    }
+    strong.join(" AND ")
+}
+
 async fn search(of: &Subject) -> Result<Value, StatusCode> {
     let key = token()?;
-    let phrase = format!("\"{}\"", of.title.replace('"', " "));
+    let phrase = terms(&of.title);
     let request = client()?
         .get("https://content.guardianapis.com/search")
         // The key goes in the address, so this request must never be logged.
@@ -150,7 +186,7 @@ async fn search(of: &Subject) -> Result<Value, StatusCode> {
             ),
             ("show-references", "imdb"),
             ("order-by", "relevance"),
-            ("page-size", "30"),
+            ("page-size", "50"),
         ]);
     let probe = request.try_clone().ok_or(BAD)?;
     match bounded(request, 400_000).await {
@@ -217,10 +253,10 @@ pub async fn review(Path((kind, id)): Path<(String, u64)>) -> Result<Json<Value>
 /// Looks up one well-known review, for the checks in Settings.
 pub(crate) async fn test() -> (bool, &'static str) {
     let of = Subject {
-        title: "Oppenheimer".into(),
-        first: 2023,
-        last: 2023,
-        imdb: Some("tt15398776".into()),
+        title: "Avengers: Endgame".into(),
+        first: 2019,
+        last: 2019,
+        imdb: Some("tt4154796".into()),
         series: false,
     };
     crate::titles::forget("review/rest");
@@ -317,6 +353,29 @@ mod tests {
             .is_null()
         );
         assert!(pick(vec![], &of).is_null());
+    }
+    #[test]
+    fn searches_have_no_punctuation() {
+        assert_eq!(terms("Avengers: Endgame"), "avengers AND endgame");
+        assert_eq!(
+            terms("The Lord of the Rings: The Two Towers"),
+            "lord AND rings AND two AND towers"
+        );
+        assert_eq!(terms("Don't Look Up"), "look AND up");
+        assert_eq!(terms("Us"), "us");
+        assert_eq!(terms("To Be or Not to Be"), "be AND be");
+        assert_eq!(terms("The In-Between"), "between");
+        assert_eq!(terms("In the"), "\"in the\"");
+        let v = pick(
+            vec![item(
+                "Avengers: Endgame review – brilliant",
+                "2019-04-23",
+                "x",
+                json!({}),
+            )],
+            &film("Avengers: Endgame", 2019),
+        );
+        assert_eq!(v["stars"], 4);
     }
     #[test]
     fn summaries_are_plain_text() {
