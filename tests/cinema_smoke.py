@@ -217,6 +217,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert len(calls)==2 and page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         # A title page fills in cast, scores, a trailer and related films without moving what is there.
         birds = dict(id="tmdb:movie:11",tmdb="11",kind="movie",year=1963,title="Related fixture")
+        page.route("**/lettering.png", lambda r:r.fulfill(content_type="image/svg+xml", headers={"Access-Control-Allow-Origin":"*"},
+            body="<svg xmlns='http://www.w3.org/2000/svg' width='400' height='100'><rect width='400' height='100' fill='#eee'/></svg>"))
         page.route("**/api/v1/cinema/title/movie/*", lambda r:r.fulfill(json=dict(tagline="A tagline",minutes=109,seasons=None,
             genres=["Horror"],certificate="14A",makers=["Some Director"],score=8.4,votes=900,imdb="tt0054215",related=[birds],
             trailer=dict(key="aaaaaaaaaaa",name="Trailer"),
@@ -234,7 +236,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         link.wait_for()
         click("Movies")
         # The tab's banner carries the film's own lettering too.
-        ui.locator(".fnhero.titled h1 img[src$='/lettering.png']").first.wait_for(state="attached")
+        ui.locator(".fnhero.titled h1.lettered img[src$='/lettering.png']").first.wait_for(state="attached")
         ui.locator(".fntile").filter(has_text="Friday special").first.click()
         scores = ui.get_by_label("Ratings")
         scores.get_by_text("Rotten Tomatoes").wait_for()
