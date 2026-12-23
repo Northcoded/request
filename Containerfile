@@ -8,7 +8,7 @@ FROM rust:1-bookworm AS backend
 WORKDIR /build
 COPY Cargo.toml Cargo.lock .
 # Dependencies build on their own, so a change to Request doesn't compile them again.
-RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --locked --release && rm -r src target/release/deps/request-*
+RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --locked --release && rm -r src
 COPY src/ src/
 COPY migrations/ migrations/
 RUN touch src/main.rs && cargo build --locked --release
