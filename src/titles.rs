@@ -561,7 +561,8 @@ const PRIZES: &[(&str, &str)] = &[
     ("Independent Spirit Award", "Spirit Award"),
 ];
 /// Groups Wikidata's awards, such as "Academy Award for Best Picture", by who gives them.
-fn honours(data: &Value) -> Vec<Value> {
+/// Each prize is whether it was won, and its name.
+fn honours(given: &[(bool, String)]) -> Vec<Value> {
     struct Prize {
         rank: usize,
         body: String,
@@ -571,16 +572,8 @@ fn honours(data: &Value) -> Vec<Value> {
         best: Option<(bool, usize, String)>,
     }
     let mut prizes: Vec<Prize> = Vec::new();
-    for row in list(&data["results"]["bindings"]) {
-        let Some(name) = text(&row["name"]["value"], 120) else {
-            continue;
-        };
-        let won = row["won"]["value"] == "1";
-        let count = row["n"]["value"]
-            .as_str()
-            .and_then(|n| n.parse::<u64>().ok())
-            .unwrap_or(1)
-            .clamp(1, 60);
+    for (won, name) in given {
+        let won = *won;
         let name = name.replace('’', "'");
         let (giver, category) = match name.split_once(" for ") {
             Some((giver, category)) => (giver.trim(), Some(category.trim())),
@@ -603,9 +596,9 @@ fn honours(data: &Value) -> Vec<Value> {
             });
         let prize = &mut prizes[at];
         if won {
-            prize.won += count;
+            prize.won += 1;
         } else {
-            prize.nominated += count;
+            prize.nominated += 1;
         }
         if let Some(category) = category {
             let lower = category.to_lowercase();
@@ -644,6 +637,117 @@ fn honours(data: &Value) -> Vec<Value> {
         })
         .collect()
 }
+/// One question for Wikidata's ordinary API. Its query service is slower and often overloaded.
+async fn wikidata(ask: &[(&str, &str)]) -> Result<Value, StatusCode> {
+    let mut url = crate::cinema::provider("REQUEST_WIKIDATA_API_URL", "https://www.wikidata.org/")?;
+    url.set_path("w/api.php");
+    let failed = |e: reqwest::Error| {
+        if e.is_timeout() {
+            StatusCode::GATEWAY_TIMEOUT
+        } else {
+            BAD
+        }
+    };
+    let mut response = client()?
+        .get(url)
+        .query(&[("format", "json")])
+        .query(ask)
+        // Wikidata asks every program to say what it is.
+        .header(
+            "User-Agent",
+            "Request/0.1 (https://github.com/Northcoded/request)",
+        )
+        .send()
+        .await
+        .map_err(failed)?;
+    match response.status().as_u16() {
+        200 => (),
+        // Only a refusal is worth waiting out. Anything else can simply be asked again.
+        403 | 429 => {
+            keep("awards/rest".into(), &Value::Null, HOUR / 6);
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        _ => return Err(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+    // A film with a hundred nominations comes to a few hundred kilobytes.
+    let mut raw = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(failed)? {
+        if raw.len() + chunk.len() > 3_000_000 {
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    let data: Value =
+        serde_json::from_slice(&raw).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if data["error"].is_object() {
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    Ok(data)
+}
+/// Wikidata's own identifiers are a Q and a number.
+fn item(v: &Value) -> Option<&str> {
+    v.as_str().filter(|id| {
+        id.len() < 14
+            && id
+                .strip_prefix('Q')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+/// The prizes listed for a title: find it by its IMDb number, read its lists, then name what is in them.
+async fn prizes(imdb: &str) -> Result<Vec<(bool, String)>, StatusCode> {
+    let search = format!("haswbstatement:P345={imdb}");
+    let found = wikidata(&[
+        ("action", "query"),
+        ("list", "search"),
+        ("srlimit", "1"),
+        ("srsearch", &search),
+    ])
+    .await?;
+    let Some(title) = item(&found["query"]["search"][0]["title"]) else {
+        return Ok(Vec::new());
+    };
+    let mut given: Vec<(bool, String)> = Vec::new();
+    for (won, list_of) in [(true, "P166"), (false, "P1411")] {
+        let data = wikidata(&[
+            ("action", "wbgetclaims"),
+            ("entity", title),
+            ("property", list_of),
+            ("props", ""),
+        ])
+        .await?;
+        given.extend(
+            list(&data["claims"][list_of])
+                .filter(|c| c["rank"] != "deprecated")
+                .filter_map(|c| item(&c["mainsnak"]["datavalue"]["value"]["id"]))
+                .map(|id| (won, id.to_owned()))
+                .take(200),
+        );
+    }
+    let mut ids: Vec<&str> = given.iter().map(|(_, id)| id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut names: HashMap<String, String> = HashMap::new();
+    // Fifty is the most Wikidata names at once.
+    for some in ids.chunks(50) {
+        let data = wikidata(&[
+            ("action", "wbgetentities"),
+            ("ids", &some.join("|")),
+            ("props", "labels"),
+            ("languages", "en"),
+            ("languagefallback", "1"),
+        ])
+        .await?;
+        for id in some {
+            if let Some(name) = text(&data["entities"][*id]["labels"]["en"]["value"], 120) {
+                names.insert((*id).to_owned(), name);
+            }
+        }
+    }
+    Ok(given
+        .into_iter()
+        .filter_map(|(won, id)| Some((won, names.get(&id)?.clone())))
+        .collect())
+}
 /// Which awards a title won or was nominated for. Wikidata needs no key.
 pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode> {
     if !is_imdb(&imdb) {
@@ -658,36 +762,7 @@ pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode>
     if recall("awards/rest").is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    let query = format!(
-        "SELECT ?won ?name (COUNT(?s) AS ?n) WHERE {{ ?f wdt:P345 \"{imdb}\". \
-         {{ ?f p:P166 ?s. ?s ps:P166 ?a. BIND(1 AS ?won) }} UNION \
-         {{ ?f p:P1411 ?s. ?s ps:P1411 ?a. BIND(0 AS ?won) }} \
-         ?a rdfs:label ?name. FILTER(LANG(?name)=\"en\") }} GROUP BY ?won ?name LIMIT 200"
-    );
-    let mut response = client()?
-        .get("https://query.wikidata.org/sparql")
-        .query(&[("query", query.as_str()), ("format", "json")])
-        // Wikidata asks every program to say what it is.
-        .header(
-            "User-Agent",
-            "Request/0.1 (https://github.com/Northcoded/request)",
-        )
-        .send()
-        .await
-        .map_err(|_| BAD)?;
-    if !response.status().is_success() {
-        // Only a refusal is worth waiting out. A slow answer can simply be asked for again.
-        let refused = matches!(response.status().as_u16(), 403 | 429);
-        if refused {
-            keep("awards/rest".into(), &Value::Null, HOUR / 6);
-        }
-        return Err(if refused {
-            StatusCode::TOO_MANY_REQUESTS
-        } else {
-            BAD
-        });
-    }
-    let found = json!(honours(&small_json(&mut response).await?));
+    let found = json!(honours(&prizes(&imdb).await?));
     keep(key, &found, 24 * HOUR);
     Ok(Json(found))
 }
@@ -733,10 +808,12 @@ pub(crate) async fn test_awards() -> (bool, &'static str) {
             "Wikidata answered without any awards for a film that has them.",
         ),
         Err(StatusCode::TOO_MANY_REQUESTS) => (false, "Wikidata refused the request."),
-        Err(_) => (
+        Err(StatusCode::GATEWAY_TIMEOUT) => (false, "Wikidata didn't answer in time."),
+        Err(BAD) => (
             false,
-            "Wikidata didn't answer in time, or can't be reached from the container.",
+            "www.wikidata.org can't be reached from the container. Check its DNS and any ad blocker.",
         ),
+        Err(_) => (false, "Wikidata answered with an error. Try again later."),
     }
 }
 
@@ -846,18 +923,21 @@ mod tests {
     }
     #[test]
     fn awards_are_grouped_by_who_gives_them() {
-        let row = |won: &str, name: &str, n: &str| json!({"won":{"value":won},"name":{"value":name},"n":{"value":n}});
-        let v = honours(&json!({"results":{"bindings":[
-            row("0","Some Festival Prize","1"),
-            row("0","BAFTA Award for Best Film","1"),
-            row("0","BAFTA Award for Best Direction","1"),
-            row("0","Academy Award for Best Picture","1"),
-            row("0","Academy Award for Best Film Editing","1"),
-            row("1","Academy Award for Best Director","1"),
-            row("0","Academy Award for Best Supporting Actress","2"),
-            row("0","Academy Award for Best Director","1"),
-            row("1","Palme d'Or","1"),
-        ]}}));
+        let v = honours(
+            &[
+                (false, "Some Festival Prize"),
+                (false, "BAFTA Award for Best Film"),
+                (false, "BAFTA Award for Best Direction"),
+                (false, "Academy Award for Best Picture"),
+                (false, "Academy Award for Best Film Editing"),
+                (true, "Academy Award for Best Director"),
+                (false, "Academy Award for Best Supporting Actress"),
+                (false, "Academy Award for Best Supporting Actress"),
+                (false, "Academy Award for Best Director"),
+                (true, "Palme d'Or"),
+            ]
+            .map(|(won, name)| (won, name.to_owned())),
+        );
         // The category shown is one that was won, even when a bigger one was only nominated.
         assert_eq!(
             v[0],
@@ -872,7 +952,8 @@ mod tests {
             json!({"body":"BAFTA","won":0,"nominated":2,"best":"Best Film"})
         );
         assert_eq!(v[3]["body"], "Some Festival Prize");
-        assert!(honours(&json!({"error":"busy"})).is_empty());
+        assert!(honours(&[]).is_empty());
+        assert!(item(&json!("Q42")).is_some() && item(&json!("Q4|Q5")).is_none());
         assert!(is_imdb("tt0054215") && !is_imdb("tt00\" }") && !is_imdb("nm0054215"));
     }
     #[test]

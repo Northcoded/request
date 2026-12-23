@@ -80,6 +80,8 @@
 @media(min-width:620px){.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline) :is(.fnaction,.fnoutline){padding:0 14px}.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline) .fnoutline svg{display:none}}
 /* Ratings, awards and box office arrive a moment later. Their space is kept, so the logo above never moves. */
 @media(min-width:861px) and (min-height:800px){.fnside{min-height:400px}}
+/* Ratings start level with the tagline; the stamp ends level with the buttons. */
+@media(min-width:620px){.fnside{display:flex;flex-direction:column}.fnside>.marks{margin-bottom:auto}}
 @media(max-width:619px){.fnact .review{display:none}}
 
 /* Without a picture, the background is nearly neutral. */

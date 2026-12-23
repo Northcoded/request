@@ -446,15 +446,21 @@
     lettering={...now,as:'art',ink:now.as==='art'?now.ink:isInk(img),full:now.full||full};
   }
   function noLetter(key:string){if(lettering.key===key&&lettering.as==='wait')lettering={key,as:'text'}}
-  /** Black lettering is turned white. */
+  /** Lettering too dark to read is turned white: black, or one dull middling colour. Vivid and many-coloured logos keep theirs. */
   function isInk(img:HTMLImageElement){
     try{
       const c=document.createElement('canvas');c.width=48;c.height=24;
       const x=c.getContext('2d');x?.drawImage(img,0,0,48,24);
       const d=x?.getImageData(0,0,48,24).data??new Uint8ClampedArray();
-      let light=0,seen=0;
-      for(let n=0;n<d.length;n+=4)if(d[n+3]>128){seen++;light+=(d[n]*3+d[n+1]*6+d[n+2])/10}
-      return seen>0&&light/seen<70;
+      let light=0,squares=0,vivid=0,seen=0;
+      for(let n=0;n<d.length;n+=4)if(d[n+3]>128){
+        const l=(d[n]*3+d[n+1]*6+d[n+2])/10;
+        seen++;light+=l;squares+=l*l;vivid+=Math.max(d[n],d[n+1],d[n+2])-Math.min(d[n],d[n+1],d[n+2]);
+      }
+      if(!seen)return false;
+      light/=seen;
+      const spread=Math.sqrt(Math.max(0,squares/seen-light*light));
+      return light<70||light<125&&vivid/seen<80&&spread<28;
     }catch{return false/* Shown as it is. */}
   }
   // The picture's average for the tabs, and its strongest colour for a title's own page.

@@ -13,8 +13,8 @@
   .stars{display:flex;gap:3px;margin-bottom:7px}
   svg{width:20px;height:20px;fill:#ffffff2e}
   .on{fill:var(--hot)}
-  blockquote{margin:0;padding:0;border:0;font-size:clamp(16px,1.15vw,19px);font-weight:600;font-stretch:92%;line-height:1.32;text-wrap:pretty;display:-webkit-box;-webkit-line-clamp:4;line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-  figcaption{margin-top:7px;font-size:14.5px;line-height:1.4;opacity:.95}
+  blockquote{margin:0;padding:0;border:0;font-size:clamp(15px,1.02vw,17px);font-weight:400;line-height:1.42;opacity:.92;text-wrap:pretty;display:-webkit-box;-webkit-line-clamp:4;line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+  figcaption{margin-top:7px;font-size:15px;line-height:1.4}
   figcaption a{display:inline!important;padding:6px 0!important;text-decoration:underline!important;text-underline-offset:3px}
   @media(max-width:619px){figure{margin:0}}
 </style>

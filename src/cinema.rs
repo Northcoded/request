@@ -47,20 +47,24 @@ pub(crate) async fn bounded(
     Ok(data.into())
 }
 
-/// TMDB, or a loopback stand-in for tests that run without sign-in.
-pub(crate) fn tmdb(path: &str) -> Result<Url, StatusCode> {
-    let fixture = std::env::var("REQUEST_TMDB_API_URL").ok().filter(|_| {
+/// A provider's address, or a loopback stand-in for tests that run without sign-in.
+pub(crate) fn provider(stand_in: &str, live: &str) -> Result<Url, StatusCode> {
+    let fixture = std::env::var(stand_in).ok().filter(|_| {
         std::env::var("REQUEST_AUTH").as_deref() == Ok("off")
             && std::env::var("REQUEST_BIND").is_ok_and(|b| b.starts_with("127.0.0.1:"))
     });
-    let base = match fixture {
+    match fixture {
         Some(raw) => Url::parse(&raw)
             .ok()
             .filter(|u| u.scheme() == "http" && u.host_str() == Some("127.0.0.1"))
-            .ok_or(OFF)?,
-        None => Url::parse("https://api.themoviedb.org/").map_err(|_| OFF)?,
-    };
-    base.join(&format!("3/{path}")).map_err(|_| OFF)
+            .ok_or(OFF),
+        None => Url::parse(live).map_err(|_| OFF),
+    }
+}
+pub(crate) fn tmdb(path: &str) -> Result<Url, StatusCode> {
+    provider("REQUEST_TMDB_API_URL", "https://api.themoviedb.org/")?
+        .join(&format!("3/{path}"))
+        .map_err(|_| OFF)
 }
 
 fn valid(id: &str) -> bool {
