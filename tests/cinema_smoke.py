@@ -259,8 +259,22 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         click("Trailer")
         frame = page.locator("dialog[open] iframe")
         assert frame.get_attribute("src").startswith("https://www.youtube-nocookie.com/embed/aaaaaaaaaaa")
+        page.wait_for_function("document.querySelector('dialog[open]').getAnimations().every(a => a.playState === 'finished')")
+        box, view = page.locator("dialog[open]").bounding_box(), page.viewport_size
+        for start, length, whole in ((box["x"], box["width"], view["width"]), (box["y"], box["height"], view["height"])):
+            assert start >= 0 and abs(start * 2 + length - whole) < 3, "The trailer sits in the middle: %s" % box
+        assert box["height"] - frame.bounding_box()["height"] < 80, "No empty box under the trailer"
         page.keyboard.press("Escape")
         frame.wait_for(state="detached")
+        # The shade belongs to the picture, so the picture is never seen without it.
+        assert page.evaluate("getComputedStyle(document.querySelector('.fnhero .fnstage'), '::after').backgroundImage").startswith("linear-gradient")
+        # The menu is solid once the page runs under it.
+        bar = "getComputedStyle(document.querySelector('.fnbar')).backgroundColor"
+        page.evaluate("scrollTo({top:0,behavior:'instant'})")
+        page.wait_for_function(bar + "==='rgba(0, 0, 0, 0)'")
+        page.evaluate("scrollTo({top:300,behavior:'instant'})")
+        page.wait_for_function(bar + "===getComputedStyle(document.querySelector('.fn')).backgroundColor")
+        page.evaluate("scrollTo({top:0,behavior:'instant'})")
         # The whole story opens, stays open, and closes again.
         click("More")
         page.wait_for_timeout(150)

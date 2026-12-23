@@ -11,7 +11,7 @@
   const laurels=$derived.by(()=>{
     // The big awards, or whatever was won. An obscure nomination is left to the tally.
     if(honours.length)return honours.slice(0,2).map(h=>h.won
-      ?{won:true,top:'Winner',main:(h.won>1?h.won+' ':'')+many(h.won,h.body),sub:h.best}
+      ?{won:true,top:'Winner',main:(h.won>1?h.won+'\u00a0':'')+many(h.won,h.body),sub:h.best}
       :{won:false,top:h.nominated>1?h.nominated+' nominations':'Nominee',main:many(h.nominated,h.body),sub:h.best});
     const [,verb,n,name]=/\b(won|nominated for) (\d+) ([^.]+)/i.exec(said)??[];
     if(!n)return [];
@@ -37,19 +37,19 @@
 {/if}
 <style>
   .honours{margin-top:16px}
-  ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-  li{flex:0 1 auto;max-width:160px;min-width:126px!important;min-width:0;display:flex;align-items:center;justify-content:center;gap:3px;text-align:center}
-  svg{flex:none;width:24px;height:72px;overflow:visible;fill:none;stroke:var(--ink);stroke-width:1.1;opacity:.85}
+  ul{list-style:none;margin:0;padding:0;display:flex;gap:8px}
+  li{flex:0 1 auto;max-width:160px;min-width:0;display:flex;align-items:center;justify-content:center;gap:3px;text-align:center}
+  svg{flex:none;width:20px;height:62px;overflow:visible;fill:none;stroke:var(--ink);stroke-width:1.1;opacity:.85}
   .flip{scale:-1 1}
   .won svg{fill:var(--hot);stroke:none;opacity:1}
   .words{min-width:0;overflow-wrap:normal;display:grid;gap:2px;justify-items:center}
   em{font-style:normal;font-size:12px;font-weight:700;font-stretch:88%;line-height:1.1}
   .won em{color:var(--hot)}
-  strong{font-weight:900;font-stretch:76%;font-size:21px;line-height:.95;letter-spacing:-.01em}
+  strong{font-weight:900;font-stretch:74%;font-size:20px;line-height:.95;letter-spacing:-.01em}
   .words>span{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12.5px;font-weight:500;font-stretch:88%;line-height:1.15;text-wrap:balance}
   .tally{display:flex;align-items:center;gap:8px;margin:0!important;font-size:15px!important;font-weight:700;opacity:1!important}
   ul+.tally{margin-top:9px!important;font-size:14px!important;font-weight:500}
   .tally :global(svg){all:unset;flex:none;width:18px;height:18px;color:var(--hot);fill:none;stroke:currentColor;stroke-width:2}
-  @media(max-width:619px){.honours{margin-top:12px}svg{width:18px;height:54px}strong{font-size:19px}ul{flex-wrap:nowrap}li{flex:0 1 170px;min-width:0!important}ul+.tally{display:none}}
+  @media(max-width:619px){.honours{margin-top:12px}svg{width:18px;height:54px}strong{font-size:19px}li{flex:0 1 170px}ul+.tally{display:none}}
   @media(min-width:620px) and (max-height:760px){li:nth-child(2){display:none}}
 </style>

@@ -4,15 +4,15 @@
 .fntabs [aria-current]{border-color:transparent}
 .fntabmark{position:absolute;left:0;right:0;bottom:-2px;height:2px;background:var(--hot);view-transition-name:tabmark}
 .coming{opacity:0}
-.fnart img,.fnscene{transition:opacity .4s ease}
+.fnart img,.fnscene,.fnstage{transition:opacity .4s ease}
 ::view-transition{background:#120f12}
 ::view-transition-group(*){animation-duration:.4s;animation-timing-function:cubic-bezier(.22,.8,.2,1)}
 ::view-transition-old(root){animation:scene-off .2s ease-out both;mix-blend-mode:normal}
 ::view-transition-new(root){animation:scene-on .4s cubic-bezier(.22,.8,.2,1) both;mix-blend-mode:normal}
 ::view-transition-old(feature),::view-transition-new(feature){width:100%;height:100%;object-fit:cover}
-::view-transition-group(feature){overflow:clip;border-radius:12px}
-::view-transition-new(words){animation:words-on .45s .08s cubic-bezier(.22,.8,.2,1) both}
-::view-transition-old(words){animation:scene-off .16s ease-out both}
+::view-transition-group(feature){overflow:clip}
+::view-transition-new(words){animation:words-on .4s .14s cubic-bezier(.22,.8,.2,1) both}
+::view-transition-old(words){animation:scene-off .13s ease-out both}
 ::view-transition-group(topbar),::view-transition-group(tabmark){z-index:2}
 html{--off:0 0;--on:0 14px}
 html[data-move=next]{--off:-34px 0;--on:44px 0}

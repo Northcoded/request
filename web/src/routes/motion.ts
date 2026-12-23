@@ -24,7 +24,7 @@ function name(el: HTMLElement | null | undefined) {
   if (!box.width || box.bottom < 0 || box.top > innerHeight || box.right < 0 || box.left > innerWidth) return;
   el.style.viewTransitionName = 'feature';
   named.push(el);
-  const words = el.matches('.fnscene') ? el.parentElement?.querySelector<HTMLElement>('.fncopy') : null;
+  const words = el.matches('.fnstage') ? el.parentElement?.querySelector<HTMLElement>('.fncopy') : null;
   if (words) {
     words.style.viewTransitionName = 'words';
     named.push(words);

@@ -14,8 +14,11 @@
     <button onclick={()=>box?.close()}>Close</button></div>
 </dialog>
 <style>
-  dialog{width:min(94vw,1200px);max-width:none;padding:0;border:0;border-radius:12px;background:#0b0b0e;color:#fff7e8;overflow:hidden}
-  dialog::backdrop{background:#000c}
-  iframe{display:block;width:100%;aspect-ratio:16/9;max-height:80vh;border:0}
+  /* In the middle, just as tall as the film. Other panels in Request slide in from the side. */
+  dialog{width:min(94vw,1280px,calc((100dvh - 110px)*16/9));height:fit-content;max-width:none;margin:auto;overflow-wrap:normal;padding:0;border:0;border-radius:0;background:#0b0b0e;color:#fff7e8;overflow:hidden}
+  dialog[open]{animation:lift .25s ease-out}
+  @keyframes lift{from{opacity:0;transform:translateY(14px)}}
+  dialog::backdrop{background:#000d}
+  iframe{display:block;width:100%;aspect-ratio:16/9;border:0}
   dialog div{display:flex;justify-content:space-between;padding:6px 10px}
 </style>

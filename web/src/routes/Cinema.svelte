@@ -154,7 +154,13 @@
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   const pool=$derived(reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
   // A banner picks its film once the main list is in, and then keeps it. Whatever arrives later joins the shelves.
-  let arriving=$state(false);
+  let arriving=$state(false), scrolled=$state(false);
+  onMount(()=>{
+    const look=()=>{scrolled=window.scrollY>24};
+    look();
+    window.addEventListener('scroll',look,{passive:true});
+    return ()=>window.removeEventListener('scroll',look);
+  });
   let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,string>>({});
   const list=$derived(reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
   const choosing=$derived(arriving||(!focused&&!store&&!!list&&!listed[list]));
@@ -295,7 +301,9 @@
     }
     views[at]=here();settled=true;
   }
-  const banner=()=>screen?.querySelector<HTMLElement>('.fnhero.full .fnscene');
+  const banner=()=>screen?.querySelector<HTMLElement>('.fnhero.full .fnstage');
+  /** The banner of a tab, when it shows this very film. */
+  const sameBanner=(i:Item)=>!focused&&spotlight&&who(spotlight)===who(i)?screen?.querySelector<HTMLElement>('.fnhero .fnstage'):undefined;
   const top=()=>window.scrollTo({top:0,behavior:'instant'});
   function switchTo(name:string){
     if(name===tab&&!focused&&!query&&!showSearch){window.scrollTo({top:0,behavior:'smooth'});return}
@@ -325,7 +333,7 @@
     },left?banner:undefined,()=>{
       settle(v);
       const t=tile();t?.focus({preventScroll:true});
-      return v.focused?banner():t?.querySelector<HTMLElement>('.fnart');
+      return v.focused?banner():t?.querySelector<HTMLElement>('.fnart')??(left&&!v.y?sameBanner(left):undefined);
     },(e as PopStateEvent&{hasUAVisualTransition?:boolean}).hasUAVisualTransition).then(()=>settle(v));
   }
   onMount(()=>{
@@ -357,7 +365,7 @@
     pressed=undefined;
     const full=enrich(i), mine=++opening;
     // The details usually arrive with the picture, so the page can open complete.
-    const known=canDetail(full)?Promise.race([loadInfo(full).catch(()=>{}),new Promise(go=>setTimeout(go,350))]):undefined;
+    const known=canDetail(full)?Promise.race([loadInfo(full).then(v=>v.imdb?loadScores(v.imdb):undefined).catch(()=>{}),new Promise(go=>setTimeout(go,450))]):undefined;
     const [img]=await Promise.all([picture(full.backdrop||full.poster,true),known]);
     if(mine!==opening||!mounted)return;
     const path=focused&&focused.id!==i.id?[...trail,focused].slice(-20):trail;
@@ -365,7 +373,7 @@
     await scene('in',()=>{
       if(img)tint(img,full);else colour=plain;
       trail=path;focused=i;showSearch=false;query='';top();
-    },()=>tile?.isConnected?tile:undefined,banner);
+    },()=>tile?.isConnected?tile:sameBanner(i),banner);
     document.getElementById('friday-title')?.focus({preventScroll:true});
   }
   let opening=0;
@@ -688,7 +696,7 @@
       replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
   {/if}
 {/snippet}
-<div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!!subject&&!query.trim()} style="--tone:{shade};--l:{colour.l};--s:{colour.s};--hue:{colour.h}">
+<div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!!subject&&!query.trim()} class:scrolled style="--tone:{shade};--l:{colour.l};--s:{colour.s};--hue:{colour.h}">
   <TopBar current={tab} go={switchTo} search={goSearch} {leave}/>
   {#if showSearch}
     <div class="fnsearch"><Search/><input bind:this={input} bind:value={query} maxlength="120" aria-label="Find a title" placeholder="Movies, series and books" onkeydown={e=>{if(e.key==='Escape'){showSearch=false;query=''}}}/>
@@ -706,6 +714,7 @@
     {@const i=spotlight}
     {@const shop=store&&!focused}
     <div class="fnhero" class:shop class:paper={i?.kind==='book'} class:full={!!subject} class:titled={!!bannerKey}>
+      <div class="fnstage">
       {#if shop||(!i&&!choosing)}
         <img class="fnscene" src="/friday-night.webp" alt=""/>
       {:else if i&&(i.backdrop||i.poster)}
@@ -713,6 +722,7 @@
           <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>{if(i.kind!=="book")tint(e.currentTarget as HTMLImageElement,i)}} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
         {/key}
       {/if}
+      </div>
       <div class="fncopy">
         {#if focused&&!subject}{@render goBack()}{/if}
         {#if i&&subject}
