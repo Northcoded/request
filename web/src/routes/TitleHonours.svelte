@@ -36,7 +36,7 @@
   </div>
 {/if}
 <style>
-  .honours{margin-top:16px}
+  .honours{margin-top:16px;container-type:inline-size}
   ul{list-style:none;margin:0;padding:0;display:flex;gap:8px}
   li{flex:0 1 auto;max-width:160px;min-width:0;display:flex;align-items:center;justify-content:center;gap:3px;text-align:center}
   svg{flex:none;width:20px;height:62px;overflow:visible;fill:none;stroke:var(--ink);stroke-width:1.1;opacity:.85}
@@ -50,6 +50,8 @@
   .tally{display:flex;align-items:center;gap:8px;margin:0!important;font-size:15px!important;font-weight:700;opacity:1!important}
   ul+.tally{margin-top:9px!important;font-size:14px!important;font-weight:500}
   .tally :global(svg){all:unset;flex:none;width:18px;height:18px;color:var(--hot);fill:none;stroke:currentColor;stroke-width:2}
+  /* Two side by side need room for their words. In a narrow column they stack. */
+  @media(min-width:620px){@container(max-width:259px){ul{flex-direction:column}}}
   @media(max-width:619px){.honours{margin-top:12px}svg{width:18px;height:54px}strong{font-size:19px}li{flex:0 1 170px}ul+.tally{display:none}}
   @media(min-width:620px) and (max-height:760px){li:nth-child(2){display:none}}
 </style>
