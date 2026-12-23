@@ -29,7 +29,7 @@
 .fnbill:before,.fnbill:after{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--hot);transform-origin:0 0;animation:rule .9s cubic-bezier(.2,.7,.1,1) both}
 .fnbill:after{inset:auto 0 0}
 @keyframes rule{from{transform:scaleX(0)}}
-.fnunder{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:clamp(24px,3vw,50px);padding-top:clamp(14px,2vh,20px)}
+.fnunder{display:grid;grid-template-columns:minmax(0,1.72fr) minmax(0,1fr);gap:clamp(24px,3vw,48px);padding-top:clamp(14px,2vh,20px)}
 .fnact{min-width:0;display:flex;flex-direction:column;align-items:stretch}
 .fn .fnline{color:var(--hot);font:600 clamp(22px,1.95vw,34px)/1.08 var(--face);font-stretch:88%;letter-spacing:-.015em;text-wrap:balance;min-height:1.08em;margin:0 0 9px;opacity:1}
 .fn .fnact p:not(.fnline){font-size:clamp(15.5px,1.12vw,18px);line-height:1.46;max-width:none;margin-top:0;margin-bottom:0;text-wrap:pretty;opacity:.96}
@@ -79,9 +79,17 @@
 .fn .fnact .only{margin-top:14px}
 @media(min-width:620px){.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline) :is(.fnaction,.fnoutline){padding:0 14px}.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline) .fnoutline svg{display:none}}
 /* Ratings, awards and box office arrive a moment later. Their space is kept, so the logo above never moves. */
-@media(min-width:861px) and (min-height:800px){.fnside{min-height:400px}}
-/* Ratings start level with the tagline; the stamp ends level with the buttons. */
-@media(min-width:620px){.fnside{display:flex;flex-direction:column}.fnside>.marks{margin-bottom:auto}}
+@media(min-width:861px) and (min-height:800px){.fnunder{min-height:420px}}
+/* Ratings, awards and money share one dark, see-through box, as tall as the text beside it.
+   The verdict runs edge to edge. Without box office figures the box ends after the awards. */
+.fnside{--gap:clamp(12px,1vw,18px);display:flex;flex-direction:column;min-width:0;background:#000000a8;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.fn .fnside>.marks{padding:var(--gap)}
+.fn .fnside>.honours{flex:1;margin:0;padding:calc(var(--gap)*.8) var(--gap);border-top:1px solid #f6f3ec38}
+.fn .fnside>.office{margin:0}
+.fn .fnside>.opens{margin:0!important;padding:var(--gap);border-top:1px solid #f6f3ec38}
+.fnside>.marks:not(:has(+.honours)){flex:1}
+.fnside:has(.marks[aria-busy=false]):not(:has(.office)){align-self:start}
+.fnside:not(:has(li,.tally,.office,.opens)){display:none}
 @media(max-width:619px){.fnact .review{display:none}}
 
 /* Without a picture, the background is nearly neutral. */

@@ -32,13 +32,13 @@
     {#if laurels.length}<ul>{#each laurels as l (l.top+l.main)}
       <li class:won={l.won}>{@render side(false)}<span class="words"><em>{l.top}</em><strong>{l.main}</strong>{#if l.sub}<span>{l.sub}</span>{/if}</span>{@render side(true)}</li>
     {/each}</ul>{/if}
-    {#if tally}<p class="tally"><Trophy size={18}/><span>{laurels.length?tally+' in all':tally.replace(/(win|nomination)/,'award $1')}</span></p>{/if}
+    {#if tally}<p class="tally"><Trophy size={18}/><span>{#if laurels.length}{tally}<span class="all">{" in all"}</span>{:else}{tally.replace(/(win|nomination)/,'award $1')}{/if}</span></p>{/if}
   </div>
 {/if}
 <style>
-  .honours{margin-top:16px;container-type:inline-size}
-  ul{list-style:none;margin:0;padding:0;display:flex;gap:8px}
-  li{flex:0 1 auto;max-width:160px;min-width:0;display:flex;align-items:center;justify-content:center;gap:3px;text-align:center}
+  .honours{margin-top:16px;container-type:inline-size;display:flex;flex-direction:column;justify-content:center}
+  ul{list-style:none;margin:0;padding:0;display:flex;gap:7px}
+  li{flex:0 1 auto;max-width:160px;min-width:min-content;display:flex;align-items:center;justify-content:center;gap:3px;text-align:center}
   svg{flex:none;width:20px;height:62px;overflow:visible;fill:none;stroke:var(--ink);stroke-width:1.1;opacity:.85}
   .flip{scale:-1 1}
   .won svg{fill:var(--hot);stroke:none;opacity:1}
@@ -51,7 +51,7 @@
   ul+.tally{margin-top:9px!important;font-size:14px!important;font-weight:500}
   .tally :global(svg){all:unset;flex:none;width:18px;height:18px;color:var(--hot);fill:none;stroke:currentColor;stroke-width:2}
   /* Two side by side need room for their words. In a narrow column they stack. */
-  @media(min-width:620px){@container(max-width:259px){ul{flex-direction:column}}}
-  @media(max-width:619px){.honours{margin-top:12px}svg{width:18px;height:54px}strong{font-size:19px}li{flex:0 1 170px}ul+.tally{display:none}}
+  @media(min-width:620px){li:not(:only-child) svg{width:16px;height:50px}@container(max-width:255px){ul{flex-direction:column;align-items:flex-start}.all{display:none}}}
+  @media(max-width:619px){svg{width:18px;height:54px}strong{font-size:19px}li{flex:0 1 170px}ul+.tally{display:none}}
   @media(min-width:620px) and (max-height:760px){li:nth-child(2){display:none}}
 </style>
