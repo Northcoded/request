@@ -9,7 +9,46 @@ concurrency:
   group: request-ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Decides how much there is to test.
+  # code: anything beyond the web app and its docs changed, so everything runs.
+  # done: this exact code already passed on its pull request, so main goes straight to the image.
+  scope:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      code: ${{ steps.look.outputs.code }}
+      done: ${{ steps.look.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          code=true; done=false
+          web='^(web/|docs/|[^/]+\.md$|tests/(auth|cinema|collection|push|shows|ui)_smoke\.py$)'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if files=$(git diff --name-only "$BASE...HEAD") && [ -n "$files" ] && ! grep -qvE "$web" <<< "$files"; then code=false; fi
+          else
+            # Only a pull request whose files are identical to this commit counts, and only if every check passed.
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" -q '.[0].head.sha // empty' || true)
+            if [ -n "$head" ] && git cat-file -e "$head^{commit}" 2>/dev/null &&
+               [ "$(git rev-parse "$head^{tree}")" = "$(git rev-parse 'HEAD^{tree}')" ]; then
+              passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?per_page=100" \
+                -q '[.check_runs[]|select(.name=="frontend" or .name=="cinema")|.conclusion]|length==2 and all(.=="success")' || true)
+              if [ "$passed" = true ]; then done=true; fi
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"; echo "done=$done" >> "$GITHUB_OUTPUT"
+          echo "Everything to test: $code. Already passed: $done."
   backend:
+    needs: scope
+    if: needs.scope.outputs.code == 'true' && needs.scope.outputs.done != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,6 +57,8 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked -- -D warnings
   frontend:
+    needs: scope
+    if: needs.scope.outputs.done != 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -36,20 +77,31 @@ jobs:
       - run: npm run check
       - run: npm run build
   cinema:
+    needs: scope
+    if: needs.scope.outputs.done != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The server is only built again when its own files change.
+      - id: server
+        uses: actions/cache@v4
+        with:
+          path: target/debug/request
+          key: request-debug-${{ runner.os }}-${{ hashFiles('src/**', 'migrations/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**') }}
       - uses: Swatinem/rust-cache@v2
+        if: steps.server.outputs.cache-hit != 'true'
         with:
           cache-on-failure: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: cargo build --locked
+        if: steps.server.outputs.cache-hit != 'true'
       - run: cd web && npm ci --no-audit --no-fund && npm run build
       - run: python3 -m pip install playwright cryptography && python3 -m playwright install chromium
       # The package mirror sometimes hangs. Give up after a while and try again.
       - name: Install ffmpeg
+        if: needs.scope.outputs.code == 'true'
         run: |
           for try in 1 2 3 4; do
             sudo timeout -k 5 75 apt-get update -o Acquire::http::Timeout=15 -o Acquire::Retries=2 &&
@@ -57,7 +109,9 @@ jobs:
             echo "Attempt $try did not finish"
           done
           ffmpeg -version | head -1
-      - name: Every smoke test
+      - name: Smoke tests
+        env:
+          CODE: ${{ needs.scope.outputs.code }}
         run: |
           mkdir -p /tmp/smoke
           run() {
@@ -67,8 +121,13 @@ jobs:
           }
           export -f run
           # Each test has its own ports and folders. The slow ones mostly wait on timers.
-          printf '%s\n' tests/{resilience,torbox_audio,pipeline,soul,bay,prowlarr}_smoke.py > /tmp/order
-          ls tests/*_smoke.py | grep -vxFf /tmp/order >> /tmp/order
+          # A change to the web app alone runs the tests that open it in a browser.
+          if [ "$CODE" = true ]; then
+            printf '%s\n' tests/{resilience,torbox_audio,pipeline,soul,bay,prowlarr}_smoke.py > /tmp/order
+            ls tests/*_smoke.py | grep -vxFf /tmp/order >> /tmp/order
+          else
+            printf '%s\n' tests/{cinema,ui,push,shows,collection,auth}_smoke.py > /tmp/order
+          fi
           xargs -P 6 -I{} bash -c 'run {}' < /tmp/order
           for f in /tmp/smoke/*.failed; do
             [ -e "$f" ] || exit 0
@@ -76,7 +135,12 @@ jobs:
           done
           exit 1
   container:
-    needs: [backend, frontend, cinema]
+    needs: [scope, backend, frontend, cinema]
+    # A skipped test is fine, a failed one is not. A web-only pull request leaves the image to main.
+    if: >-
+      !cancelled() && needs.scope.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') &&
+      (github.event_name == 'push' || needs.scope.outputs.code == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: read

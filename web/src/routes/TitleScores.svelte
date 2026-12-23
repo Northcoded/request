@@ -1,47 +1,38 @@
 <script lang="ts">
+  import imdb from 'simple-icons/icons/imdb.svg?raw';
+  import tomatoes from 'simple-icons/icons/rottentomatoes.svg?raw';
+  import metacritic from 'simple-icons/icons/metacritic.svg?raw';
   import type { Info, Scores } from './titles';
   let {info,scores,loading}:{info?:Info;scores?:Scores;loading:boolean}=$props();
-  const votes=(n:number|null|undefined)=>n?new Intl.NumberFormat('en-CA',{notation:'compact'}).format(n)+' votes':'Audience';
-  // Every source on one scale, so the dials compare at a glance. The number keeps the source's own.
-  const rows=$derived([
-    ...(scores?.imdb!=null?[{full:scores.imdb*10,value:scores.imdb.toFixed(1),unit:'',name:'IMDb',note:votes(scores.imdb_votes),said:scores.imdb.toFixed(1)+' out of 10'}]:[]),
-    ...(scores?.critics!=null?[{full:scores.critics,value:String(scores.critics),unit:'%',name:'Rotten Tomatoes',note:'Critics',said:scores.critics+' percent'}]:[]),
-    ...(scores?.metacritic!=null?[{full:scores.metacritic,value:String(scores.metacritic),unit:'',name:'Metacritic',note:'Critics, of 100',said:scores.metacritic+' out of 100'}]:[]),
-    ...(info?.score!=null?[{full:info.score*10,value:info.score.toFixed(1),unit:'',name:'TMDB',note:votes(info.votes),said:info.score.toFixed(1)+' out of 10'}]:[]),
-  ]);
-  const mood=(n:number)=>n>=70?'high':n>=50?'mid':'low';
+  // Each source keeps its own scale. TMDB's score stands in when the others have none.
+  const rows=$derived.by(()=>{
+    const found=[
+      ...(scores?.imdb!=null?[{value:scores.imdb.toFixed(1),name:'IMDb',mark:imdb,ink:'#f5c518',said:' out of 10'}]:[]),
+      ...(scores?.critics!=null?[{value:scores.critics+'%',name:'Rotten Tomatoes',mark:tomatoes,ink:'#fa320a',said:''}]:[]),
+      ...(scores?.metacritic!=null?[{value:String(scores.metacritic),name:'Metacritic',mark:metacritic,ink:'var(--ink)',said:' out of 100'}]:[]),
+    ];
+    return found.length||loading||info?.score==null?found:[{value:info.score.toFixed(1),name:'TMDB',mark:'',ink:'',said:' out of 10'}];
+  });
 </script>
-<dl class="scores" aria-label="Ratings" aria-busy={loading}>
-  {#each rows as r,n (r.name)}
-    <div class="score {mood(r.full)}" style="--n:{n}">
-      <dd>
-        <svg viewBox="0 0 64 64" aria-hidden="true">
-          <circle cx="32" cy="32" r="28"/>
-          <circle class="arc" cx="32" cy="32" r="28" pathLength="100" stroke-dasharray="{r.full} 100"/>
-        </svg>
-        <strong aria-hidden="true">{r.value}{#if r.unit}<i>{r.unit}</i>{/if}</strong>
-        <span class="said">{r.said}</span>
-      </dd>
-      <dt>{r.name}<span>{r.note}</span></dt>
-    </div>
-  {:else}{#if loading}{#each [1,2,3] as n (n)}<div class="score"><div class="wait"></div></div>{/each}{/if}{/each}
-</dl>
+<ul class="marks" aria-label="Ratings" aria-busy={loading}>
+  {#each rows as r (r.name)}
+    <li><strong>{r.value}<span class="fnunseen">{r.said}</span></strong>{#if r.mark}<i style="color:{r.ink}" aria-hidden="true">{@html r.mark.replace(/<title>.*?<\/title>/,'')}</i>{/if}<span class="src">{r.name}</span></li>
+  {:else}{#if loading}{#each [1,2,3] as n (n)}<li class="blank" aria-hidden="true"><strong>&nbsp;</strong><span class="src">&nbsp;</span></li>{/each}{/if}{/each}
+</ul>
 <style>
-  .scores{display:flex;overflow-x:auto;scrollbar-width:none;gap:clamp(16px,2vw,30px);height:76px;margin:10px 0 16px;align-items:center}
-  .scores::-webkit-scrollbar{display:none}
-  .score{flex:none;display:flex;align-items:center;gap:11px;--tint:#fff7e8}
-  .high{--tint:#86d9a4}.mid{--tint:#f4c65a}.low{--tint:#ff8a63}
-  dd,dt{margin:0;white-space:nowrap}
-  dd{position:relative;display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:#0a0a0e8c;backdrop-filter:blur(8px)}
-  svg{position:absolute;inset:0;rotate:-90deg}
-  circle{fill:none;stroke:#ffffff26;stroke-width:4}
-  .arc{stroke:var(--tint);stroke-linecap:round;animation:sweep .9s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--n)*90ms)}
-  @keyframes sweep{from{stroke-dasharray:0 100}}
-  strong{font:700 19px/1 'DM Sans',sans-serif;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:#fff7e8}
-  i{font-style:normal;font-size:11px;font-weight:600;margin-left:1px;opacity:.8}
-  dt{font-size:14px;font-weight:700;line-height:1.3}
-  dt span{display:block;font-weight:500;opacity:.72;font-size:12.5px}
-  .said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  .wait{width:64px;height:64px;border-radius:50%;background:#ffffff12}
-  @media(prefers-reduced-motion:reduce){.arc{animation:none}}
+  ul{list-style:none;margin:0;padding:0}
+  .marks li{display:flex;align-items:center;gap:10px;line-height:1}
+  strong{font-size:clamp(34px,2.8vw,50px);font-weight:900;font-stretch:80%;letter-spacing:-.03em;line-height:.98;min-width:1.95em;color:var(--hot)}
+  i{flex:none;width:clamp(26px,1.9vw,34px);line-height:0}
+  i :global(svg){width:100%;fill:currentColor}
+  .src{font-size:clamp(15px,1.08vw,18px);font-weight:700;font-stretch:88%;letter-spacing:-.01em;line-height:1.05}
+  .blank strong{background:#ffffff14;height:.8em;margin:.09em 0}
+  @media(max-width:860px){strong{font-size:38px}}
+  @media(max-width:619px){
+    .marks{display:flex;gap:6px clamp(12px,6vw,26px);min-height:55px}
+    .marks li{display:grid;grid-template-columns:auto 1fr;gap:3px 8px;align-content:start}
+    strong{min-width:0;font-size:34px}i{width:25px}
+    .src{grid-column:1/-1;line-height:1.3;white-space:nowrap}
+    .blank{width:74px}
+  }
 </style>

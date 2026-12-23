@@ -79,7 +79,11 @@ Run python3 tests/movie_request_smoke.py after cargo build. Fixtures use loopbac
 
 A title's page is built from one TMDB answer and one OMDb answer, plus the film series or the season's episodes when there is one. No other key is needed.
 
-- **Colours and lettering** come from the title's own artwork. Dark lettering is turned white so it stays readable. Our own type shows until the lettering has loaded, in the same space.
+- **One block, one screen.** The film's logo, who made it, the story, the buttons and the ratings sit together on the first screen. Without a logo, the title is set in type. Dark logos are turned white.
+- **Colour** comes from the strongest hue in the picture, kept light enough to read. A picture without colour gets warm white.
+- **Genres** have their own lettering, drawn from open fonts into `web/static/genres.svg`. A genre it doesn't know is set in plain type.
+- **Awards** appear as laurels: filled for wins, outlined for nominations.
+- **The cast** comes first below the banner, with TMDB's portraits. Choose someone to see what they are known for.
 - **Trailers and clips:** nothing is loaded from YouTube until someone presses play. The rest of the page dims while it runs.
 - **Stills, crew, release details and awards** are left out when the source has none.
-- **Ratings** name their source and keep its own scale. The dials only make them comparable.
+- **Ratings** name their source and keep its own scale. TMDB's score appears only when the others have none. The source marks come from the Simple Icons package and belong to their owners.
