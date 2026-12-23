@@ -280,7 +280,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert page.locator("iframe").count() == 0, "Nothing may load from YouTube before someone presses Trailer"
         money = ui.get_by_label("Box office")
         said = money.text_content()
-        assert all(t in said for t in ("62×", "its budget", "$806.9K", "$50M")), said
+        assert all(t in said for t in ("Smash hit", "$806.9K", "$50M")), said
         assert "up" in money.get_attribute("class").split()
         ui.locator(".people .fntile").filter(has_text="Some Editor").get_by_text("Editing").wait_for()
         run = ui.get_by_label("In this series")
