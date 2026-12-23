@@ -14,6 +14,7 @@ export type Info = {
   cast:Star[];trailer:{key:string;name:string|null}|null;related:Card[];imdb:string|null;score:number|null;votes:number;
 };
 export type Scores = {imdb:number|null;imdb_votes:number|null;critics:number|null;metacritic:number|null;awards:string|null;box_office?:string|null};
+export type Honour = {body:string;won:number;nominated:number;best:string|null};
 export type Person = {name:string;photo:string|null;born:string|null;died:string|null;place:string|null;about:string|null;titles:Card[]};
 
 // Kept for the visit, so going back to a title is instant. A failure is forgotten and can be retried.
@@ -34,6 +35,7 @@ function once<T>(path:string):Promise<T>{
 export const canDetail=(i:{kind:string;tmdb?:string}|undefined)=>!!i&&(i.kind==='movie'||i.kind==='tv')&&/^\d+$/.test(i.tmdb??'');
 export const loadInfo=(i:{kind:string;tmdb?:string})=>once<Info>('title/'+i.kind+'/'+i.tmdb);
 export const loadScores=(imdb:string)=>once<Scores>('ratings/'+imdb);
+export const loadAwards=(imdb:string)=>once<Honour[]>('awards/'+imdb);
 export const loadCollection=(id:number)=>once<{name:string|null;titles:Card[]}>('collection/'+id);
 export const loadEpisodes=(tmdb:string,season:number)=>once<Episode[]>('episodes/'+tmdb+'/'+season);
 export const loadPerson=(id:number)=>once<Person>('person/'+id);

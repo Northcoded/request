@@ -61,6 +61,14 @@ fn picture(path: &Value, size: &str) -> Option<String> {
         .then(|| format!("https://image.tmdb.org/t/p/{size}{p}"))
 }
 
+/// Where a title is from. The list of countries that helped pay for it is alphabetical, so its own country is looked up in there.
+fn country(data: &Value) -> Option<String> {
+    let home = &data["origin_country"][0];
+    list(&data["production_countries"])
+        .find(|c| home.is_string() && c["iso_3166_1"] == *home)
+        .or_else(|| list(&data["production_countries"]).next())
+        .and_then(|c| text(&c["name"], 60))
+}
 fn certificate(data: &Value) -> Option<String> {
     ["CA", "US"].iter().find_map(|country| {
         let movie = list(&data["release_dates"]["results"])
@@ -241,7 +249,7 @@ fn shape(data: &Value, kind: &str) -> Value {
             "network":list(&data["networks"]).find_map(|c|text(&c["name"],80)),
             "language":list(&data["spoken_languages"]).find(|l|l["iso_639_1"]==data["original_language"])
                 .and_then(|l|text(&l["english_name"],40)),
-            "country":list(&data["production_countries"]).find_map(|c|text(&c["name"],60)),
+            "country":country(data),
             "budget":data["budget"].as_u64().filter(|n|*n>=10_000),
             "takings":data["revenue"].as_u64().filter(|n|*n>=10_000),
             "episodes":data["number_of_episodes"].as_u64().filter(|n|*n>0),
@@ -512,9 +520,12 @@ fn scores(data: &Value) -> Value {
         "box_office":real(&data["BoxOffice"],20),
     })
 }
+fn is_imdb(id: &str) -> bool {
+    id.strip_prefix("tt")
+        .is_some_and(|d| (7..=10).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit()))
+}
 pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode> {
-    let digits = imdb.strip_prefix("tt").ok_or(StatusCode::BAD_REQUEST)?;
-    if !(7..=10).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if !is_imdb(&imdb) {
         return Err(StatusCode::BAD_REQUEST);
     }
     let token = secret("REQUEST_OMDB_API_KEY").or_else(|_| secret("OMDB_API_KEY"))?;
@@ -540,6 +551,14 @@ pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode
     if !response.status().is_success() {
         return Err(BAD);
     }
+    let data = small_json(&mut response).await?;
+    let known = data["Response"] == "True";
+    let found = scores(&data);
+    keep(key, &found, if known { 24 * HOUR } else { HOUR });
+    Ok(Json(found))
+}
+
+async fn small_json(response: &mut reqwest::Response) -> Result<Value, StatusCode> {
     let mut raw = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| BAD)? {
         if raw.len() + chunk.len() > 200_000 {
@@ -547,10 +566,159 @@ pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode
         }
         raw.extend_from_slice(&chunk);
     }
-    let data: Value = serde_json::from_slice(&raw).map_err(|_| BAD)?;
-    let known = data["Response"] == "True";
-    let found = scores(&data);
-    keep(key, &found, if known { 24 * HOUR } else { HOUR });
+    serde_json::from_slice(&raw).map_err(|_| BAD)
+}
+
+/// What an award is usually called, most famous first.
+const PRIZES: &[(&str, &str)] = &[
+    ("Academy Award", "Oscar"),
+    ("Primetime Emmy Award", "Emmy"),
+    ("Creative Arts Emmy Award", "Emmy"),
+    ("Palme d'Or", "Palme d’Or"),
+    ("Golden Globe Award", "Golden Globe"),
+    ("Golden Globe", "Golden Globe"),
+    ("BAFTA Award", "BAFTA"),
+    ("BAFTA Film Award", "BAFTA"),
+    ("British Academy Film Award", "BAFTA"),
+    ("BAFTA TV Award", "BAFTA"),
+    ("British Academy Television Award", "BAFTA"),
+    ("Golden Lion", "Golden Lion"),
+    ("Golden Bear", "Golden Bear"),
+    ("Grand Prix", "Grand Prix"),
+    ("Screen Actors Guild Award", "SAG Award"),
+    ("Actor Award", "SAG Award"),
+    ("Critics' Choice Movie Award", "Critics’ Choice"),
+    ("Critics' Choice Television Award", "Critics’ Choice"),
+    ("Canadian Screen Award", "Canadian Screen Award"),
+    ("Saturn Award", "Saturn Award"),
+    ("Annie Award", "Annie Award"),
+    ("Hugo Award", "Hugo Award"),
+    ("Independent Spirit Award", "Spirit Award"),
+];
+/// Groups Wikidata's awards, such as "Academy Award for Best Picture", by who gives them.
+fn honours(data: &Value) -> Vec<Value> {
+    struct Prize {
+        rank: usize,
+        body: String,
+        won: u64,
+        nominated: u64,
+        // Whether it was won, how much the category says, and its name.
+        best: Option<(bool, usize, String)>,
+    }
+    let mut prizes: Vec<Prize> = Vec::new();
+    for row in list(&data["results"]["bindings"]) {
+        let Some(name) = text(&row["name"]["value"], 120) else {
+            continue;
+        };
+        let won = row["won"]["value"] == "1";
+        let count = row["n"]["value"]
+            .as_str()
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(1)
+            .clamp(1, 60);
+        let name = name.replace('’', "'");
+        let (giver, category) = match name.split_once(" for ") {
+            Some((giver, category)) => (giver.trim(), Some(category.trim())),
+            None => (name.as_str(), None),
+        };
+        let known = PRIZES.iter().position(|(long, _)| *long == giver);
+        let body = known.map_or(giver, |n| PRIZES[n].1).to_owned();
+        let at = prizes
+            .iter()
+            .position(|p| p.body == body)
+            .unwrap_or_else(|| {
+                prizes.push(Prize {
+                    rank: known.unwrap_or(PRIZES.len()),
+                    body,
+                    won: 0,
+                    nominated: 0,
+                    best: None,
+                });
+                prizes.len() - 1
+            });
+        let prize = &mut prizes[at];
+        if won {
+            prize.won += count;
+        } else {
+            prize.nominated += count;
+        }
+        if let Some(category) = category {
+            let lower = category.to_lowercase();
+            let weight = if lower.starts_with("best picture")
+                || lower == "best film"
+                || lower.starts_with("best motion picture")
+                || lower.starts_with("outstanding") && lower.ends_with("series")
+            {
+                3
+            } else if lower.contains("direct") {
+                2
+            } else {
+                usize::from(lower.contains("actor") || lower.contains("actress"))
+            };
+            let mut short = category.chars();
+            let first = short.next().map(|c| c.to_uppercase().to_string());
+            let short = first.unwrap_or_default() + short.as_str();
+            let this = (won, weight, short);
+            if prize
+                .best
+                .as_ref()
+                .is_none_or(|b| (this.0, this.1) > (b.0, b.1))
+            {
+                prize.best = Some(this);
+            }
+        }
+    }
+    // Wins matter most within an award that everyone knows, and a known award beats an obscure one.
+    prizes.sort_by_key(|p| (p.rank, std::cmp::Reverse((p.won, p.nominated))));
+    prizes
+        .iter()
+        .take(4)
+        .map(|p| {
+            json!({"body":p.body,"won":p.won,"nominated":p.nominated.max(p.won),
+                "best":p.best.as_ref().map(|b|&b.2)})
+        })
+        .collect()
+}
+/// Which awards a title won or was nominated for. Wikidata needs no key.
+pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode> {
+    if !is_imdb(&imdb) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    // Off together with the other lookups, so an install without them stays silent.
+    secret("REQUEST_OMDB_API_KEY").or_else(|_| secret("OMDB_API_KEY"))?;
+    let key = format!("awards/{imdb}");
+    if let Some(found) = recall(&key) {
+        return Ok(Json(found));
+    }
+    if recall("awards/rest").is_some() {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    let query = format!(
+        "SELECT ?won ?name (COUNT(?s) AS ?n) WHERE {{ ?f wdt:P345 \"{imdb}\". \
+         {{ ?f p:P166 ?s. ?s ps:P166 ?a. BIND(1 AS ?won) }} UNION \
+         {{ ?f p:P1411 ?s. ?s ps:P1411 ?a. BIND(0 AS ?won) }} \
+         ?a rdfs:label ?name. FILTER(LANG(?name)=\"en\") }} GROUP BY ?won ?name LIMIT 200"
+    );
+    let answer = client()?
+        .get("https://query.wikidata.org/sparql")
+        .query(&[("query", query.as_str()), ("format", "json")])
+        // Wikidata asks every program to say what it is.
+        .header(
+            "User-Agent",
+            "Request/0.1 (https://github.com/Northcoded/request)",
+        )
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await;
+    let mut response = match answer {
+        Ok(r) if r.status().is_success() => r,
+        _ => {
+            keep("awards/rest".into(), &Value::Null, Duration::from_secs(120));
+            return Err(BAD);
+        }
+    };
+    let found = json!(honours(&small_json(&mut response).await?));
+    keep(key, &found, 24 * HOUR);
     Ok(Json(found))
 }
 
@@ -677,6 +845,45 @@ mod tests {
             AIRING
         );
         assert!(season_of(&show, &Value::Null, 2, "2026-12-22").is_err());
+    }
+    #[test]
+    fn a_film_is_from_its_own_country() {
+        let mut film = json!({"origin_country":["US"],"production_countries":[
+            {"iso_3166_1":"FR","name":"France"},{"iso_3166_1":"US","name":"United States of America"}]});
+        assert_eq!(country(&film).unwrap(), "United States of America");
+        film["origin_country"] = json!([]);
+        assert_eq!(country(&film).unwrap(), "France");
+    }
+    #[test]
+    fn awards_are_grouped_by_who_gives_them() {
+        let row = |won: &str, name: &str, n: &str| json!({"won":{"value":won},"name":{"value":name},"n":{"value":n}});
+        let v = honours(&json!({"results":{"bindings":[
+            row("0","Some Festival Prize","1"),
+            row("0","BAFTA Award for Best Film","1"),
+            row("0","BAFTA Award for Best Direction","1"),
+            row("0","Academy Award for Best Picture","1"),
+            row("0","Academy Award for Best Film Editing","1"),
+            row("1","Academy Award for Best Director","1"),
+            row("0","Academy Award for Best Supporting Actress","2"),
+            row("0","Academy Award for Best Director","1"),
+            row("1","Palme d'Or","1"),
+        ]}}));
+        // The category shown is one that was won, even when a bigger one was only nominated.
+        assert_eq!(
+            v[0],
+            json!({"body":"Oscar","won":1,"nominated":5,"best":"Best Director"})
+        );
+        assert_eq!(
+            v[1],
+            json!({"body":"Palme d’Or","won":1,"nominated":1,"best":null})
+        );
+        assert_eq!(
+            v[2],
+            json!({"body":"BAFTA","won":0,"nominated":2,"best":"Best Film"})
+        );
+        assert_eq!(v[3]["body"], "Some Festival Prize");
+        assert!(honours(&json!({"error":"busy"})).is_empty());
+        assert!(is_imdb("tt0054215") && !is_imdb("tt00\" }") && !is_imdb("nm0054215"));
     }
     #[test]
     fn missing_scores_stay_missing() {

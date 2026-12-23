@@ -133,3 +133,28 @@ export function sharpen(img: HTMLImageElement, src: string | undefined) {
   void improve(src);
   return { update: (next: string | undefined) => void improve(next), destroy: () => void current++ };
 }
+
+/**
+ * Loads a row's pictures two screens ahead in both directions, so sliding it never shows empty tiles.
+ * Browsers only look ahead down the page, not along a row.
+ */
+export function ahead(row: HTMLElement) {
+  const near = new IntersectionObserver((seen) => {
+    for (const { isIntersecting, target } of seen) {
+      if (!isIntersecting) continue;
+      near.unobserve(target);
+      for (const img of target.querySelectorAll('img')) img.loading = 'eager';
+    }
+  }, { root: row, rootMargin: '0px 200%' });
+  const watchTiles = () => { for (const tile of row.children) near.observe(tile); };
+  const added = new MutationObserver(watchTiles);
+  // Nothing is fetched for a row until it is close to the screen itself.
+  const page = new IntersectionObserver(([seen]) => {
+    if (!seen.isIntersecting) return;
+    page.disconnect();
+    watchTiles();
+    added.observe(row, { childList: true });
+  }, { rootMargin: '400px 0px' });
+  page.observe(row);
+  return { destroy: () => { page.disconnect(); near.disconnect(); added.disconnect(); } };
+}

@@ -7,6 +7,7 @@
   import ReleaseChoice, {type Choice} from './ReleaseChoice.svelte';
   import TitleScores from './TitleScores.svelte';
   import TitleGenres from './TitleGenres.svelte';
+  import TitleMoney from './TitleMoney.svelte';
   import TitleHonours from './TitleHonours.svelte';
   import TitleBill from './TitleBill.svelte';
   import TitlePage from './TitlePage.svelte';
@@ -18,11 +19,11 @@
   import CinemaSettings from './CinemaSettings.svelte';
   import { push, turnOn, deviceHeader } from './push';
   import { BellRing } from 'lucide-svelte';
-  import { canDetail, loadInfo, loadScores, runtime, type Info, type Scores } from './titles';
+  import { canDetail, loadInfo, loadScores, loadAwards, runtime, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
   import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass } from 'lucide-svelte';
   import { appFetch } from './session';
-  import { along, arrive, picture, scene, sharpen } from './motion';
+  import { ahead as preload, along, arrive, picture, scene, sharpen } from './motion';
   import { colourOf, plain, type Colour } from './colour';
   import './cinema.css';
   import './title.css';
@@ -118,11 +119,11 @@
     ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim())).map(enrich)
   ],120):[]);
   // The page shows at once with what is already known. The rest lands in space kept for it.
-  let info=$state.raw<Info>(), scores=$state.raw<Scores>(), detailing=$state(false), trail=$state.raw<Item[]>((kept?.trail??[]) as Item[]);
+  let honours=$state.raw<Honour[]>([]), info=$state.raw<Info>(), scores=$state.raw<Scores>(), detailing=$state(false), trail=$state.raw<Item[]>((kept?.trail??[]) as Item[]);
   const subject=$derived(focused&&canDetail(focused)?focused.kind+'/'+focused.tmdb:'');
   $effect(()=>{
     const key=subject;
-    info=undefined;scores=undefined;detailing=!!key;
+    info=undefined;scores=undefined;honours=[];detailing=!!key;
     if(!key)return;
     let current=true;
     const [kind,tmdb]=key.split('/');
@@ -131,7 +132,12 @@
         const found=await loadInfo({kind,tmdb});
         if(!current)return;
         info=found;
-        if(found.imdb){const s=await loadScores(found.imdb).catch(()=>undefined);if(current)scores=s}
+        if(found.imdb){
+          // Named awards arrive with the scores or not at all, so nothing moves after it is shown.
+          const named=Promise.race([loadAwards(found.imdb).catch(()=>[]),new Promise<Honour[]>(go=>setTimeout(go,2500,[]))]);
+          const [s,h]=await Promise.all([loadScores(found.imdb).catch(()=>undefined),named]);
+          if(current){scores=s;honours=h}
+        }
       }catch{/* The basic page still works without details. */}
       finally{if(current)detailing=false}
     })();
@@ -667,7 +673,7 @@
               {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
               {@render acting(i)}
             </div>
-            <div class="fnside"><TitleScores {info} {scores} loading={detailing}/><TitleHonours {info} {scores}/></div>
+            <div class="fnside"><TitleScores {info} {scores} loading={detailing}/><TitleHonours {scores} {honours}/><TitleMoney {info} {scores}/></div>
           </div>
         {:else if shop}
           <small>Request presents</small>
@@ -713,7 +719,7 @@
         <button aria-label={'Previous '+row.name} onclick={e=>move(e.currentTarget,-1)}><ChevronLeft/></button>
         <button aria-label={'Next '+row.name} onclick={e=>move(e.currentTarget,1)}><ChevronRight/></button>
       </div>
-      <div class="fnrail" data-row={row.name} class:land={row.wide} class:gridresults={!!query.trim()}>
+      <div use:preload class="fnrail" data-row={row.name} class:land={row.wide} class:gridresults={!!query.trim()}>
         {#each row.items as card}
           {@const src=row.wide?card.backdrop||card.poster:card.poster}
           <button class="fntile" data-id={card.id} onclick={()=>detail(card)} onpointerenter={()=>prepare(card)} onpointerleave={()=>clearTimeout(ahead)} onfocus={()=>prepare(card)}>
