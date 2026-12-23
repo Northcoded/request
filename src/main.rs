@@ -28,7 +28,7 @@ use sqlx::{
 };
 use tower_http::{
     compression::{CompressionLayer, Predicate},
-    services::ServeDir,
+    services::{ServeDir, ServeFile},
 };
 #[derive(Serialize)]
 struct Health {
@@ -262,6 +262,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nest(
             "/api",
             Router::new().fallback(|| async { StatusCode::NOT_FOUND }),
+        )
+        // Every page has its own address, and the app works out what to show there.
+        .merge(
+            [
+                "/movie/{*title}",
+                "/tv/{*title}",
+                "/movies",
+                "/tv-shows",
+                "/audiobooks",
+                "/audiobooks/{page}",
+                "/video-store",
+                "/my-list",
+                "/settings",
+                "/library",
+                "/downloads",
+            ]
+            .into_iter()
+            .fold(Router::new(), |pages, path| {
+                pages.route_service(path, ServeFile::new("web/build/index.html"))
+            }),
         )
         .fallback_service(ServeDir::new("web/build"))
         .with_state(db.clone())

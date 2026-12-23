@@ -354,7 +354,9 @@ with tempfile.TemporaryDirectory() as directory:
                     db.execute("UPDATE sessions SET expires_at=unixepoch()-1")
                 with page.expect_response(lambda r: "/auth/callback" in r.url, timeout=45000):
                     pass
-                page.get_by_role("button", name="Settings", exact=True).click()
+                # It comes back to the page that was open, not to the start.
+                page.wait_for_url(base + "/settings")
+                page.locator(".fn").get_by_text("Signed in with Pocket ID as Parent@Example.com.").wait_for()
                 page.get_by_role("button", name="Sign out").click()
                 page.get_by_role("heading", name="Signed out").wait_for()
                 assert page.evaluate("fetch('/api/v1/queue').then(r => r.status)") == 401

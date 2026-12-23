@@ -265,7 +265,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         page.goto(m["url"], wait_until="domcontentloaded")
         page.locator("#friday-title").filter(has_text="Garden Film").wait_for()
         ui.get_by_role("button", name="Done watching").wait_for()
-        assert page.url == base + "/"
+        page.wait_for_url("**/movie/*/garden-film")
         ui.get_by_role("button", name="Settings", exact=True).click()
         bell.get_by_role("button", name="Turn off").click()
         bell.get_by_role("button", name="Turn on notifications").wait_for()

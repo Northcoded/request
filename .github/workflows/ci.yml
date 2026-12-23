@@ -31,7 +31,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           code=true; done=false
-          web='^(web/|docs/|[^/]+\.md$|tests/(auth|cinema|collection|push|shows|ui)_smoke\.py$)'
+          web='^(web/|docs/|[^/]+\.md$|tests/(address|auth|cinema|collection|push|shows|ui)_smoke\.py$)'
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             if files=$(git diff --name-only "$BASE...HEAD") && [ -n "$files" ] && ! grep -qvE "$web" <<< "$files"; then code=false; fi
           else
@@ -126,7 +126,7 @@ jobs:
             printf '%s\n' tests/{resilience,torbox_audio,pipeline,soul,bay,prowlarr}_smoke.py > /tmp/order
             ls tests/*_smoke.py | grep -vxFf /tmp/order >> /tmp/order
           else
-            printf '%s\n' tests/{cinema,ui,push,shows,collection,auth}_smoke.py > /tmp/order
+            printf '%s\n' tests/{cinema,address,ui,push,shows,collection,auth}_smoke.py > /tmp/order
           fi
           xargs -P 6 -I{} bash -c 'run {}' < /tmp/order
           for f in /tmp/smoke/*.failed; do

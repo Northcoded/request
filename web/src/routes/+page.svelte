@@ -28,6 +28,7 @@
       if(to==="Browse"&&title) find(title,"all");
     });
   }
+  let heading=$state("");
   let cameFrom="Home", bookOnTop=false;
   let startTab=$state("Home"), startSearch=$state(false), returning=$state(false);
   /** From the audiobook side to any tab of the main one. */
@@ -65,6 +66,7 @@
     bookQuery as parseBook,
     rankBooks, workKey, uniqueWorks,
   } from "./recordings";
+  import { awayAddress, readAddress } from "./address";
   import Discovery from "./Discovery.svelte";
   import { onMount, untrack } from "svelte";
   import "../app.css";
@@ -1217,9 +1219,13 @@
   }
   let bayEnabled = $state(false);
   onMount(() => {
-    cinema=!["books","downloads"].includes(new URLSearchParams(location.search).get("view")||"");
+    const {away}=readAddress(location.href);
+    cinema=!away;
+    if (away) {selected=away; window.history.replaceState({away:true},"");}
+    placed=true;
+    // Its contents load on opening it, once the saved preferences below have been read.
+    if (away==="Settings") queueMicrotask(()=>navigate("Settings"));
     void appFetch("/api/v1/debrid/capabilities").then(r=>r.json()).then(data=>{streaming=!!data.stream_poc;movieRequests=!!data.movie_requests;showRequests=!!data.show_requests}).catch(()=>{});
-    if (new URLSearchParams(location.search).get("view")==="downloads") selected="Downloads";
     const clicked = (e:MessageEvent) => {
       if (e.data?.open==="/?view=downloads") {dialog.close(); navigate("Downloads");}
       else if (e.data?.open && !cinema) discover();
@@ -1401,6 +1407,13 @@
           .slice(0, 5)
       : [],
   );
+  // The address follows the page on this side too.
+  let placed=$state(false);
+  $effect(()=>{
+    const address=awayAddress(selected);
+    if(!placed||cinema||location.pathname+location.search===address)return;
+    window.history.replaceState(window.history.state,"",address);
+  });
   function navigate(name: string) {
     // So the phone's Back button returns to where the person was instead of leaving the site.
     if(cinema) {window.history.pushState({away:true},"");bookOnTop=false;}
@@ -1941,7 +1954,7 @@
   }
 </script>
 
-<svelte:head><title>Request · {selected}</title></svelte:head>
+<svelte:head><title>Request · {cinema&&heading?heading:selected}</title></svelte:head>
 <svelte:window
   onkeydown={(e) => {
     if(cinema)return;
@@ -1957,7 +1970,7 @@
   }}
 />
 {#if cinema}
-  <Cinema start={startTab} searching={startSearch} {openBook} books={library} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} {returning} problem={queue?.problem||""}/>
+  <Cinema bind:heading start={startTab} searching={startSearch} {openBook} books={library} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} {returning} problem={queue?.problem||""}/>
 {/if}
 {#if !cinema}
   <div class="fn roombar"><TopBar current="Audiobooks" go={visit} search={()=>visit("Home",true)} leave={turnTo}/></div>

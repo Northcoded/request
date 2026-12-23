@@ -25,6 +25,7 @@
   import { appFetch } from './session';
   import { ahead as preload, along, arrive, picture, scene, sharpen } from './motion';
   import { colourOf, plain, type Colour } from './colour';
+  import { readAddress, tabAddress, titleAddress, type Place } from './address';
   import './cinema.css';
   import './title.css';
   import './motion.css';
@@ -33,7 +34,8 @@
   type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book};
   type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
   type Shelf = {name:string;items:Item[];note?:string;wide?:boolean};
-  let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,problem,returning=false}:{
+  let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,problem,returning=false,heading=$bindable('')}:{
+    heading?:string;
     returning?:boolean;
     start?:string;searching?:boolean;openBook:(id:string,title:string,author:string,year?:number,cover?:number)=>void;books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number,from?:string)=>void;streaming:boolean;movieRequests:boolean;showRequests?:boolean;problem:string
   }=$props();
@@ -152,9 +154,10 @@
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   const pool=$derived(reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
   // A banner picks its film once the main list is in, and then keeps it. Whatever arrives later joins the shelves.
+  let arriving=$state(false);
   let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,string>>({});
   const list=$derived(reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
-  const choosing=$derived(!focused&&!store&&!!list&&!listed[list]);
+  const choosing=$derived(arriving||(!focused&&!store&&!!list&&!listed[list]));
   // The same film has one ID from TMDB and another once it is found in Jellyfin.
   const who=(i:Item)=>canDetail(i)?i.kind+'/'+i.tmdb:i.id;
   const spotlight=$derived(focused ? enrich(focused) : choosing ? undefined : pool.find(i=>who(i)===pinned[tab])??pool[0]);
@@ -192,7 +195,7 @@
       {name:'Movies to explore',items:movies},
       {name:'Under 90 minutes',items:movies.filter(short)},
       ...(tab==='Home'?[{name:'Continue listening',items:listening},{name:'TV Shows',items:shows,wide:true},...bookRows,{name:'On your bookshelf',items:audio}]:[])];
-    return rows.filter(r=>r.items.length);
+    return arriving?[]:rows.filter(r=>r.items.length);
   });
   async function get<T>(path:string,signal?:AbortSignal):Promise<T>{
     const response=await appFetch(url+path,{signal:signal||AbortSignal.timeout(16000)});
@@ -259,12 +262,38 @@
   function keep(){views[at]=here()}
   function step(){
     keep();
-    at=views.length;views.push({tab,trail:[],query:'',showSearch:false,y:0,rails:{}});
+    // Whatever was ahead in the history is gone once something new opens.
+    views.length=++at;views[at]={tab,trail:[],query:'',showSearch:false,y:0,rails:{}};
     window.history.pushState({at},'');
   }
   function settle(v:Kept){
     for(const r of rails())r.scrollTo({left:v.rails[r.dataset.row!]??0,behavior:'instant'});
     window.scrollTo({top:v.y,behavior:'instant'});
+  }
+  let settled=$state(false), stepping=false;
+  /** Shows what an address names, without adding to the history. */
+  async function show(place:Place){
+    const ticket=++opening;
+    settled=false;arriving=!!place.kind;
+    focused=undefined;trail=[];
+    tab=place.kind?(place.kind==='tv'?'TV Shows':'Movies'):place.tab??'Home';
+    query=place.query??'';showSearch=!!query;top();
+    if(place.kind&&place.tmdb){
+      const {kind,tmdb}=place;
+      wantSeason=place.season??0;
+      let found:Item|undefined;
+      try{
+        const {card}=await loadInfo({kind,tmdb});
+        if(card?.title)found={id:'tmdb:'+kind+':'+tmdb,kind,tmdb,title:card.title,year:card.year??undefined,overview:card.overview??undefined,
+          poster:card.poster??undefined,backdrop:card.backdrop??undefined};
+      }catch{/* Said below. */}
+      const img=found&&await picture(found.backdrop||found.poster,true);
+      if(ticket!==opening||!mounted)return;
+      if(found){if(img)tint(img,found);else colour=plain;focused=found}
+      else warning='That title couldn’t be opened. ';
+      arriving=false;
+    }
+    views[at]=here();settled=true;
   }
   const banner=()=>screen?.querySelector<HTMLElement>('.fnhero.full .fnscene');
   const top=()=>window.scrollTo({top:0,behavior:'instant'});
@@ -279,17 +308,20 @@
     else switchTo(tab);
   }
   function returnTo(e:PopStateEvent){
+    if(e.state?.away){location.reload();return}
     const next=e.state?.at, v=views[next];
-    if(!v||next===at)return;
+    if(next===at||(!v&&next===undefined))return;
+    // Pages from before a refresh are only known by their address.
+    if(!v){at=next;void show(readAddress(location.href));return}
     keep();
     const left=focused, move=next<at?(left?'out':along(tab,v.tab)):v.focused?'in':along(tab,v.tab);
-    at=next;
+    at=next;stepping=true;
     const tile=()=>left?[...(screen?.querySelectorAll<HTMLElement>('.fntile')??[])].find(t=>{
       const box=t.getBoundingClientRect();
       return t.dataset.id===left.id&&box.bottom>0&&box.top<innerHeight&&box.right>0&&box.left<innerWidth;
     }):undefined;
     void scene(move,()=>{
-      tab=v.tab;focused=v.focused as Item|undefined;trail=v.trail as Item[];query=v.query;showSearch=v.showSearch;
+      tab=v.tab;focused=v.focused as Item|undefined;trail=v.trail as Item[];query=v.query;showSearch=v.showSearch;stepping=false;
     },left?banner:undefined,()=>{
       settle(v);
       const t=tile();t?.focus({preventScroll:true});
@@ -298,8 +330,15 @@
   }
   onMount(()=>{
     window.history.scrollRestoration='manual';
-    if(kept)at=window.history.state.at;
-    else{at=views.length;views.push(here());window.history.replaceState({at},'')}
+    const place=readAddress(location.href), was=window.history.state?.at;
+    if(kept){at=was;settled=true}
+    else if(views.length&&!returning){at=views.length;views.push(here());window.history.replaceState({at},'');settled=true}
+    else if(!place.away){
+      // Opened at an address: a refresh, a bookmark or a link someone sent.
+      at=Number.isInteger(was)&&was>=0&&was<5000?was:0;
+      window.history.replaceState({at},'');
+      void show(place);
+    }
     const press=(e:Event)=>{pressed=(e.target as HTMLElement).closest<HTMLElement>('.fntile')??undefined};
     const el=screen;
     el?.addEventListener('click',press,true);
@@ -461,6 +500,20 @@
     const list=info?.season_list;
     if(list?.length)untrack(()=>{season=list.find(s=>s.season===wantSeason)?.season??readySeasons[0]??list[0].season;wantSeason=0});
   });
+  // The address says what is on screen, so a refresh, a bookmark or a shared link comes back to it.
+  const address=$derived(focused&&canDetail(focused)
+    ?titleAddress(focused.kind,focused.tmdb!,focused.title,focused.kind==='tv'&&(info?.season_list?.length??0)>1?season:undefined)
+    :tabAddress(tab,query.trim()));
+  $effect(()=>{heading=focused?.title??(query.trim()?'Search':tab)});
+  $effect(()=>{
+    const next=address;
+    if(!settled||arriving)return;
+    // Not on every letter of a search.
+    const later=setTimeout(()=>{
+      if(!stepping&&location.pathname+location.search!==next)window.history.replaceState(window.history.state,'',next);
+    },query.trim()&&!focused?350:0);
+    return ()=>clearTimeout(later);
+  });
   // A tapped notification names a title: /?open=tv/77&season=2
   let wantSeason=0;
   async function openFrom(address:string){
@@ -480,7 +533,7 @@
     }catch{/* The home page still opens. */}
   }
   onMount(()=>{
-    if(location.search.includes('open='))void openFrom(location.href).then(()=>window.history.replaceState(window.history.state,'','/'));
+    if(location.search.includes('open='))void openFrom(location.href);
     const heard=(e:MessageEvent)=>{if(typeof e.data?.open==='string')void openFrom(e.data.open)};
     navigator.serviceWorker?.addEventListener('message',heard);
     return ()=>navigator.serviceWorker?.removeEventListener('message',heard);
