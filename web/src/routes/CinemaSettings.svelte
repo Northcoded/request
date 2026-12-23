@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { CircleCheck, CircleAlert, CircleMinus, RefreshCw } from 'lucide-svelte';
+  import { RefreshCw } from 'lucide-svelte';
   import { appFetch, whoami, type Person } from './session';
   import Prowlarr from './Prowlarr.svelte';
   import Notifications from './Notifications.svelte';
@@ -33,10 +33,10 @@
   <ul>
     {#each checks as c (c.name)}
       <li class={c.state}>
-        {#if c.state==='ok'}<CircleCheck/>{:else if c.state==='off'}<CircleMinus/>{:else}<CircleAlert/>{/if}
-        <div><strong>{c.name}</strong><em>{words[c.state]}</em><span>{c.message}</span></div>
+        <em>{words[c.state]}</em>
+        <div><strong>{c.name}</strong><span>{c.message}</span></div>
       </li>
-    {:else}{#if !problem}<li class="off"><RefreshCw/><div><strong>Checking your setup…</strong><span>This takes a few seconds.</span></div></li>{/if}{/each}
+    {:else}{#if !problem}<li class="off"><em>Checking</em><div><strong>Checking your setup…</strong><span>This takes a few seconds.</span></div></li>{/if}{/each}
   </ul>
   <Prowlarr/>
   {#if person}
@@ -51,18 +51,20 @@
   <button class="fnoutline" onclick={more}>Open audiobook settings</button>
 </section>
 <style>
-  .page{--panel-button:#8c878533;--panel-ink:var(--ink);padding:34px var(--pad) 20px;max-width:calc(820px + 2*var(--pad));box-sizing:border-box}
-  h1{font-size:clamp(40px,5vw,64px)!important;margin:0 0 26px!important}
+  .page{--panel-button:transparent;--panel-ink:var(--ink);padding:34px var(--pad) 20px;max-width:calc(860px + 2*var(--pad));box-sizing:border-box}
+  h1{font-size:clamp(44px,6vw,92px)!important;margin:0 0 26px!important}
+  .page>h2,.top h2{margin:0}
+  .page>h2{margin-top:44px;padding-top:16px;border-top:3px solid var(--hot)}
   .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-  ul{list-style:none;margin:14px 0 34px;padding:0}
-  li{display:flex;gap:14px;padding:15px 0;border-top:1px solid #9994}
-  li :global(svg){flex:none;width:22px;height:22px;margin-top:2px}
-  li strong{font-size:16px;margin-right:10px}
-  li em{font-style:normal;font-size:13px;font-weight:600;opacity:.75}
+  div.top{border-top:3px solid var(--hot);padding-top:14px}
+  ul{list-style:none;margin:16px 0 44px;padding:0}
+  li{display:grid;grid-template-columns:152px minmax(0,1fr);gap:6px 18px;align-items:start;padding:14px 0;border-top:1px solid #ffffff24}
+  li strong{display:block;font-size:17px;font-weight:800;line-height:1.3}
   li span{display:block;opacity:.85;overflow-wrap:anywhere}
-  .ok :global(svg){color:#7fd19b}
-  .bad :global(svg),.bad em{color:var(--hot);opacity:1}
-  .off :global(svg){opacity:.55}
-  .page :global(select){background:#8c878533;color:inherit;border:1px solid #9998;border-radius:8px}
-  .page :global(option){color:#201a18;background:#fff7e8}
+  /* The state is a stamp, like a film's rating. */
+  em{font-style:normal;justify-self:start;background:var(--stamp,#ffffff2e);color:var(--bg);font-weight:900;font-stretch:80%;font-size:17px;line-height:1;text-transform:uppercase;padding:6px 8px 7px;white-space:nowrap}
+  .ok{--stamp:#4fd685}.bad{--stamp:#ff6a55}.off em{color:var(--ink)}
+  .page :global(select),.page :global(input:not([type=checkbox])){background:none;color:inherit;border:2px solid #ffffff4d}
+  .page :global(option){color:#15100c;background:#f6f3ec}
+  @media(max-width:619px){li{grid-template-columns:1fr}}
 </style>

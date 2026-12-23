@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         link.wait_for()
         click("My list")
         ui.get_by_text("Saved on this device").wait_for()
-        assert ui.locator("h1").inner_text()=="Friday special"
+        assert ui.locator("h1").text_content().strip()=="Friday special"
         page.set_viewport_size(dict(width=375,height=800))
         click("Audiobooks")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

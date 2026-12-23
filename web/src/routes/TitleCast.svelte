@@ -71,7 +71,7 @@
   .blank{background:#ffffff12}
   .person{position:relative;margin:8px var(--pad) 0;padding:22px 0 0;border-top:1px solid #9995}
   .person .shut{position:absolute;right:0;top:12px;min-width:44px;min-height:44px}
-  h3{font:italic 800 clamp(26px,2.4vw,42px)/1.1 var(--face);margin:0 50px 6px 0;color:inherit}
+  h3{font:800 clamp(26px,2.4vw,42px)/1.1 var(--face);margin:0 50px 6px 0;color:inherit}
   h4{font-size:15px;margin:18px 0 0;color:inherit}
   .person p{font-size:16px;max-width:68ch;margin:6px 0}
   .born{opacity:.75}

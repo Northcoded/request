@@ -1,21 +1,18 @@
+@font-face{font-family:Archivo;src:url(/fonts/Archivo-latin.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Archivo;src:url(/fonts/Archivo-latin-ext.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 * {
   box-sizing: border-box;
 }
-@font-face { font-family:"DM Sans"; src:url(/fonts/DMSans_400Regular.woff); font-display:swap }
-@font-face { font-family:"DM Sans"; src:url(/fonts/DMSans_700Bold.woff); font-weight:700; font-display:swap }
-@font-face { font-family:"Playfair Display"; src:url(/fonts/PlayfairDisplay_400Regular.woff); font-display:swap }
-@font-face { font-family:"Playfair Display"; src:url(/fonts/PlayfairDisplay_700Bold.woff); font-weight:700; font-display:swap }
-@font-face { font-family:"Cormorant Garamond"; src:url(/fonts/CormorantGaramond_400Regular_Italic.woff); font-style:italic; font-display:swap }
 :root {
   color-scheme: light;
   --accent: #924327;
   --line: #cec6b6;
   --muted: #625f52;
   --panel: #fcf9f1;
-  --serif: "Playfair Display", Georgia, serif;
+  --face: Archivo, 'Helvetica Neue', Arial, sans-serif;
   background: #f6f1e6;
   color: #22251d;
-  font: 16px/1.5 "DM Sans", system-ui, sans-serif;
+  font: 16px/1.5 var(--face);
 }
 body,
 h1,
@@ -95,14 +92,12 @@ form,
 .soft,
 .actions button,
 article {
-  border-radius: 12px;
   background: var(--panel);
   border: 1px solid var(--line);
   padding: 0 15px;
 }
 form {
   width: clamp(200px, 21vw, 350px);
-  border-radius: 24px;
 }
 input {
   width: 100%;
@@ -118,7 +113,6 @@ main {
   padding: 0 0 100px;
 }
 .settings-button {
-  border-radius: 50%;
   background: var(--accent);
   color: white;
   flex: 0 0 42px;
@@ -145,9 +139,9 @@ main {
 .excerpt {
   border-left: 1px solid #aca695;
   padding: 0 10px 0 12%;
-  font: italic clamp(22px,2.1vw,28px)/1.38 "Cormorant Garamond", Georgia, serif;
+  font: clamp(22px,2.1vw,28px)/1.38 var(--face);
 }
-.excerpt .eyebrow {font: bold 11px "DM Sans", sans-serif; margin-bottom:15px}
+.excerpt .eyebrow {font: bold 11px var(--face); margin-bottom:15px}
 .binding {
   display: grid;
   position: relative;
@@ -156,7 +150,6 @@ main {
   width: 100%;
   height: 100%;
   background: #e9e1d2;
-  border-radius: 4px;
   color: #3e342a;
   overflow: hidden;
   container-type: inline-size;
@@ -164,8 +157,7 @@ main {
 }
 .binding span {
   font:
-    normal 13cqw/1.2 Georgia,
-    serif;
+    normal 13cqw/1.2 var(--face);
   padding: 9%;
   overflow-wrap: anywhere;
   max-width: 100%;
@@ -225,7 +217,6 @@ main {
   background: var(--panel);
   border: 1px solid var(--line);
   padding: 8px;
-  border-radius: 16px;
   box-shadow: 0 14px 32px #432d1b33;
 }
 .suggestions button {
@@ -247,7 +238,7 @@ main {
 }
 h1,
 h2 {
-  font-family:var(--serif);
+  font-family:var(--face);
   font-weight:400;
   letter-spacing: -0.03em;
   line-height: 1.15;
@@ -258,7 +249,7 @@ h1 {
 }
 .hero h1 {
   font:
-    normal clamp(64px, 7.7vw, 112px)/1.06 var(--serif);
+    normal clamp(64px, 7.7vw, 112px)/1.06 var(--face);
   letter-spacing: -0.055em;
   margin: 16px 0;
 }
@@ -294,7 +285,6 @@ button.primary,
 .primary,
 .soft,
 .actions button {
-  border-radius: 5px;
   min-height: 44px;
   padding: 0 19px;
 }
@@ -360,7 +350,6 @@ small {
   left: 0;
   width: 100%;
   background: #12111ef5;
-  border-radius: 8px;
   padding: 12px;
   color: white;
   font-size: 13px;
@@ -393,14 +382,12 @@ b {
   color: var(--accent);
   background: #f2e2d5;
   padding: 4px 10px;
-  border-radius: 20px;
   text-transform: capitalize;
 }
 dialog {
   background: var(--panel);
   color: inherit;
   border: 1px solid var(--line);
-  border-radius: 22px 0 0 22px;
   padding: 32px;
   width: min(100%, 490px);
   height: 100dvh;
@@ -418,7 +405,6 @@ dialog::backdrop {
   right: 16px;
   z-index: 3;
   background: var(--panel);
-  border-radius: 50%;
   top: 16px;
   width: 42px;
 }
@@ -554,7 +540,6 @@ progress {
 .prefs {
   background: var(--panel);
   padding: 20px;
-  border-radius: 18px;
   margin-top: 24px;
 }
 .prefs h2 {
@@ -586,7 +571,6 @@ progress {
   display: block;
   margin-top: 6px;
   border: 1px solid var(--line);
-  border-radius: 10px;
   padding: 10px;
 }
 .fields input:focus {
@@ -639,8 +623,7 @@ body:has(dialog[open]) {
 }
 dialog h2 {
   font:
-    normal 38px/1.1 Georgia,
-    serif;
+    normal 38px/1.1 var(--face);
   margin: 16px 0;
 }
 .warning {
@@ -649,7 +632,6 @@ dialog h2 {
   color: #673910;
   background: #f9ebd3;
   border: 1px solid #855c35;
-  border-radius: 12px;
   font-size: 14px;
 }
 .warning svg {
@@ -659,7 +641,6 @@ dialog h2 {
   margin-left: auto;
   border: 1px solid #b98154;
   padding: 0 16px;
-  border-radius: 10px;
 }
 .healthy {
   color: #21593c !important;
@@ -693,11 +674,9 @@ dialog h2 {
   gap: 24px;
   background: var(--panel);
   padding: 24px;
-  border-radius: 16px;
 }
 .thumb {
   position: relative;
-  border-radius: 5px;
   align-self: start;
   overflow: hidden;
 }
@@ -750,7 +729,6 @@ dialog h2 {
   width: 10px;
   height: 10px;
   background: var(--accent);
-  border-radius: 100%;
   display: inline-block;
 }
 .timeline li:before {
@@ -764,7 +742,6 @@ dialog h2 {
   text-align: center;
   padding: 55px 20px;
   background: var(--panel);
-  border-radius: 16px;
 }
 .empty h2 {
   margin: 12px 0 20px;
@@ -876,8 +853,8 @@ h2[id] {
 }
 .recording h2 {margin:0 0 4px;font-size:clamp(18px,2vw,23px);line-height:1.3;letter-spacing:-.02em}
 .recording button {margin:0}
-.spine {display:grid;place-items:center;width:100%;aspect-ratio:2/3;color:var(--accent);background:var(--panel);border-radius:4px 8px 8px 4px;box-shadow:inset 4px 0 #e9e1d2}
-.spine img {width:100%;border-radius:inherit}
+.spine {display:grid;place-items:center;width:100%;aspect-ratio:2/3;color:var(--accent);background:var(--panel);box-shadow:inset 4px 0 #e9e1d2}
+.spine img {width:100%;}
 .advanced-settings summary {cursor:pointer;color:var(--accent);padding:12px 0}
 @media(max-width:600px){
   .recording {grid-template-columns:48px minmax(0,1fr);gap:14px;padding:16px}
@@ -896,7 +873,7 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
 .actions .bookmark {padding:0;width:44px}
 .shelf .card {width:100%;font-size:16px}
 .jacket {box-shadow:0 6px 15px #432d1b20}
-.jacket .binding {border-radius:1px}
+.jacket .binding {}
 @media(min-width:1051px) {
   .line h2 {font-size:30px}
   .shelf small {font-size:14px}
@@ -933,7 +910,7 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
 }
 .library-book strong {
   display: block;
-  font: 700 19px/1.3 var(--serif);
+  font: 700 19px/1.3 var(--face);
   margin-top: 14px;
 }
 .listen {
@@ -954,7 +931,6 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
   overflow: hidden;
   background: #e8dfce;
   color: #593927;
-  border-radius: 6px;
   container-type: inline-size;
   box-shadow: 0 5px 14px #432d1b1f;
 }
@@ -968,7 +944,7 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
 .job-jacket:has(img) {background: transparent; box-shadow: none}
 .job-jacket span {
   padding: 0 7%;
-  font: 600 10cqw/1.15 var(--serif);
+  font: 600 10cqw/1.15 var(--face);
   text-align: center;
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -988,7 +964,7 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
 .album .binding {position:absolute;inset:0}
 .album .binding:has(img:not([hidden])) {background:transparent}
 .collection-item progress {display:block;height:7px}
-.library-filter {max-width: 510px;padding:12px 16px;margin:20px 0;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.library-filter {max-width: 510px;padding:12px 16px;margin:20px 0;border:1px solid var(--line);background:var(--panel)}
 .library-filter:focus {outline:2px solid var(--accent)}
 .save-book {color:var(--accent)}
 .save-book[aria-pressed="true"] svg {fill:currentColor}
@@ -1047,7 +1023,7 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
 .transfer-note {
   position:fixed;z-index:10;bottom:24px;left:50%;transform:translateX(-50%);
   width:min(580px,calc(100vw - 32px));display:flex;flex-wrap:wrap;align-items:center;
-  padding:14px 18px;gap:8px 16px;border-radius:14px;background:#27281f;color:#fff9ee;
+  padding:14px 18px;gap:8px 16px;background:#27281f;color:#fff9ee;
   box-shadow:0 8px 28px #39231230;overflow-wrap:anywhere;
 }
 .transfer-note div,.transfer-note span {flex:1 1 190px;min-width:0}

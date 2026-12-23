@@ -1,26 +1,23 @@
-.fn{--pad:clamp(18px,4vw,64px);--bg:#101014;--ink:#fff7e8;--hot:#ff794c;--face:'Playfair Display',Georgia,serif;background:var(--bg);color:var(--ink);min-height:100vh;padding-bottom:60px;font:15px/1.5 'DM Sans',sans-serif;overflow:clip}
-.fn.reading{--bg:#16100d;--ink:#fff3df;--hot:#ff9f5a}
-.fn.store{--bg:#190f1a}
-.fn button,.fn a{font:inherit;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:none;border:0;cursor:pointer;padding:9px;text-decoration:none;border-radius:8px}
+.fn{--pad:clamp(18px,4vw,64px);min-height:100vh;padding-bottom:60px;font:15px/1.5 var(--face);overflow:clip}
+.fn button,.fn a{font:inherit;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:none;border:0;cursor:pointer;padding:9px;text-decoration:none;}
 .fn button:hover,.fn a:hover{color:var(--hot)}
 .fn :focus-visible{outline:2px solid var(--hot);outline-offset:2px}
 .fnbar,.fntools,.fntabs,.fnactions,.fnheading,.fnsearch,.fncredit{display:flex;align-items:center}
 .fnbar{padding:10px var(--pad);gap:3vw;background:var(--bg);box-shadow:0 1px #94857844;position:relative;z-index:2}
-.fn .fnlogo{font:italic 800 29px 'Playfair Display',Georgia,serif;padding-left:0;letter-spacing:-1px}
+.fn .fnlogo{font:800 25px var(--face);font-stretch:112%;padding-left:0;letter-spacing:-.03em}
 .fnlogo svg{color:var(--hot);width:31px;height:31px}
 .fntools,.fnheading button:first-of-type{margin-left:auto}
 .fntools svg{width:19px}
-.fntabs button{white-space:nowrap;font-weight:600;border-radius:0;border-bottom:2px solid transparent}
+.fntabs button{white-space:nowrap;font-weight:600;border-bottom:2px solid transparent}
 .fntabs [aria-current]{border-color:var(--hot)}
 .fnsearch{padding:12px var(--pad);gap:12px}
 .fnsearch input{color:inherit;background:#93877c20;padding:12px;border:0;flex:1;min-width:0;font:inherit}
-.fnhero{isolation:isolate;position:relative;min-height:clamp(420px,37vw,680px);display:flex;align-items:center;background:rgb(var(--tone))}
+.fnhero{isolation:isolate;position:relative;min-height:clamp(420px,37vw,680px);display:flex;align-items:center;background:var(--bg)}
 /* The picture and its shade are one thing, so they move, fade and arrive together. */
 .fnstage{position:absolute;inset:0;z-index:-1;overflow:hidden}
 .fnscene,.fnstage:after{position:absolute;right:0;top:0;height:100%;width:100%;object-fit:cover;object-position:60% 25%}
-.fnstage:after{content:"";background:linear-gradient(0deg,var(--bg),transparent 37%),linear-gradient(90deg,rgb(var(--tone)) 21%,rgba(var(--tone),.8) 36%,transparent 82%)}
+.fnstage:after{content:"";background:linear-gradient(0deg,var(--bg),transparent 37%),linear-gradient(90deg,var(--bg) 21%,oklch(var(--dim)/.8) 36%,transparent 82%)}
 .fnscene.portrait{width:37%;right:7%;height:82%;top:7%;object-fit:contain;filter:drop-shadow(2px 14px 17px #0005)}
-.fnhero.paper,.reading .fnhero{--tone:38,25,18}
 .fnhero.titled h1{position:relative;display:grid;align-content:end;min-height:clamp(104px,10vw,180px)}
 .fnhero.titled h1 span{transition:opacity .35s ease}
 .fnhero.titled h1:is(.waiting,.lettered) span{opacity:0;position:absolute}
@@ -35,22 +32,19 @@
 .fnletters.full img:not(.sharp){opacity:0;transition:opacity .1s .45s}
 .fnunseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .fnsoon{display:grid;gap:16px;animation:lettering .5s .4s ease both}
-.fnsoon i{height:17px;border-radius:8px;background:#ffffff10;width:min(520px,88%)}
-.fnsoon i:first-child{height:clamp(70px,8vw,130px);width:min(440px,76%);border-radius:14px;margin-bottom:12px}
+.fnsoon i{height:17px;background:#ffffff10;width:min(520px,88%)}
+.fnsoon i:first-child{height:clamp(70px,8vw,130px);width:min(440px,76%);margin-bottom:12px}
 .fnsoon i:last-child{width:min(400px,64%)}
 @keyframes lettering{from{opacity:0}}
-.fnhero.shop{--tone:29,13,28}
 .fncopy{width:min(55%,820px);padding:48px 0 70px var(--pad);overflow-wrap:anywhere}
-.fn small{color:var(--hot);text-transform:uppercase;font-weight:bold;font-size:12px;letter-spacing:.19em}
-.fn h1,.fn h2{font:italic 800 clamp(44px,5.8vw,98px)/1.03 var(--face);letter-spacing:-.045em;margin:14px 0 22px;color:inherit}
-.shop h1{font:italic 900 clamp(50px,7.6vw,150px)/1 Georgia;color:#ffd5a2;text-shadow:0 2px 0 #ff4713,0 0 9px #ff501c,0 0 35px #ee3400;transform:rotate(-5deg);margin:4px 0 35px}
-.shop p{font:italic 23px Georgia}
+.fn small{color:var(--hot);font-weight:700;font-size:14px}
+.fn h1,.fn h2{font:900 clamp(40px,5vw,86px)/.92 var(--face);font-stretch:114%;letter-spacing:-.035em;text-transform:uppercase;margin:14px 0 22px;color:inherit}
 .fn p{font-size:clamp(16px,1.25vw,21px);max-width:50ch;line-height:1.6;opacity:.91;color:inherit}
 .fn .cut{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .fn .fnback{display:flex;margin:0 0 22px;padding-left:0}
 .fn .fnbell{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--hot);margin:8px 0}
 .fnactions{gap:12px;flex-wrap:wrap;margin-top:24px}
-.fn .fnaction,.fn .fnoutline{font-weight:700;padding:13px 21px;border-radius:28px;background:var(--hot);color:var(--bg)}
+.fn .fnaction,.fn .fnoutline{font-weight:700;padding:13px 21px;background:var(--hot);color:var(--bg)}
 .fn .fnoutline{background:#8c878522;color:inherit;border:1px solid #9998}
 .fn .fnaction:hover,.fn .fnoutline:hover{background:var(--ink);color:var(--bg)}
 .fnrow{margin:0 0 32px}
@@ -63,14 +57,11 @@
 .fn .fntile{display:block;scroll-snap-align:start;text-align:left;min-width:0;padding:0;align-self:start}
 .fntile strong,.fntile>span:last-child{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .fntile>span:last-child{opacity:.67;font-size:13px}
-.fnart{position:relative;aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:linear-gradient(145deg,#764034,#322044);display:grid;place-items:center;text-align:center;color:#fff0df;font:italic bold 1.4em var(--face);margin-bottom:10px;transition:transform .2s;overflow-wrap:anywhere}
+.fnart{position:relative;aspect-ratio:2/3;overflow:hidden;background:color-mix(in oklab,var(--hot) 22%,var(--bg));display:grid;place-items:center;text-align:center;color:var(--ink);font:bold 1.4em var(--face);margin-bottom:10px;transition:transform .2s;overflow-wrap:anywhere}
 .land .fnart{aspect-ratio:16/9}
 .fnart img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .fnprogress{position:absolute;bottom:0;left:0;height:5px;background:var(--hot)}
 .fntile:hover .fnart{transform:translateY(-5px)}
-.store .fnart{border:5px solid #19161e;border-left:12px ridge #302b32;border-radius:4px;box-shadow:5px 5px 12px #0009}
-.store .fnrail{border-bottom:11px ridge #7e4935;box-shadow:0 14px 12px #080312}
-.store h2{color:#40212a;background:#ffce8d;padding:5px 16px;transform:rotate(-2deg);font:800 20px Georgia}
 .fninfo,.fncredit{padding:14px var(--pad);overflow-wrap:anywhere}
 .fncredit{gap:16px;font-size:12px;opacity:.8}
 @media(max-width:990px){
@@ -79,16 +70,14 @@
 .fnheading span{display:none}
 }
 @media(max-width:680px){
-.fn .fnlogo{font-size:22px;gap:4px}
 .fnlogo svg{width:21px}
 .fntools button,.fnheading button{padding:6px}
 .fntabs button{font-size:13px}
 .fncopy{width:100%;padding:190px var(--pad) 35px}
 .fnscene{width:100%;height:290px}
 .fnscene.portrait{height:160px;right:30%;width:40%;top:13px}
-.fnstage:after{background:linear-gradient(0deg,var(--bg) 1%,transparent 25%),linear-gradient(180deg,transparent 75px,rgb(var(--tone)) 250px)}
+.fnstage:after{background:linear-gradient(0deg,var(--bg) 1%,transparent 25%),linear-gradient(180deg,transparent 75px,var(--bg) 250px)}
 .fn h1{font-size:40px}
-.shop h1{font-size:55px}
 .fn h2{font-size:21px}
 .fnrail{gap:12px}
 }

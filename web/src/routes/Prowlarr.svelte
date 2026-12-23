@@ -82,10 +82,11 @@
   ul{list-style:none;margin:.8rem 0;padding:0}
   li{padding:.7rem 0;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
   small{display:block;margin-top:.25rem}
-  .good,.ready{font-weight:650}
+  b,li div>span{background:#ffffff2e;color:inherit;font-weight:900;font-stretch:80%;font-size:15px;line-height:1;text-transform:uppercase;padding:5px 7px 6px}
+  .good,li div>.ready{background:#4fd685;color:#0d0a08}li div>.failing{background:#ff6a55;color:#0d0a08;text-decoration:none}
   .failing,.warn{font-weight:650;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
-  button{background:var(--panel-button,#342d26);color:var(--panel-ink,#fffaf2);border:0;border-radius:8px;padding:.7rem 1rem;min-height:44px;cursor:pointer}
-  button:hover{color:var(--panel-ink,#fffaf2);background:var(--panel-button,#463d34)}
+  button{background:none;color:inherit;font-weight:700;border:2px solid currentColor;padding:.7rem 1rem;min-height:44px;cursor:pointer}
+  button:hover:not(:disabled){background:#f6f3ec;border-color:#f6f3ec;color:#0d0a08}
   button:disabled{opacity:.55;cursor:default}
   select{min-height:44px;padding:.5rem;margin-left:.4rem}
 </style>

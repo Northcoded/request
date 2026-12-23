@@ -100,3 +100,12 @@ The address bar follows what is on screen, so a refresh, a bookmark or a link se
 - Audiobook side: `/library` and `/downloads`. An open book has no address of its own.
 
 Signing in returns to the address that was asked for.
+
+## How Request looks
+
+The rules live in `web/src/routes/title.css`, with `room.css` applying them to the audiobook side.
+
+- One typeface, Archivo, in bold capitals for headings and names of films.
+- Square corners, two-pixel buttons, and thick lines instead of boxes.
+- Facts sit between two lines. A state, such as an age rating, the box office or a connection in Settings, is a stamp.
+- The colour comes from the picture on screen. Screens without a picture use Request's orange on near-black.

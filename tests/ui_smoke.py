@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         for width in (1366, 768, 360):
             p.set_viewport_size(dict(width=width, height=880))
             assert p.evaluate("document.documentElement.scrollWidth") <= width
-        assert p.locator("nav").evaluate("n => getComputedStyle(n).backgroundColor") == "rgb(35, 26, 21)"
+        assert p.locator("nav").evaluate("n => getComputedStyle(n).backgroundColor") not in ("rgba(0, 0, 0, 0)", "transparent"), "The phone menu must hide what scrolls under it"
         p.wait_for_function("document.querySelector('.hero img')?.naturalWidth > 0")
         assert p.locator('[data-classics] .jacket img').count()==6
         assert p.locator('[data-modern] .card').count()==6
