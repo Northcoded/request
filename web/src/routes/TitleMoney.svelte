@@ -1,60 +1,48 @@
 <script lang="ts">
-  // One banknote is the whole budget. The second row shows how many of them the film brought back.
-  import { TrendingDown, TrendingUp } from 'lucide-svelte';
+  // One stamp: the verdict, then what the film earned and what it cost.
   import type { Info, Scores } from './titles';
   let {info,scores}:{info?:Info;scores?:Scores}=$props();
   const cost=$derived(info?.facts?.budget??0);
   const took=$derived(info?.facts?.takings||Number((scores?.box_office??'').replace(/[^\d]/g,''))||0);
-  const times=$derived(cost&&took?took/cost:0);
-  // Cinemas keep about half of every ticket, so a film needs roughly twice its budget to pay for itself.
-  const paid=$derived(times>=2);
   const early=$derived.by(()=>{const d=info?.facts?.released;return !!d&&Date.now()-new Date(d+'T12:00:00').getTime()<60*864e5});
-  const mood=$derived(paid?'up':early?'open':'down');
+  // Cinemas keep about half of every ticket, so a film needs roughly twice its budget to pay for itself.
+  const verdict=$derived.by(()=>{
+    if(!cost||!took)return undefined;
+    const times=took/cost;
+    return times>=5?{word:'Smash hit',mood:'up',size:'s9'}:times>=2?{word:'Hit',mood:'up',size:'s3'}
+      :early?{word:'In theatres',mood:'open',size:'s11'}:times>=1?{word:'Fell short',mood:'down',size:'s10'}:{word:'Flop',mood:'down',size:'s4'};
+  });
   const money=(n:number)=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:n<1e7||n>=1e9?1:0}).format(n);
-  const size=$derived(times<.995?Math.round(times*100)+'%':(times<10?Number(times.toFixed(1)):new Intl.NumberFormat('en-US').format(Math.round(times)))+'×');
-  // Past sixteen they are only a full pile. The number says the rest.
-  const notes=$derived.by(()=>{const n=Math.min(times,16);return [...Array(Math.ceil(n-.04))].map((_,i)=>Math.min(1,n-i))});
   const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
   const opens=$derived(info?.facts?.released&&info.facts.released>today?new Date(info.facts.released+'T12:00:00').toLocaleDateString('en-CA',{month:'long',day:'numeric',year:'numeric'}):'');
 </script>
-{#snippet note(part:number,ghost=false)}
-  <i class="note"><svg viewBox="0 0 34 18" aria-hidden="true">
-    {#if ghost}<rect class="ghost" x="1" y="1" width="32" height="16"/>{/if}
-    <g style="clip-path:inset(0 {(1-part)*100}% 0 0)"><rect class="paper" x=".5" y=".5" width="33" height="17"/><circle cx="17" cy="9" r="4.6"/><path d="M4 4h3M4 14h3M27 4h3M27 14h3"/></g>
-  </svg></i>
-{/snippet}
 {#if opens}<p class="opens">Opens {opens}</p>{/if}
-{#if times}
-  <div class="money {mood}" role="group" aria-label="Box office">
-    <p class="verdict"><strong>{size}</strong>{#if paid}<TrendingUp size={24}/>{:else if !early}<TrendingDown size={24}/>{/if}<span>{times<.995?'of ':''}its budget{early?' so far':times<.995?' back':''}</span><b class="sum">{money(cost)} cost, {money(took)} earned</b></p>
-    <dl>
-      <div><dt>Cost</dt><dd class="pile">{@render note(1)}</dd><dd>{money(cost)}</dd></div>
-      <div class="took"><dt>Earned</dt><dd class="pile">{#each notes as part,n (n)}{@render note(part,n===0&&times<1)}{/each}</dd><dd>{money(took)}</dd></div>
-    </dl>
+{#if verdict}
+  <div class="office {verdict.mood}" role="group" aria-label="Box office">
+    <p class="verdict"><span class="label">Box office</span><strong class={verdict.size}>{verdict.word}</strong></p>
+    <p><span class="label">{early?'So far':'Earned'}</span><b>{money(took)}</b></p>
+    <p><span class="label">Cost</span><b>{money(cost)}</b></p>
   </div>
 {:else if cost||took}<p class="opens">{cost?money(cost)+' to make':money(took)+' earned'}</p>{/if}
 <style>
-  .money{--tone-of-money:var(--ink);margin-top:16px;max-width:300px}
-  .up{--tone-of-money:#4fd685}.down{--tone-of-money:#ff6a55}
-  .verdict{display:flex;align-items:center;gap:8px;margin:0 0 7px!important;font-size:15.5px!important;font-weight:700;line-height:1.1!important;opacity:1!important}
-  .verdict strong{font-weight:900;font-stretch:80%;font-size:clamp(30px,2.3vw,42px);line-height:.95;letter-spacing:-.03em}
-  .verdict strong,.verdict :global(svg){color:var(--tone-of-money);flex:none}
-  .verdict :global(svg){stroke-width:3}
-  .sum{display:none}
-  dl{margin:0;display:grid;gap:5px}
-  dl div{display:grid;grid-template-columns:52px minmax(0,1fr) auto;align-items:center;gap:8px;font-size:14px;line-height:1}
-  dt,dd{margin:0}
-  dd:last-child{font-weight:800;font-size:15px}
-  .took dd:last-child{color:var(--tone-of-money)}
-  .pile{display:flex}
-  .note{flex:0 1 36px;min-width:0;height:18px}
-  .note:last-child{flex:0 0 34px}
-  .note svg{display:block;width:34px;height:18px;overflow:visible}
-  .paper{fill:var(--ink);stroke:var(--bg);stroke-width:1}
-  .took .paper{fill:var(--tone-of-money)}
-  circle{fill:none;stroke:var(--bg);stroke-width:1.6}
-  path{stroke:var(--bg);stroke-width:1.6}
-  .ghost{fill:none;stroke:var(--tone-of-money);stroke-width:1;stroke-dasharray:3 2}
+  .office{--stamp:var(--hot);display:grid;grid-template-columns:1fr 1fr;width:236px;max-width:100%;margin-top:18px;border:3px solid var(--stamp);background:var(--bg);text-transform:uppercase}
+  .up{--stamp:#4fd685}.down{--stamp:#ff6a55}
+  .office p{margin:0!important;padding:7px 10px 8px;min-width:0;max-width:none!important;line-height:1!important;opacity:1!important}
+  .office .verdict{grid-column:1/-1;background:var(--stamp);color:var(--bg);padding:6px 9px 8px 8px}
+  .office p:last-child{border-left:3px solid var(--stamp)}
+  .label{display:block;font-size:10.5px;font-weight:800;font-stretch:112%;letter-spacing:.02em;line-height:1.35;white-space:nowrap}
+  strong{display:block;font-weight:900;line-height:.86;letter-spacing:-.02em;word-spacing:.09em;white-space:nowrap;margin-top:3px}
+  /* Each word is drawn as wide as the stamp. */
+  .s3{font-size:74px;font-stretch:125%}.s4{font-size:70px;font-stretch:108%}.s9{font-size:47px;font-stretch:72%}.s10{font-size:47px;font-stretch:68%}.s11{font-size:47px;font-stretch:62%}
+  b{all:unset;display:block;font-weight:900;font-stretch:78%;font-size:30px;line-height:.95;letter-spacing:-.02em;white-space:nowrap;color:var(--stamp)}
+  p:last-child b{color:var(--ink)}
   .opens{margin:12px 0 0!important;font-size:15px!important;font-weight:700}
-  @media(max-width:619px){.money{margin-top:10px;max-width:none}dl{display:none}.verdict{margin:0!important;flex-wrap:wrap;gap:3px 8px!important}.sum{all:unset;display:block;flex:1 0 100%;font-weight:500;font-size:14px}}
+  @media(max-width:619px){
+    .office{grid-template-columns:auto 1fr 1fr;width:100%;margin-top:12px}
+    .office .verdict{grid-column:auto;padding:5px 10px 6px 9px}
+    .office p{padding:5px 10px 6px}
+    strong{font-size:27px!important;font-stretch:74%!important;margin-top:1px}
+    b{font-size:26px}
+    .label{font-size:10px}
+  }
 </style>
