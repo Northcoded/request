@@ -72,3 +72,5 @@
 }
 @media(prefers-reduced-motion:reduce){.fn.lit .fnscene,.fnbill:before,.fnbill:after,.fn.lit .fnaction:disabled:before{animation:none!important}}
 .fn.lit .fnact .more{align-self:flex-start}
+.fn.lit .fnact .only{margin-top:14px}
+@media(min-width:620px){.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline) :is(.fnaction,.fnoutline){padding:0 14px}.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline) .fnoutline svg{display:none}}

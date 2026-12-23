@@ -54,7 +54,8 @@ def fixture(route):
     kind = "tv" if series else "movie"
     rows = [dict(id="tmdb:"+kind+":7", tmdb="7", kind=kind,
                  title="New series" if series else "Local film"),
-            dict(id="tmdb:"+kind+":9", tmdb="9", kind=kind, year=2024, title="Friday special")]
+            dict(id="tmdb:"+kind+":9", tmdb="9", kind=kind, year=2024, title="Friday special",
+                 overview="A long story about a quiet town. "*14 + "And that is the end.")]
     if route.request.url.endswith("/comedy"):
         rows.append(dict(id="tmdb:movie:11", tmdb="11", kind="movie", title="Deep cut"))
     route.fulfill(json=rows)
@@ -220,7 +221,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.route("**/lettering.png", lambda r:r.fulfill(content_type="image/svg+xml", headers={"Access-Control-Allow-Origin":"*"},
             body="<svg xmlns='http://www.w3.org/2000/svg' width='400' height='100'><rect width='400' height='100' fill='#eee'/></svg>"))
         page.route("**/api/v1/cinema/title/movie/*", lambda r:r.fulfill(json=dict(tagline="A tagline",minutes=109,seasons=None,
-            genres=["Horror"],certificate="14A",makers=["Some Director"],score=8.4,votes=900,imdb="tt0054215",related=[birds],
+            genres=["Horror"],certificate="14A",makers=["Some Director"],score=8.4,votes=900,imdb="tt0054215",related=[birds]+[
+                dict(id="tmdb:movie:%d"%n,tmdb=str(n),kind="movie",title="Row %d"%n,poster="https://image.tmdb.org/t/p/w500/%d.jpg"%n) for n in range(50,66)],
             trailer=dict(key="aaaaaaaaaaa",name="Trailer"),
             logo=dict(src="https://image.tmdb.org/t/p/original/lettering.png",ratio=4),
             stills=[dict(small="https://image.tmdb.org/t/p/w780/%d.jpg"%n,large="https://image.tmdb.org/t/p/w1280/%d.jpg"%n) for n in range(4)],
@@ -228,6 +230,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
             crew=[dict(id=8,name="Some Editor",jobs="Editing")],collection=dict(id=9,name="Special Collection"),
             facts=dict(released="1960-09-08",studio="Small Studio",budget=806947,takings=50000000,language="English"),cast=[dict(id=5,name="Lead Fixture",role="The Lead",photo=None)])))
         page.route("**/api/v1/cinema/ratings/tt0054215", lambda r:r.fulfill(json=dict(imdb=8.5,imdb_votes=740123,critics=97,metacritic=None,awards="Won 2 Oscars. 20 wins & 40 nominations total")))
+        page.route("**/api/v1/cinema/awards/tt0054215", lambda r:r.fulfill(json=[
+            dict(body="Oscar",won=4,nominated=6,best="Best Picture"),dict(body="Golden Globe",won=0,nominated=1,best="Best Director")]))
         page.route("**/api/v1/cinema/collection/9", lambda r:r.fulfill(json=dict(name="Special Collection",titles=[
             dict(id="tmdb:movie:9",tmdb="9",kind="movie",year=2024,title="Friday special"),dict(birds,id="tmdb:movie:13",tmdb="13",title="Saturday special")])))
         page.route("**/api/v1/cinema/person/5", lambda r:r.fulfill(json=dict(name="Lead Fixture",photo=None,born="1932-04-04",died=None,
@@ -247,7 +251,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert "RATED" in ui.locator(".stamp").inner_text().upper() and "14A" in ui.locator(".stamp").inner_text()
         ui.get_by_label("Genres").get_by_role("img", name="Horror").wait_for()
         awards = " ".join(ui.get_by_label("Awards").inner_text().split())
-        assert awards == "2 Oscars 20 wins 40 nominations", awards
+        assert "Winner 4 Oscars Best Picture" in awards and "Nominee Golden Globe Best Director" in awards, awards
         # Every genre with its own lettering has it in the file, and it is not blank.
         lettering = page.evaluate("fetch('/genres.svg').then(r=>r.text())")
         import re
@@ -260,6 +264,18 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.keyboard.press("Escape")
         frame.wait_for(state="detached")
         # The page around it: the lights go down for a clip, stills open large, and the series is in order.
+        # The whole story opens, stays open, and closes again.
+        click("More")
+        page.wait_for_timeout(150)
+        story = ui.locator(".fnact .cut")
+        assert story.evaluate("e => e.scrollHeight <= e.clientHeight + 3") and story.inner_text().endswith("the end.")
+        click("Less")
+        ui.get_by_role("button", name="More", exact=True).wait_for()
+        # Pictures a slide away are asked for before anyone slides. Ones far along the row wait.
+        rail = ui.locator(".fnrail[data-row^='More like']")
+        rail.scroll_into_view_if_needed()
+        page.wait_for_function("e => e.querySelectorAll('img')[3].loading === 'eager'", arg=rail.element_handle())
+        assert rail.locator("img").nth(15).get_attribute("loading") == "lazy"
         screen = ui.get_by_label("Trailers and clips")
         assert page.evaluate("""() => {
             const cast = document.querySelector('section[aria-label="Cast"]'), hero = document.querySelector('.fnhero');
@@ -276,8 +292,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.keyboard.press("ArrowRight")
         viewer.get_by_text("1 / 4").wait_for()
         page.keyboard.press("Escape")
-        money = ui.locator(".money").text_content()
-        assert "$806.9K" in money and "$50M" in money, money
+        money = ui.get_by_label("Box office")
+        said = money.text_content()
+        assert all(t in said for t in ("62×", "its budget", "$806.9K", "$50M")), said
+        assert "up" in money.get_attribute("class").split()
         ui.get_by_text("Some Editor").wait_for()
         run = ui.get_by_label("In this series")
         run.get_by_text("You’re here").wait_for()

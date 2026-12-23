@@ -96,6 +96,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/v1/cinema/person/{id}", get(titles::person))
         .route("/api/v1/cinema/ratings/{imdb}", get(titles::ratings))
+        .route("/api/v1/cinema/awards/{imdb}", get(titles::awards))
         .route_service(
             "/api/v1/cinema/local",
             tower_http::services::ServeFile::new("/catalog/titles.json"),

@@ -82,7 +82,8 @@ A title's page is built from one TMDB answer and one OMDb answer, plus the film 
 - **One block, one screen.** The film's logo, who made it, the story, the buttons and the ratings sit together on the first screen. Without a logo, the title is set in type. Dark logos are turned white.
 - **Colour** comes from the strongest hue in the picture, kept light enough to read. A picture without colour gets warm white.
 - **Genres** have their own lettering, drawn from open fonts into `web/static/genres.svg`. A genre it doesn't know is set in plain type.
-- **Awards** appear as laurels: filled for wins, outlined for nominations.
+- **Awards** appear between laurels with who gave them and for what: filled for a win, outlined for a nomination. The names come from Wikidata, which needs no key, and are looked up when an OMDb key is set. New films are often missing there, and then OMDb's plain count is shown.
+- **Box office:** one banknote stands for the whole budget, and the row below shows how many the film earned. Cinemas keep roughly half of each ticket, so green means at least twice the budget and red means less. A film out for under 60 days is never marked red. Neither figure includes marketing, streaming or discs.
 - **The cast** comes first below the banner, with TMDB's portraits. Choose someone to see what they are known for.
 - **Trailers and clips:** nothing is loaded from YouTube until someone presses play. The rest of the page dims while it runs.
 - **Stills, crew, release details and awards** are left out when the source has none.

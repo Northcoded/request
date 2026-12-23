@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   // Three lines, and the rest on request.
   let {text,full}:{text:string;full:boolean}=$props();
   let open=$state(false), longer=$state(false), words=$state<HTMLElement>();
@@ -6,7 +7,7 @@
     void text;open=false;
     const el=words;
     if(!el)return;
-    const measure=()=>{if(!open)longer=el.scrollHeight>el.clientHeight+3};
+    const measure=()=>{if(!untrack(()=>open))longer=el.scrollHeight>el.clientHeight+3};
     const watch=new ResizeObserver(measure);
     watch.observe(el);measure();
     return ()=>watch.disconnect();

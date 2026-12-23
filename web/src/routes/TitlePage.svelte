@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { sharpen } from './motion';
+  import { ahead, sharpen } from './motion';
   // Under the banner: the cast, the episodes, one row of clips and stills, the rest of the series.
   import { ChevronLeft, ChevronRight, Play, X } from 'lucide-svelte';
   import TitleCast from './TitleCast.svelte';
@@ -64,7 +64,7 @@
 {#if item.kind==='tv'&&info?.season_list?.length&&episodes?.length!==0}
   <section class="block" aria-label="Episodes" aria-busy={!episodes}>
     <div class="top"><h2>Season {season}</h2>{#if soon}<p>{soon}</p>{/if}</div>
-    {#if !episodes||aired.length}<ol class="nights">
+    {#if !episodes||aired.length}<ol use:ahead class="nights">
       {#each aired as e (e.number)}
         <li>
           <span class="pic">{#if e.still}<img src={e.still} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={x=>x.currentTarget.setAttribute('hidden','')}/>{/if}</span>
@@ -80,7 +80,7 @@
 {#if reel||stills.length>2}
   <section class="block" class:playing aria-label="Trailers and clips">
     {#if playing}<button class="dark" aria-label="Bring the lights up" onclick={()=>playing=false}></button>{/if}
-    <div class="gallery">
+    <div use:ahead class="gallery">
       {#if reel}
         <div class="screen" bind:this={stage}>
           {#if playing}
@@ -118,7 +118,7 @@
 {#if info?.collection&&(!series||series.titles.length>1)}
   <section class="fnrow" aria-label="In this series" aria-busy={!series}>
     <div class="fnheading"><h2>{series?.name??info.collection.name}</h2></div>
-    <div class="fnrail run">
+    <div use:ahead class="fnrail run">
       {#each series?.titles??[] as t (t.id)}
         <button class="fntile" aria-current={t.tmdb===item.tmdb?'true':undefined} onclick={()=>{if(t.tmdb!==item.tmdb)open(t)}}>
           <span class="fnart">{t.title}{#if t.poster}<img src={t.poster} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}</span>

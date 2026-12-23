@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { ahead } from './motion';
   import { X } from 'lucide-svelte';
   import { loadPerson, type Card, type Info, type Person, type Star } from './titles';
   let {info,loading,open}:{info?:Info;loading:boolean;open:(c:Card)=>void}=$props();
@@ -28,7 +29,7 @@
 {#if loading||info?.cast.length}
   <section class="fnrow" aria-label="Cast" aria-busy={loading}>
     <div class="fnheading"><h2>Cast and crew</h2></div>
-    <div class="fnrail people">
+    <div use:ahead class="fnrail people">
       {#each info?.cast??[] as s (s.id)}
         <button class="fntile" aria-expanded={chosen===s.id} onclick={()=>meet(s)}>
           <span class="fnart"><span aria-hidden="true">{initials(s.name)}</span>
