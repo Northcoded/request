@@ -1,11 +1,11 @@
-.fn{--pad:clamp(18px,5vw,100px);--bg:#101014;--ink:#fff7e8;--hot:#ff794c;--face:'Playfair Display',Georgia,serif;background:var(--bg);color:var(--ink);min-height:100vh;padding-bottom:60px;font:15px/1.5 'DM Sans',sans-serif;overflow:clip}
+.fn{--pad:clamp(18px,4vw,64px);--bg:#101014;--ink:#fff7e8;--hot:#ff794c;--face:'Playfair Display',Georgia,serif;background:var(--bg);color:var(--ink);min-height:100vh;padding-bottom:60px;font:15px/1.5 'DM Sans',sans-serif;overflow:clip}
 .fn.reading{--bg:#16100d;--ink:#fff3df;--hot:#ff9f5a}
 .fn.store{--bg:#190f1a}
 .fn button,.fn a{font:inherit;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:none;border:0;cursor:pointer;padding:9px;text-decoration:none;border-radius:8px}
 .fn button:hover,.fn a:hover{color:var(--hot)}
 .fn :focus-visible{outline:2px solid var(--hot);outline-offset:2px}
 .fnbar,.fntools,.fntabs,.fnactions,.fnheading,.fnsearch,.fncredit{display:flex;align-items:center}
-.fnbar{padding:10px var(--pad);gap:3vw;background:var(--bg);border-bottom:1px solid #94857844;position:relative;z-index:2}
+.fnbar{padding:10px var(--pad);gap:3vw;background:var(--bg);box-shadow:0 1px #94857844;position:relative;z-index:2}
 .fn .fnlogo{font:italic 800 29px 'Playfair Display',Georgia,serif;padding-left:0;letter-spacing:-1px}
 .fnlogo svg{color:var(--hot);width:31px;height:31px}
 .fntools,.fnheading button:first-of-type{margin-left:auto}
@@ -15,8 +15,10 @@
 .fnsearch{padding:12px var(--pad);gap:12px}
 .fnsearch input{color:inherit;background:#93877c20;padding:12px;border:0;flex:1;min-width:0;font:inherit}
 .fnhero{isolation:isolate;position:relative;min-height:clamp(420px,37vw,680px);display:flex;align-items:center;background:rgb(var(--tone))}
-.fnscene,.fnhero:after{position:absolute;right:0;top:0;height:100%;width:79%;object-fit:cover;z-index:-2}
-.fnhero:after{content:"";width:100%;z-index:-1;background:linear-gradient(0deg,var(--bg),transparent 37%),linear-gradient(90deg,rgb(var(--tone)) 21%,rgba(var(--tone),.8) 36%,transparent 82%)}
+/* The picture and its shade are one thing, so they move, fade and arrive together. */
+.fnstage{position:absolute;inset:0;z-index:-1;overflow:hidden}
+.fnscene,.fnstage:after{position:absolute;right:0;top:0;height:100%;width:100%;object-fit:cover;object-position:60% 25%}
+.fnstage:after{content:"";background:linear-gradient(0deg,var(--bg),transparent 37%),linear-gradient(90deg,rgb(var(--tone)) 21%,rgba(var(--tone),.8) 36%,transparent 82%)}
 .fnscene.portrait{width:37%;right:7%;height:82%;top:7%;object-fit:contain;filter:drop-shadow(2px 14px 17px #0005)}
 .fnhero.paper,.reading .fnhero{--tone:38,25,18}
 .fnhero.titled h1{position:relative;display:grid;align-content:end;min-height:clamp(104px,10vw,180px)}
@@ -84,7 +86,7 @@
 .fncopy{width:100%;padding:190px var(--pad) 35px}
 .fnscene{width:100%;height:290px}
 .fnscene.portrait{height:160px;right:30%;width:40%;top:13px}
-.fnhero:after{background:linear-gradient(0deg,var(--bg) 1%,transparent 25%),linear-gradient(180deg,transparent 75px,rgb(var(--tone)) 250px)}
+.fnstage:after{background:linear-gradient(0deg,var(--bg) 1%,transparent 25%),linear-gradient(180deg,transparent 75px,rgb(var(--tone)) 250px)}
 .fn h1{font-size:40px}
 .shop h1{font-size:55px}
 .fn h2{font-size:21px}
