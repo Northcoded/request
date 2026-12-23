@@ -100,7 +100,7 @@
   h2 {padding-right:48px;margin:0}
   .query,.choices,label {display:flex;align-items:center;gap:10px}
   .query {margin:20px 0 8px}
-  .query input {min-width:0;flex:1;padding:10px 12px;height:46px;background:var(--panel);border:1px solid var(--line);border-radius:8px;color:inherit}
+  .query input {min-width:0;flex:1;padding:10px 12px;height:46px;background:var(--panel);border:1px solid var(--line);color:inherit}
   .choices {flex-wrap:wrap;gap:6px 14px;margin-bottom:18px}
   .choices label {min-height:44px;font-size:14px}
   button {margin:0}

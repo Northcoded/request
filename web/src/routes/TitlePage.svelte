@@ -1,11 +1,12 @@
 <script lang="ts">
   import { ahead } from './motion';
   // Under the banner: the cast, the episodes, the rest of the series.
+  import TitleReview from './TitleReview.svelte';
   import TitleCast from './TitleCast.svelte';
-  import { loadCollection, loadEpisodes, runtime, type Card, type Episode, type Info } from './titles';
+  import { loadCollection, loadEpisodes, runtime, type Card, type Episode, type Info, type Review } from './titles';
   type Subject={title:string;kind:string;tmdb?:string;year?:number;backdrop?:string};
-  let {item,info,loading,season,open}:
-    {item:Subject;info?:Info;loading:boolean;season:number;open:(c:Card)=>void}=$props();
+  let {item,info,loading,season,open,review=null}:
+    {review?:Review|null;item:Subject;info?:Info;loading:boolean;season:number;open:(c:Card)=>void}=$props();
   // The rest of the run.
   let series=$state.raw<{name:string|null;titles:Card[]}>(), episodes=$state.raw<Episode[]>();
   $effect(()=>{
@@ -38,6 +39,7 @@
 </script>
 
 <TitleCast {info} {loading} {open}/>
+{#if review}<div class="below"><TitleReview {review}/></div>{/if}
 
 {#if item.kind==='tv'&&info?.season_list?.length&&episodes?.length!==0}
   <section class="block" aria-label="Episodes" aria-busy={!episodes}>
@@ -70,6 +72,9 @@
 {/if}
 
 <style>
+  /* On a phone the first screen is full, so the review sits under the cast. */
+  .below{display:none}
+  @media(max-width:619px){.below{display:block;margin:10px var(--pad) 40px}}
   .block{margin:0 0 clamp(30px,3vw,52px)}
   .block h2{margin:0}
   img{display:block}
@@ -79,10 +84,10 @@
   /* Episodes: one row to swipe. */
   .nights{list-style:none;margin:0;padding:0 var(--pad) 8px;display:grid;grid-auto-flow:column;grid-auto-columns:clamp(222px,18.5vw,330px);gap:18px;overflow-x:auto;scroll-padding:var(--pad);scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:#9995 transparent}
   .nights li{min-width:0;scroll-snap-align:start}
-  .pic{display:block;aspect-ratio:16/9;border-radius:0;overflow:hidden;background:#ffffff12;margin-bottom:10px}
+  .pic{display:block;aspect-ratio:16/9;overflow:hidden;background:#ffffff12;margin-bottom:10px}
   .pic img{width:100%;height:100%;object-fit:cover}
   .nights strong{display:block;line-height:1.35}
-  .nights small{display:block;font:500 13px/1.6 'DM Sans',sans-serif!important;color:inherit!important;letter-spacing:0!important;text-transform:none!important;opacity:.72}
+  .nights small{display:block;font:500 13px/1.6 var(--face)!important;color:inherit!important;letter-spacing:0!important;text-transform:none!important;opacity:.72}
   .nights p{font-size:14.5px;line-height:1.45;margin:3px 0 0;opacity:.88;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
   .run [aria-current] .fnart{outline:3px solid var(--hot);outline-offset:3px}

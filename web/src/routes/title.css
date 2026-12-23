@@ -1,17 +1,17 @@
-/* A title's own page. One block on one screen: lettering, facts, story, buttons and ratings share two edges,
+/* Request's look, for every screen. Bold capitals, square corners, facts between two lines, and colour from the picture.
+   A title's own page is one block on one screen: lettering, facts, story, buttons and ratings share two edges,
    and everything takes its colour from the film's picture. */
-@font-face{font-family:Archivo;src:url(/fonts/Archivo-latin.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-@font-face{font-family:Archivo;src:url(/fonts/Archivo-latin-ext.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
-.fn.lit{--hot:oklch(var(--l) var(--s) var(--hue));--dim:.145 calc(var(--s)*.26) var(--hue);--bg:oklch(var(--dim));--ink:#f6f3ec;--face:Archivo,'Helvetica Neue',Arial,sans-serif;--bar:77px;font-family:var(--face)}
-.fn.lit .fnbar{font-family:'DM Sans',sans-serif;box-shadow:none;transition:background-color .2s}
+.fn{--hot:oklch(var(--l,.76) var(--s,.15) var(--hue,42));--dim:.145 min(calc(var(--s,.15)*.26),.028) var(--hue,42);--bg:oklch(var(--dim));--ink:#f6f3ec;--face:Archivo,'Helvetica Neue',Arial,sans-serif;--bar:77px;background:var(--bg);color:var(--ink);font-family:var(--face)}
+.fn .fnbar{transition:background-color .2s}
+.fn.lit .fnbar{box-shadow:none}
 /* Clear over the picture, solid once the page runs underneath. */
 .fn.lit.scrolled .fnbar:not(:has(+.fnsearch)){background-color:var(--bg)}
 .fn.lit .fnbar:not(:has(+.fnsearch)){margin-bottom:calc(-1*var(--bar));background:linear-gradient(0deg,transparent,oklch(var(--dim)/.82))}
-.fn.lit h1,.fn.lit h2,.fn.lit h3,.fn.lit .fnart{font-style:normal}
-.fn.lit h2{font:800 clamp(19px,1.72vw,30px)/1 var(--face);text-transform:uppercase;letter-spacing:-.018em}
-.fn.lit h3{font-weight:800;letter-spacing:-.03em}
-.fn.lit .fnart{border-radius:0}
-.fn.lit .fnrow{margin-bottom:clamp(30px,3.2vw,54px)}
+
+.fn h2{font:800 clamp(19px,1.72vw,30px)/1 var(--face);text-transform:uppercase;letter-spacing:-.018em}
+.fn h3{font-weight:800;letter-spacing:-.03em}
+.fn .fnart{}
+.fn .fnrow{margin-bottom:clamp(30px,3.2vw,54px)}
 
 .fn.lit .fnhero{min-height:min(100svh,1000px);align-items:flex-end;padding:calc(var(--bar) + 62px) var(--pad) clamp(24px,4.2vh,50px);background:none;overflow:clip;margin-bottom:clamp(22px,2.6vw,44px)}
 .fn.lit .fnscene:not(.portrait){height:100%}
@@ -23,7 +23,7 @@
 .fn.lit h1 span{display:block;font:900 clamp(34px,4.9vw,86px)/.9 var(--face);font-stretch:116%;letter-spacing:-.035em;text-transform:uppercase;text-wrap:balance;margin-left:-.03em;transition:opacity .35s ease}
 .fn.lit h1.long span{font-size:clamp(27px,3.3vw,58px)}
 .fn.lit h1:is(.waiting,.lettered) span{opacity:0;position:absolute;inset:auto 0 0;pointer-events:none}
-.fn.lit .fnletters{display:block;position:relative;left:0;width:min(100%,var(--k)*sqrt(var(--r)),26svh*var(--r));height:auto;aspect-ratio:var(--r);max-width:none}
+.fn .fnletters{display:block;position:relative;left:0;width:min(100%,var(--k)*sqrt(var(--r)),26svh*var(--r));height:auto;aspect-ratio:var(--r);max-width:none}
 
 .fnbill{list-style:none;margin:0;padding:12px 0 11px;position:relative;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 22px;font-weight:800;font-size:clamp(16.5px,1.3vw,23px);line-height:1;letter-spacing:-.018em;text-transform:uppercase}
 .fnbill:before,.fnbill:after{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--hot);transform-origin:0 0;animation:rule .9s cubic-bezier(.2,.7,.1,1) both}
@@ -31,22 +31,22 @@
 @keyframes rule{from{transform:scaleX(0)}}
 .fnunder{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:clamp(24px,3vw,50px);padding-top:clamp(14px,2vh,20px)}
 .fnact{min-width:0;display:flex;flex-direction:column;align-items:stretch}
-.fn.lit .fnline{color:var(--hot);font:600 clamp(22px,1.95vw,34px)/1.08 var(--face);font-stretch:88%;letter-spacing:-.015em;text-wrap:balance;min-height:1.08em;margin:0 0 9px;opacity:1}
-.fn.lit .fnact p:not(.fnline){font-size:clamp(15.5px,1.12vw,18px);line-height:1.46;max-width:none;margin-top:0;margin-bottom:0;text-wrap:pretty;opacity:.96}
-.fn.lit .fnact p[role=status]{margin-top:12px}
-.fn.lit .fnactions{gap:8px;margin-top:auto;padding-top:18px}
-.fn.lit :is(.fnaction,.fnoutline){border-radius:0;border:2px solid var(--ink);background:none;color:var(--ink);padding:0 18px;min-height:46px;white-space:nowrap}
-.fn.lit .fnaction{background:var(--hot);border-color:var(--hot);color:var(--bg);position:relative;overflow:hidden;isolation:isolate}
-.fn.lit .fnaction:hover{background:var(--ink);border-color:var(--ink);color:var(--bg)}
-.fn.lit .fnoutline:hover:not(:disabled){background:#ffffff26;color:var(--ink)}
-.fn.lit .fnoutline:disabled{opacity:.55}
-.fn.lit .fnaction:disabled{background:none;color:var(--ink);opacity:1;cursor:progress}
-.fn.lit .fnaction:disabled:before{content:"";position:absolute;inset:0;z-index:-1;background:var(--hot);opacity:.45;transform-origin:0 0;animation:fetching 1.7s cubic-bezier(.4,0,.2,1) infinite}
+.fn .fnline{color:var(--hot);font:600 clamp(22px,1.95vw,34px)/1.08 var(--face);font-stretch:88%;letter-spacing:-.015em;text-wrap:balance;min-height:1.08em;margin:0 0 9px;opacity:1}
+.fn .fnact p:not(.fnline){font-size:clamp(15.5px,1.12vw,18px);line-height:1.46;max-width:none;margin-top:0;margin-bottom:0;text-wrap:pretty;opacity:.96}
+.fn .fnact p[role=status]{margin-top:12px}
+.fn .fnactions{gap:8px;margin-top:auto;padding-top:18px}
+.fn :is(.fnaction,.fnoutline){border:2px solid var(--ink);background:none;color:var(--ink);padding:0 18px;min-height:46px;white-space:nowrap}
+.fn .fnaction{background:var(--hot);border-color:var(--hot);color:var(--bg);position:relative;overflow:hidden;isolation:isolate}
+.fn .fnaction:hover{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.fn .fnoutline:hover:not(:disabled){background:#ffffff26;color:var(--ink)}
+.fn .fnoutline:disabled{opacity:.55}
+.fn .fnaction:disabled{background:none;color:var(--ink);opacity:1;cursor:progress}
+.fn .fnaction:disabled:before{content:"";position:absolute;inset:0;z-index:-1;background:var(--hot);opacity:.45;transform-origin:0 0;animation:fetching 1.7s cubic-bezier(.4,0,.2,1) infinite}
 @keyframes fetching{0%{transform:scaleX(0)}60%{transform:none;opacity:.45}100%{opacity:0}}
-.fn.lit .fnwork{display:none}
+.fn .fnwork{display:none}
 
 @media(max-height:760px){.fn.lit .fnletters{width:min(100%,var(--k)*sqrt(var(--r)),23svh*var(--r))}}
-@media(max-width:990px){.fn.lit{--bar:111px}
+@media(max-width:990px){.fn{--bar:111px}
 .fn.lit .fnbar:not(:has(+.fnsearch)){background-image:linear-gradient(0deg,oklch(var(--dim)/.55),oklch(var(--dim)/.92))}
 .fn.lit .fnback{background:oklch(var(--dim)/.6);padding:0 14px 0 10px;top:calc(var(--bar) + 10px)}
 }
@@ -57,26 +57,44 @@
 /* The shade follows the words, however many there are. */
 .fn.lit .fncopy{position:relative}
 .fn.lit .fncopy:before{content:"";position:absolute;z-index:-1;inset:-90px calc(-1*var(--pad)) 0;background:linear-gradient(0deg,var(--bg) 45%,oklch(var(--dim)/.8) 70%,oklch(var(--dim)/.52) 84%,oklch(var(--dim)/0))}
-.fn.lit .fnoutline svg{display:none}
+.fn .fnoutline svg{display:none}
 .fn.lit .fncopy{width:100%;--k:clamp(150px,33vw,260px)}
 .fn.lit h1{min-height:0;margin-bottom:14px}
 .fn.lit h1 span{font-size:10vw}.fn.lit h1.long span{font-size:7.4vw}
-.fn.lit .fnletters{width:min(100%,var(--k)*sqrt(var(--r)),25svh*var(--r))}
-.fn.lit .fnaction{flex:1 0 auto}
+.fn .fnletters{width:min(100%,var(--k)*sqrt(var(--r)),25svh*var(--r))}
+.fn .fnaction{flex:1 0 auto}
 }
 @media(max-width:619px){
-.fn.lit .fnoutline svg{display:inline}
-.fn.lit{--bar:101px}
+.fn .fnoutline svg{display:inline}
+.fn{--bar:101px}
 .fnbill{gap:3px 14px;padding:9px 0 8px}
 .fnunder{grid-template-columns:minmax(0,1fr);gap:12px;padding-top:12px}
 .fnside{order:-1}
-.fn.lit .fnactions{padding-top:13px}
-.fn.lit .fnaction{flex:1 0 100%;min-height:50px}
-.fn.lit .fnoutline{flex:1 1 30%}
+.fn .fnactions{padding-top:13px}
+.fn .fnaction{flex:1 0 100%;min-height:50px}
+.fn .fnoutline{flex:1 1 30%}
 }
 @media(prefers-reduced-motion:reduce){.fnbill:before,.fnbill:after,.fn.lit .fnaction:disabled:before{animation:none!important}}
-.fn.lit .fnact .more{align-self:flex-start}
-.fn.lit .fnact .only{margin-top:14px}
+.fn .fnact .more{align-self:flex-start}
+.fn .fnact .only{margin-top:14px}
 @media(min-width:620px){.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline) :is(.fnaction,.fnoutline){padding:0 14px}.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline) .fnoutline svg{display:none}}
 /* Ratings, awards and box office arrive a moment later. Their space is kept, so the logo above never moves. */
 @media(min-width:861px) and (min-height:800px){.fnside{min-height:400px}}
+@media(max-width:619px){.fnact .review{display:none}}
+
+/* Without a picture, the background is nearly neutral. */
+.fn:not(.lit){--dim:.14 .012 55}
+/* A tab's banner is the same block, a little shorter, so the first shelf shows underneath. */
+.fn.lit .fnhero:not(.full){min-height:min(80svh,860px);padding-top:calc(var(--bar) + 26px)}
+.fnhero:not(.full) .fnact{padding-top:clamp(14px,2vh,20px);max-width:660px}
+.fn.lit .fnscene.portrait{left:auto;right:clamp(24px,8vw,170px);top:calc(var(--bar) + 4%);width:30%;height:calc(92% - var(--bar));object-fit:contain;object-position:50% 40%;filter:drop-shadow(0 22px 34px #000a)}
+.fnscene.haze{inset:-60px;width:calc(100% + 120px);height:calc(100% + 120px);filter:blur(46px) saturate(1.2) brightness(.6)}
+.fnstage:has(.portrait) .portrait{z-index:1}
+.fn.store{--dim:.15 .045 330}
+.fn.store .fnhero h1{font:900 clamp(54px,9vw,168px)/.82 var(--face);font-stretch:120%;letter-spacing:-.045em;text-transform:uppercase;color:var(--hot);margin:0 0 14px}
+.fn.store .fnhero p{font-size:clamp(18px,1.5vw,24px);font-weight:600;margin:0 0 18px}
+/* Aisle signs are stamps, and the tapes keep their spines. */
+.fn.store h2{background:var(--hot);color:var(--bg);padding:7px 11px 8px;font-weight:900;font-stretch:84%}
+.fn.store .fnart{border-left:11px solid color-mix(in oklab,var(--ink) 16%,var(--bg));outline:1px solid #ffffff1f}
+.stamp-word{display:inline-block;background:var(--ink);color:var(--bg);font-weight:900;font-stretch:80%;text-transform:uppercase;line-height:1;padding:4px 7px 5px}
+@media(max-width:619px){.fn.lit .fnhero:not(.full){min-height:0;padding-top:calc(var(--bar) + 38svh)}.fn.lit .fnhero.shop,.fn.lit .fnhero.paper{padding-top:calc(var(--bar) + 34svh)}.fn.lit .fnscene.portrait{right:50%;translate:50% 0;top:calc(var(--bar) + 12px);width:52%;height:32svh}}

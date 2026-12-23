@@ -10,16 +10,19 @@ use std::{
 };
 
 const BAD: StatusCode = StatusCode::BAD_GATEWAY;
-const HOUR: Duration = Duration::from_secs(3600);
+pub(crate) const HOUR: Duration = Duration::from_secs(3600);
 type Cache = HashMap<String, (Instant, Duration, Value)>;
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
-fn recall(key: &str) -> Option<Value> {
+pub(crate) fn recall(key: &str) -> Option<Value> {
     let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let (at, keep, value) = cache.get(key)?;
     (at.elapsed() < *keep).then(|| value.clone())
 }
-fn keep(key: String, value: &Value, time: Duration) {
+pub(crate) fn forget(key: &str) {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+}
+pub(crate) fn keep(key: String, value: &Value, time: Duration) {
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() >= 600 {
         cache.retain(|_, (at, keep, _)| at.elapsed() < *keep);

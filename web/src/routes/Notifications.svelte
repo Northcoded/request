@@ -38,10 +38,9 @@
   </div>
 </section>
 <style>
-  .bell{display:flex;gap:18px;align-items:flex-start;padding:22px;margin:0 0 34px;border-radius:20px;background:color-mix(in srgb,currentColor 7%,transparent);border:1px solid color-mix(in srgb,currentColor 14%,transparent)}
-  .on{background:linear-gradient(135deg,color-mix(in srgb,var(--hot,#a73b21) 26%,transparent),color-mix(in srgb,currentColor 5%,transparent) 62%)}
-  .disc{flex:none;display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:color-mix(in srgb,currentColor 12%,transparent)}
-  .on .disc{background:var(--hot,#a73b21);color:var(--bg,#fffaf2)}
+  .bell{display:flex;gap:18px;align-items:flex-start;padding:18px 0 8px;margin:0 0 34px;border-top:3px solid var(--hot,var(--accent))}
+  .disc{flex:none;display:grid;place-items:center;width:48px;height:48px;background:color-mix(in srgb,currentColor 12%,transparent)}
+  .on .disc{background:var(--hot,var(--accent));color:var(--bg,#fffaf2)}
   .disc :global(svg){width:22px;height:22px}
   .on .disc :global(svg){animation:ring 1.1s ease-out 1;transform-origin:50% 10%}
   @keyframes ring{0%,100%{rotate:0deg}15%{rotate:16deg}35%{rotate:-13deg}55%{rotate:9deg}75%{rotate:-5deg}}
@@ -50,10 +49,10 @@
   h2{margin:2px 0 4px!important;font-size:24px!important}
   p{margin:0 0 12px;line-height:1.5;font-size:16px!important}
   label{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:600;line-height:1.35}
-  input{width:20px;height:20px;flex:none;accent-color:var(--hot,#a73b21)}
+  input{width:20px;height:20px;flex:none;accent-color:var(--hot,var(--accent))}
   .bell small{display:block;margin:0 0 14px;opacity:.75;font-size:13px;color:inherit;text-transform:none;letter-spacing:0;font-weight:400}
   .row{display:flex;gap:10px;flex-wrap:wrap}
-  .row button{font:inherit;font-weight:700;border:0;border-radius:28px;padding:12px 20px;min-height:46px;cursor:pointer;background:var(--hot,#a73b21);color:var(--bg,#fffaf2)}
+  .row button{font:inherit;font-weight:700;border:0;padding:12px 20px;min-height:46px;cursor:pointer;background:var(--hot,var(--accent));color:var(--bg,#fffaf2)}
   .row button:hover{filter:brightness(1.1);color:var(--bg,#fffaf2)}
   .row .quiet,.row .quiet:hover{background:none;border:1px solid color-mix(in srgb,currentColor 35%,transparent);color:inherit}
   .row button:disabled{opacity:.6}

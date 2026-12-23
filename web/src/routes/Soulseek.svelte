@@ -132,7 +132,6 @@
     justify-items: center;
     gap: 6px;
     text-align: center;
-    border-radius: 12px;
     background: #f2e2d5;
     color: var(--accent);
     padding: 16px 6px;

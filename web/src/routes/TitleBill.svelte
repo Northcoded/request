@@ -1,7 +1,7 @@
 <script lang="ts">
   // Who, where, when, how long and for whom: the line under the lettering.
   import type { Info } from './titles';
-  let {kind,year,minutes,info}:{kind:string;year?:number;minutes?:number;info?:Info}=$props();
+  let {kind,year,minutes,info,facts:given}:{facts?:(string|number|undefined)[];kind:string;year?:number;minutes?:number;info?:Info}=$props();
   const short:Record<string,string>={'United States of America':'USA','United States':'USA','United Kingdom':'UK'};
   const counts=['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten'];
   const time=(m:number)=>{
@@ -12,7 +12,7 @@
     const ended=info?.facts?.ended?.slice(0,4), began=info?.facts?.released?.slice(0,4)??year;
     return kind==='tv'&&ended&&ended!==String(began)?began+' to '+ended:began?String(began):'';
   });
-  const facts=$derived([
+  const facts=$derived(given?given.filter(Boolean).map(String):[
     (info?.makers??[]).slice(0,2).join(' & '),
     [short[info?.facts?.country??'']??info?.facts?.country,when].filter(Boolean).join(', '),
     kind==='tv'?(info?.seasons?(counts[info.seasons]??info.seasons)+(info.seasons===1?' season':' seasons'):''):(info?.minutes||minutes)?time(info?.minutes||minutes||0):'',
@@ -34,7 +34,7 @@
     return ()=>watch.disconnect();
   });
 </script>
-<ul bind:this={row} class="fnbill" aria-label="Details" class:wait={!info}>{#each facts as f (f)}<li>{f}</li>{:else}<li>&nbsp;</li>{/each}</ul>
+<ul bind:this={row} class="fnbill" aria-label="Details" class:wait={!info&&!given}>{#each facts as f (f)}<li>{f}</li>{:else}<li>&nbsp;</li>{/each}</ul>
 <style>
   .fnbill:global(.pairs){display:grid;grid-template-columns:auto auto;justify-content:space-between}
   .fnbill:global(.pairs) li:nth-child(even){text-align:right}

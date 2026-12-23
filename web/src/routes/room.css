@@ -1,24 +1,23 @@
-/* The reading room: the audiobook side in the same family as the rest, lit by one warm lamp. */
-:root{color-scheme:dark;--accent:#ff9f5a;--line:#4a392d;--muted:#cbb7a0;--panel:#231a15;--on:#1d120b;background:#16100d;color:#fff3df}
-body{background:#16100d}
-.roombar{min-height:0!important;padding:0!important;--bg:#16100d;--ink:#fff3df;--hot:#ff9f5a}
-main,header{width:auto;margin:0;padding-inline:clamp(18px,5vw,100px)}
+/* The audiobook side, by the same rules as the rest of Request: see title.css. */
+:root{color-scheme:dark;--accent:oklch(.76 .15 42);--line:#f6f3ec38;--muted:#cfc6bb;--panel:oklch(.19 .014 55);--on:oklch(.14 .012 55);background:oklch(.14 .012 55);color:#f6f3ec}
+body{background:oklch(.14 .012 55)}
+.roombar{min-height:0!important;padding:0!important}
+main,header{width:auto;margin:0;padding-inline:clamp(18px,4vw,64px)}
 main{position:relative;isolation:isolate;padding-top:26px}
-main:before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:760px;pointer-events:none;background:radial-gradient(ellipse 58% 90% at 74% -8%,#ff9f5a2b,transparent 70%)}
 header{height:auto;border:0;padding-block:20px 0;gap:22px;flex-wrap:wrap}
 nav{gap:8px}
-nav button{padding:0 18px;border-radius:24px;min-height:44px;font-weight:700;color:var(--muted)}
-nav [aria-current]{background:#ffffff14;color:#fff3df}
-h1,h2,h3{font-family:var(--serif);font-style:italic;font-weight:800;color:#fff3df}
+nav button{padding:0 18px;min-height:44px;font-weight:700;color:var(--muted)}
+nav [aria-current]{background:#ffffff14;color:#f6f3ec}
+h1,h2,h3{font-family:var(--face);font-weight:800;color:#f6f3ec}
 h1{font-size:clamp(40px,4.6vw,76px);line-height:1.04}
 h2,.line h2{font-size:clamp(26px,2.3vw,40px)}
 b{background:#ffffff14;color:var(--accent)}
 form,.soft,.actions button,article{border-color:var(--line)}
-.primary,.soft,.actions button,.save-book{border-radius:26px;min-height:46px;padding:0 21px;font-weight:700}
+.primary,.soft,.actions button,.save-book{min-height:46px;padding:0 21px;font-weight:700}
 a.primary,button.primary,.actions [aria-pressed="true"],#browse .choices button[aria-pressed=true]{background:var(--accent);color:var(--on)}
 a.primary:hover,button.primary:hover{color:var(--on);filter:brightness(1.08)}
-.actions .bookmark{border-radius:50%;width:46px}
-.settings-button{background:#ffffff14;color:#fff3df}
+.actions .bookmark{width:46px}
+.settings-button{background:#ffffff14;color:#f6f3ec}
 .settings-button:hover{background:var(--accent);color:var(--on)}
 .suggestions button:hover{background:#ffffff14}
 [role="alert"]{color:#ff9d86}
@@ -28,12 +27,12 @@ a.primary:hover,button.primary:hover{color:var(--on);filter:brightness(1.08)}
 
 /* The opening book lies under the lamp. */
 .hero{border:0;min-height:460px;grid-template-columns:clamp(220px,25vw,390px) minmax(0,1fr) minmax(0,26%);gap:clamp(28px,4.5vw,86px);padding:26px 0 54px}
-.hero h1{font:italic 800 clamp(52px,6.4vw,112px)/.98 var(--serif);letter-spacing:-.045em}
+.hero h1{font:800 clamp(52px,6.4vw,112px)/.98 var(--face);letter-spacing:-.045em}
 .hero h1.long{font-size:clamp(40px,4.7vw,82px)}
 .hero p{font-size:18px}
-.excerpt{border-color:var(--line);color:#ead9c2}
+.excerpt{border-color:var(--line);color:#e8e1d6}
 .display-book{perspective:1300px}
-.display-book .binding{width:min(100%,300px);transform:rotateY(-17deg) rotateZ(-2deg);border-radius:3px 7px 7px 3px;box-shadow:-1px 0 0 #0006,18px 34px 60px #000a,0 0 90px #ff9f5a1f}
+.display-book .binding{width:min(100%,300px);transform:rotateY(-17deg) rotateZ(-2deg);box-shadow:-1px 0 0 #0006,18px 34px 60px #000a,0 0 90px #ff9f5a1f}
 .binding{background:#3a2a20;color:#ffe6c6}
 .binding:not(:has(img:not([hidden]))){background:linear-gradient(90deg,#0004 3%,transparent 5%),linear-gradient(150deg,#6a3b27,#38231b);box-shadow:inset 0 0 0 1px #ffffff14}
 .binding img{object-fit:cover}
@@ -42,25 +41,25 @@ a.primary:hover,button.primary:hover{color:var(--on);filter:brightness(1.08)}
 
 /* Books stand on a shelf. */
 .shelf{position:relative;padding:12px 0 30px;gap:clamp(16px,2.2vw,36px)}
-.jacket,.album{border-radius:3px 7px 7px 3px;overflow:hidden;box-shadow:0 18px 26px -8px #000c,0 2px 5px #0008}
+.jacket,.album{overflow:hidden;box-shadow:0 18px 26px -8px #000c,0 2px 5px #0008}
 .jacket:after,.album:after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,#ffffff2e 0,#0000 2.5%,#0004 4%,#0000 7%)}
 .jacket{position:relative}
 .card:hover .jacket,.card:hover .album{transform:translateY(-9px) rotate(-1deg);box-shadow:0 30px 34px -12px #000d,0 0 46px #ff9f5a2e}
 .album{transition:transform .22s,box-shadow .22s}
 .card strong{margin-top:15px;font-size:16px}
-.brief{background:#0d0907f5;color:#fff3df;border:1px solid var(--line)}
-.collection-item progress{border-radius:4px;overflow:hidden}
+.brief{background:#0d0907f5;color:#f6f3ec;border:1px solid var(--line)}
+.collection-item progress{overflow:hidden}
 
-article,.job,.prefs,.empty,.integration-card{border-radius:18px;background:var(--panel)}
+article,.job,.prefs,.empty,.integration-card{background:var(--panel)}
 .job{border:1px solid var(--line)}
-.job strong{font:italic 800 24px/1.2 var(--serif)}
+.job strong{font:800 24px/1.2 var(--face)}
 .job .actions button{background:#ffffff0d}
-.recording h2{font-size:clamp(22px,2.1vw,30px);font-style:italic}
+.recording h2{font-size:clamp(22px,2.1vw,30px);}
 .recording .spine{box-shadow:0 10px 18px #0008}
 .spine{box-shadow:none}
-.library-filter{border-radius:26px;padding:13px 20px}
+.library-filter{padding:13px 20px}
 .tabs button,.settings-links a{font-weight:700}
-.transfer-note{background:#fff3df;color:#2a1a10;border-radius:20px;box-shadow:0 20px 50px #000b;z-index:60}
+.transfer-note{background:#f6f3ec;color:#2a1a10;box-shadow:0 20px 50px #000b;z-index:60}
 .transfer-note small{color:#6d5442}.transfer-note button{color:#a13d1c}.transfer-note progress{accent-color:#a13d1c}
 main:has(.transfer-note){padding-bottom:100px}
 
@@ -68,27 +67,27 @@ main:has(.transfer-note){padding-bottom:100px}
 dialog{background:#1d1511;border-color:var(--line)}
 dialog::backdrop{background:#080504d9}
 .preview-art{background:none}
-dialog.bookpage{padding:0;border:0;overflow:auto;width:100%;border-radius:0;scrollbar-width:thin}
+dialog.bookpage{padding:0;border:0;overflow:auto;width:100%;scrollbar-width:thin}
 .bookpage .preview-art{margin:0;height:min(52vh,420px);isolation:isolate;overflow:hidden;perspective:1300px}
 .bookpage .preview-art:before{content:"";position:absolute;inset:-60px;z-index:-1;background:var(--cover,none) center/cover #38231b;filter:blur(38px) saturate(1.35) brightness(.55)}
-.bookpage .preview-art .binding{height:80%;max-height:none;width:auto;max-width:78%;aspect-ratio:2/3;transform:rotateY(-15deg);border-radius:3px 8px 8px 3px;background:none;box-shadow:24px 34px 60px #000b}
+.bookpage .preview-art .binding{height:80%;max-height:none;width:auto;max-width:78%;aspect-ratio:2/3;transform:rotateY(-15deg);background:none;box-shadow:24px 34px 60px #000b}
 .bookpage .preview-art .binding:not(:has(img:not([hidden]))){background:linear-gradient(90deg,#0004 3%,transparent 5%),linear-gradient(150deg,#8a4a2e,#38231b)}
 .bookpage .preview-art .binding img{object-fit:contain}
 .bookpage .pages{padding:26px 22px calc(40px + env(safe-area-inset-bottom))}
-.bookpage h2{font:italic 800 clamp(34px,4.4vw,62px)/1.02 var(--serif);letter-spacing:-.035em;margin:10px 0 12px;padding-right:30px}
-.bookpage .summary{max-height:none;overflow:visible;font-size:17px;max-width:64ch;color:#ead9c2}
-.bookpage .edition{border:0;padding:16px 18px;border-radius:14px;background:#ffffff0d}
-.bookpage .close{background:#0b0705cc;color:#fff3df;top:14px;right:14px;width:46px;min-height:46px}
+.bookpage h2{font:800 clamp(34px,4.4vw,62px)/1.02 var(--face);letter-spacing:-.035em;margin:10px 0 12px;padding-right:30px}
+.bookpage .summary{max-height:none;overflow:visible;font-size:17px;max-width:64ch;color:#e8e1d6}
+.bookpage .edition{border:0;padding:16px 18px;background:#ffffff0d}
+.bookpage .close{background:#0b0705cc;color:#f6f3ec;top:14px;right:14px;width:46px;min-height:46px}
 .bookpage .save-book{border:1px solid var(--line);margin:8px 0}
 @keyframes drawer{from{transform:translateY(34px);opacity:0}}
 @media(min-width:820px){
-  dialog.bookpage[open]{display:grid;grid-template-columns:minmax(280px,40%) minmax(0,1fr);width:min(1120px,94vw);height:min(760px,92dvh);max-height:92dvh;margin:auto;border-radius:24px;overflow:hidden}
+  dialog.bookpage[open]{display:grid;grid-template-columns:minmax(280px,40%) minmax(0,1fr);width:min(1120px,94vw);height:min(760px,92dvh);max-height:92dvh;margin:auto;overflow:hidden}
   .bookpage .preview-art{height:100%}
   .bookpage .preview-art .binding{height:auto;width:66%}
   .bookpage .pages{overflow:auto;padding:52px 52px 48px;scrollbar-width:thin;scrollbar-color:#ffffff2e transparent}
 }
 @media(max-width:1050px){.hero{grid-template-columns:clamp(180px,30vw,300px) minmax(0,1fr)}}
-@media(max-width:970px){nav{padding:8px 0 calc(8px + env(safe-area-inset-bottom));background:var(--panel)}nav button{min-height:48px;padding:4px 14px;border-radius:16px}form{width:auto}}
+@media(max-width:970px){nav{padding:8px 0 calc(8px + env(safe-area-inset-bottom));background:var(--panel)}nav button{min-height:48px;padding:4px 14px;}form{width:auto}}
 @media(max-width:640px){
   main{padding-top:14px}
   .hero{grid-template-columns:34% minmax(0,1fr);gap:10px 6%;min-height:0;padding:14px 0 26px}
@@ -96,12 +95,11 @@ dialog.bookpage{padding:0;border:0;overflow:auto;width:100%;border-radius:0;scro
   .display-book .binding{width:100%}
   .shelf{padding-bottom:22px}
 }
-main:before{top:-190px;height:950px}
 .album .binding img{object-fit:cover}
-.fn .fncopy>b{background:none;padding:0;border-radius:0;color:inherit;font-size:15px;text-transform:none}
-.collection-item progress,.job progress,.transfer-progress progress{appearance:none;border:0;height:7px;border-radius:4px;background:#ffffff1f}
-progress::-webkit-progress-bar{background:#ffffff1f;border-radius:4px}
-progress::-webkit-progress-value{background:var(--accent);border-radius:4px}
+.fn .fncopy>b{background:none;padding:0;color:inherit;font-size:15px;text-transform:none}
+.collection-item progress,.job progress,.transfer-progress progress{appearance:none;border:0;height:7px;background:#ffffff1f}
+progress::-webkit-progress-bar{background:#ffffff1f;}
+progress::-webkit-progress-value{background:var(--accent);}
 progress::-moz-progress-bar{background:var(--accent)}
 /* What to do with the book comes before what it is about. */
 .bookpage .pages{display:flex;flex-direction:column;align-items:flex-start}
@@ -117,3 +115,39 @@ progress::-moz-progress-bar{background:var(--accent)}
 .bookpage .preview-art .binding{transform:none;box-shadow:0 2px 3px #0008,0 26px 60px #000a}
 .bookpage .preview-art:before{filter:blur(44px) saturate(1.5) brightness(.36)}
 .bookpage .pages>*{flex-shrink:0}
+
+/* Bold capitals, square corners, facts between two lines. */
+h1,h2,.bookpage h2{text-transform:uppercase;font-weight:900;font-stretch:108%;letter-spacing:-.035em;line-height:.94}
+h2,.line h2{font-size:clamp(19px,1.72vw,30px);font-weight:800;font-stretch:100%;letter-spacing:-.018em;line-height:1}
+.hero h1{font-weight:900;font-stretch:112%;font-size:clamp(44px,5vw,88px);line-height:.88}
+.hero h1.long{font-size:clamp(34px,3.5vw,60px)}
+.bookpage h2{font-weight:900;font-size:clamp(32px,3.7vw,56px);line-height:.92}
+.recording h2,.listing h2{text-transform:none}
+.eyebrow{color:var(--accent);font-weight:700;letter-spacing:0;text-transform:none;font-size:15px}
+nav{gap:0}nav button{padding:0 16px;border:2px solid transparent}
+nav [aria-current]{background:none;color:#f6f3ec;border-color:#f6f3ec}
+.primary,.soft,.actions button,.save-book{border:2px solid #f6f3ec;background:none;color:#f6f3ec;min-height:46px;padding:0 18px}
+a.primary,button.primary,.actions [aria-pressed="true"],#browse .choices button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on)}
+a.primary:hover,button.primary:hover,.soft:hover:not(:disabled),.actions button:hover:not(:disabled){background:#f6f3ec;border-color:#f6f3ec;color:var(--on);filter:none}
+.job .actions button{background:none}
+form{border:2px solid var(--line)}
+.settings-button{background:none;border:2px solid var(--line)}
+.binding,.jacket,.album,.display-book .binding{box-shadow:0 14px 30px #0009;transform:none}
+.binding:not(:has(img:not([hidden]))),.job-jacket,.bookpage .preview-art .binding:not(:has(img:not([hidden]))){background:oklch(.3 .07 42);box-shadow:none}
+.jacket:after,.album:after{display:none}
+.card:hover .jacket,.card:hover .album{transform:translateY(-5px);box-shadow:0 18px 34px #000b}
+.card strong{font-weight:700}
+article,.job,.prefs,.empty,.integration-card{background:none;border:0;border-top:3px solid var(--accent)}
+.job{border-top:1px solid var(--line)}
+.job strong{font-weight:800;font-size:21px}
+.excerpt{border-left:3px solid var(--accent);padding-left:18px}
+dialog{background:oklch(.17 .014 55)}
+.transfer-note{border:3px solid var(--accent);background:var(--on);color:#f6f3ec}
+.transfer-note small{color:var(--muted)}.transfer-note button{color:var(--accent)}.transfer-note progress{accent-color:var(--accent)}
+.bookpage .save-book{border-width:2px;border-color:#f6f3ec}
+.line h1{min-width:0}.line:has(>h1){flex-wrap:wrap}
+@media(max-width:640px){
+  h1{font-size:clamp(34px,10.5vw,46px)}
+  .hero h1{font-size:clamp(25px,8.2vw,40px);font-stretch:92%;overflow-wrap:normal;hyphens:auto}.hero h1.long{font-size:clamp(21px,6.2vw,30px)}
+  nav [aria-current]{border-color:transparent;border-top-color:var(--accent)}
+}

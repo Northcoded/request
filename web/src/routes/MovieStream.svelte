@@ -127,12 +127,12 @@
 {/if}
 
 <style>
-  .stream-test {margin:1rem 0;padding:1rem;border:1px solid #958873;border-radius:12px;overflow-wrap:anywhere;min-width:0}
+  .stream-test {margin:1rem 0;padding:1rem;border:1px solid #958873;overflow-wrap:anywhere;min-width:0}
   summary {cursor:pointer;font-weight:650}
   fieldset {display:grid;gap:.8rem;min-width:0;grid-template-columns:minmax(0,1fr);border:0;padding:1rem 0}
   article {display:flex;flex-wrap:wrap;align-items:center;gap:.6rem}
   strong {min-width:0}
   input:not([type=checkbox]),select {display:block;margin-top:.3rem;padding:.65rem;width:100%;box-sizing:border-box;min-width:0}
-  button {background:#342d26;color:#fffaf2;border:0;border-radius:8px;padding:.7rem;cursor:pointer}
+  button {background:#342d26;color:#fffaf2;border:0;padding:.7rem;cursor:pointer}
   button:disabled {opacity:.55;cursor:default}
 </style>

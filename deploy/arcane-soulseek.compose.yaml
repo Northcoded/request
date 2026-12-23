@@ -54,6 +54,7 @@ services:
       REQUEST_HARDCOVER_TOKEN: "${HARDCOVER_TOKEN:-}"
       # Movie and series scores. Free keys allow 1,000 lookups a day.
       REQUEST_OMDB_API_KEY: "${OMDB_API_KEY:-}"
+      REQUEST_GUARDIAN_API_KEY: "${GUARDIAN_API_KEY:-}"
       REQUEST_PROWLARR_URL: "${PROWLARR_URL:-}"
       REQUEST_PROWLARR_API_KEY: "${PROWLARR_API_KEY:-}"
       REQUEST_TORZNAB_URL: "${TORZNAB_URL:-}"

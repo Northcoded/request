@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         link.wait_for()
         click("My list")
         ui.get_by_text("Saved on this device").wait_for()
-        assert ui.locator("h1").inner_text()=="Friday special"
+        assert ui.locator("h1").text_content().strip()=="Friday special"
         page.set_viewport_size(dict(width=375,height=800))
         click("Audiobooks")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -228,6 +228,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
             crew=[dict(id=8,name="Some Editor",jobs="Editing")],collection=dict(id=9,name="Special Collection"),
             facts=dict(released="1960-09-08",studio="Small Studio",budget=806947,takings=50000000,language="English"),cast=[dict(id=5,name="Lead Fixture",role="The Lead",photo=None)])))
         page.route("**/api/v1/cinema/ratings/tt0054215", lambda r:r.fulfill(json=dict(imdb=8.5,imdb_votes=740123,critics=97,metacritic=None,awards="Won 2 Oscars. 20 wins & 40 nominations total")))
+        page.route("**/api/v1/cinema/review/movie/9", lambda r:r.fulfill(json=dict(stars=4,text="A tense evening in.",
+            critic="Some Critic",paper="The Guardian",url="https://www.theguardian.com/film/x")))
         page.route("**/api/v1/cinema/awards/tt0054215", lambda r:r.fulfill(json=[
             dict(body="Oscar",won=4,nominated=6,best="Best Picture"),dict(body="Golden Globe",won=0,nominated=1,best="Best Director")]))
         page.route("**/api/v1/cinema/collection/9", lambda r:r.fulfill(json=dict(name="Special Collection",titles=[
@@ -275,6 +277,12 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.evaluate("scrollTo({top:300,behavior:'instant'})")
         page.wait_for_function(bar + "===getComputedStyle(document.querySelector('.fn')).backgroundColor")
         page.evaluate("scrollTo({top:0,behavior:'instant'})")
+        # On a phone the review sits under the cast. On a wide screen it is part of the first one.
+        note = ui.locator(".below .review")
+        note.get_by_text("A tense evening in.").wait_for()
+        assert note.get_by_role("img", name="4 out of 5 stars").count() == 1
+        assert note.get_by_role("link", name="The Guardian").get_attribute("href").startswith("https://www.theguardian.com/")
+        assert not ui.locator(".fnact .review").is_visible()
         # The whole story opens, stays open, and closes again.
         click("More")
         page.wait_for_timeout(150)

@@ -45,9 +45,9 @@
   .finished{padding:22px var(--pad) 6px}
   header{padding:0;border:0;min-height:0;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
   ul{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr))}
-  li{display:flex;gap:16px;align-items:center;padding:12px;border-radius:16px;background:#ffffff0d;transition:opacity .2s}
+  li{display:flex;gap:16px;align-items:center;padding:12px;background:#ffffff0d;transition:opacity .2s}
   li.going{opacity:.55}
-  .pic{flex:none;width:74px;aspect-ratio:2/3;border-radius:8px;overflow:hidden;background:linear-gradient(145deg,#764034,#322044)}
+  .pic{flex:none;width:74px;aspect-ratio:2/3;overflow:hidden;background:linear-gradient(145deg,#764034,#322044)}
   .pic img{width:100%;height:100%;object-fit:cover}
   .words{min-width:0;display:grid;gap:2px}
   .words strong{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

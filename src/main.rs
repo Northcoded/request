@@ -16,6 +16,7 @@ mod library;
 mod pipeline;
 mod prowlarr;
 mod push;
+mod reviews;
 mod stream;
 mod titles;
 use std::future::IntoFuture;
@@ -97,6 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/cinema/person/{id}", get(titles::person))
         .route("/api/v1/cinema/ratings/{imdb}", get(titles::ratings))
         .route("/api/v1/cinema/awards/{imdb}", get(titles::awards))
+        .route("/api/v1/cinema/review/{kind}/{id}", get(reviews::review))
         .route_service(
             "/api/v1/cinema/local",
             tower_http::services::ServeFile::new("/catalog/titles.json"),

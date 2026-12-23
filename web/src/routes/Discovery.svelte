@@ -345,7 +345,6 @@
     background: var(--panel);
     border: 1px solid var(--line);
     padding: 1rem;
-    border-radius: 14px;
     overflow-wrap: anywhere;
   }
   article,
@@ -389,7 +388,6 @@
   }
   select,
   input {
-    border-radius: 10px;
     border: 1px solid var(--line);
     padding: 10px;
     background: var(--panel);
