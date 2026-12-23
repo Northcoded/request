@@ -196,7 +196,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("checkbox", name="Open Library").uncheck()
         p.get_by_text("Save preferences", exact=True).click()
         p.get_by_text("Saved on this device.", exact=True).wait_for()
-        p.reload(wait_until="domcontentloaded")
+        p.goto("http://" + address+"?view=books", wait_until="domcontentloaded")
         p.locator(".bookmark:enabled").wait_for()
         p.get_by_role("button", name="Browse books", exact=True).click()
         p.get_by_label("Search catalog").fill("Dracula")
@@ -384,7 +384,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.route("**/api/v1/books/cover/**", lambda r:
                 r.fulfill(path="web/static/covers/alice.webp"))
         p.evaluate("""localStorage.setItem('request.coverIds.v1', '{"soul:7":42}')""")
-        p.reload(wait_until="domcontentloaded")
+        p.goto("http://" + address+"?view=books", wait_until="domcontentloaded")
         p.locator(".bookmark:enabled").wait_for()
         p.locator("nav").get_by_role("button", name="Library",exact=True).click()
         p.locator(".library-book").nth(1).scroll_into_view_if_needed()

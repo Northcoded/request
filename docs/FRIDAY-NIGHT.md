@@ -88,3 +88,13 @@ A title's page is built from one TMDB answer and one OMDb answer, plus the film 
 - **Trailers and clips:** nothing is loaded from YouTube until someone presses play. The rest of the page dims while it runs.
 - **Stills, crew, release details and awards** are left out when the source has none.
 - **Ratings** name their source and keep its own scale. TMDB's score appears only when the others have none. The source marks come from the Simple Icons package and belong to their owners.
+
+## Addresses
+
+The address bar follows what is on screen, so a refresh, a bookmark or a link sent to someone at home opens the same page.
+
+- Titles: `/movie/578/jaws` and `/tv/77/garden-show?season=2`. Only the number matters. The name is there to read.
+- Tabs: `/movies`, `/tv-shows`, `/audiobooks`, `/video-store`, `/my-list` and `/settings`. A search adds `?q=`.
+- Audiobook side: `/library` and `/downloads`. An open book has no address of its own.
+
+Signing in returns to the address that was asked for.

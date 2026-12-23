@@ -27,7 +27,7 @@ self.addEventListener("notificationclick", event => {
   const {url = "/", play} = event.notification.data || {};
   if (event.action === "play" && play) return event.waitUntil(self.clients.openWindow(play));
   event.waitUntil(self.clients.matchAll({type:"window",includeUncontrolled:true}).then(windows => {
-    const app = windows.find(c => new URL(c.url).pathname === "/");
+    const app = windows.find(c => !new URL(c.url).pathname.startsWith("/auth/"));
     if (!app) return self.clients.openWindow(url);
     app.postMessage({open: url});
     return app.focus();

@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         ui.get_by_label("Find a title").fill("Friday special")
         ui.locator(".fntile").first.click()
         ui.locator(".fnoutline[aria-pressed]").click()
-        page.reload(wait_until="domcontentloaded")
+        page.goto(base, wait_until="domcontentloaded")
         link.wait_for()
         click("My list")
         ui.get_by_text("Saved on this device").wait_for()
@@ -178,7 +178,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
             route.fulfill(json={"state":"scanning"} if len(calls)==1 else
                           {"state":"available","verified":True,"link":"http://127.0.0.1:8096/web/index.html#!/details?id=99"})
         page.route("**/api/v1/movies/request", movie)
-        page.reload(wait_until="domcontentloaded")
+        page.goto(base, wait_until="domcontentloaded")
         link.wait_for()
         click("Movies")
         ui.locator(".fntile").filter(has_text="Friday special").first.click()
@@ -201,7 +201,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
                                     choice=copy("720p","second"),replaceable=True,notes=["Slow One didn't answer in time."]))
         page.unroute("**/api/v1/movies/request")
         page.route("**/api/v1/movies/request", refused)
-        page.reload(wait_until="domcontentloaded")
+        page.goto(base, wait_until="domcontentloaded")
         link.wait_for()
         click("Movies")
         ui.locator(".fntile").filter(has_text="Friday special").first.click()
@@ -236,7 +236,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
             dict(id="tmdb:movie:9",tmdb="9",kind="movie",year=2024,title="Friday special"),dict(birds,id="tmdb:movie:13",tmdb="13",title="Saturday special")])))
         page.route("**/api/v1/cinema/person/5", lambda r:r.fulfill(json=dict(name="Lead Fixture",photo=None,born="1932-04-04",died=None,
             place=None,about="Biography",titles=[dict(birds,id="tmdb:movie:12",tmdb="12",title="Early work")])))
-        page.reload(wait_until="domcontentloaded")
+        page.goto(base, wait_until="domcontentloaded")
         link.wait_for()
         click("Movies")
         # The tab's banner carries the film's own lettering too.
