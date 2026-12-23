@@ -87,7 +87,9 @@ fn logo(data: &Value) -> Option<Value> {
             let votes = l["vote_average"].as_f64().unwrap_or(0.0) * 100.0;
             (l["iso_639_1"] == "en", votes as u64)
         })?;
-    Some(json!({"src":picture(&best["file_path"],"original")?,"ratio":best["aspect_ratio"]}))
+    Some(
+        json!({"src":picture(&best["file_path"],"original")?,"small":picture(&best["file_path"],"w300"),"ratio":best["aspect_ratio"]}),
+    )
 }
 /// Pictures without lettering, best liked first.
 fn stills(data: &Value) -> Vec<Value> {

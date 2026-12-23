@@ -30,10 +30,22 @@
 .fn.lit .fnhero.full{min-height:clamp(620px,50vw,900px);margin-bottom:clamp(20px,3vw,50px)}
 .fn.lit .fncopy{width:min(66%,900px)}
 .fnhero.titled h1{position:relative;display:grid;align-content:end;min-height:clamp(104px,10vw,180px)}
-.fnhero.titled h1 img{position:absolute;left:.075em;top:0;width:calc(100% - .075em);height:100%;object-fit:contain;object-position:0 100%;filter:drop-shadow(0 4px 18px #0008);animation:lettering .5s ease}
-.fnhero.titled h1 img[hidden]{display:block;opacity:0}
-.fnhero.titled h1 img.ink{filter:brightness(0) invert(1) drop-shadow(0 4px 18px #0008)}
-.fnhero.titled h1.lettered span{opacity:0}
+.fnhero.titled h1 span{transition:opacity .35s ease}
+.fnhero.titled h1:is(.waiting,.lettered) span{opacity:0}
+.fnhero.titled h1.lettered span{transition:none}
+.fnletters{position:absolute;left:.075em;top:0;width:calc(100% - .075em);height:100%;opacity:0;transition:opacity .4s ease;filter:drop-shadow(0 4px 18px #0008)}
+.fnletters.ink{filter:brightness(0) invert(1) drop-shadow(0 4px 18px #0008)}
+.lettered .fnletters{opacity:1}
+.fnletters img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:0 100%}
+/* The small copy leaves only once the sharp one fully covers it, so the lettering never dips. */
+.fnletters .sharp{opacity:0;transition:opacity .45s ease}
+.fnletters.full .sharp{opacity:1}
+.fnletters.full img:not(.sharp){opacity:0;transition:opacity .1s .45s}
+.fnunseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.fnsoon{display:grid;gap:16px;animation:lettering .5s .4s ease both}
+.fnsoon i{height:17px;border-radius:8px;background:#ffffff10;width:min(520px,88%)}
+.fnsoon i:first-child{height:clamp(70px,8vw,130px);width:min(440px,76%);border-radius:14px;margin-bottom:12px}
+.fnsoon i:last-child{width:min(400px,64%)}
 @keyframes lettering{from{opacity:0}}
 .fn .fnline{font:italic 500 clamp(17px,1.35vw,23px)/1.35 var(--face);min-height:1.35em;margin:0 0 10px}
 .fn .fnline.none{display:none}
@@ -80,8 +92,8 @@
 .fnheading span{display:none}
 }
 @media(max-width:680px){
-.fn .fnlogo{font-size:22px;gap:4px}
-.fnlogo svg{width:21px}
+.fn .fnletters{font-size:22px;gap:4px}
+.fnletters svg{width:21px}
 .fntools button,.fnheading button{padding:6px}
 .fntabs button{font-size:13px}
 .fncopy{width:100%;padding:190px var(--pad) 35px}

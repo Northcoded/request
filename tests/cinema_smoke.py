@@ -326,6 +326,66 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         panel.get_by_text("4 suitable results").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors, errors
+
+        # A reload settles on one film and one kind of title. Nothing shown first is swapped for something else.
+        SEEN = """() => {
+            window.seen = [];
+            const look = () => {
+                const h = document.querySelector('.fnhero h1:not(.fnunseen)');
+                if (h) {
+                    const words = h.querySelector('span'), art = h.querySelector('.fnletters');
+                    const on = e => e && Number(getComputedStyle(e).opacity) > .02;
+                    const sharp = art && Number(getComputedStyle(art.querySelector('.sharp')).opacity);
+                    const now = [on(words) || (!words && h.textContent) ? 'text' : '', on(art) ? 'art' : '',
+                                 on(art) && sharp > .98 ? 'sharp' : ''].filter(Boolean).join('+');
+                    const line = (words || h).textContent + ':' + now;
+                    if (now && seen.at(-1) !== line) seen.push(line);
+                }
+                requestAnimationFrame(look);
+            };
+            document.addEventListener('DOMContentLoaded', look);
+        }"""
+        art = "<svg xmlns='http://www.w3.org/2000/svg' width='400' height='100'><rect width='400' height='100' fill='#eee'/></svg>"
+        def banner(small=.1, sharp=.6, has_logo=True, films=.5):
+            tab = browser.new_page(service_workers="block")
+            bad = []
+            tab.on("pageerror", lambda e: bad.append(str(e)))
+            def later(seconds, **answer):
+                def reply(route):
+                    delayed.append((time.monotonic() + seconds, route, answer))
+                return reply
+            delayed = []
+            tab.route("https://**", lambda r: r.abort())
+            cors = {"Access-Control-Allow-Origin": "*"}
+            for size, wait in (("w300", small), ("original", sharp)):
+                if wait is None:
+                    continue
+                tab.route(f"https://image.tmdb.org/t/p/{size}/lettering.png",
+                          later(wait, body=art, content_type="image/svg+xml", headers=cors))
+            row = dict(id="tmdb:movie:4242", tmdb="4242", kind="movie", title="Late arrival", year=2024, overview="x")
+            tab.route("**/api/v1/cinema/discover/**", later(films, json=[row]))
+            logo = dict(src="https://image.tmdb.org/t/p/original/lettering.png", small="https://image.tmdb.org/t/p/w300/lettering.png", ratio=4)
+            tab.route("**/api/v1/cinema/title/**", later(.2, json=dict(genres=[], makers=[], cast=[], related=[], stills=[], reels=[], crew=[],
+                                                                      season_list=[], facts={}, logo=logo if has_logo else None)))
+            tab.add_init_script("(" + SEEN + ")()")
+            tab.goto(base, wait_until="commit")
+            end = time.monotonic() + 3.2
+            while time.monotonic() < end:
+                for job in [d for d in delayed if d[0] <= time.monotonic()]:
+                    delayed.remove(job)
+                    try:
+                        job[1].fulfill(**job[2])
+                    except Exception:
+                        pass
+                tab.wait_for_timeout(30)
+            seen = tab.evaluate("seen")
+            tab.close()
+            assert not bad, bad
+            return seen
+        assert banner() == ["Late arrival:art", "Late arrival:art+sharp"], banner()
+        assert banner(small=.6, sharp=.1) == ["Late arrival:art", "Late arrival:art+sharp"]
+        assert banner(has_logo=False) == ["Late arrival:text"]
+        assert banner(small=None, sharp=None) == ["Late arrival:text"]
         browser.close()
     finally:
         Jelly.release_later_page.set()
