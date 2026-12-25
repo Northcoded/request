@@ -12,6 +12,7 @@ mod covers;
 mod debrid;
 mod discovery;
 mod engines;
+mod gallery;
 mod integrations;
 mod jellyfin;
 mod known;
@@ -116,6 +117,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/cinema/lettering/{kind}/{id}/picture",
             get(lettering::picture),
+        )
+        .route("/api/v1/cinema/gallery/{kind}/{id}", get(gallery::find))
+        .route(
+            "/api/v1/cinema/gallery/{kind}/{id}/{piece}",
+            get(gallery::picture),
         )
         .route("/api/v1/cinema/awards/{imdb}", get(titles::awards))
         .route("/api/v1/cinema/review/{kind}/{id}", get(reviews::review))

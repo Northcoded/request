@@ -85,6 +85,7 @@
   import "./room.css";
   import TopBar from "./TopBar.svelte";
   import Device from "./Device.svelte";
+  import { gallery } from './gallery.svelte';
   import {genres, collections, intent, inDuration, matchesGenre, seriesInfo} from "./discover";
   const nav = [
     ["For you", Compass],
@@ -1269,7 +1270,7 @@
     placed=true;
     // Its contents load on opening it, once the saved preferences below have been read.
     if (away==="Settings") queueMicrotask(()=>navigate("Settings"));
-    void appFetch("/api/v1/debrid/capabilities").then(r=>r.json()).then(data=>{streaming=!!data.stream_poc;movieRequests=!!data.movie_requests;showRequests=!!data.show_requests;couch=!!data.ages}).catch(()=>{});
+    void appFetch("/api/v1/debrid/capabilities").then(r=>r.json()).then(data=>{streaming=!!data.stream_poc;movieRequests=!!data.movie_requests;showRequests=!!data.show_requests;couch=!!data.ages;gallery.on=!!data.pictures}).catch(()=>{});
     const clicked = (e:MessageEvent) => {
       if (e.data?.open==="/?view=downloads") {dialog.close(); navigate("Downloads");}
       else if (e.data?.open && !cinema) discover();

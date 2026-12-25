@@ -2,6 +2,7 @@
   // One movie or season on the Downloads page, in the same card as an audiobook.
   import { Film } from 'lucide-svelte';
   import { titleAddress } from './address';
+  import Disc from './Disc.svelte';
   import { called } from './Picture.svelte';
   import type { Reels, Title } from './downloads.svelte';
   let {title:t,reels}:{title:Title;reels:Reels}=$props();
@@ -11,8 +12,9 @@
   function day(d:string){return new Date(d+'T12:00').toLocaleDateString([],{day:'numeric',month:'short',...(d.slice(0,4)===String(new Date().getFullYear())?{}:{year:'numeric'})})}
 </script>
 <article class="job reel">
-  <div class="thumb">
+  <div class="thumb" class:playing={t.state==='going'}>
     {#if t.poster&&!broken}<img src={t.poster} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={()=>broken=true}/>{:else}<span class="blank"><Film size={24}/></span>{/if}
+    {#if t.state==='going'}<div class="tray"><Disc kind={t.kind} tmdb={t.tmdb} poster={broken?undefined:t.poster} share={t.progress}/></div>{/if}
   </div>
   <div class="info">
     <div class="line">
@@ -40,6 +42,11 @@
   </div>
 </article>
 <style>
+  /* While it is on its way, its disc spins on the case. */
+  .thumb{overflow:hidden}
+  .playing img{filter:brightness(.42) saturate(.9)}
+  .playing .tray{position:absolute;left:50%;top:50%;width:80%;translate:-50% -50%;pointer-events:none}
+  .playing .tray :global(img){filter:none}
   .blank{display:grid;place-items:center;height:100%;opacity:.6}
   .reelacts{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;margin-top:12px}
   .reelacts .primary{margin:0}
