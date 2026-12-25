@@ -446,7 +446,10 @@ pub async fn episodes(Path((id, season)): Path<(u64, u32)>) -> Result<Json<Value
             Some(
                 json!({"number":e["episode_number"].as_u64()?,"name":text(&e["name"],160),
                 "date":text(&e["air_date"],10),"minutes":e["runtime"].as_u64().filter(|n|*n>0),
-                "overview":text(&e["overview"],400),"still":picture(&e["still_path"],"w300")}),
+                "overview":text(&e["overview"],400),"still":picture(&e["still_path"],"w300"),
+                // A few early votes say little.
+                "score":e["vote_average"].as_f64().filter(|n|*n>0. && e["vote_count"].as_u64().unwrap_or(0)>=5)
+                    .map(|n|(n*10.).round()/10.)}),
             )
         })
         .take(80)

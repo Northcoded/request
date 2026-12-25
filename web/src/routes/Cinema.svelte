@@ -20,6 +20,7 @@
   import CinemaSettings from './CinemaSettings.svelte';
   import { push, turnOn, deviceHeader } from './push';
   import { BellRing } from 'lucide-svelte';
+  import TitleRun from './TitleRun.svelte';
   import TitleAir from './TitleAir.svelte';
   import BookSide from './BookSide.svelte';
   import { Known } from './book.svelte';
@@ -768,7 +769,7 @@
               {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
               {@render acting(i)}
             </div>
-            <div class="fnside"><TitleScores {info} {scores} loading={detailing}/><TitleHonours {scores} {honours}/>{#if i.kind==='tv'}<TitleAir {info}/>{:else}<TitleMoney {info} {scores}/>{/if}</div>
+            <div class="fnside"><TitleScores {info} {scores} loading={detailing}/>{#if i.kind==='tv'&&i.tmdb&&info?.season_list?.length}<TitleRun tmdb={i.tmdb} {season}/>{/if}<TitleHonours {scores} {honours}/>{#if i.kind==='tv'}<TitleAir {info}/>{:else}<TitleMoney {info} {scores}/>{/if}</div>
           </div>
         {:else if shop}
           <h1>Video Store</h1>
