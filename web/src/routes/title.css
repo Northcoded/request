@@ -79,7 +79,7 @@
 .fn .fnact .only{margin-top:14px}
 @media(min-width:620px){.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline) :is(.fnaction,.fnoutline){padding:0 14px}.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline) .fnoutline svg{display:none}}
 /* Ratings, awards and box office arrive a moment later. Their space is kept, so the logo above never moves. */
-@media(min-width:861px) and (min-height:800px){.fnunder{min-height:420px}}
+@media(min-width:861px) and (min-height:800px){.full .fnunder{min-height:420px}}
 /* Ratings, awards and money share one dark, see-through box, as tall as the text beside it.
    The verdict runs edge to edge. Without box office figures the box ends after the awards. */
 .fnside{--gap:clamp(12px,1vw,18px);display:flex;flex-direction:column;min-width:0;background:#000000a8;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
@@ -96,8 +96,9 @@
 .fn:not(.lit){--dim:.14 .012 55}
 /* A tab's banner is the same block, a little shorter, so the first shelf shows underneath. */
 .fn.lit .fnhero:not(.full){min-height:min(80svh,860px);padding-top:calc(var(--bar) + 26px)}
-.fnhero:not(.full) .fnact{padding-top:clamp(14px,2vh,20px);max-width:660px}
 .fn.lit .fnscene.portrait{left:auto;right:clamp(24px,8vw,170px);top:calc(var(--bar) + 4%);width:30%;height:calc(92% - var(--bar));object-fit:contain;object-position:50% 40%;filter:drop-shadow(0 22px 34px #000a)}
+/* On a wide screen the cover stands clear of the box. */
+@media(min-width:861px) and (max-width:1180px){.fn.lit .paper .fncopy{width:62%}.fn.lit .fnscene.portrait{right:var(--pad);width:27%}.bookpage .preview-art{right:var(--pad);width:27%}}
 .fnscene.haze{inset:-60px;width:calc(100% + 120px);height:calc(100% + 120px);filter:blur(46px) saturate(1.2) brightness(.6)}
 .fnstage:has(.portrait) .portrait{z-index:1}
 .fn.store{--dim:.15 .045 330}
@@ -108,3 +109,15 @@
 .fn.store .fnart{border-left:11px solid color-mix(in oklab,var(--ink) 16%,var(--bg));outline:1px solid #ffffff1f}
 .stamp-word{display:inline-block;background:var(--ink);color:var(--bg);font-weight:900;font-stretch:80%;text-transform:uppercase;line-height:1;padding:4px 7px 5px}
 @media(max-width:619px){.fn.lit .fnhero:not(.full){min-height:0;padding-top:calc(var(--bar) + 38svh)}.fn.lit .fnhero.shop,.fn.lit .fnhero.paper{padding-top:calc(var(--bar) + 34svh)}.fn.lit .fnscene.portrait{right:50%;translate:50% 0;top:calc(var(--bar) + 12px);width:52%;height:32svh}}
+
+/* Settings, Library and Downloads open the same way as a film. */
+.fn.lit .fnhero.desk{min-height:min(68svh,700px)}
+.desk .fnside{min-height:0}
+.desk .fnline{margin-bottom:9px}
+/* Below the banner, everything sits in tiles that use the whole width. */
+.tiles{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px}
+.tile{position:relative;display:grid;align-content:start;gap:4px;min-width:0;padding:16px 18px 18px;background:#ffffff0b;overflow-wrap:anywhere}
+.tile>strong{font-size:19px;font-weight:800;letter-spacing:-.015em;line-height:1.2}
+.fn .tile>small,.fn .tile>span{display:block;color:inherit;opacity:.82;font-size:15px;font-weight:400;line-height:1.42}
+.state{font-style:normal;justify-self:start;background:#ffffff2e;color:var(--ink);font-weight:900;font-stretch:80%;font-size:15px;line-height:1;text-transform:uppercase;padding:5px 7px 6px;margin-bottom:8px;white-space:nowrap}
+.state.ok{background:#4fd685;color:#0d0a08}.state.bad{background:#ff6a55;color:#0d0a08}

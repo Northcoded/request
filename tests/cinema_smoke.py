@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.route("**/api/v1/debrid/transfers", lambda r:r.fulfill(json=[]))
         page.route("**/api/v1/stream-poc/movies", lambda r:r.fulfill(json=[]))
         page.goto(base, wait_until="domcontentloaded")
-        ui = page.locator(".fn")
+        ui = page.locator(".fn:not(.desktop, dialog .fn)")
         def click(label):
             ui.get_by_role("button", name=label, exact=True).first.click()
         link = ui.get_by_role("link", name="Open in Jellyfin")
@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         click("Search everything")
         ui.get_by_label("Find a title").fill("Friday special")
         ui.locator(".fntile").first.click()
-        ui.locator(".fnoutline[aria-pressed]").click()
+        ui.locator(".fnoutline[aria-pressed]:visible").click()
         page.goto(base, wait_until="domcontentloaded")
         link.wait_for()
         click("My list")
@@ -250,6 +250,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert all(t in bill for t in ("SOME DIRECTOR", "109 MINUTES", "SMALL STUDIO")), bill
         assert "RATED" in ui.locator(".stamp").inner_text().upper() and "14A" in ui.locator(".stamp").inner_text()
         ui.get_by_label("Genres").get_by_role("img", name="Horror").wait_for()
+        # The plain count shows first, and the names replace it.
+        ui.get_by_label("Awards").get_by_text("Best Picture").wait_for()
         awards = " ".join(ui.get_by_label("Awards").inner_text().split())
         assert "Winner 4 Oscars Best Picture" in awards and "Nominee Golden Globe Best Director" in awards, awards
         # Every genre with its own lettering has it in the file, and it is not blank.
@@ -374,7 +376,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         SEEN = """() => {
             window.seen = [];
             const look = () => {
-                const h = document.querySelector('.fnhero h1:not(.fnunseen)');
+                const h = document.querySelector('.fnhero:not(.desk) h1:not(.fnunseen)');
                 if (h) {
                     const words = h.querySelector('span'), art = h.querySelector('.fnletters');
                     const on = e => e && Number(getComputedStyle(e).opacity) > .02;

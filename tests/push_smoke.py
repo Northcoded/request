@@ -236,7 +236,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("https://**", lambda r: r.abort())
         page.goto("/", wait_until="domcontentloaded")
-        ui = page.locator(".fn")
+        ui = page.locator(".fn:not(.desktop, dialog .fn)")
         ui.get_by_role("button", name="Settings", exact=True).click()
         bell = ui.locator(".bell")
         bell.get_by_role("button", name="Turn on notifications").click()

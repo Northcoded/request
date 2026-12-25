@@ -71,14 +71,20 @@ async fn reviews() -> Value {
     row(name, if ok { "ok" } else { "bad" }, message)
 }
 
+async fn books() -> Value {
+    let (ok, message) = crate::books::test().await;
+    row("Book details", if ok { "ok" } else { "bad" }, message)
+}
+
 pub(crate) async fn all() -> Json<Vec<Value>> {
-    let (torbox, jellyfin, tmdb, omdb, awards, reviews) = tokio::join!(
+    let (torbox, jellyfin, tmdb, omdb, awards, reviews, books) = tokio::join!(
         torbox(),
         crate::stream::checks(),
         tmdb(),
         omdb(),
         awards(),
-        reviews()
+        reviews(),
+        books()
     );
     let mut rows = vec![torbox];
     rows.extend(
@@ -86,6 +92,6 @@ pub(crate) async fn all() -> Json<Vec<Value>> {
             .into_iter()
             .map(|(name, state, message)| row(name, state, message)),
     );
-    rows.extend([tmdb, omdb, awards, reviews]);
+    rows.extend([tmdb, omdb, awards, reviews, books]);
     Json(rows)
 }

@@ -20,6 +20,9 @@
   import CinemaSettings from './CinemaSettings.svelte';
   import { push, turnOn, deviceHeader } from './push';
   import { BellRing } from 'lucide-svelte';
+  import TitleAir from './TitleAir.svelte';
+  import BookSide from './BookSide.svelte';
+  import { Known } from './book.svelte';
   import { canDetail, loadInfo, loadScores, loadAwards, loadReview, runtime, type Review, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
   import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass } from 'lucide-svelte';
@@ -153,6 +156,8 @@
     if(canDetail(i))ahead=setTimeout(()=>void loadInfo(i).catch(()=>{}),140);
     if(i.kind!=='book')void picture(enrich(i).backdrop||enrich(i).poster,true,0);
   }
+  // The wall behind Settings is made of whatever is on the shelves.
+  const posters=$derived([...library,...movies,...shows,...tapes].map(i=>i.poster).filter((p):p is string=>!!p).slice(0,28));
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   const pool=$derived(reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
   // A banner picks its film once the main list is in, and then keeps it. Whatever arrives later joins the shelves.
@@ -438,6 +443,18 @@
     const enough=setTimeout(words,3000);
     return ()=>{current=false;clearTimeout(enough)};
   });
+  // The banner says how good a title is too, not only what it is about.
+  let bannerRated=$state.raw<{key:string;scores?:Scores}>();
+  const bannerScores=$derived(bannerRated?.key===bannerKey?bannerRated.scores:undefined);
+  $effect(()=>{
+    const key=bannerKey,imdb=bannerInfo?.imdb;
+    if(!key||!bannerInfo||focused)return;
+    let current=true;
+    const done=(scores?:Scores)=>{if(current)bannerRated={key,scores}};
+    if(imdb)loadScores(imdb).then(done,()=>done());else done();
+    return ()=>{current=false};
+  });
+  const novel=new Known(()=>spotlight?.kind==='book'&&!query.trim()?{title:spotlight.title,author:spotlight.book?.author||spotlight.author||'',work:spotlight.id}:undefined);
   /** The small copy shows as soon as it is in. The full one fades in over it. */
   async function letter(img:HTMLImageElement,key:string,full:boolean){
     await img.decode().catch(()=>{});
@@ -695,7 +712,7 @@
       <button class="fnoutline" disabled={clearing} onclick={()=>done(i,w)}><Trash2 size={16}/> {clearing?'Removing…':'Done watching'}</button>
     {/if}
     {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled>Trailer</button>{/if}
-    {#if i.kind!=='book'}
+    {#if i.kind==='book'}<button class="fnoutline" onclick={()=>leave('Home')}>Browse audiobooks →</button>{:else}
       {@const kept=keys(i).some(k=>saved[k])}
       <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check size={17}/> Saved{:else}<Plus size={17}/> My list{/if}</button>
     {/if}
@@ -709,7 +726,7 @@
       replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
   {/if}
 {/snippet}
-<div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!query.trim()&&(tab!=='Settings'||!!focused)} class:scrolled style="--tone:{shade};--l:{mood.l};--s:{mood.s};--hue:{mood.h}">
+<div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!query.trim()} class:scrolled style="--tone:{shade};--l:{mood.l};--s:{mood.s};--hue:{mood.h}">
   <TopBar current={tab} go={switchTo} search={goSearch} {leave}/>
   {#if showSearch}
     <div class="fnsearch"><Search/><input bind:this={input} bind:value={query} maxlength="120" aria-label="Find a title" placeholder="Movies, series and books" onkeydown={e=>{if(e.key==='Escape'){showSearch=false;query=''}}}/>
@@ -722,7 +739,7 @@
       <button onclick={()=>leave('Browse',query.trim())}>Search audiobook providers for “{query.trim()}” →</button>
     </div>
   {:else if tab==='Settings'&&!focused}
-    <CinemaSettings more={()=>leave('Settings')}/>
+    <CinemaSettings more={()=>leave('Settings')} art={posters}/>
   {:else}
     {@const i=spotlight}
     {@const shop=store&&!focused}
@@ -751,7 +768,7 @@
               {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
               {@render acting(i)}
             </div>
-            <div class="fnside"><TitleScores {info} {scores} loading={detailing}/><TitleHonours {scores} {honours}/><TitleMoney {info} {scores}/></div>
+            <div class="fnside"><TitleScores {info} {scores} loading={detailing}/><TitleHonours {scores} {honours}/>{#if i.kind==='tv'}<TitleAir {info}/>{:else}<TitleMoney {info} {scores}/>{/if}</div>
           </div>
         {:else if shop}
           <h1>Video Store</h1>
@@ -761,12 +778,18 @@
         {:else if i}
           {@render lettered(i)}
           <TitleBill kind={i.kind} year={i.year} minutes={i.minutes} info={bannerInfo}
-            facts={i.kind==='book'?[i.book?.author||i.author,i.book?.reader?'Read by '+i.book.reader:'',i.year,i.minutes?runtime(i.minutes):'']:undefined}/>
-          <div class="fnact">
-            {#if bannerInfo?.tagline}<p class="fnline">{bannerInfo.tagline}</p>{/if}
-            {#if i.overview}<Blurb text={i.overview} full={!!focused}/>{/if}
-            <TitleGenres info={bannerInfo}/>
-            {@render acting(i)}
+            facts={i.kind==='book'?novel.facts(i.book?.author||i.author||'',i.year,i.book?.reader,i.minutes):undefined}/>
+          <div class="fnunder">
+            <div class="fnact">
+              {#if bannerInfo?.tagline}<p class="fnline">{bannerInfo.tagline}</p>
+              {:else if i.kind==='book'&&novel.sound?.series}<p class="fnline">{novel.sound.series}{novel.sound.place?' · Book '+novel.sound.place:''}</p>{/if}
+              {#if i.overview||novel.sound?.about}<Blurb text={i.overview||novel.sound?.about||''} full={false}/>{/if}
+              <TitleGenres info={bannerInfo}/>
+              {#if i.kind==='book'&&novel.review}<TitleReview review={novel.review}/>{/if}
+              {@render acting(i)}
+            </div>
+            {#if i.kind==='book'}<BookSide known={novel} open={c=>void detail(c)}/>
+            {:else}<div class="fnside"><TitleScores info={bannerInfo} scores={bannerScores} loading={!!bannerKey&&bannerRated?.key!==bannerKey}/>{#if i.kind==='tv'}<TitleAir info={bannerInfo}/>{:else}<TitleMoney info={bannerInfo} scores={bannerScores}/>{/if}</div>{/if}
           </div>
         {:else if choosing}
           <h1 class="fnunseen">{tab}</h1>
@@ -781,7 +804,6 @@
     </div>
   {/if}
   {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false}:w)}}/>{/if}
-  {#if reading||focused?.kind==='book'}<div class="fninfo"><button class="fnoutline" onclick={()=>leave('Home')}>Browse audiobooks →</button></div>{/if}
   {#if !persisted||warning||availabilityWarning||problem}
     <div class="fninfo" role="status">
       {#if !persisted}Browser storage unavailable. Changes may be lost.{/if}

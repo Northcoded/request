@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
         p.get_by_text("Resume · 42%",exact=False).first.wait_for()
         p.locator(".collection-item button").first.click()
         dialog = p.locator("dialog")
-        for label in ("Read by Sam Reader","2h 4m","Chronicles · Book 1","A remarkable adventure.","Related in your library"):
+        for label in ("Read by Sam Reader","2 hours 4 min","Chronicles · Book 1","A remarkable adventure.","Related in your library"):
             dialog.get_by_text(label,exact=True).wait_for()
         p.wait_for_function("document.querySelector('dialog .preview-art img')?.naturalWidth>0")
         dialog.get_by_text("All recordings (2)").click()

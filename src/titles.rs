@@ -47,11 +47,11 @@ async fn tmdb(path: String, more: &str) -> Result<Value, StatusCode> {
     serde_json::from_slice(&bounded(request, 3_000_000).await?).map_err(|_| BAD)
 }
 
-fn text(v: &Value, max: usize) -> Option<String> {
+pub(crate) fn text(v: &Value, max: usize) -> Option<String> {
     let s: String = v.as_str()?.trim().chars().take(max).collect();
     (!s.is_empty()).then_some(s)
 }
-fn list(v: &Value) -> impl Iterator<Item = &Value> {
+pub(crate) fn list(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().into_iter().flatten()
 }
 /// TMDB image paths are a slash and a plain file name. Anything else is dropped.
@@ -218,6 +218,7 @@ fn shape(data: &Value, kind: &str) -> Value {
             "budget":data["budget"].as_u64().filter(|n|*n>=10_000),
             "takings":data["revenue"].as_u64().filter(|n|*n>=10_000),
             "episodes":data["number_of_episodes"].as_u64().filter(|n|*n>0),
+            "airing":if kind=="tv" {airing(data)} else {Value::Null},
         },
         "minutes":data["runtime"].as_u64().filter(|n|*n>0),
         "seasons":data["number_of_seasons"].as_u64().filter(|n|*n>0),
@@ -253,6 +254,37 @@ fn date(days: i64) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02}")
+}
+/// Where a series stands: what is out, what comes next, or how it ended.
+fn airing(data: &Value) -> Value {
+    let next = &data["next_episode_to_air"];
+    let last = &data["last_episode_to_air"];
+    let of = |season: &Value| {
+        list(&data["seasons"])
+            .find(|s| season.is_u64() && s["season_number"] == *season)
+            .and_then(|s| s["episode_count"].as_u64())
+            .filter(|n| *n > 0)
+    };
+    // A new season's first episode follows the last one of the season before.
+    let out = if next["season_number"] == last["season_number"] {
+        last["episode_number"].as_u64()
+    } else {
+        Some(0)
+    };
+    json!({
+        "state":match data["status"].as_str() {
+            Some("Ended") => "ended",
+            Some("Canceled") => "cancelled",
+            Some("Planned" | "In Production" | "Pilot") if !last.is_object() => "coming",
+            _ if next.is_object() => "airing",
+            _ => "between",
+        },
+        "next":text(&next["air_date"],10),
+        "season":next["season_number"].as_u64(),
+        "episode":next["episode_number"].as_u64(),
+        "out":out,"of":of(&next["season_number"]),
+        "last":text(&last["air_date"],10),
+    })
 }
 /// Regular seasons that have begun. Specials are left out.
 fn season_list(data: &Value, today: &str) -> Vec<Value> {
@@ -562,6 +594,18 @@ const PRIZES: &[(&str, &str)] = &[
     ("Annie Award", "Annie Award"),
     ("Hugo Award", "Hugo Award"),
     ("Independent Spirit Award", "Spirit Award"),
+    ("Pulitzer Prize", "Pulitzer"),
+    ("Booker Prize", "Booker Prize"),
+    ("International Booker Prize", "Intl. Booker Prize"),
+    ("National Book Award", "National Book Award"),
+    ("Women's Prize", "Women’s Prize"),
+    ("Nebula Award", "Nebula Award"),
+    ("Edgar Award", "Edgar Award"),
+    ("Newbery Medal", "Newbery Medal"),
+    ("Newbery Honor", "Newbery Honor"),
+    ("Arthur C. Clarke Award", "Clarke Award"),
+    ("Audie Award", "Audie Award"),
+    ("Goodreads Choice Awards", "Goodreads Choice"),
 ];
 /// "Academy Award for Best Picture" is an Oscar, for Best Picture. Its place in the list says how famous it is.
 fn giver(name: &str) -> (usize, String, Option<&str>) {
@@ -574,7 +618,7 @@ fn giver(name: &str) -> (usize, String, Option<&str>) {
     (known.unwrap_or(PRIZES.len()), body, category)
 }
 /// The award OMDb leads with: "Nominated for 1 Oscar. 71 wins & 132 nominations total".
-struct Headline {
+pub(crate) struct Headline {
     rank: usize,
     body: &'static str,
     won: bool,
@@ -598,7 +642,7 @@ fn headline(said: &str) -> Option<Headline> {
 }
 /// Groups Wikidata's awards, such as "Academy Award for Best Picture", by who gives them.
 /// Each prize is whether it was won, and its name.
-fn honours(given: &[(bool, String)], lead: Option<&Headline>) -> Vec<Value> {
+pub(crate) fn honours(given: &[(bool, String)], lead: Option<&Headline>) -> Vec<Value> {
     struct Prize {
         rank: usize,
         body: String,
@@ -742,7 +786,7 @@ async fn wikidata(ask: &[(&str, &str)]) -> Result<Value, StatusCode> {
     Ok(data)
 }
 /// Wikidata's own identifiers are a Q and a number.
-fn item(v: &Value) -> Option<&str> {
+pub(crate) fn item(v: &Value) -> Option<&str> {
     v.as_str().filter(|id| {
         id.len() < 14
             && id
@@ -753,7 +797,7 @@ fn item(v: &Value) -> Option<&str> {
 const LISTS: [(bool, &str); 2] = [(true, "P166"), (false, "P1411")];
 
 /// Everything written on the pages a search finds, in one request.
-async fn pages(what: &str, most: &str) -> Result<Vec<Value>, StatusCode> {
+pub(crate) async fn pages(what: &str, most: &str) -> Result<Vec<Value>, StatusCode> {
     let found = wikidata(&[
         ("action", "query"),
         ("formatversion", "2"),
@@ -772,7 +816,7 @@ async fn pages(what: &str, most: &str) -> Result<Vec<Value>, StatusCode> {
         .collect())
 }
 /// The awards on a page. On a person's page, only those that were for this title.
-fn listed(page: &Value, work: Option<&str>) -> Vec<(bool, String)> {
+pub(crate) fn listed(page: &Value, work: Option<&str>) -> Vec<(bool, String)> {
     let mut out = Vec::new();
     for (won, list_of) in LISTS {
         out.extend(
@@ -791,7 +835,7 @@ fn listed(page: &Value, work: Option<&str>) -> Vec<(bool, String)> {
     out
 }
 /// Puts a name to each award.
-async fn named(given: Vec<(bool, String)>) -> Result<Vec<(bool, String)>, StatusCode> {
+pub(crate) async fn named(given: Vec<(bool, String)>) -> Result<Vec<(bool, String)>, StatusCode> {
     let mut ids: Vec<&str> = given.iter().map(|(_, id)| id.as_str()).collect();
     ids.sort_unstable();
     ids.dedup();

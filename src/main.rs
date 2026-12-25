@@ -3,6 +3,7 @@ mod audiobookbay;
 mod auth;
 mod backup;
 mod bookmarks;
+mod books;
 mod catalog;
 mod checks;
 mod cinema;
@@ -253,6 +254,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/books/browse", get(catalog::browse))
         .route("/api/v1/books/cover/{kind}/{id}", get(covers::cover))
         .route("/api/v1/books/search", get(catalog::search))
+        .route("/api/v1/books/about/{part}", get(books::about))
         .route("/api/v1/books/{id}", get(catalog::detail))
         .route(
             "/api/v1/audiobooks/public-domain",

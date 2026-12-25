@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert p.locator('[data-classics] .jacket img').count()==6
         assert p.locator('[data-modern] .card').count()==6
         assert "Project Hail Mary" in p.locator('[data-modern]').inner_text()
-        assert p.locator('.excerpt').inner_text().lower().find("left munich") >= 0
+        assert p.locator('.hero .fnline').first.inner_text().lower().find("left munich") >= 0
         p.get_by_role("button", name="Save for later").click()
         p.locator(".bookmark[aria-pressed=true]").wait_for()
         p.reload(wait_until="domcontentloaded")
@@ -323,11 +323,11 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Book details",exact=True).click()
         check_cover("dialog .preview-art img")
         p.locator("dialog").get_by_text("Read by Test Narrator",exact=True).wait_for()
-        p.get_by_text("75 ratings on Open Library",exact=False).wait_for()
+        p.locator("dialog").get_by_label("Ratings").get_by_text("Open Library").wait_for()
         p.locator("dialog .save-book").click()
         p.locator("dialog .save-book[aria-pressed=true]").wait_for()
         p.get_by_text("A story in Derry.").wait_for()
-        p.get_by_text("2h 2m").wait_for()
+        p.get_by_text("2 hours 2 min").wait_for()
         p.locator("dialog").get_by_text("Stephen King",exact=True).click()
         p.locator("#browse h2").filter(has_text="Stephen King").wait_for()
         p.get_by_text("Fixture biography",exact=True).wait_for()
@@ -432,7 +432,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         assert len(retries)==2
         p.route("**/api/v1/queue", lambda r:r.fulfill(json=dict(
             enabled=True, problem="REQUEST_INBOX is not set", cursor=0, counts={}, requests=jobs)))
-        p.locator(".sync button").click()
+        p.locator(".refresh").click()
         p.get_by_text("Downloads are off. REQUEST_INBOX is not set.",exact=False).wait_for()
         assert p.evaluate("document.documentElement.scrollWidth") <= 360
         p.route("**/api/v1/queue", lambda r:r.fulfill(json=dict(
@@ -448,7 +448,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             jobs[:] = [j for j in jobs if j["job_id"] not in ids]
             route.fulfill(json=ids)
         p.route("**/api/v1/queue/history/clear", clear)
-        p.locator(".sync button").click()
+        p.locator(".refresh").click()
         first.get_by_text("Getting file details").wait_for()
         first.get_by_text("0 connected seeds", exact=False).wait_for()
         assert p.locator(".job").count() == 1
@@ -456,14 +456,14 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             first.get_by_text("Manage download",exact=True).click()
         first.locator("details.manage[open]").wait_for()
         jobs[0].update(one_click=True,progress_at=100,updated_at=798,alternatives=0)
-        p.locator(".sync button").click()
+        p.locator(".refresh").click()
         first.get_by_text("No backup recording saved",exact=False).wait_for()
         jobs[0].update(recovery_lookup=1001,updated_at=1002,error="No progress for 15 minutes.")
-        p.locator(".sync button").click()
+        p.locator(".refresh").click()
         first.get_by_text("Looking for another recording",exact=True).wait_for()
         jobs[0].update(client_state="transfer",bytes_total=1024,bytes_done=512,speed=32,
                        progress_at=1003,updated_at=1003,error=None)
-        p.locator(".sync button").click()
+        p.locator(".refresh").click()
         first.get_by_text("50% ·",exact=False).wait_for()
         assert first.locator("details.manage[open]").count() == 1
         p.get_by_text("Earlier attempts (2)").click()
@@ -504,7 +504,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         drawer.wait_for(state="hidden")
         assert actions==["pause","select"],actions
         jobs[0].update(client_state="stopped",paused=False,speed=0,bytes_done=0,bytes_total=0)
-        p.locator(".sync button").click()
+        p.locator(".refresh").click()
         first.get_by_text("Stopped in qBittorrent").wait_for()
         first.get_by_text("Search Soulseek",exact=True).click()
         p.once("dialog",lambda d:d.accept())
@@ -512,7 +512,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         drawer.wait_for(state="hidden")
         assert actions==["pause","select","select"],actions
         jobs[0].update(state="failed",error="qBittorrent login failed")
-        p.locator(".sync button").click()
+        p.locator(".refresh").click()
         first.get_by_text("Failed",exact=True).wait_for()
         first.get_by_text("Search Soulseek",exact=True).click()
         drawer.get_by_text("Choose recording").wait_for()

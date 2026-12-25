@@ -102,9 +102,11 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         assert row["state"] == "bad" and "refused the next" in row["message"], row
         assert awards("tt4154796") == (200, [dict(body="Oscar", won=0, nominated=1, best=None)])
         mode["people"] = 200
-        before = len(asked)
+        # The check on book details asks Wikidata about a book at the same time.
+        films = lambda: sum("P50" not in q.get("gsrsearch", "") for q in asked)
+        before = films()
         row = check()
-        assert row["state"] == "ok" and len(asked) == before + 4, row
+        assert row["state"] == "ok" and films() == before + 4, row
         found = awards("tt4154796")
         assert found == (200, [dict(body="Oscar", won=0, nominated=1, best="Best Visual Effects")]), found
         print("awards smoke passed")

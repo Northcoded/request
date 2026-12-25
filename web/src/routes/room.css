@@ -24,15 +24,6 @@ a.primary:hover,button.primary:hover{color:var(--on);filter:brightness(1.08)}
 .warning{color:#ffdcae;background:#35240f;border-color:#6d4a22}
 .healthy,.configured{color:#8fdcab!important}.configured:before{background:#8fdcab}
 .done{color:#0f2a18;background:#8fdcab}.failed{color:#35100a;background:#ffa58f}
-
-/* The opening book lies under the lamp. */
-.hero{border:0;min-height:460px;grid-template-columns:clamp(220px,25vw,390px) minmax(0,1fr) minmax(0,26%);gap:clamp(28px,4.5vw,86px);padding:26px 0 54px}
-.hero h1{font:800 clamp(52px,6.4vw,112px)/.98 var(--face);letter-spacing:-.045em}
-.hero h1.long{font-size:clamp(40px,4.7vw,82px)}
-.hero p{font-size:18px}
-.excerpt{border-color:var(--line);color:#e8e1d6}
-.display-book{perspective:1300px}
-.display-book .binding{width:min(100%,300px);transform:rotateY(-17deg) rotateZ(-2deg);box-shadow:-1px 0 0 #0006,18px 34px 60px #000a,0 0 90px #ff9f5a1f}
 .binding{background:#3a2a20;color:#ffe6c6}
 .binding:not(:has(img:not([hidden]))){background:linear-gradient(90deg,#0004 3%,transparent 5%),linear-gradient(150deg,#6a3b27,#38231b);box-shadow:inset 0 0 0 1px #ffffff14}
 .binding img{object-fit:cover}
@@ -67,32 +58,10 @@ main:has(.transfer-note){padding-bottom:100px}
 dialog{background:#1d1511;border-color:var(--line)}
 dialog::backdrop{background:#080504d9}
 .preview-art{background:none}
-dialog.bookpage{padding:0;border:0;overflow:auto;width:100%;scrollbar-width:thin}
-.bookpage .preview-art{margin:0;height:min(52vh,420px);isolation:isolate;overflow:hidden;perspective:1300px}
-.bookpage .preview-art:before{content:"";position:absolute;inset:-60px;z-index:-1;background:var(--cover,none) center/cover #38231b;filter:blur(38px) saturate(1.35) brightness(.55)}
-.bookpage .preview-art .binding{height:80%;max-height:none;width:auto;max-width:78%;aspect-ratio:2/3;transform:rotateY(-15deg);background:none;box-shadow:24px 34px 60px #000b}
-.bookpage .preview-art .binding:not(:has(img:not([hidden]))){background:linear-gradient(90deg,#0004 3%,transparent 5%),linear-gradient(150deg,#8a4a2e,#38231b)}
-.bookpage .preview-art .binding img{object-fit:contain}
-.bookpage .pages{padding:26px 22px calc(40px + env(safe-area-inset-bottom))}
-.bookpage h2{font:800 clamp(34px,4.4vw,62px)/1.02 var(--face);letter-spacing:-.035em;margin:10px 0 12px;padding-right:30px}
-.bookpage .summary{max-height:none;overflow:visible;font-size:17px;max-width:64ch;color:#e8e1d6}
-.bookpage .edition{border:0;padding:16px 18px;background:#ffffff0d}
-.bookpage .close{background:#0b0705cc;color:#f6f3ec;top:14px;right:14px;width:46px;min-height:46px}
-.bookpage .save-book{border:1px solid var(--line);margin:8px 0}
-@keyframes drawer{from{transform:translateY(34px);opacity:0}}
-@media(min-width:820px){
-  dialog.bookpage[open]{display:grid;grid-template-columns:minmax(280px,40%) minmax(0,1fr);width:min(1120px,94vw);height:min(760px,92dvh);max-height:92dvh;margin:auto;overflow:hidden}
-  .bookpage .preview-art{height:100%}
-  .bookpage .preview-art .binding{height:auto;width:66%}
-  .bookpage .pages{overflow:auto;padding:52px 52px 48px;scrollbar-width:thin;scrollbar-color:#ffffff2e transparent}
-}
-@media(max-width:1050px){.hero{grid-template-columns:clamp(180px,30vw,300px) minmax(0,1fr)}}
+@media(max-width:1050px){}
 @media(max-width:970px){nav{padding:8px 0 calc(8px + env(safe-area-inset-bottom));background:var(--panel)}nav button{min-height:48px;padding:4px 14px;}form{width:auto}}
 @media(max-width:640px){
   main{padding-top:14px}
-  .hero{grid-template-columns:34% minmax(0,1fr);gap:10px 6%;min-height:0;padding:14px 0 26px}
-  .hero h1{font-size:clamp(38px,11vw,58px)}.hero h1.long{font-size:clamp(28px,7.6vw,40px)}
-  .display-book .binding{width:100%}
   .shelf{padding-bottom:22px}
 }
 .album .binding img{object-fit:cover}
@@ -101,27 +70,10 @@ dialog.bookpage{padding:0;border:0;overflow:auto;width:100%;scrollbar-width:thin
 progress::-webkit-progress-bar{background:#ffffff1f;}
 progress::-webkit-progress-value{background:var(--accent);}
 progress::-moz-progress-bar{background:var(--accent)}
-/* What to do with the book comes before what it is about. */
-.bookpage .pages{display:flex;flex-direction:column;align-items:flex-start}
-.bookpage .pages>*{max-width:100%}
-.bookpage .edition{width:100%}.bookpage .edition small{margin:0}
-.bookpage .summary{order:1;margin:22px 0 0}
-.bookpage .pages>.summary~button:not(.related){order:1}
-.bookpage .pages>h3,.bookpage .related,.bookpage .pages>[role=status]{order:2}
-.bookpage .pages>.primary{margin:14px 0 2px;min-height:50px}
-.bookpage .pages>.libby{order:1;margin-top:14px}
-.bookpage button.booklink.writer{margin:0 0 6px;padding:4px 0;font-size:16px;line-height:1.4}
-/* Flat, because tilting a cover blurs its lettering. */
-.bookpage .preview-art .binding{transform:none;box-shadow:0 2px 3px #0008,0 26px 60px #000a}
-.bookpage .preview-art:before{filter:blur(44px) saturate(1.5) brightness(.36)}
-.bookpage .pages>*{flex-shrink:0}
 
 /* Bold capitals, square corners, facts between two lines. */
-h1,h2,.bookpage h2{text-transform:uppercase;font-weight:900;font-stretch:108%;letter-spacing:-.035em;line-height:.94}
+h1,h2{text-transform:uppercase;font-weight:900;font-stretch:108%;letter-spacing:-.035em;line-height:.94}
 h2,.line h2{font-size:clamp(19px,1.72vw,30px);font-weight:800;font-stretch:100%;letter-spacing:-.018em;line-height:1}
-.hero h1{font-weight:900;font-stretch:112%;font-size:clamp(44px,5vw,88px);line-height:.88}
-.hero h1.long{font-size:clamp(34px,3.5vw,60px)}
-.bookpage h2{font-weight:900;font-size:clamp(32px,3.7vw,56px);line-height:.92}
 .recording h2,.listing h2{text-transform:none}
 .eyebrow{color:var(--accent);font-weight:700;letter-spacing:0;text-transform:none;font-size:15px}
 nav{gap:0}nav button{padding:0 16px;border:2px solid transparent}
@@ -132,22 +84,66 @@ a.primary:hover,button.primary:hover,.soft:hover:not(:disabled),.actions button:
 .job .actions button{background:none}
 form{border:2px solid var(--line)}
 .settings-button{background:none;border:2px solid var(--line)}
-.binding,.jacket,.album,.display-book .binding{box-shadow:0 14px 30px #0009;transform:none}
-.binding:not(:has(img:not([hidden]))),.job-jacket,.bookpage .preview-art .binding:not(:has(img:not([hidden]))){background:oklch(.3 .07 42);box-shadow:none}
+.binding,
+.jacket,
+.album {box-shadow:0 14px 30px #0009;transform:none}
+.binding:not(:has(img:not([hidden]))),.job-jacket{background:oklch(.3 .07 42);box-shadow:none}
 .jacket:after,.album:after{display:none}
 .card:hover .jacket,.card:hover .album{transform:translateY(-5px);box-shadow:0 18px 34px #000b}
 .card strong{font-weight:700}
 article,.job,.prefs,.empty,.integration-card{background:none;border:0;border-top:3px solid var(--accent)}
 .job{border-top:1px solid var(--line)}
 .job strong{font-weight:800;font-size:21px}
-.excerpt{border-left:3px solid var(--accent);padding-left:18px}
 dialog{background:oklch(.17 .014 55)}
 .transfer-note{border:3px solid var(--accent);background:var(--on);color:#f6f3ec}
 .transfer-note small{color:var(--muted)}.transfer-note button{color:var(--accent)}.transfer-note progress{accent-color:var(--accent)}
-.bookpage .save-book{border-width:2px;border-color:#f6f3ec}
 .line h1{min-width:0}.line:has(>h1){flex-wrap:wrap}
 @media(max-width:640px){
   h1{font-size:clamp(34px,10.5vw,46px)}
-  .hero h1{font-size:clamp(25px,8.2vw,40px);font-stretch:92%;overflow-wrap:normal;hyphens:auto}.hero h1.long{font-size:clamp(21px,6.2vw,30px)}
   nav [aria-current]{border-color:transparent;border-top-color:var(--accent)}
 }
+
+/* A book's page is a film's page: the same block, with the cover standing where the picture would be. */
+dialog.bookpage{padding:0;border:0;width:100%;max-width:100%;height:100dvh;max-height:100dvh;margin:0;overflow:hidden auto;background:oklch(.14 .012 55);scrollbar-width:thin;overscroll-behavior:contain}
+@keyframes drawer{from{transform:translateY(34px);opacity:0}}
+.bookpage .fn{--bar:0px;min-height:100%;padding-bottom:40px}
+.bookpage .fn.lit .fnhero{padding-top:74px;margin-bottom:18px}
+.bookpage .fn.lit .fnback{top:14px}
+.bookpage .preview-art{position:absolute;z-index:-1;right:clamp(24px,8vw,170px);top:7%;width:30%;height:86%;margin:0;display:grid;place-items:center;background:none;overflow:visible;padding:0}
+.bookpage .preview-art .binding{box-shadow:none!important;background:none!important;width:100%;height:100%;max-height:none;aspect-ratio:auto;background:none;box-shadow:none;transform:none}
+.bookpage .preview-art .binding img{object-fit:contain;filter:drop-shadow(0 22px 34px #000a)}
+.bookpage .preview-art .binding:not(:has(img:not([hidden]))){width:min(100%,340px);height:auto;aspect-ratio:2/3;background:oklch(.3 .07 var(--hue,42))!important}
+.bookpage .fine{font-size:14px!important;opacity:.8!important;margin-top:12px!important;min-height:1.4em}
+.bookmore{padding:0 var(--pad);display:grid;gap:14px;justify-items:start}
+.bookmore:empty{display:none}
+.bookmore .shelf{width:100%}
+@media(max-width:860px){
+  .bookpage .fn.lit .fnhero{min-height:0;padding-top:calc(38svh + 62px)}
+  .bookpage .preview-art{right:0;left:0;top:58px;width:100%;height:37svh}
+  .bookpage .preview-art .binding:not(:has(img:not([hidden]))){height:100%;width:auto}
+}
+
+/* Library and Downloads open with the same banner. Its picture runs up behind the menus. */
+header,.roombar{position:relative;z-index:3}
+.roombar .fnbar,.roombar{background:none!important}
+.desktop.fn{min-height:0;padding:0;margin:-26px calc(-1*clamp(18px,4vw,64px)) 0;overflow:visible;background:none;--bar:0px}
+.desktop.fn.lit .fnhero.desk{padding-top:clamp(30px,5vh,56px);overflow:visible;background:none}
+.desktop.fn.lit{--dim:.14 .012 55}
+.desktop.fn.lit .fnhero.desk{min-height:min(56svh,560px)}
+.desktop .fnstage{top:-190px}
+@media(min-width:861px){.desktop.fn.lit .fnscene.portrait{top:204px;height:calc(100% - 214px)}}
+@media(max-width:860px){.desktop.fn.lit .fnhero.desk{min-height:0;padding-top:clamp(30px,5vh,56px)}.desktop.fn.lit .fnscene.portrait{display:none}}
+main:has(>.desktop){background:none}
+.job .line>b,.job b.done,.job b.failed{background:#ffffff2e;color:#f6f3ec;font-weight:900;font-stretch:80%;font-size:15px;line-height:1;text-transform:uppercase;padding:5px 7px 6px;border-radius:0}
+.job b.done{background:#4fd685;color:#0d0a08}.job b.failed{background:#ff6a55;color:#0d0a08}
+.jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr));gap:10px;align-items:start}
+.jobs .job{margin:0;border:0;background:#ffffff0b;padding:18px}
+.job .actions button{border-color:var(--line);min-height:42px;padding:0 13px}
+.job a:not(.primary),.job summary,.job .clear-entry{color:#f6f3ec;opacity:.85}
+.library-filter{border:2px solid var(--line);background:none;margin:0;width:min(100%,420px)}
+.collection-item .listen{color:#f6f3ec;font-weight:700}
+.fine{font-size:14px!important;opacity:.8!important;margin-top:12px!important}
+.hero .slider{all:unset;display:flex;align-items:center;gap:4px;margin-left:auto}
+.hero .slider button{min-width:44px;min-height:44px}
+.hero .fnline{font-size:clamp(19px,1.5vw,26px)!important}
+.hero .bookmark{padding:0 13px!important;min-width:0;flex:none!important}

@@ -40,15 +40,16 @@
   {#if error}<p role="alert">{error}</p>
   {:else if !status}<p>Checking Prowlarr…</p>
   {:else}
-    <p role="status"><b class:good={status.connected}>{status.connected?"Connected":status.configured?"Not connected":"Not set up"}</b>
+    <p role="status"><b class="state" class:ok={status.connected}>{status.connected?"Connected":status.configured?"Not connected":"Not set up"}</b>
       {status.connected?(status.version?"Version "+status.version:""):status.message}</p>
     {#each status.health as h}<p class="warn">{h.message}</p>{/each}
     {#if status.connected&&!status.movies_ready}<p>Movie search is off until you add approved indexer IDs to <code>MOVIE_INDEXERS</code>.</p>{/if}
     {#if status.indexers.length}
-      <ul>
+      <ul class="tiles">
         {#each status.indexers as i (i.id)}
-          <li>
-            <div><strong>{i.name}</strong><span class={i.state}>{states[i.state]}</span></div>
+          <li class="tile">
+            <em class="state {i.state==='ready'?'ok':i.state==='failing'?'bad':''}">{states[i.state]}</em>
+            <strong>{i.name}</strong>
             <small>ID {i.id} · {i.kind} · {i.uses.join(", ")||"No matching categories"}{i.by_id?" · searches by movie ID":""}{i.approved?" · approved for movies":""}</small>
             {#if i.state==="failing"}<small>Request skips it for now.{i.until?later(i.until):""}</small>{/if}
             {#if i.private}<small>Private tracker. TorBox rarely has its releases cached, and Request won’t fetch its torrent files.</small>{/if}
@@ -80,11 +81,11 @@
   .test{justify-content:flex-start;margin-top:1rem}
   h2{margin:0}
   ul{list-style:none;margin:.8rem 0;padding:0}
-  li{padding:.7rem 0;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+  li:not(.tile){padding:.7rem 0;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent);max-width:860px}
   small{display:block;margin-top:.25rem}
-  b,li div>span{background:#ffffff2e;color:inherit;font-weight:900;font-stretch:80%;font-size:15px;line-height:1;text-transform:uppercase;padding:5px 7px 6px}
-  .good,li div>.ready{background:#4fd685;color:#0d0a08}li div>.failing{background:#ff6a55;color:#0d0a08;text-decoration:none}
-  .failing,.warn{font-weight:650;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+  p>.state{display:inline-block;margin:0 8px 0 0}
+  li div>span{background:#ffffff2e;color:inherit;font-weight:900;font-stretch:80%;font-size:15px;line-height:1;text-transform:uppercase;padding:5px 7px 6px}
+  .warn{font-weight:650;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
   button{background:none;color:inherit;font-weight:700;border:2px solid currentColor;padding:.7rem 1rem;min-height:44px;cursor:pointer}
   button:hover:not(:disabled){background:#f6f3ec;border-color:#f6f3ec;color:#0d0a08}
   button:disabled{opacity:.55;cursor:default}

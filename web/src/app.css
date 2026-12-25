@@ -118,30 +118,6 @@ main {
   flex: 0 0 42px;
 }
 .settings-button:hover {color:white; background:#703017}
-.hero {
-  position: relative;
-  display: grid;
-  grid-template-columns: 27% minmax(0,1fr) 23%;
-  align-items: center;
-  gap: 3%;
-  min-height: 385px;
-  padding: 30px 0;
-  border-bottom: 1px solid;
-}
-.display-book {
-  display: grid;
-  justify-items:center;
-}
-.display-book .binding {
-  width: min(74%, 216px);
-  transform: rotate(-4deg);
-}
-.excerpt {
-  border-left: 1px solid #aca695;
-  padding: 0 10px 0 12%;
-  font: clamp(22px,2.1vw,28px)/1.38 var(--face);
-}
-.excerpt .eyebrow {font: bold 11px var(--face); margin-bottom:15px}
 .binding {
   display: grid;
   position: relative;
@@ -172,17 +148,11 @@ main {
 .binding:has(img:not([hidden])) span {
   visibility: hidden;
 }
-.display-book .binding,
 .preview-art .binding {
 
   aspect-ratio: 2/3;
   height: auto;
   box-shadow: 0 15px 30px #432d1b33;
-}
-.story {min-width:0;overflow-wrap:anywhere}
-.hero h1.long {
-  font-size: clamp(38px, 4.5vw, 74px);
-  text-wrap: balance;
 }
 .slider,
 .sync,
@@ -247,30 +217,9 @@ h1 {
   font-size: clamp(34px, 4vw, 60px);
   margin: 12px 0 24px;
 }
-.hero h1 {
-  font:
-    normal clamp(64px, 7.7vw, 112px)/1.06 var(--face);
-  letter-spacing: -0.055em;
-  margin: 16px 0;
-}
-.hero strong {
-  font-size: 14px;
-  font-weight: 550;
-}
-.hero strong span {
-  color: var(--accent);
-  margin: 0 6px;
-}
 p {
   color: var(--muted);
   line-height: 1.65;
-}
-.hero p {
-  max-width: 445px;
-  font-size:17px;
-  line-height:1.55;
-  color: var(--muted);
-  margin: 18px 0 26px;
 }
 .actions {
   flex-wrap: wrap;
@@ -429,11 +378,6 @@ dialog [role="status"] {
     gap: 4px;
     font-size: 13px;
   }
-  .hero {grid-template-columns:32% minmax(0,1fr);min-height:340px}
-  .excerpt {display:none}
-  .hero h1 {
-    font-size: 62px;
-  }
 }
 @media (max-width: 970px) {
   nav {
@@ -472,21 +416,6 @@ dialog [role="status"] {
   .lookup input {font-size:14px}
 }
 @media (max-width: 640px) {
-  .hero {
-    grid-template-columns: 29% minmax(0,1fr);
-    gap: 10px 6%;
-    padding:24px 0 6px;
-    min-height:0;
-  }
-  .display-book {grid-row:1/4}
-  .display-book .binding {width:90%}
-  .story {display:contents}
-  .story p, .story .actions, .story small, .hero .slider {grid-column:1/-1}
-  .hero .slider {position:static;justify-self:center}
-  .hero h1.long {font-size:clamp(23px,6.2vw,34px)}
-  .story .eyebrow {font-size:9px}
-  .hero .actions {gap:6px}
-  .hero .actions button {padding:0 10px}
   .sync {
     flex-direction: column-reverse;
     align-items: flex-end;
@@ -495,16 +424,6 @@ dialog [role="status"] {
   .sync small {
     font-size: 11px;
   }
-  .hero h1 {
-    font-size: clamp(38px, 10vw, 58px);
-    margin: 8px 0;
-  }
-  .hero p {
-    font-size: 14px;
-    max-width: 100%;
-    margin: 12px 0 18px;
-  }
-  .hero strong,
   .line button {
     font-size: 12px;
   }
@@ -841,9 +760,6 @@ h2[id] {
   .tabs b {
     padding: 3px 6px;
   }
-  .hero .actions button {
-    padding: 0 9px;
-  }
 }
 .recording {
   display:grid;
@@ -887,12 +803,8 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
 }
 
 @media (max-width:1050px) {
-  .hero {padding-bottom:45px}
 }
 @media (max-width:640px) {
-  .hero {padding-bottom:6px}
-  .hero strong span {margin:0 2px}
-  .hero strong {font-size:11px}
 }
 .lookup input {font-size:14px}
 
