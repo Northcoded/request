@@ -38,7 +38,7 @@ Off by default. Request finds a cached copy, adds it to TorBox and publishes it 
 
 ## Notifications
 
-[Notifications](docs/NOTIFICATIONS.md) tell a phone the moment a movie or season is ready, even with Request closed.
+[Notifications](docs/NOTIFICATIONS.md) tell a phone the moment a movie or season is ready, even with Request closed. They also say when something Request relies on has stopped working.
 
 ## Product vision
 

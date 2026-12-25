@@ -11,10 +11,10 @@ const PATIENCE: i64 = 30 * 86400;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Wait {
-    tmdb: i64,
-    season: u32,
+    pub(super) tmdb: i64,
+    pub(super) season: u32,
     #[serde(default)]
-    quality: Option<String>,
+    pub(super) quality: Option<String>,
 }
 
 pub(crate) async fn add(

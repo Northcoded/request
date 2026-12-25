@@ -15,13 +15,14 @@ Each device chooses for itself: only what was asked for there, or everything in 
 - **Ready:** the title, year or episode count, and quality. Android and desktop browsers also show the artwork and a **Play now** button that opens Jellyfin. Apple devices show the text only.
 - **Needs a hand:** something stopped the request, with the reason.
 - **Is back** or **is gone for now:** TorBox had deleted a title's file. See [Why titles vanish](KEEPING.md#why-titles-vanish).
+- **Is not working:** TorBox, Jellyfin, its folders, Prowlarr or TMDB hasn't worked for 30 minutes, with the reason. Another message follows once it works again. It goes to devices that want everything in the house, or to all of them when none does.
 - **Finished with…?** a movie or season Request added has been watched. See [Done watching](TV-SEASONS.md#request-asks-when-youve-finished).
 
 Tapping it opens that title in Request. Nothing is sent to someone who is watching it finish on the page.
 
 ## Requests finish by themselves
 
-Once a copy is on its way, Request checks it on the server when the page has been closed for about 20 seconds. That is every 10 seconds at first, then once a minute. It never searches or picks another copy by itself, and it gives up after 12 hours.
+Once a copy is on its way, Request checks it on the server when the page has been closed for about 20 seconds. That is every 10 seconds at first, then once a minute. It picks another copy by itself only when a [download got stuck](PATIENCE.md). It gives up after 12 hours, or 48 for a download that is still getting somewhere.
 
 ## Privacy
 
@@ -30,7 +31,7 @@ Once a copy is on its way, Request checks it on the server when the page has bee
 - The signing key is created once and kept in Request's database. Restoring an older database than the subscriptions means turning notifications on again.
 - Device addresses are never shown or logged. A device that stops accepting messages is forgotten.
 
-No settings are needed. `REQUEST_PUSH_FIXTURE` is for tests only and is ignored unless sign-in is off on a loopback address.
+No settings are needed. `REQUEST_ALARM_SECONDS` changes how often the services are checked (default 600). Under 60 it also shortens the 30 minutes, which is meant for tests. `REQUEST_PUSH_FIXTURE` is for tests only and is ignored unless sign-in is off on a loopback address.
 
 ## Verify
 

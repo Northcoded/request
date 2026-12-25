@@ -84,6 +84,52 @@ pub(crate) async fn status() -> Json<Value> {
     )
 }
 
+/// Whether movies and shows can be searched for right now, in one sentence.
+pub(crate) async fn check() -> (&'static str, String) {
+    let approved = crate::debrid::movies::approved_indexers().unwrap_or_default();
+    let client = match Prowlarr::new() {
+        Ok(c) => c,
+        Err(Trouble::NotSet) => return ("off", Trouble::NotSet.message().into()),
+        Err(e) => return ("bad", e.message().into()),
+    };
+    let indexers = match tokio::time::timeout(Duration::from_secs(12), client.indexers(false)).await
+    {
+        Ok(Ok(found)) => found,
+        Ok(Err(e)) => return ("bad", e.message().into()),
+        Err(_) => return ("bad", Trouble::Slow.message().into()),
+    };
+    if approved.is_empty() {
+        let why = "Connected, but no indexer is approved for movies and shows. Add MOVIE_INDEXERS.";
+        return ("off", why.into());
+    }
+    let mine: Vec<_> = indexers
+        .iter()
+        .filter(|i| approved.contains(&i.id))
+        .collect();
+    let fine = mine
+        .iter()
+        .filter(|i| i.enabled && i.paused.is_none())
+        .count();
+    match (fine, mine.len()) {
+        (_, 0) => (
+            "bad",
+            "None of the indexers in MOVIE_INDEXERS exists in Prowlarr any more.".into(),
+        ),
+        (0, n) => (
+            "bad",
+            format!("Connected, but none of your {n} indexers answers. Open Prowlarr to see why."),
+        ),
+        (a, n) if a == n => (
+            "ok",
+            format!("Connected. All {n} of your indexers are ready."),
+        ),
+        (a, n) => (
+            "ok",
+            format!("Connected. {a} of your {n} indexers are ready, the rest are failing or off."),
+        ),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Test {

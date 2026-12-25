@@ -5,7 +5,7 @@ import sqlite3
 import time
 
 import house
-from house import account, airlock, cache, deleted, edits, expire, heard, household, mine, movie, opened, other, place, play, refused, release, searches, submits, views
+from house import account, airlock, cache, deleted, edits, expire, heard, household, mine, movie, opened, other, place, play, refused, searches, submits, views
 from playwright.sync_api import sync_playwright
 
 sharp = movie(1, "Sharp Film", ("1080p.WEB", 6, 900), ("2160p.WEB.DV", 16, 800), ("2160p.WEB.HDR", 15, 40), ("720p.WEB", 3, 50))
@@ -18,14 +18,11 @@ restless = movie(6, "Restless Film", ("1080p.A", 6, 900), ("1080p.B", 6, 90), ("
 watched = movie(7, "Watched Film", ("1080p.A", 6, 90), ("1080p.B", 6, 9))
 lonely = movie(8, "Lonely Film", ("1080p.WEB", 6, 90))
 many = [movie(20 + n, "Crowd %s Film" % "ABCDEF"[n], ("1080p.WEB", 6, 90))[0] for n in range(6)]
-season = release("Our Show", "S01.1080p.WEB", 4, 50, ["Our.Show.S01E%02d.1080p.mkv" % n for n in range(1, 5)])
+season = house.show(77, "Our Show", 1)[0]
 
 
 # TorBox lists this one as cached and then turns it down.
 refused.add(stuck[1])
-house.SHOWS[77] = dict(id=77, name="Our Show", original_name="Our Show", first_air_date="2019-03-01", origin_country=["US"], external_ids={},
-                       next_episode_to_air=None, number_of_seasons=1, seasons=[dict(season_number=1, episode_count=4, air_date="2019-03-01")])
-house.SHOWS[77]["season/1"] = dict(air_date="2019-03-01", episodes=[dict(episode_number=e, runtime=45, air_date="2020-01-01") for e in range(1, 5)])
 
 with household(REQUEST_WATCHED_SECONDS=2, REQUEST_LOST_SECONDS=2, REQUEST_TORBOX_DOWNLOADS="false") as home, sync_playwright() as pw:
     api, ask, shelf, file_of, until, data, base = home.api, home.ask, home.shelf, home.file_of, home.until, home.data, home.base

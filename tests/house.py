@@ -27,6 +27,8 @@ account, cache, swarms, releases = {}, {}, {}, []
 views, names, sessions = {}, {}, []
 airlock, room = {"answer": None}, {"full": False}
 MOVIES, SHOWS = {}, {}
+# "torbox" or "jellyfin": the service answers nothing useful until it is taken out again.
+down = set()
 # One phone asks for everything here. The other belongs to someone else in the house.
 mine, other = Phone("mine"), Phone("other")
 place = {}
@@ -51,6 +53,19 @@ def release(title, tag, size, seeders, names=None, cached=True, inside=None, see
 def movie(number, title, *tags, **facts):
     MOVIES[number] = dict(id=number, title=title, release_date="2024-02-01", runtime=100, overview="A film.", vote_count=90, vote_average=7.1, **facts)
     return [release(title + " 2024", *t) if isinstance(t, tuple) else release(title + " 2024", **t) for t in tags]
+
+
+def show(number, title, seasons, airing=None, episodes=4):
+    """A series with whole seasons, one of which may still be on the air."""
+    SHOWS[number] = dict(id=number, name=title, original_name=title, first_air_date="2019-03-01", origin_country=["US"], external_ids={},
+                         next_episode_to_air=dict(season_number=airing) if airing else None, number_of_seasons=seasons,
+                         seasons=[dict(season_number=n, episode_count=episodes, air_date="20%d-03-01" % (18 + n)) for n in range(1, seasons + 1)])
+    for n in range(1, seasons + 1):
+        last = day(20) if n == airing else "2020-01-01"
+        SHOWS[number]["season/%d" % n] = dict(air_date="20%d-03-01" % (18 + n), episodes=[
+            dict(episode_number=e, runtime=45, air_date=last if e == episodes else "2020-01-01") for e in range(1, episodes + 1)])
+    return [release(title, "S%02d.1080p.WEB" % n, 4, 50, ["%s.S%02dE%02d.1080p.mkv" % (title.replace(" ", "."), n, e) for e in range(1, episodes + 1)])
+            for n in range(1, seasons + 1)]
 
 
 def dated(*days):
@@ -87,6 +102,10 @@ class Fake(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         path = url.path
+        if "torbox" in down and path.startswith("/v1/api/"):
+            return self.reply({}, 503)
+        if "jellyfin" in down and re.match(r"/(Library|Items|Users|Sessions|Videos)\b", path):
+            return self.reply({}, 503)
         # A download link works only while TorBox has the file.
         if path.startswith("/dld/") and not account.get(int(path.split("/")[2]), {}).get("download_present"):
             return self.reply({}, 404)
@@ -117,13 +136,13 @@ class Fake(BaseHTTPRequestHandler):
                                for t, x, s, p in releases if re.split(r"\W+", t.lower())[:len(words)] == words])
         # Jellyfin
         if path == "/Library/VirtualFolders":
-            return self.reply([])
+            return self.reply([dict(Name=k, CollectionType=k, Locations=[str(place[v])]) for k, v in (("movies", "movies"), ("tvshows", "shows"))])
         if path == "/Users":
             return self.reply([dict(Id="u1", Name="One")])
         if path == "/Sessions":
             return self.reply(sessions)
         if path == "/Items" and "ids" in q:
-            return self.reply(dict(Items=[dict(names.get(i, {}), Id=i, Type="Movie", UserData=views.get(i, dict(Played=False))) for i in q["ids"].split(",")]))
+            return self.reply(dict(Items=[dict(dict(Type="Movie"), **names.get(i, {}), Id=i, UserData=views.get(i, dict(Played=False))) for i in q["ids"].split(",")]))
         if path == "/Items" and "SearchTerm" in q or q.get("IncludeItemTypes") == "Movie,Series":
             return self.reply(dict(Items=[], TotalRecordCount=0))
         if path == "/Items":
@@ -228,6 +247,10 @@ def expire(which, uncache=False):
     if uncache:
         cache.pop(which, None)
     return n
+
+
+def file_of_season(number, season):
+    return [f for f in place["shows"].rglob("*.strm") if f.stem.startswith(SHOWS[number]["name"]) and "S%02dE" % season in f.stem]
 
 
 def play(strm):

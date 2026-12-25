@@ -47,9 +47,9 @@
   }=$props();
   const kept=untrack(()=>returning?views[window.history.state?.at]:undefined);
   let tab=$state(kept?.tab??untrack(()=>start)), query=$state(kept?.query??''), showSearch=$state(kept?.showSearch??untrack(()=>lookingFor)), focused=$state.raw<Item|undefined>(kept?.focused as Item|undefined), input=$state<HTMLInputElement>();
-  let loading=$state(true), searching=$state(false), warning=$state(''), persisted=$state(true);
+  let loading=$state(true), searching=$state(false), warning=$state(''), listTrouble=$state('');
   let results=$state.raw<Item[]>([]), library=$state.raw<Item[]>([]), local=$state.raw<Item[]>([]);
-  let online=$state.raw<Record<string,Item[]>>({}), saved=$state<Record<string,Item>>({});
+  let online=$state.raw<Record<string,Item[]>>({}), saved=$state.raw<Record<string,Item>>({});
   let hasTmdb=$state(false), hasJelly=$state(false), more=$state(false), page=0, paging=$state(false);
   let jellyLinks=$state.raw(new Map<string,string>()), availabilityWarning=$state(false);
   let availabilityRequest:AbortController|undefined;
@@ -201,7 +201,7 @@
     else if(tab==='TV Shows')rows=[{name:'Waiting for the finale',note:'Request gets these once they’re finished.',items:finales,wide:true},{name:'Series in Jellyfin',items:library.filter(i=>i.kind==='tv'),wide:true},
       {name:'Series to explore',items:shows},{name:'A little mystery',items:shows.filter(i=>i.genreIds?.includes(9648)||i.genres?.includes('Mystery'))}];
     else if(tab==='Settings')rows=[];
-    else if(tab==='My list') rows=[{name:'Saved on this device',items:watchlist}];
+    else if(tab==='My list') rows=[{name:'On the list',note:'The same on every phone in the house.',items:watchlist}];
     else rows=[
       ...(tab==='Movies'?[{name:'Waiting until they’re out',note:'Request gets these as soon as there’s a good copy.',items:premieres,wide:true}]:[]),
       {name:'In Jellyfin',items:library.filter(i=>tab==='Home'||i.kind==='movie'),wide:true},
@@ -386,17 +386,53 @@
     document.getElementById('friday-title')?.focus({preventScroll:true});
   }
   let opening=0;
-  function toggle(i:Item){
-    const found=keys(i).find(k=>saved[k]);
-    if(found) {
-      for(const key of keys(i))delete saved[key];
-    }
-    else {
-      const {book,link,...data}=i;
-      saved[i.tmdb?i.kind+':tmdb:'+i.tmdb:i.id]=data;
-    }
-    try{localStorage.setItem(storageKey,JSON.stringify(saved))}catch{persisted=false}
+  // My list lives on the server, so it is the same on every phone in the house.
+  const listKey=(i:Item)=>i.tmdb?i.kind+':tmdb:'+i.tmdb:i.id;
+  async function putList(i:Item,save:boolean):Promise<number>{
+    const {id,kind,title,year,tmdb,imdb,overview,poster,backdrop,genreIds,genres,minutes,rating}=i;
+    try{
+      const r=await appFetch('/api/v1/my-list',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(12000),
+        body:JSON.stringify({save,title:{id,kind,title,year,tmdb,imdb,overview:overview?.slice(0,1500),poster,backdrop,genreIds,genres,minutes,rating}})});
+      return r.status;
+    }catch{return 0}
   }
+  async function toggle(i:Item){
+    const before=saved, own=keys(i), found=own.find(k=>saved[k]);
+    const {book,link,...card}=i;
+    saved=found?Object.fromEntries(Object.entries(saved).filter(([k])=>!own.includes(k))):{...saved,[listKey(i)]:card};
+    listTrouble='';listTurn++;
+    if(await putList(found?before[found]:card,!found)===204)return;
+    saved=before;
+    listTrouble='My list couldn’t be changed. Check the connection and try again.';
+  }
+  let listTurn=0;
+  async function loadList(){
+    const turn=listTurn;
+    try{
+      const r=await appFetch('/api/v1/my-list',{signal:AbortSignal.timeout(12000)});
+      if(!r.ok)throw new Error();
+      const rows:Item[]=await r.json();
+      // Someone saved or removed one in the meantime. What they see is newer than this answer.
+      if(turn!==listTurn)return;
+      saved=Object.fromEntries(rows.map(i=>[listKey(i),i] as const).reverse());
+    }catch{listTrouble='My list couldn’t be loaded. It’s still safe on the server.';return}
+    // What this browser saved by itself, before the list was shared, moves in once.
+    let old:Item[]=[];
+    try{old=Object.values(JSON.parse(localStorage.getItem(storageKey)||'{}')||{})}catch{/* Nothing readable was left behind. */}
+    for(const i of old){
+      if(keys(i).some(k=>saved[k]))continue;
+      const answer=await putList(i,true);
+      if(answer===204)saved={...saved,[listKey(i)]:i};
+      else if(answer!==400)return;
+    }
+    if(old.length)try{localStorage.removeItem(storageKey)}catch{/* It stays, and changes nothing. */}
+  }
+  onMount(()=>{
+    void loadList();
+    const seen=()=>{if(document.visibilityState==='visible')void loadList()};
+    document.addEventListener('visibilitychange',seen);
+    return ()=>document.removeEventListener('visibilitychange',seen);
+  });
   let trouble=$state(false);
   $effect(()=>{
     const q=query.trim();
@@ -416,7 +452,6 @@
     return ()=>{clearTimeout(timer);clearTimeout(timeout);ctrl.abort()};
   });
   onMount(()=>{
-    try{saved=JSON.parse(localStorage.getItem(storageKey)||'{}')||{}}catch{persisted=false}
     void load();
     void fetchBooks('trending').then(rows=>popular=rows).catch(()=>{}).finally(()=>inList('books'));
     // A slow source doesn't hold the banner up for long.
@@ -521,7 +556,7 @@
     503:'Check your movie sources, Jellyfin and streaming paths.'
   };
   // What Request itself put in Jellyfin, so it can also clear it out again.
-  type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale'|'premiere';id:number;title:string;last?:string|null;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null;quality?:string|null;kept?:boolean;lost?:{why:string|null}|null};
+  type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale'|'premiere';id:number;title:string;last?:string|null;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null;next?:{season:number;finished:boolean};quality?:string|null;kept?:boolean;lost?:{why:string|null}|null};
   let watching=$state.raw<Watching[]>([]), season=$state(1);
   const movieKey=(t:string)=>t.replace(/[^a-z0-9]/gi,'').toLowerCase();
   async function loadWatching(){
@@ -891,7 +926,7 @@
           <div class="fnsoon" role="status" aria-label="Loading"><i></i><i></i><i></i></div>
         {:else}
           <h1>{tab==='My list'?'My list':tab==='Home'?'Open late.':tab}</h1>
-          <p>{tab==='My list'?'Save movies and series on this browser.':loading?'Finding tonight’s picks…':'Connect TMDB or Jellyfin for movie and series discovery.'}</p>
+          <p>{tab==='My list'?'Save movies and shows for later. Everyone at home sees the same list.':loading?'Finding tonight’s picks…':'Connect TMDB or Jellyfin for movie and series discovery.'}</p>
           <button class="fnaction" onclick={goSearch}><Search size={18}/> Search titles</button>
         {/if}
       </div>
@@ -899,9 +934,9 @@
     </div>
   {/if}
   {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed,held)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false,kept:held}:w)}}/>{/if}
-  {#if !persisted||warning||availabilityWarning||problem}
+  {#if listTrouble||warning||availabilityWarning||problem}
     <div class="fninfo" role="status">
-      {#if !persisted}Browser storage unavailable. Changes may be lost.{/if}
+      {#if listTrouble}{listTrouble}{/if}
       {#if problem}Downloads are off. {problem}{/if}
       {#if warning}{warning} {/if}
       {#if availabilityWarning}Could not check all Jellyfin matches. {/if}

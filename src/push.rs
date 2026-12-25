@@ -163,6 +163,8 @@ pub(crate) enum To<'a> {
     /// Those that want everything, except this one, which already knows.
     Others(Option<&'a str>),
     Everyone,
+    /// Those that want everything, or everyone when nobody does. For what the whole house relies on.
+    Keepers,
     Only(&'a str),
 }
 type Device = (String, String, Vec<u8>, Vec<u8>, i64);
@@ -173,7 +175,7 @@ pub(crate) fn post(db: &SqlitePool, to: To<'_>, message: Value) {
     let id = match to {
         To::Asker(id) | To::Others(id) => id.map(str::to_owned),
         To::Only(id) => Some(id.to_owned()),
-        To::Everyone => None,
+        To::Everyone | To::Keepers => None,
     };
     let (asker, others, only) = (
         matches!(to, To::Asker(_)),
@@ -197,6 +199,10 @@ pub(crate) async fn send(db: &SqlitePool, to: To<'_>, mut message: Value) -> usi
         To::Asker(id) => ("everything=1 OR id=?", id),
         To::Others(id) => ("everything=1 AND id IS NOT ?", id),
         To::Everyone => ("?1 IS NULL", None),
+        To::Keepers => (
+            "?1 IS NULL AND (everything=1 OR NOT EXISTS(SELECT 1 FROM push_devices WHERE everything=1))",
+            None,
+        ),
         To::Only(id) => ("id=?", Some(id)),
     };
     let devices: Vec<Device> = sqlx::query_as(&format!(

@@ -28,9 +28,8 @@ nobody = movie(12, "Nobody Has It")
 cinema = movie(13, "Cinema Film", release_dates=dated((3, day(-5))))
 MOVIES[13]["release_date"] = day(-5)
 late = movie(14, "Late Film", dict(tag="1080p.WEB", size=6, seeders=60, **soon))
-house.SHOWS[77] = dict(id=77, name="Our Show", original_name="Our Show", first_air_date="2019-03-01", origin_country=["US"], external_ids={},
-                       next_episode_to_air=None, number_of_seasons=1, seasons=[dict(season_number=1, episode_count=4, air_date="2019-03-01")])
-house.SHOWS[77]["season/1"] = dict(air_date="2019-03-01", episodes=[dict(episode_number=e, runtime=45, air_date="2020-01-01") for e in range(1, 5)])
+house.show(77, "Our Show", 1)
+house.cache.pop(house.releases.pop()[1])
 parts = ["Our.Show.S01E%02d.1080p.mkv" % n for n in range(1, 5)]
 half = release("Our Show", "S01.1080p.HALF", 4, 500, parts[:2], cached=False)
 whole = release("Our Show", "S01.1080p.WHOLE", 4, 50, parts, cached=False)
