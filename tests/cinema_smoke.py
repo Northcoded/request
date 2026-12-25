@@ -311,7 +311,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert all(t in said for t in ("Smash hit", "$806.9K", "$50M")), said
         assert "up" in money.get_attribute("class").split()
         ui.locator(".people .fntile").filter(has_text="Some Editor").get_by_text("Editing").wait_for()
-        run = ui.get_by_label("In this series")
+        run = ui.get_by_label("The whole saga")
         run.get_by_text("You’re here").wait_for()
         run.get_by_text("Saturday special").first.wait_for()
         ui.locator(".people .fntile").first.click()

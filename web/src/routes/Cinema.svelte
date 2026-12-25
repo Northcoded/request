@@ -1014,7 +1014,7 @@
       {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
-  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {review} open={detail}/>{/if}
+  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {review} {couch} open={detail}/>{/if}
   {#each shelves as row}
     <div class="fnrow" class:turning={turning&&!focused&&!query.trim()}>
       <div class="fnheading">

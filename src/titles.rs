@@ -577,6 +577,51 @@ pub async fn collection(Path(id): Path<u64>, Newest(newest): Newest) -> Result<A
     })
     .await
 }
+/// Fills in the posters MDBList left out, with TMDB's. The page they come from is kept, so opening
+/// one of these later takes no time.
+async fn with_posters(titles: &mut Value) {
+    let mut open: Vec<(usize, String, u64)> = list(titles)
+        .enumerate()
+        .filter(|(_, t)| t["poster"].is_null())
+        .filter_map(|(n, t)| Some((n, text(&t["kind"], 9)?, t["tmdb"].as_str()?.parse().ok()?)))
+        .take(60)
+        .collect();
+    let mut asked = tokio::task::JoinSet::new();
+    loop {
+        while asked.len() < 8
+            && let Some((n, kind, id)) = open.pop()
+        {
+            asked.spawn(async move { (n, card(&kind, id).await) });
+        }
+        let Some(done) = asked.join_next().await else {
+            break;
+        };
+        if let Ok((n, card)) = done {
+            for part in ["poster", "backdrop"] {
+                titles[n][part] = card[part].clone();
+            }
+        }
+    }
+}
+/// The rest of a title's family: the worlds it belongs to, its spin-offs, sequels and originals.
+pub async fn saga(Path(imdb): Path<String>, Newest(newest): Newest) -> Result<Answer, StatusCode> {
+    if !is_imdb(&imdb) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut answer = crate::mdblist::about(&imdb, newest).await?;
+    let mut found = answer.value["family"].take();
+    with_posters(&mut found["kin"]).await;
+    for world in found["worlds"].as_array_mut().into_iter().flatten() {
+        with_posters(&mut world["titles"]).await;
+    }
+    answer.value = found;
+    Ok(answer)
+}
+pub async fn world(Path(id): Path<u64>, Newest(newest): Newest) -> Result<Answer, StatusCode> {
+    let mut answer = crate::mdblist::world(id, newest).await?;
+    with_posters(&mut answer.value).await;
+    Ok(answer)
+}
 /// One season's episodes, with a picture each.
 pub async fn episodes(
     Path((id, season)): Path<(u64, u32)>,

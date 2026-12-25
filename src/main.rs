@@ -110,6 +110,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/cinema/person/{id}", get(titles::person))
         .route("/api/v1/cinema/ratings/{imdb}", get(titles::ratings))
         .route("/api/v1/cinema/ages/{kind}", get(mdblist::ages))
+        .route("/api/v1/cinema/saga/{imdb}", get(titles::saga))
+        .route("/api/v1/cinema/world/{id}", get(titles::world))
         .route("/api/v1/cinema/lettering/{kind}/{id}", get(lettering::find))
         .route(
             "/api/v1/cinema/lettering/{kind}/{id}/picture",

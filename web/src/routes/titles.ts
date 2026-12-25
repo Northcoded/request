@@ -22,6 +22,8 @@ export type Age = {age:number;from:'csm'|'imdb'|'ai'|'mdblist';pick:boolean;othe
 /** What MDBList knows about a movie's days at home. */
 export type Coming = {on:string|null;via:string|null;disc:{on:string;uhd:boolean;vision:boolean}|null};
 export type Scores = {imdb:number|null;imdb_votes:number|null;critics:number|null;metacritic:number|null;letterboxd?:number|null;awards:string|null;box_office?:string|null;age?:Age|null;home?:Coming|null};
+/** The worlds a title belongs to, and what it came from or led to. `count` is how many a world has in all. */
+export type Saga = {worlds:{name:string;list:number|null;count:number;titles:Card[]}[]|null;kin:(Card&{tag?:string})[]|null};
 /** A shelf the server filled. `tag` takes the place of the line under a title. */
 export type Filled = {name:string;note:string;items:(Card&{tag?:string;age?:number})[]};
 export type Review = {stars:number|null;text:string;critic:string|null;paper:string;url:string};
@@ -91,6 +93,8 @@ export const scoresAt=(imdb:string):At<Scores>=>'cinema/ratings/'+imdb;
 export const awardsAt=(imdb:string):At<Honour[]>=>'cinema/awards/'+imdb;
 export const reviewAt=(i:Named):At<Review|null>=>'cinema/review/'+i.kind+'/'+i.tmdb;
 export const collectionAt=(id:number):At<{name:string|null;titles:Card[]}>=>'cinema/collection/'+id;
+export const sagaAt=(imdb:string):At<Saga>=>'cinema/saga/'+imdb;
+export const universeAt=(list:number):At<Card[]>=>'cinema/world/'+list;
 export const episodesAt=(tmdb:string,season:number):At<Episode[]>=>'cinema/episodes/'+tmdb+'/'+season;
 export const personAt=(id:number):At<Person>=>'cinema/person/'+id;
 export const discoverAt=<T,>(shelf:string):At<T[]>=>'cinema/discover/'+shelf;

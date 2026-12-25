@@ -163,6 +163,109 @@ fn home(data: &Value) -> Value {
     json!({"on":on,"via":text(&digital["detail"],40),"disc":pressed})
 }
 
+/// MDBList points at TMDB's posters in several sizes. Only the file's name counts.
+fn poster(v: &Value) -> Option<String> {
+    let name = v.as_str()?.rsplit('/').next()?;
+    let stem = name.strip_suffix(".jpg")?;
+    ((1..=60).contains(&stem.len()) && stem.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| format!("https://image.tmdb.org/t/p/w500/{name}"))
+}
+/// A title out of one of MDBList's lists, as a card. The number beside it is MDBList's own, so
+/// only one that is marked as TMDB's will do.
+fn member(v: &Value) -> Option<Value> {
+    let number = [
+        &v["ids"]["tmdb"],
+        &v["ids"]["tmdbid"],
+        &v["tmdb_id"],
+        &v["tmdbid"],
+    ]
+    .into_iter()
+    .find_map(|n| n.as_u64().or_else(|| n.as_str()?.parse().ok()))
+    .filter(|n| *n > 0)?;
+    let kind = [&v["mediatype"], &v["media_type"], &v["type"]]
+        .into_iter()
+        .find_map(Value::as_str)?;
+    let kind = match kind {
+        "movie" => "movie",
+        "show" | "tv" | "series" => "tv",
+        _ => return None,
+    };
+    let title = text(&v["title"], 160).or_else(|| text(&v["name"], 160))?;
+    let year = [&v["release_year"], &v["year"]]
+        .into_iter()
+        .find_map(Value::as_u64)
+        .or_else(|| v["released"].as_str()?.get(..4)?.parse().ok());
+    Some(
+        json!({"id":format!("tmdb:{kind}:{number}"),"kind":kind,"tmdb":number.to_string(),
+        "title":title,"year":year,"poster":poster(&v["poster"])}),
+    )
+}
+/// The worlds a title belongs to, and what it came from or led to.
+fn family(data: &Value) -> Value {
+    let worlds: Vec<_> = list(&data["franchises"])
+        // TMDB's film series has a shelf of its own already.
+        .filter(|f| f["kind"] != "collection")
+        .filter_map(|f| {
+            let titles: Vec<_> = list(&f["items"]).filter_map(member).collect();
+            let count = f["released_count"].as_u64().unwrap_or(0)
+                + f["upcoming_count"].as_u64().unwrap_or(0);
+            let name = text(&f["name"], 80).filter(|_| titles.len() > 1)?;
+            Some(json!({"name":name,"list":f["list_id"].as_u64(),"count":count,"titles":titles}))
+        })
+        .take(3)
+        .collect();
+    let kin: Vec<_> = list(&data["related"])
+        .filter_map(|r| {
+            let mut card = member(r)?;
+            let word = match r["relation"].as_str()? {
+                "parent" => "The original",
+                "based_on" => "Based on this",
+                "prequel" => "Prequel",
+                "sequel" => "Sequel",
+                "spinoff" => "Spin-off",
+                "adaptation" => "Adaptation",
+                "side_story" => "Side story",
+                "alternative" => "Another version",
+                _ => return None,
+            };
+            card["tag"] = match card["year"].as_u64() {
+                Some(year) => json!(format!("{word} · {year}")),
+                None => json!(word),
+            };
+            Some(card)
+        })
+        .take(20)
+        .collect();
+    json!({"worlds":worlds,"kin":kin})
+}
+/// Every title of one world, in the order they came out.
+pub(crate) async fn world(id: u64, newest: bool) -> Result<Answer, StatusCode> {
+    token()?;
+    tell(&format!("world/{id}"), newest, move || async move {
+        let path = format!("lists/{id}/items");
+        let more = [
+            ("append_to_response", "poster"),
+            ("limit", "200"),
+            ("sort", "released"),
+            ("order", "asc"),
+        ];
+        let data = match ask(&path, &more, None).await {
+            Err(StatusCode::BAD_REQUEST) => ask(&path, &more[..2], None).await,
+            other => other,
+        }?
+        .ok_or(StatusCode::NOT_FOUND)?;
+        let mut titles: Vec<_> = [&data, &data["movies"], &data["shows"]]
+            .into_iter()
+            .flat_map(list)
+            .filter_map(member)
+            .collect();
+        // Movies and shows come apart. Those without a year aren't out yet.
+        titles.sort_by_key(|t| t["year"].as_u64().unwrap_or(9999));
+        Ok((json!(titles), Span::within(6 * DAY, WEEK)))
+    })
+    .await
+}
+
 /// Everything MDBList says about one title.
 pub(crate) async fn about(imdb: &str, newest: bool) -> Result<Answer, StatusCode> {
     token()?;
@@ -181,7 +284,7 @@ pub(crate) async fn about(imdb: &str, newest: bool) -> Result<Answer, StatusCode
         let settled = text(&data["released"], 10)
             .and_then(|d| days(&d))
             .is_some_and(|d| since(d) > 365);
-        let found = json!({"scores":scores(&data),"age":age(&data),"home":home(&data)});
+        let found = json!({"scores":scores(&data),"age":age(&data),"home":home(&data),"family":family(&data)});
         Ok((found, Span::within(if settled { WEEK } else { DAY }, WEEK)))
     })
     .await
@@ -389,6 +492,34 @@ mod tests {
         ] {
             assert!(age(&none).is_null());
         }
+    }
+    #[test]
+    fn a_title_finds_its_family() {
+        let film = |n: u64, title: &str, year: u64| {
+            json!({"id":n+900,"title":title,"type":"movie","year":year,"ids":{"tmdb":n,"imdb":"tt1"},
+                "poster":"https://image.tmdb.org/t/p/original/abc1.jpg"})
+        };
+        let show = json!({"title":"A Show","mediatype":"show","release_year":2021,"ids":{"tmdb":"77"},"poster":"https://evil.example/../x.png",
+            "relation":"spinoff","relation_label":"Spin-off"});
+        let data = json!({"franchises":[
+            {"name":"The Films","kind":"collection","list_id":1,"items":[film(1,"A",2001),film(2,"B",2003)]},
+            {"name":"The Universe","kind":"universe","list_id":9,"released_count":30,"upcoming_count":2,"items":[film(1,"A",2001),show,{"title":"No number","type":"movie"}]},
+            {"name":"Alone","kind":"universe","list_id":10,"items":[film(1,"A",2001)]}],
+            "related":[show,{"title":"C","type":"movie","ids":{"tmdb":3},"relation":"cousin"}]});
+        let found = family(&data);
+        assert_eq!(found["worlds"].as_array().map(Vec::len), Some(1));
+        let world = &found["worlds"][0];
+        assert_eq!((&world["list"], &world["count"]), (&json!(9), &json!(32)));
+        assert_eq!(
+            world["titles"][0],
+            json!({"id":"tmdb:movie:1","kind":"movie","tmdb":"1","title":"A","year":2001,
+            "poster":"https://image.tmdb.org/t/p/w500/abc1.jpg"})
+        );
+        assert_eq!(
+            found["kin"],
+            json!([{"id":"tmdb:tv:77","kind":"tv","tmdb":"77","title":"A Show","year":2021,"poster":null,"tag":"Spin-off · 2021"}])
+        );
+        assert_eq!(family(&Value::Null), json!({"worlds":[],"kin":[]}));
     }
     #[test]
     fn a_film_comes_home() {

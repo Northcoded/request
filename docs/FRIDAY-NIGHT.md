@@ -111,6 +111,7 @@ A title's page is built from one TMDB answer and one OMDb answer, plus the film 
 - Ratings, awards and box office share one dark, see-through box beside the story.
 - **Box office** is one stamp with the verdict, earnings and cost. Cinemas keep roughly half of each ticket, so green starts at twice the budget (Hit) and five times is a Smash hit. Red is Fell short below twice, and Flop below the budget itself. In its first 60 days a film that isn't a hit yet says In theatres instead. Neither figure includes marketing, streaming or discs.
 - **The cast** comes first below the banner, with TMDB's portraits, followed by the people who made it. Choose someone to see what they are known for.
+- **The whole saga** is one shelf whose names are tabs: the film series from TMDB, the worlds a title belongs to such as a shared universe, and a family tree with its originals, sequels, prequels and spin-offs, shows included. Worlds and the family tree come from MDBList and need its key. A world opens around the title on screen and then fills in completely.
 - **The trailer** loads from YouTube only after someone presses Trailer.
 - **Crew, money and awards** are left out when the source has none.
 - **Ratings** name their source and keep its own scale: IMDb out of 10, Letterboxd out of 5, the others out of 100. Up to four fit in one row on a phone. TMDB's score appears only when the others have none. The source marks come from the Simple Icons package and belong to their owners.
