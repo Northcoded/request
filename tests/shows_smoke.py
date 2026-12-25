@@ -301,7 +301,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         page.route("**/api/v1/cinema/discover/**", lambda r: r.fulfill(json=[dict(
             id="tmdb:tv:77", tmdb="77", kind="tv", title="Our Show", year=2019)] if "series" in r.request.url else []))
         page.goto(base, wait_until="domcontentloaded")
-        ui = page.locator(".fn")
+        ui = page.locator(".fn:not(.desktop, dialog .fn)")
         ui.get_by_role("button", name="TV Shows", exact=True).first.click()
         ui.locator(".fntile").filter(has_text="Our Show").first.click()
         pick = ui.get_by_role("group", name="Season")

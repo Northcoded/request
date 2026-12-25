@@ -1,6 +1,7 @@
 <script lang="ts">
   import { appFetch } from "./session";
   import {
+    ArrowLeft,
     AudioLines, Library, Download, Bookmark,
     Compass,
     Headphones,
@@ -66,7 +67,15 @@
     bookQuery as parseBook,
     rankBooks, workKey, uniqueWorks,
   } from "./recordings";
-  import { awayAddress, readAddress } from "./address";
+  import { awayAddress, readAddress, titleAddress } from "./address";
+  import { colourOf, plain, type Colour } from "./colour";
+  import { Known } from "./book.svelte";
+  import Banner from "./Banner.svelte";
+  import Stamp from "./Stamp.svelte";
+  import BookSide from "./BookSide.svelte";
+  import Blurb from "./Blurb.svelte";
+  import TitleBill from "./TitleBill.svelte";
+  import TitleReview from "./TitleReview.svelte";
   import Discovery from "./Discovery.svelte";
   import { onMount, untrack } from "svelte";
   import "../app.css";
@@ -1818,11 +1827,50 @@
         ? (bytes / 1024).toFixed(1) + " KiB"
         : (bytes / 1048576).toFixed(1) + " MiB";
   }
-  // Behind an open book lies its own cover, out of focus.
-  const previewCover = $derived.by(() => {
+  // The page takes its colour from the cover, as a film's does from its picture.
+  let bookColour = $state.raw<Colour>(plain);
+  $effect(() => {
     const src = preview && bookCover(preview);
-    return src ? `url("${encodeURI(src).replace(/"/g, "%22")}")` : "none";
+    bookColour = plain;
+    if (!src) return;
+    let current = true;
+    const img = new Image();
+    img.onload = () => {
+      if (!current) return;
+      try {
+        const c = document.createElement("canvas"); c.width = 32; c.height = 48;
+        const x = c.getContext("2d");
+        x?.drawImage(img, 0, 0, 32, 48);
+        if (x) bookColour = colourOf(x.getImageData(0, 0, 32, 48).data);
+      } catch {/* A cover that can't be read keeps the plain colour. */}
+    };
+    img.src = src;
+    return () => {current = false};
   });
+  // The other pages borrow the same colours, from whichever cover they show.
+  const moods = $state<Record<string, Colour>>({});
+  function mood(src?: string) {
+    const c = (src && moods[src]) || {l: .76, s: .15, h: 42};
+    if (src && typeof Image !== "undefined" && !asked.has(src)) {
+      asked.add(src);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const c = document.createElement("canvas"); c.width = 32; c.height = 48;
+          const x = c.getContext("2d");
+          x?.drawImage(img, 0, 0, 32, 48);
+          if (x) moods[src] = colourOf(x.getImageData(0, 0, 32, 48).data);
+        } catch {/* The house colour stays. */}
+      };
+      img.src = src;
+    }
+    return `--l:${c.l};--s:${c.s};--hue:${c.h}`;
+  }
+  const asked = new Set<string>();
+  const shelfArt = $derived([...library.map(i => bookCover(libraryBook(i))), ...selections.map(p => p[5])].filter((x): x is string => !!x));
+  const featured = new Known(() => !cinema && selected === "Home" ? {title: spotlight[0], author: spotlight[1]} : undefined);
+  const known = new Known(() => preview ? {title: preview.title, author: preview.author_name[0] ?? "", work: preview.key,
+    readers: preview.ratings_average && preview.ratings_count ? {value: Math.round(preview.ratings_average * 10) / 10, count: preview.ratings_count} : null} : undefined);
   function bookClosed() {
     if (bookOnTop) window.history.back();
     // Keep the page while it folds away.
@@ -2111,75 +2159,60 @@
 <main style:display={cinema?"none":undefined}>
   {#if selected !== "Downloads"}{@render warning()}{/if}
   {#if selected==="Settings"}
-    <section class="settings-head">
-      <div>
-        <h1>Settings</h1>
-        <small>
-          {#if focused}Search preferences apply to this browser.{:else}Search
-            preferences apply to this browser. Server credentials stay in your
-            stack.{/if}
-        </small>
-      </div>
-      <button class="primary" onclick={loadSettings} disabled={settingsLoading}>
-        Refresh status
-      </button>
-    </section>
+    <div class="fn lit desktop" style={mood()}>
+      <Banner name="Settings" art={shelfArt} facts={["Search", "This device", "Backups", "Sources"]}>
+        <p class="fnline">The audiobook side.</p>
+        <p>{#if focused}Search preferences apply to this browser.{:else}Search preferences apply to this browser. Server credentials stay in your stack.{/if}</p>
+        <div class="fnactions">
+          <button class="fnaction" onclick={loadSettings} disabled={settingsLoading}><RefreshCw size={16}/>Refresh status</button>
+          <button class="fnoutline" onclick={() => visit("Settings")}>Movie and TV settings</button>
+        </div>
+      </Banner>
+    </div>
   {/if}
   <Device shown={selected==="Settings"} />
   {#if selected === "Home"}
     {#if shelfName!=="author"}
     <section class="hero" aria-label="Featured classics">
-      <div class="display-book">
-        {@render jacket(spotlight[0], spotlight[5], true)}
-      </div>
-      <div class="story">
-        <div class="eyebrow"><Headphones size={16} /> Featured classic</div>
-        <h1 class:long={spotlight[0].length > 12}>{spotlight[0]}</h1>
-        <strong>
-          {spotlight[1]} <span>•</span>
-          {spotlight[4]} <span>•</span>
-          {spotlight[3]}
-        </strong>
+      <div class="fn lit desktop" style={mood(spotlight[5])}>
+      <Banner name={spotlight[0]} cover={spotlight[5]} facts={featured.facts(spotlight[1], Number(spotlight[3]) || undefined).concat(featured.sound ? [] : [spotlight[4]])}>
+        {#snippet side()}<BookSide known={featured} open={(film) => location.assign(titleAddress(film.kind, film.tmdb ?? "", film.title))}/>{/snippet}
+        <p class="fnline">“{excerpts[spotlight[0]]}”</p>
         <p>{spotlight[2]}</p>
-        <div class="actions">
+        <div class="fnactions">
           {#if featuredUrl}
-            <a class="primary" href={featuredUrl} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
+            <a class="fnaction" href={featuredUrl} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
           {:else if featuredJob}
-            <button class="primary" onclick={() => navigate("Downloads")}>
+            <button class="fnaction" onclick={() => navigate("Downloads")}>
               {featuredJob.state === "completed" ? "View download" : "View progress"}
             </button>
           {:else if queue?.enabled && (canSoul || canBay)}
-            <button class="primary" disabled={busy || !featuredMatch || featuredMatch.state === "checking"}
+            <button class="fnaction" disabled={busy || !featuredMatch || featuredMatch.state === "checking"}
               onclick={() => downloadBook(featuredBook)}>
               <Download size={18} />{resolving===featuredBook.title ? "Finding recording…" : !featuredMatch || featuredMatch.state === "checking" ? "Checking library…" : "Download"}
             </button>
           {:else}
-            <button class="primary" onclick={() => find(spotlight[0], "audio")}>
+            <button class="fnaction" onclick={() => find(spotlight[0], "audio")}>
               <Headphones size={18} />Find recordings
             </button>
           {/if}
-          <button class="soft" onclick={() => openPreview(featuredBook)}>Book details</button>
-          <button class="bookmark" aria-pressed={isSaved(featuredBook)}
+          <button class="fnoutline" onclick={() => openPreview(featuredBook)}>Book details</button>
+          <button class="fnoutline bookmark" aria-pressed={isSaved(featuredBook)}
             aria-label="Save for later" title="Save for later" disabled={saving || !queue} onclick={() => toggleBookmark(featuredBook)}>
             <Bookmark size={18}/>
           </button>
+          <div class="slider">
+            <button aria-label="Previous spotlight" onclick={() => slide(-1)}><ChevronLeft size={18} /></button>
+            <span>{feature + 1} / {picks.length}</span>
+            <button aria-label="Next spotlight" onclick={() => slide(1)}><ChevronRight size={18} /></button>
+          </div>
         </div>
         {#if canBay && queue?.enabled && !featuredJob && !featuredUrl}
-          <small>Only download authorized recordings. Torrents can also share files.</small>
+          <p class="fine">Only download authorized recordings. Torrents can also share files.</p>
         {/if}
-        {#if saveError}<small role="alert">{saveError}</small>{/if}
-        {#if featuredMatch?.state === "Library check unavailable"}<small>Library check unavailable</small>{/if}
-      </div>
-      <aside class="excerpt"><div class="eyebrow">Opening lines</div>“{excerpts[spotlight[0]]}”</aside>
-      <div class="slider">
-        <button aria-label="Previous spotlight" onclick={() => slide(-1)}>
-          <ChevronLeft size={18} />
-        </button>
-        <span>{feature + 1} / {picks.length}</span>
-        <button aria-label="Next spotlight" onclick={() => slide(1)}>
-          <ChevronRight size={18} />
-        </button>
-
+        {#if saveError}<p class="fine" role="alert">{saveError}</p>{/if}
+        {#if featuredMatch?.state === "Library check unavailable"}<p class="fine">Library check unavailable</p>{/if}
+      </Banner>
       </div>
     </section>
     {#if listening.length}
@@ -2339,30 +2372,44 @@
         {refresh}
       />{/if}
   {:else if selected === "Library"}
-    <div class="line">
-      <h1>Library</h1>
-      {#if queue?.enabled}<button class="soft" disabled={syncing} onclick={() => refreshCollection(true)}>
-        <RefreshCw size={16}/>{syncing ? "Syncing…" : "Refresh"}
-      </button>{/if}
+    {@const now = listening[0] ?? library.find(i => !i.finished) ?? library[0]}
+    {@const hours = Math.round(library.reduce((n, i) => n + i.seconds, 0) / 3600)}
+    <div class="fn lit desktop" style={mood(now && bookCover(libraryBook(now)))}>
+      <Banner name="Library" cover={now && bookCover(libraryBook(now))} art={shelfArt} busy={syncing}
+        facts={[library.length + (library.length === 1 ? " audiobook" : " audiobooks"), new Set(library.map(i => i.author)).size + (new Set(library.map(i => i.author)).size === 1 ? " author" : " authors"),
+          library.filter(i => i.finished).length + " finished", collection ? "Synced " + new Date(collection.synced * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) : ""]}
+        marks={library.length ? [{value: String(library.length), name: library.length === 1 ? "Audiobook" : "Audiobooks"}, ...(hours ? [{value: String(hours), name: hours === 1 ? "Hour" : "Hours"}] : [])] : []}>
+        {#snippet stamp()}{#if now}
+          <Stamp name="Up next" label={now.title} word={now.progress && !now.finished ? Math.round(now.progress * 100) + "% in" : now.finished ? "Finished" : "Up next"} mood="open"/>
+        {/if}{/snippet}
+        {#if now}
+          <p class="fnline">{now.progress && !now.finished ? "Pick up where you left off." : now.finished ? "Hear it again." : "Ready when you are."}</p>
+          <p><strong>{now.title}</strong> by {now.author}{now.reader ? ", read by " + now.reader : ""}.</p>
+        {:else}<p class="fnline">{syncing ? "Opening your library…" : "Your library is ready for its first audiobook."}</p>{/if}
+        {#if collection && !collection.progress_available}<p>Listening progress unavailable.</p>{/if}
+        {#if syncIssue}<p role="status">{syncIssue}</p>{/if}
+        <div class="fnactions">
+          {#if now}<a class="fnaction" href={now.url} target="_blank" rel="noreferrer">{now.finished ? "Listen again" : now.progress ? "Keep listening" : "Start listening"} ↗</a>
+          {:else}<button class="fnaction" onclick={()=>navigate("Browse")}>Find a book</button>{/if}
+          {#if queue?.enabled}<button class="fnoutline" disabled={syncing} onclick={() => refreshCollection(true)}>
+            <RefreshCw size={16}/>{syncing ? "Syncing…" : "Refresh"}
+          </button>{/if}
+        </div>
+      </Banner>
     </div>
-    {#if syncIssue}<p role="status">{syncIssue}</p>{/if}
-    {#if collection}
-      <small>{library.length} audiobooks · Synced {new Date(collection.synced * 1000).toLocaleString()}
-        · {collection.progress_available ? "Progress from the connected Audiobookshelf account" : "Listening progress unavailable"}</small>
+    {#if collection && library.length}
+      <div class="line"><h2>On your shelves</h2>
       <input type="search" class="library-filter" aria-label="Filter library" placeholder="Filter by book, series, author or narrator"
-        bind:value={libraryQuery} oninput={() => displayLimit = 48}/>
+        bind:value={libraryQuery} oninput={() => displayLimit = 48}/></div>
       {#if matching.length}
         {@render collectionShelf(matching.slice(0,displayLimit),true)}
         {#if matching.length > displayLimit}
           <button class="soft" onclick={() => displayLimit += 48}>Show more books</button>
         {/if}
-      {:else if library.length}
+      {:else}
         <p>No books match “{libraryQuery}”.</p>
         <button class="soft" onclick={()=>libraryQuery=""}>Clear filter</button>
-      {:else}<p>Your library is ready for its first audiobook.</p>
-        <button class="soft" onclick={()=>navigate("Browse")}>Find a book</button>
       {/if}
-    {:else if syncing}{@render loadingStatus("Opening your library…")}
     {/if}
     {#if imported.length}
       <div class="line">
@@ -2687,19 +2734,25 @@
       {/if}
     {/if}
   {:else if selected === "Downloads"}
-    <div class="line">
-      <h1>Downloads</h1>
-      <div class="sync">
-        {#if lastSync}<small>Last updated {lastSync}</small>{/if}
-        <button
-          onclick={refresh}
-          class:healthy={live && !queueError && activityReady}
-        >
-          <RefreshCw size={16} />{live && !queueError && activityReady
-            ? "Live"
-            : "Refresh"}
-        </button>
-      </div>
+    {@const latest = activity.find(j => !terminal.includes(j.state)) ?? activity.find(j => j.state === "completed") ?? activity[0]}
+    {@const done = activity.filter(j => j.state === "completed").length}
+    <div class="fn lit desktop" style={mood(latest && jobCover(latest))}>
+      <Banner name="Downloads" cover={latest && jobCover(latest)} art={shelfArt}
+        facts={[active + " active", done + " finished", unsuccessful.length + " stopped", lastSync ? "Updated " + lastSync : ""]}
+        marks={activity.length ? [{value: String(done), name: "Finished"}, ...(active ? [{value: String(active), name: "On the way"}] : []), ...(unsuccessful.length ? [{value: String(unsuccessful.length), name: "Didn’t make it"}] : [])] : []}>
+        {#snippet stamp()}<Stamp name="Downloads" label="Right now" word={active ? "On the way" : activity.length ? "All done" : "All quiet"} mood={active ? "open" : activity.length ? "up" : "plain"}/>{/snippet}
+        {#if latest}
+          <p class="fnline">{latest.state === "completed" ? "Fresh off the press." : terminal.includes(latest.state) ? "Last one didn’t make it." : "Coming in now."}</p>
+          <p><strong>{friendlyTitle(latest.title)}</strong>{latest.book_author ? " by " + latest.book_author : ""} · {phase(latest)}</p>
+        {:else}<p class="fnline">Nothing on the way.</p><p>Books you request turn up here.</p>{/if}
+        <div class="fnactions">
+          {#if latest?.item_id}<a class="fnaction" href={"/api/v1/activity/" + latest.job_id + "/open"} target="_blank" rel="noreferrer">Start listening ↗</a>
+          {:else}<button class="fnaction" onclick={() => navigate("Browse")}>Find a book</button>{/if}
+          <button class="fnoutline refresh" onclick={refresh} class:healthy={live && !queueError && activityReady}>
+            <RefreshCw size={16} />{live && !queueError && activityReady ? "Live" : "Refresh"}
+          </button>
+        </div>
+      </Banner>
     </div>
     {@render warning()}
     {#if !queue}{#if !queueError}<p>
@@ -2729,6 +2782,7 @@
           <button disabled={busy} onclick={()=>dismissHistory(past)}>Clear history ({Math.min(1000,past.length)})</button>
         {/if}
       </div>
+      <div class="jobs">
       {#each visible as job (job.job_id)}
         <article class="job">
           <div class="thumb">{@render jobJacket(job)}</div>
@@ -2932,6 +2986,7 @@
               Browse catalog
             </button>{/if}
         </div>{/each}
+      </div>
       {#if more}<button
           class="soft"
           onclick={() => {
@@ -3199,7 +3254,6 @@
   class="bookpage"
   bind:this={dialog}
   aria-labelledby="title"
-  style:--cover={previewCover}
   onclose={bookClosed}
 >
   {#if preview}
@@ -3211,48 +3265,82 @@
     {@const edition = (selected==="Browse" && matchedEditions[book.key]) || editions[book.key]?.find(
       (h) => h.reader || h.minutes || h.series,
     )}
-    <button
-      class="close"
-      aria-label="Close preview"
-      onclick={() => dialog.close()}
-    >
-      <X />
-    </button>
-    <div class="preview-art">
-      {@render jacket(book.title, bookCover(book), true)}
-    </div>
-    <div class="pages">
-    <div class="eyebrow">
-      {local ? "Audiobookshelf" : book.brief
-        ? "Staff selection"
-        : book.recording
-          ? "LibriVox recording"
-          : providerLabel(book) + " entry"}
-    </div>
-    <h2 id="title">{book.title}</h2>
-    {#if book.author_name.length}<button
-        class="booklink writer"
-        onclick={() => viewAuthor(book.author_name[0])}
-      >
-        {book.author_name.join(", ")}
-      </button>
-    {:else}<strong>{book.author_name.join(", ")}</strong>{/if}
-    <button class="save-book" aria-pressed={isSaved(book)} disabled={saving || !queue}
-      onclick={() => toggleBookmark(book)}>
-      <Bookmark size={16}/>{isSaved(book) ? "Saved for later" : "Save for later"}
-    </button>
-    {#if saveError}<small role="alert">{saveError}</small>{/if}
-    {#if book.ratings_average && book.ratings_count}
-      <small>★ {book.ratings_average.toFixed(1)} / 5 · {book.ratings_count} ratings on Open Library</small>
-    {/if}
-    {#if local}
-      <div class="edition">
-        <small>Your Audiobookshelf edition</small>
-        {#if local.reader}<strong>Read by {local.reader}</strong>{/if}
-        {#if local.seconds}<span>{Math.floor(local.seconds / 3600)}h {Math.floor(local.seconds / 60) % 60}m</span>{/if}
-        {#if local.series}<span>{local.series}</span>{/if}
+    {@const cover = bookCover(book)}
+    {@const series = local ? local.series : edition?.series ? edition.series + (edition.position ? " · Book " + edition.position : "")
+      : known.sound?.series ? known.sound.series + (known.sound.place ? " · Book " + known.sound.place : "") : ""}
+    {@const told = local?.description || summaries[book.key]?.text || known.sound?.about ||
+      editions[book.key]?.find((h) => ["Google Books", "Hardcover"].includes(h.provider) && h.details)?.details}
+    <div class="fn lit" style="--l:{bookColour.l};--s:{bookColour.s};--hue:{bookColour.h}">
+    <div class="fnhero full paper">
+      <div class="fnstage">{#if cover}{#key cover}<img class="fnscene haze" src={cover} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/key}{/if}</div>
+      <div class="preview-art">{@render jacket(book.title, cover, true)}</div>
+      <div class="fncopy">
+        <h1 id="title" class:long={book.title.length>22}><span>{book.title}</span></h1>
+        <TitleBill kind="book" onfirst={book.author_name[0] ? () => viewAuthor(book.author_name[0]) : undefined}
+          facts={known.facts(book.author_name.join(", "), book.first_publish_year || Number(book.audio?.copyright_year) || undefined,
+            local?.reader || edition?.reader || book.audio?.readers?.slice(0,2).join(" & ") || "",
+            Math.round((local?.seconds ?? 0) / 60) || edition?.minutes || 0)}/>
+        <div class="fnunder">
+          <div class="fnact">
+            {#if series}<p class="fnline">{series}</p>{/if}
+            {#if told}{#key book.key}<Blurb text={told} full/>{/key}
+            {:else}<p>{summaries[book.key]?.error ?? (summaries[book.key] ? "No description available." : "Loading description…")}</p>
+              {#if summaries[book.key]?.error}<button class="more" onclick={() => loadSummary(book)}>Retry description</button>{/if}{/if}
+            {#if known.review}<TitleReview review={known.review}/>{/if}
+            <div class="fnactions">
+              {#if local}
+                <a class="fnaction" href={local.url} target="_blank" rel="noreferrer">{local.progress && !local.finished ? "Resume" : "Listen"} in Audiobookshelf ↗</a>
+              {:else if book.key.startsWith("abs:")}
+                <p>This saved edition isn’t in the current library. Refresh My Library to check again.</p>
+              {:else}
+                {@const owned = (ownership[book.key]?.links ?? []).filter(l => l.url)}
+                {#each owned as link}<a class="fnaction" href={link.url} target="_blank" rel="noreferrer">Open in Audiobookshelf ↗</a>{/each}
+                {#if simple || (smart && selected==="Browse")}
+                  {#if owned.length || ownership[book.key]?.links?.length}
+                    <!-- It is in the library. The button above opens it. -->
+                  {:else if ready}
+                    <a class="fnaction" href={"/api/v1/activity/"+ready.job_id+"/open"} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
+                  {:else if queue?.requests.some((j) => sameBook(j, book))}
+                    <button class="fnaction" onclick={() => { dialog.close(); navigate("Downloads"); }}>View progress</button>
+                  {:else}
+                    <button class="fnaction" disabled={busy || !queue?.enabled || !book.author_name[0] || (!canSoul && !canBay)}
+                      onclick={() => downloadBook(book)}>Download</button>
+                  {/if}
+                {:else if book.brief}
+                  <button class="fnaction" onclick={() => find(book.title, "audio")}>Find recordings</button>
+                  {#if !focused}<button class="fnoutline" onclick={() => find(book.title, "books")}>Find book</button>{/if}
+                {:else}
+                  {#if job && !["cancelled", "failed"].includes(job.state)}
+                    <button class="fnaction" onclick={() => { dialog.close(); navigate("Downloads"); }}>{job.state} · View activity</button>
+                  {:else}
+                    <button class="fnaction" disabled={busy || !queue?.enabled} onclick={() => requestBook(book)}>
+                      {busy ? "Saving…" : queue?.enabled ? "Request " + (book.recording ? "recording" : "book") : "Queue unavailable"}
+                    </button>
+                  {/if}
+                  {#if !book.recording}<button class="fnoutline" onclick={() => find(book.title, "audio")}>Find recordings</button>{/if}
+                {/if}
+              {/if}
+              <button class="fnoutline save-book" aria-pressed={isSaved(book)} disabled={saving || !queue} onclick={() => toggleBookmark(book)}>
+                <Bookmark size={16}/>{isSaved(book) ? "Saved for later" : "Save for later"}
+              </button>
+              {#if !focused && prefs.libby}<a class="fnoutline libby" href={libby(book.title)} rel="noreferrer" target="_blank">
+                {prefs.library ? "Search in Libby" : "Open Libby"} ↗</a>{/if}
+            </div>
+            {#if saveError}<p role="alert">{saveError}</p>{/if}
+            <p class="fine" role="status">{notice || [
+              local ? "In your Audiobookshelf library" : book.recording ? "LibriVox recording" : "",
+              !local && !book.key.startsWith("abs:") ? "Audiobookshelf · " + (ownership[book.key]?.state ?? "Checking…") : "",
+              !local && edition && !book.recording ? "The available recording may differ" : "",
+              (simple || (smart && selected==="Browse")) && !local && canBay ? "Only download recordings you have permission to use. Torrents can also share files" : "",
+            ].filter(Boolean).join(". ").replace(/([^.…])$/, "$1.")}</p>
+          </div>
+          <BookSide {known} open={(film) => location.assign(titleAddress(film.kind, film.tmdb ?? "", film.title))}/>
+        </div>
       </div>
-      {#if versions(local).length>1}
+      <button class="fnback" aria-label="Close preview" onclick={() => dialog.close()}><ArrowLeft size={16}/> Back</button>
+    </div>
+    <div class="bookmore">
+      {#if local && versions(local).length>1}
         <details class="shelf-tools">
           <summary>All recordings ({versions(local).length})</summary>
           {#each versions(local) as v (v.id)}
@@ -3262,151 +3350,11 @@
           {/each}
         </details>
       {/if}
-    {:else if edition}
-      <div class="edition">
-        <small>{edition.provider} edition</small>
-        {#if edition.reader}<strong>Read by {edition.reader}</strong>{/if}
-        {#if edition.minutes}<span>
-            {Math.floor(edition.minutes / 60)}h {edition.minutes % 60}m
-          </span>{/if}
-        {#if edition.series}<span>
-            {edition.series}
-            {edition.position ? " · Book " + edition.position : ""}
-          </span>{/if}
-        <small>The available recording may differ.</small>
-      </div>
-    {/if}
-    {#if book.audio}
-      <small>
-        {book.recording}{book.audio.sections
-          ? " · " + book.audio.sections + " sections"
-          : ""}
-      </small>
-      {#if book.audio.readers?.length}<p>
-          Read by {book.audio.readers.join(", ")}
-        </p>{/if}
-      {#if book.audio.genres?.length}<small>
-          {book.audio.genres.join(" · ")}
-        </small>{/if}
-      {#if book.audio.copyright_year}<small>
-          Copyright year · {book.audio.copyright_year}
-        </small>{/if}
-      {#if book.audio.chapters?.length}<details>
-          <summary>Section titles ({book.audio.chapters.length})</summary>
-          <ol>
-            {#each book.audio.chapters as chapter}<li>{chapter}</li>{/each}
-          </ol>
-        </details>{/if}
-    {:else if book.first_publish_year}<small>
-        First published {book.first_publish_year}
-      </small>{/if}
-    {#if !focused && prefs.libby}<a
-        class="libby"
-        href={libby(book.title)}
-        rel="noreferrer"
-        target="_blank"
-      >
-        {prefs.library ? "Search in Libby" : "Open Libby"} ↗
-      </a>{/if}
-    <p class="summary">
-      {(local?.description || summaries[book.key]?.text) ??
-        editions[book.key]?.find(
-          (h) =>
-            ["Google Books", "Hardcover"].includes(h.provider) && h.details,
-        )?.details ??
-        summaries[book.key]?.error ??
-        (summaries[book.key]
-          ? "No description available."
-          : "Loading description…")}
-    </p>
-    {#if summaries[book.key]?.error}<button onclick={() => loadSummary(book)}>
-        Retry description
-      </button>{/if}
-    {#if local}
-      <a class="primary" href={local.url} target="_blank" rel="noreferrer">{local.progress && !local.finished ? "Resume" : "Listen"} in Audiobookshelf ↗</a>
-    {:else if book.key.startsWith("abs:")}
-      <p>This saved edition isn’t in the current library. Refresh My Library to check again.</p>
-    {:else}
-    <small>Audiobookshelf · {ownership[book.key]?.state ?? "Checking…"}</small>
-    {#each ownership[book.key]?.links ?? [] as link}{#if link.url}<a
-          href={link.url}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Open in Audiobookshelf ↗
-        </a>{/if}{/each}
-    <div class="actions">
-      {#if simple || (smart && selected==="Browse")}
-        {#if ownership[book.key]?.links?.length}
-          <small>Already in your library</small>
-        {:else if ready}
-          <a class="primary" href={"/api/v1/activity/"+ready.job_id+"/open"} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
-        {:else if queue?.requests.some((j) => sameBook(j, book))}
-          <button
-            class="primary"
-            onclick={() => {
-              dialog.close();
-              navigate("Downloads");
-            }}
-          >
-            View progress
-          </button>
-        {:else}
-          <button
-            class="primary"
-            disabled={busy ||
-              !queue?.enabled ||
-              !book.author_name[0] ||
-              (!canSoul && !canBay)}
-            onclick={() => downloadBook(book)}
-          >
-            Download
-          </button>
-          <small>
-            Only download recordings you have permission to use.{canBay
-              ? " Torrents can also share files."
-              : ""}
-          </small>
-        {/if}
-      {:else if book.brief}
-        <button class="primary" onclick={() => find(book.title, "audio")}>
-          Find recordings
-        </button>{#if !focused}<button
-            class="soft"
-            onclick={() => find(book.title, "books")}
-          >
-            Find book
-          </button>{/if}
-      {:else}
-        {#if job && !["cancelled", "failed"].includes(job.state)}<button
-            class="primary"
-            onclick={() => {
-              dialog.close();
-              navigate("Downloads");
-            }}
-          >
-            {job.state} · View activity
-          </button>
-        {:else}<button
-            class="primary"
-            disabled={busy || !queue?.enabled}
-            onclick={() => requestBook(book)}
-          >
-            {busy
-              ? "Saving…"
-              : queue?.enabled
-                ? "Request " + (book.recording ? "recording" : "book")
-                : "Queue unavailable"}
-          </button>{/if}
-        {#if !book.recording}<button
-            class="soft"
-            onclick={() => find(book.title, "audio")}
-          >
-            Find recordings
-          </button>{/if}
-      {/if}
-    </div>
-    {#if !simple && !book.brief}<small>
+      {#if book.audio?.chapters?.length}<details>
+        <summary>Section titles ({book.audio.chapters.length})</summary>
+        <ol>{#each book.audio.chapters as chapter}<li>{chapter}</li>{/each}</ol>
+      </details>{/if}
+      {#if !simple && !book.brief && !local && !book.key.startsWith("abs:")}<p class="fine">
         {#if sources?.enabled}
           {#each sources.results as candidate, i}
             <span>
@@ -3416,18 +3364,19 @@
           {:else}No approved source yet. Your request will stay pending.{/each}
         {:else if sources}Automatic acquisition is off.{:else}Source status
           unavailable.{/if}
-      </small>{/if}
-    {/if}
-    {#if related.length}
-      <h3>Related in your library</h3>
-      {#each related as item}
-        <button class="related" onclick={() => openPreview(libraryBook(item))}>
-          <span class="album">{@render jacket(item.title,bookCover(libraryBook(item)))}</span>
-          <span>{item.title}<small>{item.author}</small></span>
-        </button>
-      {/each}
-    {/if}
-    <div role="status">{notice}</div>
+      </p>{/if}
+      {#if related.length}
+        <h2>Related in your library</h2>
+        <div class="shelf">
+          {#each related as item}
+            <button class="card" onclick={() => openPreview(libraryBook(item))}>
+              <span class="jacket">{@render jacket(item.title,bookCover(libraryBook(item)))}</span>
+              <strong>{item.title}</strong><small>{item.author}</small>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
     </div>
   {/if}
 </dialog>

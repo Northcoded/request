@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.route("**/api/v1/debrid/capabilities", lambda r: r.fulfill(
             json=dict(stream_poc=True, movie_requests=True, show_requests=True)))
         page.route("**/api/v1/watching", lambda r: r.fulfill(json=[]))
-        ui = page.locator(".fn").first
+        ui = page.locator(".fn:not(.desktop, dialog .fn)").first
 
         def at(path, heading=None):
             page.wait_for_function("p => location.pathname + location.search === p", arg=path)

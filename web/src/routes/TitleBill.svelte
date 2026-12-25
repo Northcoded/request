@@ -1,7 +1,7 @@
 <script lang="ts">
   // Who, where, when, how long and for whom: the line under the lettering.
   import type { Info } from './titles';
-  let {kind,year,minutes,info,facts:given}:{facts?:(string|number|undefined)[];kind:string;year?:number;minutes?:number;info?:Info}=$props();
+  let {kind,year,minutes,info,facts:given,onfirst}:{onfirst?:()=>void;facts?:(string|number|undefined)[];kind:string;year?:number;minutes?:number;info?:Info}=$props();
   const short:Record<string,string>={'United States of America':'USA','United States':'USA','United Kingdom':'UK'};
   const counts=['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten'];
   const time=(m:number)=>{
@@ -34,8 +34,10 @@
     return ()=>watch.disconnect();
   });
 </script>
-<ul bind:this={row} class="fnbill" aria-label="Details" class:wait={!info&&!given}>{#each facts as f (f)}<li>{f}</li>{:else}<li>&nbsp;</li>{/each}</ul>
+<ul bind:this={row} class="fnbill" aria-label="Details" class:wait={!info&&!given}>{#each facts as f,n (f)}<li>{#if n===0&&onfirst}<button type="button" onclick={onfirst}>{f}</button>{:else}{f}{/if}</li>{:else}<li>&nbsp;</li>{/each}</ul>
 <style>
+  .fnbill button{all:unset;cursor:pointer;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px;text-decoration-color:var(--hot)}
+  .fnbill button:hover{color:var(--hot)}.fnbill button:focus-visible{outline:2px solid var(--hot);outline-offset:4px}
   .fnbill:global(.pairs){display:grid;grid-template-columns:auto auto;justify-content:space-between}
   .fnbill:global(.pairs) li:nth-child(even){text-align:right}
   @media(max-width:619px){.wait{min-height:53px}}</style>

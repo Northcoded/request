@@ -217,7 +217,14 @@ pub async fn discover(
     if shelf == "search" {
         req = req.query(&[("query", search.q)]);
     }
-    let data: Value = serde_json::from_slice(&bounded(req, 1_000_000).await?).map_err(|_| BAD)?;
+    let mut data: Value =
+        serde_json::from_slice(&bounded(req, 1_000_000).await?).map_err(|_| BAD)?;
+    // The first series fills the banner, so shows that few people have rated wait further down.
+    if shelf == "series"
+        && let Some(rows) = data["results"].as_array_mut()
+    {
+        rows.sort_by_key(|r| r["vote_count"].as_u64().unwrap_or(0) < 200);
+    }
     tmdb_titles(&data)
 }
 

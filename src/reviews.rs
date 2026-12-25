@@ -62,6 +62,79 @@ fn words(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// One review as the page shows it.
+fn told(item: &Value, text: String, url: &str) -> Value {
+    let fields = &item["fields"];
+    let stars = fields["starRating"]
+        .as_str()
+        .and_then(|s| s.parse::<u64>().ok())
+        .or(fields["starRating"].as_u64())
+        .filter(|n| *n <= 5);
+    let paper = match fields["publication"].as_str() {
+        Some(p) if p.contains("Observer") => "The Observer",
+        _ => "The Guardian",
+    };
+    let critic = fields["byline"]
+        .as_str()
+        .map(words)
+        .filter(|b| !b.is_empty() && b.chars().count() <= 60 && !b.starts_with("Guardian"));
+    let text: String = if text.chars().count() > 260 {
+        let cut: String = text.chars().take(258).collect();
+        format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |c| c.0))
+    } else {
+        text
+    };
+    json!({"stars":stars,"text":text,"critic":critic,"paper":paper,"url":url})
+}
+
+/// "The Martian by Andy Weir review", "The Martian by Andy Weir – audiobook review" and
+/// "The Martian review" with the author named in the summary are all about the same book.
+fn choose_book(data: &Value, title: &str, author: &str) -> Value {
+    let (title, by) = (plain(title), plain(author));
+    if title.is_empty() || by.is_empty() {
+        return Value::Null;
+    }
+    let family = plain(author.split_whitespace().last().unwrap_or(author));
+    let mut found: Vec<((bool, bool), Value)> = Vec::new();
+    for item in data["response"]["results"].as_array().into_iter().flatten() {
+        let headline = item["fields"]["headline"].as_str().unwrap_or("");
+        let text = words(item["fields"]["trailText"].as_str().unwrap_or(""));
+        let url = item["webUrl"].as_str().unwrap_or("");
+        if text.is_empty() || !url.starts_with("https://www.theguardian.com/") {
+            continue;
+        }
+        let subject = plain(about(headline));
+        let subject = subject.strip_suffix("audiobook").unwrap_or(&subject);
+        let full = subject == format!("{title}by{by}");
+        if !full && !(subject == title && plain(&format!("{headline} {text}")).contains(&family)) {
+            continue;
+        }
+        let told = told(item, text, url);
+        found.push(((full, told["stars"].is_u64()), told));
+    }
+    found
+        .into_iter()
+        .max_by_key(|f| f.0)
+        .map_or(Value::Null, |f| f.1)
+}
+
+/// The Guardian's review of a book. The title comes without its subtitle.
+pub(crate) async fn book(title: &str, author: &str) -> Result<Value, StatusCode> {
+    token()?;
+    if recall("review/rest").is_some() {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    match search(title, "books").await {
+        Ok(data) => Ok(choose_book(&data, title, author)),
+        Err(why) => {
+            if why != BAD {
+                keep("review/rest".into(), &Value::Null, HOUR / 4);
+            }
+            Err(why)
+        }
+    }
+}
+
 fn choose(data: &Value, of: &Subject) -> Value {
     let wanted = plain(&of.title);
     let mut found: Vec<((bool, bool, i64), Value)> = Vec::new();
@@ -102,29 +175,9 @@ fn choose(data: &Value, of: &Subject) -> Value {
                 continue;
             }
         }
-        let stars = fields["starRating"]
-            .as_str()
-            .and_then(|s| s.parse::<u64>().ok())
-            .or(fields["starRating"].as_u64())
-            .filter(|n| *n <= 5);
-        let paper = match fields["publication"].as_str() {
-            Some(p) if p.contains("Observer") => "The Observer",
-            _ => "The Guardian",
-        };
-        let critic = fields["byline"]
-            .as_str()
-            .map(words)
-            .filter(|b| !b.is_empty() && b.chars().count() <= 60 && !b.starts_with("Guardian"));
-        let text: String = if text.chars().count() > 260 {
-            let cut: String = text.chars().take(258).collect();
-            format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |c| c.0))
-        } else {
-            text
-        };
-        found.push((
-            (named, stars.is_some(), -(year - of.first).abs()),
-            json!({"stars":stars,"text":text,"critic":critic,"paper":paper,"url":url}),
-        ));
+        let told = told(item, text, url);
+        let stars = &told["stars"];
+        found.push(((named, stars.is_u64(), -(year - of.first).abs()), told));
     }
     found
         .into_iter()
@@ -168,18 +221,25 @@ fn terms(title: &str) -> String {
     strong.join(" AND ")
 }
 
-async fn search(of: &Subject) -> Result<Value, StatusCode> {
+async fn search(title: &str, section: &str) -> Result<Value, StatusCode> {
     let key = token()?;
-    let phrase = terms(&of.title);
+    let phrase = terms(title);
     let request = client()?
-        .get("https://content.guardianapis.com/search")
+        .get(
+            crate::cinema::provider(
+                "REQUEST_GUARDIAN_API_URL",
+                "https://content.guardianapis.com/",
+            )?
+            .join("search")
+            .map_err(|_| BAD)?,
+        )
         // The key goes in the address, so this request must never be logged.
         .query(&[
             ("api-key", key.as_str()),
             ("q", phrase.as_str()),
             ("query-fields", "headline"),
             ("tag", "tone/reviews"),
-            ("section", if of.series { "tv-and-radio" } else { "film" }),
+            ("section", section),
             (
                 "show-fields",
                 "headline,trailText,byline,starRating,publication",
@@ -234,7 +294,7 @@ pub async fn review(Path((kind, id)): Path<(String, u64)>) -> Result<Json<Value>
         imdb: info["imdb"].as_str().map(str::to_owned),
         series,
     };
-    match search(&of).await {
+    match search(&of.title, if of.series { "tv-and-radio" } else { "film" }).await {
         Ok(data) => {
             let found = choose(&data, &of);
             keep(key, &found, 24 * HOUR);
@@ -260,7 +320,7 @@ pub(crate) async fn test() -> (bool, &'static str) {
         series: false,
     };
     crate::titles::forget("review/rest");
-    match search(&of).await {
+    match search(&of.title, if of.series { "tv-and-radio" } else { "film" }).await {
         Ok(data) if !choose(&data, &of).is_null() => (true, "The Guardian's reviews are working."),
         Ok(data) if data["response"]["status"] == "ok" => (
             false,
@@ -353,6 +413,32 @@ mod tests {
             .is_null()
         );
         assert!(pick(vec![], &of).is_null());
+    }
+    #[test]
+    fn a_book_review_names_the_author() {
+        let v = |headline: &str, text: &str| {
+            let rows = vec![item(headline, "2014-02-07", text, json!({}))];
+            choose_book(
+                &json!({"response":{"results":rows}}),
+                "The Martian",
+                "Andy Weir",
+            )
+        };
+        assert_eq!(v("The Martian by Andy Weir – review", "Fun")["text"], "Fun");
+        assert_eq!(
+            v("The Martian by Andy Weir review – lost", "Fun")["stars"],
+            4
+        );
+        assert_eq!(
+            v("The Martian by Andy Weir audiobook review – lost", "Fun")["stars"],
+            4
+        );
+        assert_eq!(
+            v("The Martian review", "Weir's debut")["text"],
+            "Weir's debut"
+        );
+        assert!(v("The Martian review", "Someone else's book").is_null());
+        assert!(v("The Martian Chronicles by Ray Bradbury review", "Fun").is_null());
     }
     #[test]
     fn searches_have_no_punctuation() {

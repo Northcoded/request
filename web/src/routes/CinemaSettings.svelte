@@ -2,11 +2,13 @@
   import { onMount } from 'svelte';
   import { RefreshCw } from 'lucide-svelte';
   import { appFetch, whoami, type Person } from './session';
+  import Banner from './Banner.svelte';
+  import Stamp from './Stamp.svelte';
   import Prowlarr from './Prowlarr.svelte';
   import Notifications from './Notifications.svelte';
   import { turnOff } from './push';
   type Check = {name:string;state:'ok'|'off'|'bad';message:string};
-  let {more}:{more:()=>void}=$props();
+  let {more,art}:{more:()=>void;art:string[]}=$props();
   let checks=$state.raw<Check[]>([]), busy=$state(false), problem=$state('');
   const words={ok:'Working',off:'Off',bad:'Needs attention'};
   async function check(){
@@ -19,52 +21,51 @@
     }catch{problem='The checks didn’t finish. Try again.'}
     finally{busy=false}
   }
+  const count=(s:Check['state'])=>checks.filter(c=>c.state===s).length;
+  const good=$derived(count('ok')), bad=$derived(count('bad')), off=$derived(count('off'));
+  const first=$derived(checks.find(c=>c.state==='bad'));
+  // Trouble comes first.
+  const sorted=$derived([...checks].sort((a,b)=>['bad','ok','off'].indexOf(a.state)-['bad','ok','off'].indexOf(b.state)));
   let person=$state<Person|null>(null);
   onMount(()=>{void check();void whoami().then(p=>person=p).catch(()=>{})});
 </script>
-<section class="page" aria-busy={busy}>
-  <h1>Settings</h1>
-  <Notifications/>
-  <div class="top">
-    <h2>Connections</h2>
-    <button class="fnoutline" onclick={check} disabled={busy}><RefreshCw size={16}/> {busy?'Checking…':'Check again'}</button>
-  </div>
+<Banner name="Settings" {art} busy={busy&&!checks.length} facts={['Connections','Prowlarr','Notifications','Audiobooks']}
+  marks={checks.length?[{value:String(good),name:'Working'},...(bad?[{value:String(bad),name:'Need attention'}]:[]),...(off?[{value:String(off),name:'Turned off'}]:[])]:[]}>
+  {#snippet stamp()}
+    {#if checks.length}<Stamp name="Status" label="Right now" word={bad?(bad===1?'1 problem':bad+' problems'):'All good'} mood={bad?'down':'up'}/>
+    {:else}<Stamp name="Status" label="Right now" word={problem?'No answer':'Checking'} mood={problem?'down':'open'}/>{/if}
+  {/snippet}
+  <p class="fnline">{first?first.name+' needs a hand.':checks.length?'Everything’s connected.':'Checking your setup…'}</p>
+  <p>{first?first.message:'Every service Request talks to, and whether it’s answering.'}</p>
   {#if problem}<p role="alert">{problem}</p>{/if}
-  <ul>
-    {#each checks as c (c.name)}
-      <li class={c.state}>
-        <em>{words[c.state]}</em>
-        <div><strong>{c.name}</strong><span>{c.message}</span></div>
-      </li>
-    {:else}{#if !problem}<li class="off"><em>Checking</em><div><strong>Checking your setup…</strong><span>This takes a few seconds.</span></div></li>{/if}{/each}
+  <div class="fnactions">
+    <button class="fnaction" onclick={check} disabled={busy}><RefreshCw size={16}/> {busy?'Checking…':'Check again'}</button>
+    <button class="fnoutline" onclick={more}>Open audiobook settings</button>
+  </div>
+</Banner>
+<section class="page" aria-busy={busy}>
+  <h2>Connections</h2>
+  <ul class="tiles">
+    {#each sorted as c (c.name)}
+      <li class="tile"><em class="state {c.state}">{words[c.state]}</em><strong>{c.name}</strong><span>{c.message}</span></li>
+    {:else}{#if !problem}<li class="tile"><em class="state">Checking</em><strong>Checking your setup…</strong><span>This takes a few seconds.</span></li>{/if}{/each}
   </ul>
   <Prowlarr/>
+  <Notifications/>
   {#if person}
     <h2>Account</h2>
-    <form class="top" method="POST" action="/auth/logout" onsubmit={()=>void turnOff(true)}>
+    <form class="tile" method="POST" action="/auth/logout" onsubmit={()=>void turnOff(true)}>
       <span>Signed in with Pocket ID as {person.email||person.name}.</span>
       <button class="fnoutline">Sign out</button>
     </form>
   {/if}
-  <h2>Audiobooks and this device</h2>
-  <p>Audiobook sources, offline backups and app installation are on the audiobook side of Request.</p>
-  <button class="fnoutline" onclick={more}>Open audiobook settings</button>
 </section>
 <style>
-  .page{--panel-button:transparent;--panel-ink:var(--ink);padding:34px var(--pad) 20px;max-width:calc(860px + 2*var(--pad));box-sizing:border-box}
-  h1{font-size:clamp(44px,6vw,92px)!important;margin:0 0 26px!important}
-  .page>h2,.top h2{margin:0}
-  .page>h2{margin-top:44px;padding-top:16px;border-top:3px solid var(--hot)}
-  .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-  div.top{border-top:3px solid var(--hot);padding-top:14px}
-  ul{list-style:none;margin:16px 0 44px;padding:0}
-  li{display:grid;grid-template-columns:152px minmax(0,1fr);gap:6px 18px;align-items:start;padding:14px 0;border-top:1px solid #ffffff24}
-  li strong{display:block;font-size:17px;font-weight:800;line-height:1.3}
-  li span{display:block;opacity:.85;overflow-wrap:anywhere}
-  /* The state is a stamp, like a film's rating. */
-  em{font-style:normal;justify-self:start;background:var(--stamp,#ffffff2e);color:var(--bg);font-weight:900;font-stretch:80%;font-size:17px;line-height:1;text-transform:uppercase;padding:6px 8px 7px;white-space:nowrap}
-  .ok{--stamp:#4fd685}.bad{--stamp:#ff6a55}.off em{color:var(--ink)}
-  .page :global(select),.page :global(input:not([type=checkbox])){background:none;color:inherit;border:2px solid #ffffff4d}
+  .page{--panel-button:transparent;--panel-ink:var(--ink);padding:0 var(--pad) 20px;box-sizing:border-box}
+  .page>h2{margin:0 0 16px}
+  .page :global(h2){margin-top:46px}
+  .page>h2:first-child{margin-top:0}
+  form{justify-items:start;gap:12px;max-width:520px}
+  .page :global(select),.page :global(input:not([type=checkbox])){background:none;color:inherit;border:2px solid #ffffff4d;font:inherit}
   .page :global(option){color:#15100c;background:#f6f3ec}
-  @media(max-width:619px){li{grid-template-columns:1fr}}
 </style>

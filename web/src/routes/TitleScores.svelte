@@ -2,16 +2,19 @@
   import imdb from 'simple-icons/icons/imdb.svg?raw';
   import tomatoes from 'simple-icons/icons/rottentomatoes.svg?raw';
   import metacritic from 'simple-icons/icons/metacritic.svg?raw';
+  import tmdb from 'simple-icons/icons/themoviedatabase.svg?raw';
   import type { Info, Scores } from './titles';
-  let {info,scores,loading}:{info?:Info;scores?:Scores;loading:boolean}=$props();
+  type Row = {value:string;name:string;mark:string;ink:string;said:string};
+  let {info,scores,loading,given}:{info?:Info;scores?:Scores;loading:boolean;given?:Row[]}=$props();
   // Each source keeps its own scale. TMDB's score stands in when the others have none.
-  const rows=$derived.by(()=>{
+  const rows=$derived.by(():Row[]=>{
+    if(given)return given;
     const found=[
       ...(scores?.imdb!=null?[{value:scores.imdb.toFixed(1),name:'IMDb',mark:imdb,ink:'#f5c518',said:' out of 10'}]:[]),
       ...(scores?.critics!=null?[{value:scores.critics+'%',name:'Rotten Tomatoes',mark:tomatoes,ink:'#fa320a',said:''}]:[]),
       ...(scores?.metacritic!=null?[{value:String(scores.metacritic),name:'Metacritic',mark:metacritic,ink:'var(--ink)',said:' out of 100'}]:[]),
     ];
-    return found.length||loading||info?.score==null?found:[{value:info.score.toFixed(1),name:'TMDB',mark:'',ink:'',said:' out of 10'}];
+    return found.length||loading||info?.score==null?found:[{value:info.score.toFixed(1),name:'TMDB',mark:tmdb,ink:'#01b4e4',said:' out of 10'}];
   });
 </script>
 <ul class="marks" aria-label="Ratings" aria-busy={loading}>

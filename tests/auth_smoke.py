@@ -347,7 +347,7 @@ with tempfile.TemporaryDirectory() as directory:
                 page = browser.new_context(viewport=dict(width=360, height=800)).new_page()
                 page.goto(base + "/")
                 page.get_by_role("button", name="Settings", exact=True).click()
-                page.locator(".fn").get_by_text("Signed in with Pocket ID as Parent@Example.com.").wait_for()
+                page.locator(".fn:not(.desktop, dialog .fn)").get_by_text("Signed in with Pocket ID as Parent@Example.com.").wait_for()
                 assert page.evaluate("document.documentElement.scrollWidth") <= 360
                 # An expired session goes back through sign-in by itself.
                 with sqlite3.connect(data / "request.db", timeout=10) as db:
@@ -356,7 +356,7 @@ with tempfile.TemporaryDirectory() as directory:
                     pass
                 # It comes back to the page that was open, not to the start.
                 page.wait_for_url(base + "/settings")
-                page.locator(".fn").get_by_text("Signed in with Pocket ID as Parent@Example.com.").wait_for()
+                page.locator(".fn:not(.desktop, dialog .fn)").get_by_text("Signed in with Pocket ID as Parent@Example.com.").wait_for()
                 page.get_by_role("button", name="Sign out").click()
                 page.get_by_role("heading", name="Signed out").wait_for()
                 assert page.evaluate("fetch('/api/v1/queue').then(r => r.status)") == 401
