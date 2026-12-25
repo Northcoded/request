@@ -62,10 +62,36 @@ async fn omdb() -> Value {
     row("OMDb ratings", if ok { "ok" } else { "bad" }, message)
 }
 
+async fn scores() -> Value {
+    let name = "MDBList scores";
+    if !crate::mdblist::configured() {
+        return row(
+            name,
+            "off",
+            "Add a free MDBList key for Letterboxd, and for Rotten Tomatoes on shows.",
+        );
+    }
+    let (ok, message) = crate::mdblist::test().await;
+    row(name, if ok { "ok" } else { "bad" }, message)
+}
+
+async fn lettering() -> Value {
+    let name = "fanart.tv lettering";
+    if !crate::lettering::configured() {
+        return row(
+            name,
+            "off",
+            "Add a free fanart.tv key for title lettering TMDB doesn't have.",
+        );
+    }
+    let (ok, message) = crate::lettering::test().await;
+    row(name, if ok { "ok" } else { "bad" }, message)
+}
+
 async fn awards() -> Value {
     let name = "Award names";
-    if !set("REQUEST_OMDB_API_KEY") && !set("OMDB_API_KEY") {
-        return row(name, "off", "Looked up along with OMDb ratings.");
+    if !set("REQUEST_OMDB_API_KEY") && !set("OMDB_API_KEY") && !crate::mdblist::configured() {
+        return row(name, "off", "Looked up along with the scores.");
     }
     let (ok, message) = crate::titles::test_awards().await;
     row(name, if ok { "ok" } else { "bad" }, message)
@@ -105,12 +131,14 @@ pub(crate) async fn vital() -> Vec<Value> {
 }
 
 pub(crate) async fn all() -> Json<Vec<Value>> {
-    let (torbox, jellyfin, prowlarr, tmdb, omdb, awards, reviews, books) = tokio::join!(
+    let (torbox, jellyfin, prowlarr, tmdb, omdb, scores, lettering, awards, reviews, books) = tokio::join!(
         torbox(),
         crate::stream::checks(),
         prowlarr(),
         tmdb(),
         omdb(),
+        scores(),
+        lettering(),
         awards(),
         reviews(),
         books()
@@ -121,6 +149,8 @@ pub(crate) async fn all() -> Json<Vec<Value>> {
             .into_iter()
             .map(|(name, state, message)| row(name, state, message)),
     );
-    rows.extend([prowlarr, tmdb, omdb, awards, reviews, books]);
+    rows.extend([
+        prowlarr, tmdb, omdb, scores, lettering, awards, reviews, books,
+    ]);
     Json(rows)
 }

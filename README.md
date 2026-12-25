@@ -62,7 +62,8 @@ Treat unexpected layout movement, flicker and unnecessary rerendering as release
 
 - Use TMDB video metadata and supported YouTube embeds for official movie, series and season trailers, teasers and featurettes. Prefer official English trailers; load players on demand, never autoplay while browsing, preserve page position, and fall back to the source link when embedding is unavailable.
 - Support legitimate publisher/provider audiobook narration samples when available.
-- **OMDb ratings:** title pages show IMDb, Rotten Tomatoes critic and Metacritic scores where OMDb returns them, through the optional server-side `REQUEST_OMDB_API_KEY`.
+- **OMDb ratings:** title pages show IMDb, Rotten Tomatoes critic and Metacritic scores where OMDb returns them, through the optional server-side `REQUEST_OMDB_API_KEY`. With `REQUEST_MDBLIST_API_KEY` they also show Letterboxd, and Rotten Tomatoes on series.
+- **fanart.tv lettering:** titles TMDB has no logo for get one from fanart.tv, through the optional `REQUEST_FANART_API_KEY`.
 - Rotten Tomatoes audience scores and Certified Fresh designations require a separate authorized source; do not infer them from OMDb or critic scores. Book ratings may come from supported book metadata providers where available.
 - Preserve rating source, scale and freshness; cache results, respect quotas and provider terms, tolerate unavailable providers, and never fabricate missing scores. Support rating-based discovery and filtering when coverage permits.
 

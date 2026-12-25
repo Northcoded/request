@@ -25,7 +25,7 @@
   import TitleAir from './TitleAir.svelte';
   import BookSide from './BookSide.svelte';
   import { Known } from './book.svelte';
-  import { canDetail, loadInfo, loadScores, loadAwards, loadReview, runtime, type Review, type Honour, type Info, type Scores } from './titles';
+  import { canDetail, loadInfo, loadLogo, loadScores, loadAwards, loadReview, runtime, type Review, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
   import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin } from 'lucide-svelte';
   import { appFetch } from './session';
@@ -155,7 +155,7 @@
   let ahead:ReturnType<typeof setTimeout>|undefined;
   function prepare(i:Item){
     clearTimeout(ahead);
-    if(canDetail(i))ahead=setTimeout(()=>void loadInfo(i).catch(()=>{}),140);
+    if(canDetail(i))ahead=setTimeout(()=>void loadInfo(i).then(v=>loadLogo(i,v)).catch(()=>{}),140);
     if(i.kind!=='book')void picture(enrich(i).backdrop||enrich(i).poster,true,0);
   }
   // The wall behind Settings is made of whatever is on the shelves.
@@ -473,10 +473,11 @@
     const [kind,tmdb]=key.split('/');
     const words=()=>{if(untrack(()=>title).as==='wait')lettering={key,as:'text'}};
     let current=true;
-    loadInfo({kind,tmdb}).then(v=>{
+    loadInfo({kind,tmdb}).then(async v=>{
       if(current)bannerFacts={key,info:v};
+      const logo=await loadLogo({kind,tmdb},v).catch(()=>null);
       if(!current||untrack(()=>title).as!=='wait')return;
-      if(v.logo)lettering={key,as:'wait',logo:v.logo};else words();
+      if(logo)lettering={key,as:'wait',logo};else words();
     },()=>{if(current)words()});
     const enough=setTimeout(words,3000);
     return ()=>{current=false;clearTimeout(enough)};
@@ -493,6 +494,9 @@
     return ()=>{current=false};
   });
   const novel=new Known(()=>spotlight?.kind==='book'&&!query.trim()?{title:spotlight.title,author:spotlight.book?.author||spotlight.author||'',work:spotlight.id}:undefined);
+  // Whoever lent something to this screen is named at its foot.
+  const lent=$derived((title.as==='art'&&title.logo?.src.startsWith('/api/')?'Lettering from fanart.tv. ':'')
+    +((focused?scores:bannerScores)?.letterboxd!=null?'Scores from MDBList.':''));
   /** The small copy shows as soon as it is in. The full one fades in over it. */
   async function letter(img:HTMLImageElement,key:string,full:boolean){
     await img.decode().catch(()=>{});
@@ -973,5 +977,5 @@
     </div>{/each}
   {/if}
   {#if more&&tab!=='Settings'&&!reading&&!focused&&!query.trim()}<div class="fninfo"><button disabled={paging} onclick={nextPage}>Load more from Jellyfin</button></div>{/if}
-  {#if hasTmdb}<div class="fncredit"><img width="86" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" referrerpolicy="no-referrer"/> This product uses the TMDB API but is not endorsed or certified by TMDB.</div>{/if}
+  {#if hasTmdb}<div class="fncredit"><img width="86" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" referrerpolicy="no-referrer"/> <span>This product uses the TMDB API but is not endorsed or certified by TMDB.{#if lent} {lent}{/if}</span></div>{/if}
 </div>
