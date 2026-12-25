@@ -391,7 +391,8 @@
   async function putList(i:Item,save:boolean):Promise<number>{
     const {id,kind,title,year,tmdb,imdb,overview,poster,backdrop,genreIds,genres,minutes,rating}=i;
     try{
-      const r=await appFetch('/api/v1/my-list',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(12000),
+      // It arrives even when the app is closed right after the tap.
+      const r=await appFetch('/api/v1/my-list',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(12000),
         body:JSON.stringify({save,title:{id,kind,title,year,tmdb,imdb,overview:overview?.slice(0,1500),poster,backdrop,genreIds,genres,minutes,rating}})});
       return r.status;
     }catch{return 0}
