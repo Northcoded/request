@@ -3,16 +3,12 @@
   // Under the banner: the cast, the episodes, the rest of the series.
   import TitleReview from './TitleReview.svelte';
   import TitleCast from './TitleCast.svelte';
-  import { collectionAt, episodesAt, follow, runtime, type Card, type Episode, type Info, type Review } from './titles';
+  import TitleSaga from './TitleSaga.svelte';
+  import { episodesAt, follow, runtime, type Card, type Episode, type Info, type Review } from './titles';
   type Subject={title:string;kind:string;tmdb?:string;year?:number;backdrop?:string};
-  let {item,info,loading,season,open,review=null}:
-    {review?:Review|null;item:Subject;info?:Info;loading:boolean;season:number;open:(c:Card)=>void}=$props();
-  // The rest of the run.
-  let series=$state.raw<{name:string|null;titles:Card[]}>(), episodes=$state.raw<Episode[]>();
-  $effect(()=>{
-    const id=info?.collection?.id;series=undefined;
-    return id?follow(collectionAt(id),c=>series=c):undefined;
-  });
+  let {item,info,loading,season,open,couch=false,review=null}:
+    {couch?:boolean;review?:Review|null;item:Subject;info?:Info;loading:boolean;season:number;open:(c:Card)=>void}=$props();
+  let episodes=$state.raw<Episode[]>();
   $effect(()=>{
     const id=item.kind==='tv'&&info?.season_list?.length?item.tmdb:undefined, n=season;episodes=undefined;
     return id?follow(episodesAt(id,n),e=>episodes=e,()=>episodes=[]):undefined;
@@ -51,19 +47,7 @@
   </section>
 {/if}
 
-{#if info?.collection&&(!series||series.titles.length>1)}
-  <section class="fnrow" aria-label="In this series" aria-busy={!series}>
-    <div class="fnheading"><h2>{series?.name??info.collection.name}</h2></div>
-    <div use:ahead class="fnrail run">
-      {#each series?.titles??[] as t (t.id)}
-        <button class="fntile" aria-current={t.tmdb===item.tmdb?'true':undefined} onclick={()=>{if(t.tmdb!==item.tmdb)open(t)}}>
-          <span class="fnart">{t.title}{#if t.poster}<img src={t.poster} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}</span>
-          <strong>{t.title}</strong><span>{t.tmdb===item.tmdb?'You’re here':t.year??'Coming'}</span>
-        </button>
-      {:else}{#each [1,2,3] as n (n)}<div class="fntile" aria-hidden="true"><span class="fnart blank"></span><strong> </strong><span> </span></div>{/each}{/each}
-    </div>
-  </section>
-{/if}
+<TitleSaga {item} {info} {couch} {open}/>
 
 <style>
   /* On a phone the first screen is full, so the review sits under the cast. */
@@ -84,7 +68,5 @@
   .nights small{display:block;font:500 13px/1.6 var(--face)!important;color:inherit!important;letter-spacing:0!important;text-transform:none!important;opacity:.72}
   .nights p{font-size:14.5px;line-height:1.45;margin:3px 0 0;opacity:.88;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
-  .run [aria-current] .fnart{outline:3px solid var(--hot);outline-offset:3px}
-  .blank{background:#ffffff12}
   @media(max-width:760px){.nights{grid-auto-columns:62vw}}
 </style>
