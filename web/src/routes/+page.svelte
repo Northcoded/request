@@ -21,7 +21,7 @@
   import Reel from "./Reel.svelte";
   import { Reels, type Title } from "./downloads.svelte";
   import { along, scene } from "./motion";
-  let cinema=$state(true), streaming=$state(false), movieRequests=$state(false), showRequests=$state(false);
+  let cinema=$state(true), streaming=$state(false), movieRequests=$state(false), showRequests=$state(false), couch=$state(false);
   let seedTitle=$state(""), seedYear=$state<number>();
   function leave(to:string,title?:string,year?:number,from="Home") {
     cameFrom=from;
@@ -1269,7 +1269,7 @@
     placed=true;
     // Its contents load on opening it, once the saved preferences below have been read.
     if (away==="Settings") queueMicrotask(()=>navigate("Settings"));
-    void appFetch("/api/v1/debrid/capabilities").then(r=>r.json()).then(data=>{streaming=!!data.stream_poc;movieRequests=!!data.movie_requests;showRequests=!!data.show_requests}).catch(()=>{});
+    void appFetch("/api/v1/debrid/capabilities").then(r=>r.json()).then(data=>{streaming=!!data.stream_poc;movieRequests=!!data.movie_requests;showRequests=!!data.show_requests;couch=!!data.ages}).catch(()=>{});
     const clicked = (e:MessageEvent) => {
       if (e.data?.open==="/?view=downloads") {dialog.close(); navigate("Downloads");}
       else if (e.data?.open && !cinema) discover();
@@ -2052,7 +2052,7 @@
   }}
 />
 {#if cinema}
-  <Cinema bind:heading start={startTab} searching={startSearch} {openBook} books={library} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} {returning} problem={queue?.problem||""}/>
+  <Cinema bind:heading start={startTab} searching={startSearch} {openBook} books={library} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} {couch} {returning} problem={queue?.problem||""}/>
 {/if}
 {#if !cinema}
   <div class="fn roombar"><TopBar current={selected === "Downloads" ? "Downloads" : "Audiobooks"} go={visit} search={()=>visit("Home",true)} leave={turnTo}/></div>

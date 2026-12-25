@@ -17,6 +17,15 @@ media_relationships(from_media_id, to_media_id, relation, source)
 metadata_fields(media_id, field_name, source, source_id, value_json, fetched_at, expires_at)
 artwork(id, media_id, role, source, remote_id, cache_key, width, height, attribution_json, policy_json)
 
+## Why there is a second file
+Everything above lives in `request.db`. What other services say about titles lives beside it in `known.db`: details from TMDB, scores, ages, awards, shelves, and the first pages of Jellyfin's library. It is one table of answers with a time after which each is asked for again and a time after which it is gone.
+
+It is a separate file on purpose. Its contents can all be asked for again, so it needs no backup and no migrations, and it would make every copy of `request.db` many times larger. When its layout changes, or when the file is damaged, Request starts it over. It may be deleted whenever Request is stopped. It never holds a key, and it isn't the place for anything that people chose or requested.
+
+- An answer past its time is still shown. Request asks again behind it, marks it with the header `x-old`, and the page asks once more with `x-newest` to pick up what changed.
+- Old films and finished series last a month. Films still in the cinema and series on the air last six hours. An answer kept by an older version of Request counts as past its time.
+- Providers set the limits: TMDB six months, MDBList a week, the Guardian a day.
+
 ## Request and orchestration
 requests(id, profile_id, media_id, edition_id NULL, requested_scope_json, state, created_at, updated_at, UNIQUE / dedupe key determined by policy)
 request_approvals(request_id, reviewer_id, state, note, created_at)

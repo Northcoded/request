@@ -14,6 +14,7 @@ mod discovery;
 mod engines;
 mod integrations;
 mod jellyfin;
+mod known;
 mod lettering;
 mod library;
 mod mdblist;
@@ -21,6 +22,7 @@ mod pipeline;
 mod prowlarr;
 mod push;
 mod reviews;
+mod shelves;
 mod stream;
 mod titles;
 mod watchlist;
@@ -82,6 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("Offline backups are off: {why}. Restart Request after fixing this.");
     }
     covers::start(&data);
+    known::start(&data).await;
     catalog::start(&data);
     let (pipeline, worker) = pipeline::start(db.clone(), stopping.clone()).await;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
@@ -96,6 +99,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/cinema/library", get(cinema::library))
         .route("/api/v1/cinema/art/{id}/{kind}", get(cinema::image))
         .route("/api/v1/cinema/discover/{shelf}", get(cinema::discover))
+        .route("/api/v1/cinema/shelf/{name}", get(shelves::shelf))
+        .route("/api/v1/cinema/fitting/{kind}/{age}", get(shelves::fitting))
         .route("/api/v1/cinema/title/{kind}/{id}", get(titles::title))
         .route("/api/v1/cinema/collection/{id}", get(titles::collection))
         .route(
@@ -104,6 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/v1/cinema/person/{id}", get(titles::person))
         .route("/api/v1/cinema/ratings/{imdb}", get(titles::ratings))
+        .route("/api/v1/cinema/ages/{kind}", get(mdblist::ages))
         .route("/api/v1/cinema/lettering/{kind}/{id}", get(lettering::find))
         .route(
             "/api/v1/cinema/lettering/{kind}/{id}/picture",

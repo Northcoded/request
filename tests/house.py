@@ -27,6 +27,8 @@ account, cache, swarms, releases = {}, {}, {}, []
 views, names, sessions = {}, {}, []
 airlock, room = {"answer": None}, {"full": False}
 MOVIES, SHOWS = {}, {}
+# What MDBList knows about days at home, by IMDb number.
+RELEASES = {}
 # "torbox" or "jellyfin": the service answers nothing useful until it is taken out again.
 down = set()
 # One phone asks for everything here. The other belongs to someone else in the house.
@@ -120,6 +122,9 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply(show) if show else self.reply({}, 404)
         if path.startswith("/3/"):
             return self.reply(dict(results=[]))
+        if found := re.fullmatch(r"/imdb/any/(tt\d+)/", path):
+            assert q["apikey"] == "mdblist-key"
+            return self.reply(dict(title="x", ratings=[], releases=RELEASES[found[1]])) if found[1] in RELEASES else self.reply({}, 404)
         # Prowlarr
         if path == "/api/v1/indexer":
             return self.reply([dict(id=1, name="Shelf", enable=True, protocol="torrent", supportsSearch=True, capabilities=dict(
@@ -315,7 +320,7 @@ class Home:
 
     def keeps_secrets(self):
         everything = "\n".join(self.answers) + self.log_text()
-        for secret in ("torbox-key", "tmdb-token", "prowl\"", "secret-detail", "secret-passkey"):
+        for secret in ("torbox-key", "tmdb-token", "mdblist-key", "prowl\"", "secret-detail", "secret-passkey"):
             assert secret not in everything, secret
 
 
@@ -340,7 +345,7 @@ def household(**settings):
                    REQUEST_STREAM_MOVIES_DIR=str(movies), REQUEST_JELLYFIN_MOVIES_PATH=str(movies),
                    REQUEST_STREAM_SHOWS_DIR=str(shows), REQUEST_JELLYFIN_SHOWS_PATH=str(shows),
                    REQUEST_STREAM_BASE_URL=base, REQUEST_JELLYFIN_URL=host, REQUEST_JELLYFIN_API_KEY="jelly",
-                   REQUEST_MOVIE_INDEXERS="1", REQUEST_PROWLARR_URL=host, REQUEST_PROWLARR_API_KEY="prowl")
+                   REQUEST_MDBLIST_API_URL=host + "/", REQUEST_MOVIE_INDEXERS="1", REQUEST_PROWLARR_URL=host, REQUEST_PROWLARR_API_KEY="prowl")
         for name in ("CINEMA", "MOVIE_REQUESTS", "TORBOX", "STREAM_POC"):
             env["REQUEST_ENABLE_" + name] = "true"
         env.update({k: str(v) for k, v in settings.items()})

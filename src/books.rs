@@ -1,9 +1,9 @@
 //! What listeners, readers, critics and juries thought of a book, and what was filmed from it.
 //! Each part is asked for on its own, so a slow source never holds up the others.
 use crate::cinema::{bounded, client, provider, secret};
-use crate::titles::{HOUR, honours, item, keep, list, listed, named, pages, recall, text};
+use crate::known::{Answer, DAY, Newest, Span, tell};
+use crate::titles::{honours, item, list, listed, named, pages, text};
 use axum::{
-    Json,
     extract::{Path, Query},
     http::StatusCode,
 };
@@ -249,7 +249,7 @@ async fn world(ask: &Ask) -> Result<Value, StatusCode> {
         }
         seen.push((kind, number));
         asked.spawn(async move {
-            let Ok(Json(v)) = crate::titles::title(Path((kind.into(), number))).await else {
+            let Ok(v) = crate::titles::facts(kind, number).await else {
                 return None;
             };
             let card = &v["card"];
@@ -276,7 +276,8 @@ async fn world(ask: &Ask) -> Result<Value, StatusCode> {
 pub async fn about(
     Path(part): Path<String>,
     Query(ask): Query<Ask>,
-) -> Result<Json<Value>, StatusCode> {
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
     let fits = |s: &str| (1..=200).contains(&s.trim().chars().count());
     if !fits(&ask.title) || !fits(&ask.author) || ask.work.len() > 40 {
         return Err(StatusCode::BAD_REQUEST);
@@ -287,18 +288,26 @@ pub async fn about(
         plain(&ask.author),
         work(&ask.work).unwrap_or("")
     );
-    if let Some(found) = recall(&key) {
-        return Ok(Json(found));
+    if !matches!(part.as_str(), "sound" | "readers" | "world" | "review") {
+        return Err(StatusCode::NOT_FOUND);
     }
-    let found = match part.as_str() {
-        "sound" => audible(&ask.title, &ask.author).await?,
-        "readers" => library(&ask.work).await?,
-        "world" => world(&ask).await?,
-        "review" => crate::reviews::book(short(&ask.title), &ask.author).await?,
-        _ => return Err(StatusCode::NOT_FOUND),
-    };
-    keep(key, &found, 24 * HOUR);
-    Ok(Json(found))
+    tell(&key, newest, move || async move {
+        let found = match part.as_str() {
+            "sound" => audible(&ask.title, &ask.author).await?,
+            "readers" => library(&ask.work).await?,
+            "world" => world(&ask).await?,
+            _ => crate::reviews::book(short(&ask.title), &ask.author).await?,
+        };
+        let span = if part == "review" {
+            crate::reviews::SPAN
+        } else if found.is_null() {
+            Span::of(DAY)
+        } else {
+            Span::of(7 * DAY)
+        };
+        Ok((found, span))
+    })
+    .await
 }
 
 /// Asks about one book that was filmed, for the checks in Settings.

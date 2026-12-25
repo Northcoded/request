@@ -1,5 +1,5 @@
 import { untrack } from 'svelte';
-import { loadSound, loadReaders, loadWorld, loadBookReview, type Mark, type Review, type Sound, type World, type Written } from './titles';
+import { bookReviewAt, follow, readersAt, soundAt, worldAt, type Mark, type Review, type Sound, type World, type Written } from './titles';
 
 /** Everything known about the book on screen. Each part appears as soon as its source answers. */
 export class Known {
@@ -14,17 +14,18 @@ export class Known {
       const [title, author, work] = which ? JSON.parse(which) as string[] : [];
       this.sound = null; this.readers = untrack(of)?.readers ?? null; this.world = undefined; this.review = null; this.loading = !!title;
       if (!title) return;
-      let current = true;
-      const b = { title, author, work };
-      const take = <T>(job: Promise<T>, put: (v: T) => void) => job.then(v => { if (current) put(v); }, () => {});
+      const b = { title, author, work }, stops: (() => void)[] = [];
       // Turning quickly through the slides asks for nothing.
       const later = setTimeout(() => {
-        void Promise.all([take(loadSound(b), v => this.sound = v), take(loadReaders(b), v => { if (v) this.readers = v; })])
-          .then(() => { if (current) this.loading = false; });
-        void take(loadWorld(b), v => this.world = v);
-        void take(loadBookReview(b), v => this.review = v);
+        const open = new Set(['sound', 'readers']);
+        const done = (part: string) => { open.delete(part); if (!open.size) this.loading = false; };
+        stops.push(
+          follow(soundAt(b), v => { this.sound = v; done('sound'); }, () => done('sound')),
+          follow(readersAt(b), v => { if (v) this.readers = v; done('readers'); }, () => done('readers')),
+          follow(worldAt(b), v => this.world = v),
+          follow(bookReviewAt(b), v => this.review = v));
       }, 200);
-      return () => { current = false; clearTimeout(later); };
+      return () => { clearTimeout(later); for (const stop of stops) stop(); };
     });
   }
   facts(author: string, year?: number | null, reader = '', minutes = 0) {

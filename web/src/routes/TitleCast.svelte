@@ -2,19 +2,21 @@
   import { tick } from 'svelte';
   import { ahead } from './motion';
   import { X } from 'lucide-svelte';
-  import { loadPerson, type Card, type Info, type Person, type Star } from './titles';
+  import { once, personAt, type Card, type Info, type Person, type Star } from './titles';
   let {info,loading,open}:{info?:Info;loading:boolean;open:(c:Card)=>void}=$props();
   let chosen=$state<number>(), person=$state<Person>(), trouble=$state(false), panel=$state<HTMLElement>();
   async function meet(s:Star){
     if(chosen===s.id){close();return}
     chosen=s.id;person=undefined;trouble=false;
-    try{const p=await loadPerson(s.id);if(chosen===s.id)person=p}
+    try{const p=await once(personAt(s.id));if(chosen===s.id)person=p}
     catch{if(chosen===s.id)trouble=true}
     await tick();
     if(chosen===s.id)panel?.scrollIntoView({block:'nearest'});
   }
   function close(){chosen=undefined;person=undefined;trouble=false}
-  $effect(()=>{void info;close()});
+  // Fresher facts about the same title leave an open person alone.
+  const whose=$derived(info&&info.card?.title+'/'+info.imdb);
+  $effect(()=>{void whose;close()});
   // The people who made it follow the cast, as faces too.
   const faces=$derived.by(()=>{
     const cast=info?.cast??[], known=new Set(cast.map(s=>s.id));

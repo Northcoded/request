@@ -1,11 +1,13 @@
 //! The Guardian's review of a film or series: stars, its own one-line summary, and who wrote it.
 //! A review only counts when it is certain which title it is about.
 use crate::cinema::{bounded, client, secret};
-use crate::titles::{HOUR, keep, recall, title};
-use axum::{Json, extract::Path, http::StatusCode};
+use crate::known::{self, Answer, DAY, HOUR, Newest, Span, keep, recall, tell};
+use axum::{extract::Path, http::StatusCode};
 use serde_json::{Value, json};
 
 const BAD: StatusCode = StatusCode::BAD_GATEWAY;
+/// The Guardian wants its texts gone after a day.
+pub(crate) const SPAN: Span = Span::within(DAY, DAY);
 
 struct Subject {
     title: String,
@@ -260,16 +262,21 @@ async fn search(title: &str, section: &str) -> Result<Value, StatusCode> {
     }
 }
 
-pub async fn review(Path((kind, id)): Path<(String, u64)>) -> Result<Json<Value>, StatusCode> {
+pub async fn review(
+    Path((kind, id)): Path<(String, u64)>,
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
     token()?;
-    let key = format!("review/{kind}/{id}");
-    if let Some(found) = recall(&key) {
-        return Ok(Json(found));
-    }
+    tell(&format!("review/{kind}/{id}"), newest, move || async move {
+        Ok((of_title(&kind, id).await?, SPAN))
+    })
+    .await
+}
+async fn of_title(kind: &str, id: u64) -> Result<Value, StatusCode> {
     if recall("review/rest").is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    let Json(info) = title(Path((kind.clone(), id))).await?;
+    let info = crate::titles::facts(kind, id).await?;
     let year = |v: &Value| {
         v.as_str()
             .and_then(|d| d.get(..4)?.parse::<i64>().ok())
@@ -279,7 +286,7 @@ pub async fn review(Path((kind, id)): Path<(String, u64)>) -> Result<Json<Value>
         info["card"]["title"].as_str(),
         year(&info["facts"]["released"]).or_else(|| year(&info["card"]["year"])),
     ) else {
-        return Ok(Json(Value::Null));
+        return Ok(Value::Null);
     };
     let series = kind == "tv";
     let of = Subject {
@@ -295,11 +302,7 @@ pub async fn review(Path((kind, id)): Path<(String, u64)>) -> Result<Json<Value>
         series,
     };
     match search(&of.title, if of.series { "tv-and-radio" } else { "film" }).await {
-        Ok(data) => {
-            let found = choose(&data, &of);
-            keep(key, &found, 24 * HOUR);
-            Ok(Json(found))
-        }
+        Ok(data) => Ok(choose(&data, &of)),
         Err(why) => {
             // The free key has a daily allowance. Once it is used up, or refused, asking again won't help.
             if why != BAD {
@@ -319,7 +322,7 @@ pub(crate) async fn test() -> (bool, &'static str) {
         imdb: Some("tt4154796".into()),
         series: false,
     };
-    crate::titles::forget("review/rest");
+    known::forget("review/rest");
     match search(&of.title, if of.series { "tv-and-radio" } else { "film" }).await {
         Ok(data) if !choose(&data, &of).is_null() => (true, "The Guardian's reviews are working."),
         Ok(data) if data["response"]["status"] == "ok" => (

@@ -1,5 +1,5 @@
 /** What the address bar says about where someone is, both ways. */
-export type Place = { tab?: string; query?: string; kind?: 'movie' | 'tv'; tmdb?: string; season?: number; away?: string };
+export type Place = { tab?: string; query?: string; kind?: 'movie' | 'tv'; tmdb?: string; season?: number; age?: number; away?: string };
 
 const tabs: Record<string, string> = {
   Home: '/', Movies: '/movies', 'TV Shows': '/tv-shows', Audiobooks: '/audiobooks',
@@ -20,8 +20,8 @@ export function titleAddress(kind: string, tmdb: string, title: string, season?:
   const name = slug(title);
   return `/${kind}/${tmdb}${name ? '/' + name : ''}${season ? '?season=' + season : ''}`;
 }
-export const tabAddress = (tab: string, query = '') =>
-  (tabs[tab] ?? '/') + (query ? '?q=' + encodeURIComponent(query) : '');
+export const tabAddress = (tab: string, query = '', age = 0) =>
+  (tabs[tab] ?? '/') + (query ? '?q=' + encodeURIComponent(query) : age ? '?age=' + age : '');
 export const awayAddress = (page: string) => away[page] ?? away.Home;
 
 export function readAddress(href: string): Place {
@@ -34,5 +34,6 @@ export function readAddress(href: string): Place {
   if (view === 'downloads') return { away: 'Downloads' };
   if (view === 'books') return { away: 'Home' };
   if (awayAt[path]) return { away: awayAt[path] };
-  return { tab: tabAt[path] ?? 'Home', query: searchParams.get('q')?.slice(0, 120) || undefined };
+  const age = Number(searchParams.get('age'));
+  return { tab: tabAt[path] ?? 'Home', query: searchParams.get('q')?.slice(0, 120) || undefined, age: age >= 2 && age <= 16 && Number.isInteger(age) ? age : undefined };
 }

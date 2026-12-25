@@ -3,7 +3,7 @@
   // Under the banner: the cast, the episodes, the rest of the series.
   import TitleReview from './TitleReview.svelte';
   import TitleCast from './TitleCast.svelte';
-  import { loadCollection, loadEpisodes, runtime, type Card, type Episode, type Info, type Review } from './titles';
+  import { collectionAt, episodesAt, follow, runtime, type Card, type Episode, type Info, type Review } from './titles';
   type Subject={title:string;kind:string;tmdb?:string;year?:number;backdrop?:string};
   let {item,info,loading,season,open,review=null}:
     {review?:Review|null;item:Subject;info?:Info;loading:boolean;season:number;open:(c:Card)=>void}=$props();
@@ -11,17 +11,11 @@
   let series=$state.raw<{name:string|null;titles:Card[]}>(), episodes=$state.raw<Episode[]>();
   $effect(()=>{
     const id=info?.collection?.id;series=undefined;
-    if(!id)return;
-    let current=true;
-    void loadCollection(id).then(c=>{if(current)series=c}).catch(()=>{});
-    return ()=>{current=false};
+    return id?follow(collectionAt(id),c=>series=c):undefined;
   });
   $effect(()=>{
     const id=item.kind==='tv'&&info?.season_list?.length?item.tmdb:undefined, n=season;episodes=undefined;
-    if(!id)return;
-    let current=true;
-    void loadEpisodes(id,n).then(e=>{if(current)episodes=e}).catch(()=>{if(current)episodes=[]});
-    return ()=>{current=false};
+    return id?follow(episodesAt(id,n),e=>episodes=e,()=>episodes=[]):undefined;
   });
 
   const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);

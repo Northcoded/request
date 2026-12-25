@@ -3,7 +3,8 @@
 use crate::{
     cinema::{bounded, client, provider, secret},
     covers,
-    titles::{self, HOUR, forget, json_within, keep, list, recall},
+    known::{self, DAY, HOUR, Span, forget, keep, recall},
+    titles::{self, json_within, list},
 };
 use axum::{
     Json,
@@ -199,25 +200,25 @@ pub(crate) async fn find(Path((kind, id)): Path<(String, u64)>) -> Result<Json<V
         return Ok(told(&kind, id, &bytes));
     }
     let none = format!("fanart/{kind}/{id}");
-    if recall(&none).is_some() {
+    if known::fresh(&none).await.is_some() {
         return Ok(Json(Value::Null));
     }
     let nothing = |time: Duration| {
-        keep(none.clone(), &Value::Null, time);
+        known::put(&none, &Value::Null, Span::of(time));
         Ok(Json(Value::Null))
     };
-    let Json(title) = titles::title(Path((kind.clone(), id))).await?;
+    let title = titles::facts(&kind, id).await?;
     if title["logo"].is_object() {
         return Ok(Json(title["logo"].clone()));
     }
     // It knows shows by TheTVDB's number only.
     let path = match (kind.as_str(), title["tvdb"].as_u64()) {
-        ("tv", None) => return nothing(24 * HOUR),
+        ("tv", None) => return nothing(3 * DAY),
         ("tv", Some(number)) => format!("tv/{number}"),
         _ => format!("movies/{id}"),
     };
     let Some(data) = ask(&path).await? else {
-        return nothing(24 * HOUR);
+        return nothing(3 * DAY);
     };
     let mut lost = false;
     for url in best(&data, &kind) {
@@ -231,7 +232,7 @@ pub(crate) async fn find(Path((kind, id)): Path<(String, u64)>) -> Result<Json<V
         }
     }
     // A picture that didn't arrive is tried again soon.
-    nothing(if lost { HOUR / 6 } else { 24 * HOUR })
+    nothing(if lost { HOUR / 6 } else { 3 * DAY })
 }
 pub(crate) async fn picture(Path((kind, id)): Path<(String, u64)>) -> Response {
     let Ok(name) = name(&kind, id) else {

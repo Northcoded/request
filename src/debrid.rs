@@ -371,7 +371,8 @@ pub(crate) async fn capabilities() -> Json<Value> {
     Json(
         json!({"provider":"torbox","enabled":enabled(),"configured":configured(),
         "torrents":configured(),"usenet":usenet::enabled(),"playback":false,
-        "movie_requests":movies::enabled(),"show_requests":movies::shows::enabled(), "stream_poc":configured() && crate::stream::enabled()}),
+        "movie_requests":movies::enabled(),"show_requests":movies::shows::enabled(), "stream_poc":configured() && crate::stream::enabled(),
+        "ages":crate::mdblist::configured()}),
     )
 }
 pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>>, StatusCode> {

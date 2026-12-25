@@ -185,9 +185,6 @@ pub(super) async fn check(db: &SqlitePool) {
         close(db, id).await;
         return;
     }
-    if looked > 0 || age > 3600 {
-        crate::titles::forget(&format!("movie/{tmdb}"));
-    }
     let Some(home) = crate::titles::home(tmdb as u64).await else {
         return later(db, id, 3600).await;
     };
