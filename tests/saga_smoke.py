@@ -55,6 +55,12 @@ class Fake(BaseHTTPRequestHandler):
                 dict(id=2, list_id=32, kind="universe", name="The Big Universe", items=AROUND, released_count=29, upcoming_count=2)],
                 related=[film(60, "Sidekick", 2015, poster=False, kind="show", relation="spinoff", relation_label="Spin-off"), dict(SERIES[0], relation="prequel", relation_label="Prequel"),
                          film(61, "Second Cousin", 2016, relation="cousin", relation_label="?")]))
+        # A strict server: release days are for movies, and this is a show.
+        if path == "/imdb/any/tt0009070/":
+            extras = q.get("append_to_response", "").split(",")
+            if "releases" in extras:
+                return self.answer(dict(error="Invalid append_to_response"), 400)
+            return self.answer(dict(title="x", ratings=[dict(source="imdb", value=7.7, votes=5)], parental=dict(age=8, source="csm", categories=[]) if "parental" in extras else None))
         if path == "/lists/32/items":
             # An older server that doesn't know how to sort.
             if picky["lists"] and "sort" in q:
@@ -116,6 +122,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         at = [t["title"] for t in world].index("Sidekick")
         assert world[at - 1]["year"] == 2015 and world[at]["kind"] == "tv" and world[at]["poster"].endswith("/t60.jpg"), world[at]
         assert get("cinema/world/32")[1] == world and asked.count("/lists/32/items") == 2, "It is remembered after the second try"
+        show = get("cinema/ratings/tt0009070")[1]
+        assert show["imdb"] == 7.7 and show["age"]["age"] == 8 and asked.count("/imdb/any/tt0009070/") == 2, show
         assert get("cinema/saga/nonsense")[0] == 400 and get("cinema/world/99")[0] == 404
 
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))

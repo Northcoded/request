@@ -272,12 +272,22 @@ pub(crate) async fn about(imdb: &str, newest: bool) -> Result<Answer, StatusCode
     let imdb = imdb.to_owned();
     tell(&format!("mdblist/{imdb}"), newest, move || async move {
         let path = format!("imdb/any/{imdb}/");
-        let more = [("append_to_response", "parental,releases,related,franchises")];
-        let data = match ask(&path, &more, None).await {
-            // The extras can change. The scores are worth a second question.
-            Err(StatusCode::BAD_REQUEST) => ask(&path, &[], None).await,
-            other => other,
-        }?
+        // Release days are for movies only, and any of the extras can change. The scores are worth
+        // another question.
+        let mut data = Err(StatusCode::BAD_REQUEST);
+        for extras in [
+            "parental,related,franchises,releases",
+            "parental,related,franchises",
+            "",
+        ] {
+            let more = [("append_to_response", extras)];
+            let more = if extras.is_empty() { &[][..] } else { &more };
+            data = ask(&path, more, None).await;
+            if !matches!(data, Err(StatusCode::BAD_REQUEST)) {
+                break;
+            }
+        }
+        let data = data?
         // It doesn't know this title. The others may.
         .unwrap_or_default();
         let since = |d: i64| days(&today()).unwrap_or(0) - d;
