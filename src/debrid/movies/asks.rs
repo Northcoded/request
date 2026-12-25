@@ -5,11 +5,19 @@ use axum::http::HeaderMap;
 /// A request that nothing follows any more was cut off, by a restart for example.
 const LOST: i64 = 240;
 
-/// Written before the search begins, so it shows up right away.
-pub(super) async fn begin(db: &SqlitePool, key: &str, kind: &str, body: &Value, name: &str) {
+/// Written before the search begins, so it shows up right away. `fresh` is a new wish, and not only
+/// a look at how the last one is doing.
+pub(super) async fn begin(
+    db: &SqlitePool,
+    key: &str,
+    kind: &str,
+    body: &Value,
+    name: &str,
+    fresh: bool,
+) {
     let _ = sqlx::query(
-        "INSERT INTO asks(subject,kind,body,title,state,message) VALUES(?,?,?,?,'working','Looking for a good copy…')
-         ON CONFLICT(subject) DO UPDATE SET body=excluded.body,updated_at=unixepoch(),
+        "INSERT INTO asks(subject,kind,body,title,state,message) VALUES(?1,?2,?3,?4,'working','Looking for a good copy…')
+         ON CONFLICT(subject) DO UPDATE SET body=CASE WHEN ?5 THEN excluded.body ELSE body END,updated_at=unixepoch(),
          created_at=CASE WHEN state='failed' THEN unixepoch() ELSE created_at END,
          message=CASE WHEN state='failed' THEN excluded.message ELSE message END,
          progress=CASE WHEN state='failed' THEN NULL ELSE progress END,state='working'",
@@ -18,6 +26,7 @@ pub(super) async fn begin(db: &SqlitePool, key: &str, kind: &str, body: &Value, 
     .bind(kind)
     .bind(body.to_string())
     .bind(name)
+    .bind(fresh)
     .execute(db)
     .await;
     let bare: bool =
@@ -101,6 +110,8 @@ pub(super) async fn settle(db: &SqlitePool, key: &str, answer: &Result<Json<Valu
         }
         // Nothing was asked for: requests are off, or the title made no sense.
         Err(refusal) if matches!(refusal.status.as_u16(), 400 | 403) => forget(db, key).await,
+        // The copy that works is still there, and the person was told.
+        Err(refusal) if refusal.unchanged => forget(db, key).await,
         Err(refusal) => {
             let other = refusal.replaceable || refusal.next.is_some();
             stop(db, key, &reason(refusal), other).await;
@@ -127,6 +138,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
         String,
         String,
         String,
+        String,
         Option<String>,
         String,
         String,
@@ -136,7 +148,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
         bool,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT a.id,a.kind,a.body,a.title,a.poster,a.state,a.message,a.progress,a.other,a.updated_at,
+        "SELECT a.id,a.subject,a.kind,a.body,a.title,a.poster,a.state,a.message,a.progress,a.other,a.updated_at,
          a.state='working' AND a.updated_at<unixepoch()-?1 AND f.id IS NULL
          FROM asks a LEFT JOIN follows f ON f.subject=a.subject ORDER BY a.created_at DESC,a.id DESC LIMIT 200",
     )
@@ -147,10 +159,11 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
     Ok(Json(
         rows.into_iter()
             .map(
-                |(id, kind, body, title, poster, state, message, progress, other, at, lost)| {
+                |(id, subject, kind, body, title, poster, state, message, progress, other, at, lost)| {
                     let body: Value = serde_json::from_str(&body).unwrap_or_default();
                     json!({"id":id,"kind":kind,"title":title,"poster":poster.filter(|p| !p.is_empty()),"year":body["year"],
                     "tmdb":body["tmdb"].as_u64().map(|n| n.to_string()),"season":body["season"],
+                    "quality":body["quality"],"subject":subject,
                     "state":if lost {"failed"} else {&state},
                     "message":if lost {"This one was interrupted."} else {&message},
                     "progress":progress,"other":other && !lost,"at":at})
@@ -177,8 +190,10 @@ pub(crate) async fn again(
             .map_err(|_| DB)?
             .ok_or(StatusCode::NOT_FOUND)?;
     let mut body: Value = serde_json::from_str(&body).map_err(|_| DB)?;
+    let switch = body["switch"] == true;
     body["poll"] = json!(false);
-    body["next"] = json!(other);
+    body["next"] = json!(other || switch);
+    body["switch"] = json!(switch);
     let state = State(db.clone());
     // It carries on when the page closes.
     if kind == "tv" {

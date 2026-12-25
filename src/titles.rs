@@ -393,6 +393,7 @@ fn season_of(
             .iter()
             .filter_map(|e| u32::try_from(e["episode_number"].as_u64()?).ok())
             .collect(),
+        quality: None,
     })
 }
 /// Recommendations usually name their own type. Fill it in when they do not.

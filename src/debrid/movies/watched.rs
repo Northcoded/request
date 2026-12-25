@@ -77,7 +77,7 @@ pub(super) async fn check(db: &SqlitePool) {
     mend(db).await;
     let Ok(all) = titles(db).await else { return };
     // An answer with gaps says nothing, so everything stays as it was.
-    let mut data: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut data: HashMap<String, stream::Known> = HashMap::new();
     if !all.is_empty() {
         let items: Vec<&str> = all.iter().map(|t| t.item.as_str()).collect();
         match stream::watched(&items).await {
@@ -85,11 +85,12 @@ pub(super) async fn check(db: &SqlitePool) {
             Err(_) => return,
         }
     }
+    introduce(db, &all, &data).await;
     let done: HashSet<Id> = all
         .iter()
         .filter(|t| {
             data.get(&t.item)
-                .is_some_and(|d| finished(&d.iter().collect::<Vec<_>>()))
+                .is_some_and(|d| finished(&d.people.iter().collect::<Vec<_>>()))
         })
         .map(|t| t.id)
         .collect();
@@ -105,6 +106,7 @@ pub(super) async fn check(db: &SqlitePool) {
     let settle = if every < 60 { every } else { SETTLE };
     let ready: Vec<(String, i64)> = sqlx::query_as(
         "UPDATE watched SET offered_at=unixepoch() WHERE offered_at IS NULL AND kept=0 AND seen_at<=unixepoch()-?
+         AND NOT EXISTS(SELECT 1 FROM titles t WHERE t.kind=watched.kind AND t.id=watched.title_id AND t.kept=1)
          RETURNING kind,title_id",
     )
     .bind(settle)
@@ -119,13 +121,31 @@ pub(super) async fn check(db: &SqlitePool) {
         push::post(db, To::Everyone, message);
     }
 }
+/// Movies from before Request kept their real name and TMDB number learn them from Jellyfin.
+async fn introduce(db: &SqlitePool, all: &[Title], data: &HashMap<String, stream::Known>) {
+    for title in all.iter().filter(|t| t.id.0 == "movie") {
+        if let Some(known) = data.get(&title.item)
+            && let (Some(name), Some(tmdb)) = (&known.name, known.tmdb)
+        {
+            let _ = sqlx::query(
+                "UPDATE stream_movies SET name=coalesce(name,?),tmdb=? WHERE id=? AND tmdb IS NULL",
+            )
+            .bind(name)
+            .bind(tmdb)
+            .bind(title.id.1)
+            .execute(db)
+            .await;
+        }
+    }
+}
 /// Looks again at a few titles that had trouble. One bad moment at Jellyfin or TorBox must not
 /// leave a title marked as broken until someone happens to ask for it.
 async fn mend(db: &SqlitePool) {
     let due: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT * FROM (SELECT 'movie',id,updated_at AS at FROM stream_movies WHERE state IN ('preparing','repairing')
-         UNION ALL SELECT 'season',id,updated_at FROM stream_seasons WHERE state IN ('preparing','repairing'))
-         WHERE at<unixepoch()-300 ORDER BY at LIMIT 4",
+        "SELECT * FROM (SELECT 'movie' AS kind,id,updated_at AS at FROM stream_movies WHERE state IN ('preparing','repairing')
+         UNION ALL SELECT 'season',id,updated_at FROM stream_seasons WHERE state IN ('preparing','repairing')) due
+         WHERE at<unixepoch()-300 AND NOT EXISTS(SELECT 1 FROM lost l WHERE l.kind=due.kind AND l.title_id=due.id)
+         ORDER BY at LIMIT 4",
     )
     .fetch_all(db)
     .await
@@ -202,7 +222,10 @@ async fn message(ready: &[&Title]) -> Option<Value> {
 /// What has been offered and not yet answered.
 pub(super) async fn offered(db: &SqlitePool) -> Result<HashSet<(String, i64)>, StatusCode> {
     Ok(
-        sqlx::query_as("SELECT kind,title_id FROM watched WHERE offered_at IS NOT NULL AND kept=0")
+        sqlx::query_as(
+            "SELECT kind,title_id FROM watched WHERE offered_at IS NOT NULL AND kept=0
+             AND NOT EXISTS(SELECT 1 FROM titles t WHERE t.kind=watched.kind AND t.id=watched.title_id AND t.kept=1)",
+        )
             .fetch_all(db)
             .await
             .map_err(|_| DB)?
@@ -217,23 +240,17 @@ pub(super) async fn forget(db: &SqlitePool, kind: &str, id: i64) {
         .execute(db)
         .await;
 }
-pub(crate) async fn keep(
-    State(db): State<SqlitePool>,
-    Path((kind, id)): Path<(String, i64)>,
-) -> Result<Json<Value>, StatusCode> {
-    if !enabled() {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let kept = sqlx::query("UPDATE watched SET kept=1 WHERE kind=? AND title_id=?")
-        .bind(kind)
-        .bind(id)
-        .execute(&db)
-        .await
-        .map_err(|_| DB)?;
-    if kept.rows_affected() == 0 {
-        return Err(StatusCode::NOT_FOUND);
-    }
-    Ok(Json(json!({"message":"Kept."})))
+/// Ends the offer to clear it out. True when there was one.
+pub(super) async fn keep(db: &SqlitePool, kind: &str, id: i64) -> Result<bool, StatusCode> {
+    let offered: Option<bool> = sqlx::query_scalar(
+        "UPDATE watched SET kept=1 WHERE kind=? AND title_id=? RETURNING offered_at IS NOT NULL",
+    )
+    .bind(kind)
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .map_err(|_| DB)?;
+    Ok(offered.unwrap_or(false))
 }
 
 #[cfg(test)]

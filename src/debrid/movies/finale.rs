@@ -13,6 +13,8 @@ const PATIENCE: i64 = 30 * 86400;
 pub(crate) struct Wait {
     tmdb: i64,
     season: u32,
+    #[serde(default)]
+    quality: Option<String>,
 }
 
 pub(crate) async fn add(
@@ -26,6 +28,7 @@ pub(crate) async fn add(
     if wait.tmdb <= 0 || !(1..=100).contains(&wait.season) {
         return Err(StatusCode::BAD_REQUEST.into());
     }
+    let quality = quality::read(wait.quality.as_deref())?.map(Quality::label);
     let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM finales")
         .fetch_one(&db)
         .await
@@ -44,8 +47,9 @@ pub(crate) async fn add(
         ));
     };
     sqlx::query(
-        "INSERT INTO finales(tmdb,season,name,poster,backdrop,device) VALUES(?,?,?,?,?,?)
-         ON CONFLICT(tmdb,season) DO UPDATE SET device=coalesce(excluded.device,device)",
+        "INSERT INTO finales(tmdb,season,name,poster,backdrop,device,quality) VALUES(?,?,?,?,?,?,?)
+         ON CONFLICT(tmdb,season) DO UPDATE SET device=coalesce(excluded.device,device),
+         quality=excluded.quality",
     )
     .bind(wait.tmdb)
     .bind(wait.season)
@@ -53,6 +57,7 @@ pub(crate) async fn add(
     .bind(card["poster"].as_str())
     .bind(card["backdrop"].as_str())
     .bind(push::device(&headers))
+    .bind(quality)
     .execute(&db)
     .await
     .map_err(|_| DB)?;
@@ -99,21 +104,29 @@ pub(super) async fn cancel(db: &SqlitePool, id: i64) -> Result<Json<Value>, Refu
     ))
 }
 
-type Due = (i64, i64, u32, String, Option<String>, Option<i64>);
+type Due = (
+    i64,
+    i64,
+    u32,
+    String,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+);
 /// Looks at one season that is due. Called from the same loop that follows requests.
 pub(super) async fn check(db: &SqlitePool) {
     if !shows::enabled() {
         return;
     }
     let due: Option<Due> = sqlx::query_as(
-        "SELECT id,tmdb,season,name,device,unixepoch()-ended_at FROM finales WHERE next_at<=unixepoch()
+        "SELECT id,tmdb,season,name,device,unixepoch()-ended_at,quality FROM finales WHERE next_at<=unixepoch()
          ORDER BY next_at LIMIT 1",
     )
     .fetch_optional(db)
     .await
     .ok()
     .flatten();
-    let Some((id, tmdb, season, name, device, ended)) = due else {
+    let Some((id, tmdb, season, name, device, ended, quality)) = due else {
         return;
     };
     // Written first, so a crash or a slow search can never turn into a tight loop.
@@ -139,17 +152,29 @@ pub(super) async fn check(db: &SqlitePool) {
     }
     let answer = shows::request(
         State(db.clone()),
-        Json(shows::Show::asked(tmdb, season, false)),
+        Json(shows::Show {
+            tmdb,
+            season,
+            quality: quality.clone(),
+            ..Default::default()
+        }),
     )
     .await;
     match &answer {
         Ok(Json(v)) => {
             let ready = v["state"] == "available";
             let message = if ready {
-                Some(follow::season_ready(tmdb, season, &name, v).await)
+                Some(follow::season_ready(db, (tmdb, season), &name, device.as_deref(), v).await)
             } else {
                 // From here on it is an ordinary request that finishes by itself.
-                follow::hand_over(db, tmdb, season, &name, device.as_deref()).await;
+                follow::hand_over(
+                    db,
+                    (tmdb, season),
+                    quality.as_deref(),
+                    &name,
+                    device.as_deref(),
+                )
+                .await;
                 None
             };
             if close(db, id).await

@@ -47,13 +47,13 @@ The button appears on anything Request put in Jellyfin. It works at once, withou
 Every ten minutes Request asks Jellyfin what each person has watched. Once a movie or season it added is finished, and nobody else is partway through, it waits 45 minutes and then offers to clear it out. The offer is a [notification](NOTIFICATIONS.md) and a card on Home with **Clear it out** and **Keep**.
 
 - Nothing is ever removed without a tap.
-- **Keep** ends the offer for good, unless you mark the title unwatched and finish it again.
+- **Keep** ends the offer and [holds on to the title](KEEPING.md#keep). If TorBox can't keep it, the offer still ends, unless you mark the title unwatched and finish it again.
 - It covers only what Request added. The rest of your Jellyfin library is never offered.
 - The Jellyfin key must be able to list users, which every key made under **Dashboard → API Keys** can. `REQUEST_WATCHED_SECONDS` changes how often it asks (default 600). Under 60 it also shortens the wait, which is meant for tests.
 
 ## API
 
-- `POST /api/v1/watching/{movie|season}/{id}/keep` declines an offer.
+- `POST /api/v1/watching/{movie|season}/{id}/keep` declines an offer and keeps the title.
 - `POST /api/v1/shows/request` with `{"tmdb":1,"season":2}`. Add `"poll":true` to follow it, or `"next":true` for the next best copy.
 - `POST /api/v1/shows/finale` with `{"tmdb":1,"season":3}` waits for a season to finish. `POST /api/v1/watching/finale/{id}/done` stops waiting.
 - `GET /api/v1/watching` lists what Request published.

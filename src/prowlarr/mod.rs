@@ -824,7 +824,7 @@ mod tests {
             year: 2024,
             tmdb: Some(9),
             imdb: Some(42),
-            minutes: None,
+            ..Default::default()
         });
         let text = ("search", "its late 2024".to_owned(), false);
         let plan = |p: &[&str]| movie.plan(&indexer(p));

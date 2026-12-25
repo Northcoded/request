@@ -3,16 +3,16 @@
   import { Check, Trash2 } from 'lucide-svelte';
   import { appFetch } from './session';
   type Title = {kind:string;id:number;title:string;year?:number;season?:number;art?:string|null;link:string|null};
-  let {titles,cleared}:{titles:Title[];cleared:(t:Title,removed:boolean)=>void}=$props();
+  let {titles,cleared}:{titles:Title[];cleared:(t:Title,removed:boolean,kept:boolean)=>void}=$props();
   let busy=$state(''), message=$state('');
   const key=(t:Title)=>t.kind+t.id;
   async function answer(t:Title,remove:boolean):Promise<boolean>{
     busy=key(t);message='';
     try{
       const r=await appFetch('/api/v1/watching/'+t.kind+'/'+t.id+(remove?'/done':'/keep'),{method:'POST',signal:AbortSignal.timeout(60000)});
-      const said=(await r.json().catch(()=>null))?.message;
-      if(r.ok)cleared(t,remove);
-      message=r.ok?(remove?t.title+': '+(said||'Removed.'):'')
+      const answered=await r.json().catch(()=>null), said=answered?.message;
+      if(r.ok)cleared(t,remove,!!answered?.kept);
+      message=r.ok?t.title+': '+(said||(remove?'Removed.':'Kept.'))
         :said||(r.status===423?'Another title is being checked. Try again shortly.':'Nothing was removed. Try again shortly.');
       return r.ok;
     }catch{message='The connection was interrupted. Check again.';return false}

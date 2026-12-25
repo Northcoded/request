@@ -131,3 +131,21 @@
 }
 /* With only a count to show, the awards take one line and the chart takes the rest. */
 .fn .fnside>.run+.honours:not(:has(ul)){flex:none}
+/* The main button and the quality it gets, in one piece. */
+.fnpair{position:relative;display:flex;min-width:0;gap:2px}
+.fn .fnpair>.fnaction{flex:1 1 auto}
+.fn .fnaction.fncut{flex:none;gap:5px;padding:0 11px 0 13px;overflow:visible}
+.fn .fncut b{all:unset;font:900 19px/1 var(--face);font-stretch:78%;letter-spacing:-.01em;text-transform:uppercase;font-variant-numeric:lining-nums}
+.fn .fncut svg{transition:rotate .18s}
+.fn .fncut.open svg{rotate:180deg}
+.fn .fnaction.fncut:disabled{border-color:var(--ink);opacity:.55;cursor:default}
+.fn .fnaction.fncut:disabled:before{content:none}
+.fn .fnoutline[aria-pressed=true] svg{color:var(--hot)}
+@media(min-width:620px){.fn.lit .fnactions:has(.fnpair) :is(.fnaction:not(.fncut),.fnoutline){padding:0 15px}
+.fn.lit .fnactions:has(.fnpair>.fnaction:not(.fncut)>svg) .fnoutline svg{display:none}
+.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline~.fnoutline){gap:6px}
+.fn.lit .fnactions:has(.fnoutline~.fnoutline~.fnoutline~.fnoutline) :is(.fnaction:not(.fncut),.fnoutline){padding:0 12px}}
+@media(max-width:619px){.fnpair{flex:1 0 100%}
+.fn .fnaction.fncut{min-height:50px;padding:0 13px 0 15px}
+.fn .fnactions:has(.fnoutline~.fnoutline~.fnoutline) .fnoutline{flex:1 1 auto;padding:0 12px}
+.fn .fnactions:has(.fnoutline~.fnoutline~.fnoutline~.fnoutline) .fnoutline{flex:1 1 40%}}

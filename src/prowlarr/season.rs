@@ -18,6 +18,8 @@ pub(crate) struct Season {
     pub(crate) minutes: Option<u64>,
     /// Episodes that have aired.
     pub(crate) episodes: BTreeSet<u32>,
+    /// The picture quality to look for first.
+    pub(crate) quality: Option<Quality>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,6 +256,18 @@ pub(crate) fn episodes(
     (!list.is_empty() && missing.len() * 8 <= wanted.episodes.len()).then_some((list, missing))
 }
 
+/// The file for one episode in a list of numbers, names and sizes. The biggest one wins.
+pub(crate) fn file_for(files: &[(i64, String, u64)], season: u32, first: u32) -> Option<i64> {
+    files
+        .iter()
+        .filter(|(_, name, _)| {
+            score::is_video(name)
+                && episode_of(name).is_some_and(|(s, f, _)| (s, f) == (season, first))
+        })
+        .max_by_key(|(_, _, size)| *size)
+        .map(|(id, ..)| *id)
+}
+
 pub(crate) fn rank(wanted: &Season, title: &str, bytes: u64, popular: u64) -> Option<Rank> {
     let fit = fit(wanted, title)?;
     let tags = score::words(title);
@@ -273,7 +287,9 @@ pub(crate) fn rank(wanted: &Season, title: &str, bytes: u64, popular: u64) -> Op
     Some(Rank {
         language: score::english(&tags),
         whole: true,
+        favourite: wanted.quality == Some(quality),
         quality,
+        true_colours: score::true_colours(&tags),
         exact: fit == Fit::Season,
         sensible_size: fit == Fit::Season
             && bytes > 0
@@ -297,6 +313,7 @@ mod tests {
             tvdb: None,
             minutes: Some(45),
             episodes: (1..=8).collect(),
+            quality: None,
         }
     }
     #[test]
@@ -392,5 +409,23 @@ mod tests {
         ];
         assert!(order.windows(2).all(|p| p[0] > p[1]), "{order:?}");
         assert!(rank(&show(), "Our.Show.S02.1080p", 200_000_000, 9).is_none());
+        let sharp = Season {
+            quality: Some(Quality::Uhd),
+            ..show()
+        };
+        let get = |t: &str, gb: u64| rank(&sharp, t, gb * GB, 9).unwrap();
+        assert!(get("Our.Show.S02.2160p.WEB", 40) > get("Our.Show.S02.1080p.WEB", 12));
+    }
+    #[test]
+    fn finds_an_episode_again() {
+        let row = |id: i64, name: &str, size: u64| (id, name.to_owned(), size);
+        let files = [
+            row(4, "Our Show/S02E01.nfo", 9),
+            row(5, "Our Show/S02E01.720p.mkv", 5),
+            row(6, "Our Show/S02E01.1080p.mkv", 8),
+            row(7, "Our Show/S01E01.mkv", 90),
+        ];
+        assert_eq!(file_for(&files, 2, 1), Some(6));
+        assert_eq!(file_for(&files, 2, 2), None);
     }
 }

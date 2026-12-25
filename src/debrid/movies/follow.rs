@@ -23,7 +23,8 @@ pub(crate) async fn movie(
     let subject = Subject {
         kind: "movie",
         key: format!("movie:{}:{}", stream::movie_key(&movie.title), movie.year),
-        body: json!({"title":movie.title,"year":movie.year,"tmdb":movie.tmdb,"poll":true}),
+        body: json!({"title":movie.title,"year":movie.year,"tmdb":movie.tmdb,
+            "quality":movie.quality,"switch":movie.switch}),
         name: movie.title.clone(),
     };
     asks::begin(
@@ -32,6 +33,7 @@ pub(crate) async fn movie(
         subject.kind,
         &subject.body,
         &subject.name,
+        !movie.poll,
     )
     .await;
     let answer = super::request(State(db.clone()), Json(movie)).await;
@@ -43,11 +45,11 @@ pub(crate) async fn show(
     headers: HeaderMap,
     Json(show): Json<shows::Show>,
 ) -> Answer {
-    let (tmdb, season) = show.which();
+    let (tmdb, season) = (show.tmdb, show.season);
     let subject = Subject {
         kind: "tv",
         key: format!("tv:{tmdb}:{season}"),
-        body: json!({"tmdb":tmdb,"season":season,"poll":true}),
+        body: json!({"tmdb":tmdb,"season":season,"quality":show.quality,"switch":show.switch}),
         name: format!("Season {season}"),
     };
     asks::begin(
@@ -56,6 +58,7 @@ pub(crate) async fn show(
         subject.kind,
         &subject.body,
         &subject.name,
+        !show.poll,
     )
     .await;
     let answer = shows::request(State(db.clone()), Json(show)).await;
@@ -98,58 +101,124 @@ async fn note(db: &SqlitePool, subject: Subject, device: Option<String>, answer:
         )
         .bind(subject.kind)
         .bind(&subject.key)
-        .bind(subject.body.to_string())
+        .bind(following(&subject.body).to_string())
         .bind(&subject.name)
         .bind(device)
         .execute(db)
         .await;
         return;
     }
-    let done = sqlx::query("DELETE FROM follows WHERE subject=?")
-        .bind(&subject.key)
-        .execute(db)
-        .await
-        .is_ok_and(|r| r.rows_affected() == 1);
+    let done: Option<Option<String>> =
+        sqlx::query_scalar("DELETE FROM follows WHERE subject=? RETURNING back")
+            .bind(&subject.key)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    if answer.is_ok() {
+        credit(db, &subject.key, device.as_deref()).await;
+    }
     // This person is looking at it. Others in the house may still want to know.
-    if done && let Ok(Json(v)) = answer {
-        let message = ready_message(&subject.key, &subject.body, &subject.name, v).await;
+    if let (Some(back), Ok(Json(v))) = (done, answer)
+        && back.as_deref() != Some("nobody")
+    {
+        let mut message = ready_message(&subject.key, &subject.body, &subject.name, v).await;
+        if back.is_some() {
+            message = lost::back(message);
+        }
         push::post(db, To::Others(device.as_deref()), message);
     }
 }
 
-fn season_body(tmdb: i64, season: u32) -> (String, Value) {
+/// What to ask when nobody is looking: how it is going, and nothing new.
+fn following(body: &Value) -> Value {
+    let mut body = body.clone();
+    body["poll"] = json!(true);
+    body["next"] = json!(false);
+    body["switch"] = json!(false);
+    body
+}
+/// Remembers who asked for a title, so they hear when something happens to it later.
+async fn credit(db: &SqlitePool, key: &str, device: Option<&str>) {
+    let Some(device) = device else {
+        return;
+    };
+    for (table, subject) in [
+        ("stream_movies", "'movie:'||title_key||':'||release_year"),
+        ("stream_seasons", "'tv:'||tmdb||':'||season"),
+    ] {
+        let _ = sqlx::query(&format!(
+            "UPDATE {table} SET device=? WHERE device IS NULL AND {subject}=?
+             AND state NOT IN ('removed','failed')"
+        ))
+        .bind(device)
+        .bind(key)
+        .execute(db)
+        .await;
+    }
+}
+/// Follows the search for another copy of a lost title until it is there.
+pub(super) async fn take_over(db: &SqlitePool, title: &Title, hears: &str) {
+    let _ = sqlx::query(
+        "INSERT INTO follows(kind,subject,body,name,device,page_at,back) VALUES(?,?,?,?,?,0,?)
+         ON CONFLICT(subject) DO UPDATE SET body=excluded.body",
+    )
+    .bind(title.media())
+    .bind(&title.subject)
+    .bind(following(&title.body()).to_string())
+    .bind(&title.name)
+    .bind(&title.device)
+    .bind(hears)
+    .execute(db)
+    .await;
+}
+pub(super) async fn title_ready(title: &Title, answer: &Value) -> Value {
+    ready_message(&title.subject, &title.body(), &title.name, answer).await
+}
+pub(super) async fn title_trouble(title: &Title, why: &str) -> Value {
+    trouble(&title.subject, &title.body(), &title.name, why).await
+}
+
+fn season_body(tmdb: i64, season: u32, quality: Option<&str>) -> (String, Value) {
     (
         format!("tv:{tmdb}:{season}"),
-        json!({"tmdb":tmdb,"season":season,"poll":true}),
+        json!({"tmdb":tmdb,"season":season,"quality":quality}),
     )
 }
 /// Follows a season that Request asked for by itself. Nobody has the page open.
 pub(super) async fn hand_over(
     db: &SqlitePool,
-    tmdb: i64,
-    season: u32,
+    (tmdb, season): (i64, u32),
+    quality: Option<&str>,
     name: &str,
     device: Option<&str>,
 ) {
-    let (key, body) = season_body(tmdb, season);
-    asks::begin(db, &key, "tv", &body, name).await;
+    let (key, body) = season_body(tmdb, season, quality);
+    asks::begin(db, &key, "tv", &body, name, true).await;
     let _ = sqlx::query(
         "INSERT INTO follows(kind,subject,body,name,device,page_at) VALUES('tv',?,?,?,?,0)
          ON CONFLICT(subject) DO UPDATE SET device=coalesce(excluded.device,device)",
     )
     .bind(key)
-    .bind(body.to_string())
+    .bind(following(&body).to_string())
     .bind(name)
     .bind(device)
     .execute(db)
     .await;
 }
-pub(super) async fn season_ready(tmdb: i64, season: u32, name: &str, answer: &Value) -> Value {
-    let (key, body) = season_body(tmdb, season);
+pub(super) async fn season_ready(
+    db: &SqlitePool,
+    (tmdb, season): (i64, u32),
+    name: &str,
+    device: Option<&str>,
+    answer: &Value,
+) -> Value {
+    let (key, body) = season_body(tmdb, season, None);
+    credit(db, &key, device).await;
     ready_message(&key, &body, name, answer).await
 }
 pub(super) async fn season_trouble(tmdb: i64, season: u32, name: &str, why: &str) -> Value {
-    let (key, body) = season_body(tmdb, season);
+    let (key, body) = season_body(tmdb, season, None);
     trouble(&key, &body, name, why).await
 }
 fn address(body: &Value) -> String {
@@ -161,7 +230,7 @@ fn address(body: &Value) -> String {
     }
 }
 /// The title with its artwork. A push still goes out without them.
-async fn dress(key: &str, body: &Value, name: &str) -> (Value, String, Option<i64>) {
+pub(super) async fn dress(key: &str, body: &Value, name: &str) -> (Value, String, Option<i64>) {
     let season = body["season"].as_u64();
     let card = match body["tmdb"].as_u64() {
         Some(id) => crate::titles::card(if season.is_some() { "tv" } else { "movie" }, id).await,
@@ -215,6 +284,7 @@ type Follow = (
     Option<String>,
     i64,
     i64,
+    Option<String>,
 );
 /// Runs for as long as Request does.
 pub(crate) async fn run(db: SqlitePool) {
@@ -228,7 +298,7 @@ pub(crate) async fn run(db: SqlitePool) {
         watched::check(&db).await;
         // Often at first, then once a minute for a long Usenet download.
         let due: Vec<Follow> = sqlx::query_as(
-            "SELECT id,kind,subject,body,name,device,misses,unixepoch()-created_at FROM follows
+            "SELECT id,kind,subject,body,name,device,misses,unixepoch()-created_at,back FROM follows
              WHERE page_at<unixepoch()-?1
              AND checked_at<=unixepoch()-CASE WHEN created_at>unixepoch()-600 THEN 10 ELSE 60 END
              ORDER BY checked_at LIMIT 10",
@@ -243,13 +313,13 @@ pub(crate) async fn run(db: SqlitePool) {
     }
 }
 async fn check(db: &SqlitePool, follow: Follow) {
-    let (id, kind, key, raw, name, device, misses, age) = follow;
+    let (id, kind, key, raw, name, device, misses, age, back) = follow;
     let _ = sqlx::query("UPDATE follows SET checked_at=unixepoch() WHERE id=?")
         .bind(id)
         .execute(db)
         .await;
     let body: Value = serde_json::from_str(&raw).unwrap_or_default();
-    asks::begin(db, &key, &kind, &body, &name).await;
+    asks::begin(db, &key, &kind, &body, &name, false).await;
     let state = State(db.clone());
     let answer = if kind == "tv" {
         match serde_json::from_value(body.clone()) {
@@ -265,16 +335,24 @@ async fn check(db: &SqlitePool, follow: Follow) {
     let message = match &answer {
         Ok(Json(v)) if v["state"] == "available" => {
             asks::forget(db, &key).await;
+            credit(db, &key, device.as_deref()).await;
             ready_message(&key, &body, &name, v).await
         }
         _ if age > 12 * 3600 => {
+            abandon(db, &key).await;
+            lost::gave_up(
+                db,
+                &key,
+                "Another copy still wasn't ready after twelve hours.",
+            )
+            .await;
             asks::stop(db, &key, "It still wasn't ready after twelve hours.", true).await;
             trouble(&key, &body, &name, "It still isn't ready. Take a look?").await
         }
         Ok(_) => return asks::settle(db, &key, &answer).await,
         Err(refusal) if passing(refusal) => return,
         // Jellyfin may be restarting, so give it a few chances.
-        Err(_) if misses < 4 => {
+        Err(refusal) if misses < 4 && !refusal.over => {
             let _ = sqlx::query("UPDATE follows SET misses=misses+1 WHERE id=?")
                 .bind(id)
                 .execute(db)
@@ -286,6 +364,7 @@ async fn check(db: &SqlitePool, follow: Follow) {
                 .message
                 .as_deref()
                 .unwrap_or("Something got in the way.");
+            lost::gave_up(db, &key, why).await;
             trouble(&key, &body, &name, why).await
         }
     };
@@ -299,8 +378,21 @@ async fn check(db: &SqlitePool, follow: Follow) {
         .execute(db)
         .await
         .is_ok_and(|r| r.rows_affected() == 1);
-    if ours {
-        push::post(db, To::Asker(device.as_deref()), message);
+    if !ours {
+        return;
+    }
+    // A title that is back tells whoever wanted it. Nobody needs to hear about the rest.
+    match (back.as_deref(), &answer) {
+        (None, _) => push::post(db, To::Asker(device.as_deref()), message),
+        (Some("nobody"), Ok(Json(v))) if v["state"] == "available" => (),
+        (Some(hears), _) => {
+            let to = if hears == "all" {
+                To::Everyone
+            } else {
+                To::Asker(device.as_deref())
+            };
+            push::post(db, to, lost::gone(lost::back(message)));
+        }
     }
 }
 async fn trouble(key: &str, body: &Value, name: &str, why: &str) -> Value {

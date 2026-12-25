@@ -81,6 +81,18 @@ pub(crate) enum Quality {
     Hd1080,
 }
 impl Quality {
+    /// What a person can choose between, sharpest first.
+    pub(crate) const CHOICES: [Self; 3] = [Self::Uhd, Self::Hd1080, Self::Hd720];
+    pub(crate) fn parse(label: &str) -> Option<Self> {
+        Self::CHOICES.into_iter().find(|q| q.label() == label)
+    }
+    /// The word people use for it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Uhd => "4K",
+            other => other.label(),
+        }
+    }
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Hd1080 => "1080p",
@@ -107,6 +119,8 @@ pub(crate) struct Wanted {
     pub(crate) tmdb: Option<u64>,
     pub(crate) imdb: Option<u64>,
     pub(crate) minutes: Option<u64>,
+    /// The picture quality to look for first.
+    pub(crate) quality: Option<Quality>,
 }
 
 /// Compared field by field, so an earlier field always outweighs a later one.
@@ -115,7 +129,11 @@ pub(crate) struct Rank {
     pub(super) language: bool,
     /// Nothing is missing. Always true for a movie.
     pub(crate) whole: bool,
+    /// The quality someone chose.
+    pub(super) favourite: bool,
     pub(crate) quality: Quality,
+    /// False for Dolby Vision alone, which screens without it show in odd colours.
+    pub(super) true_colours: bool,
     /// Holds only what was asked for. Always true for a movie.
     pub(super) exact: bool,
     pub(super) sensible_size: bool,
@@ -125,8 +143,14 @@ pub(crate) struct Rank {
 
 impl Rank {
     /// What a person notices: the right language, then picture quality.
-    pub(crate) fn level(&self) -> (bool, bool, Quality) {
-        (self.language, self.whole, self.quality)
+    pub(crate) fn level(&self) -> (bool, bool, bool, Quality, bool) {
+        (
+            self.language,
+            self.whole,
+            self.favourite,
+            self.quality,
+            self.true_colours,
+        )
     }
 }
 
@@ -223,6 +247,13 @@ pub(super) fn quality(tags: &[String]) -> Quality {
     } else {
         Quality::Other
     }
+}
+
+/// Whether every screen can show it. Dolby Vision needs an ordinary HDR picture next to it.
+pub(super) fn true_colours(tags: &[String]) -> bool {
+    let has = |names: &[&str]| tags.iter().any(|t| names.contains(&t.as_str()));
+    let vision = has(&["dv", "dovi"]) || (has(&["dolby"]) && has(&["vision"]));
+    !vision || has(&["hybrid", "sdr"]) || tags.iter().any(|t| t.starts_with("hdr"))
 }
 
 /// Usenet posts often hide file names. When the release itself matched, accept its only full-length
@@ -333,7 +364,9 @@ pub(crate) fn rank(
     Some(Rank {
         language: english(&tags),
         whole: true,
+        favourite: wanted.quality == Some(quality),
         quality,
+        true_colours: true_colours(&tags),
         exact: true,
         sensible_size: bytes > 0 && rate >= ideal / 4.0 && rate <= ideal * 2.0,
         // Exact counts are noisy and easily faked. Doubling is the smallest useful difference.
@@ -390,6 +423,7 @@ mod tests {
             tmdb: Some(7),
             imdb: Some(70),
             minutes: Some(110),
+            quality: None,
         }
     }
     fn get(title: &str, bytes: u64, seeders: u64) -> Option<Rank> {
@@ -469,6 +503,52 @@ mod tests {
         ];
         assert!(order.windows(2).all(|p| p[0] > p[1]), "{order:?}");
         assert!(full("ITA.ENG.1080p", 6, 100) == full("1080p", 6, 100));
+    }
+    #[test]
+    fn a_chosen_quality_goes_first() {
+        let order = |quality: Option<Quality>, titles: &[(&'static str, u64)]| {
+            let wanted = Wanted {
+                quality,
+                ..film("Test Story")
+            };
+            let mut rows: Vec<_> = titles
+                .iter()
+                .map(|(t, gb)| {
+                    let name = format!("Test.Story.2024.{t}");
+                    (rank(&wanted, &name, gb * GB, 50, 0, 0).unwrap(), *t)
+                })
+                .collect();
+            rows.sort_by(|a, b| b.0.cmp(&a.0));
+            rows.into_iter().map(|r| r.1).collect::<Vec<_>>()
+        };
+        let all = [("1080p", 6), ("2160p", 16), ("720p", 3)];
+        assert_eq!(order(None, &all), ["1080p", "2160p", "720p"]);
+        assert_eq!(order(Some(Quality::Uhd), &all), ["2160p", "1080p", "720p"]);
+        assert_eq!(
+            order(Some(Quality::Hd720), &all),
+            ["720p", "1080p", "2160p"]
+        );
+        // The right language still matters more than the picture.
+        let foreign = [("1080p", 6), ("FRENCH.2160p", 16)];
+        assert_eq!(order(Some(Quality::Uhd), &foreign)[0], "1080p");
+        // Dolby Vision alone goes last among its equals, but stays ahead of a lower quality.
+        let vision = [
+            ("1080p", 6),
+            ("2160p.WEB.DV", 16),
+            ("2160p.WEB.DV.HDR10", 15),
+            ("2160p.WEB", 14),
+        ];
+        let got = order(Some(Quality::Uhd), &vision);
+        assert_eq!(got[2..], ["2160p.WEB.DV", "1080p"], "{got:?}");
+    }
+    #[test]
+    fn quality_names() {
+        for q in Quality::CHOICES {
+            assert_eq!(Quality::parse(q.label()), Some(q));
+        }
+        assert_eq!(Quality::Uhd.name(), "4K");
+        assert_eq!(Quality::parse("4K"), None);
+        assert_eq!(Quality::parse("Unknown quality"), None);
     }
     #[test]
     fn file_lists() {

@@ -31,11 +31,7 @@ async fn link(key: Key, fresh: bool) -> Result<Url, StatusCode> {
     links().remove(&key);
     let client = TorBox::new()?;
     let item = client.item(key.0, key.1).await?;
-    let known = item["download_present"] == true
-        && item["files"]
-            .as_array()
-            .is_some_and(|files| files.iter().any(|f| f["id"].as_i64() == Some(key.2)));
-    if !known {
+    if held(&item) != Held::Here || !numbers(&item).contains(&key.2) {
         return Err(StatusCode::NOT_FOUND);
     }
     let url = Url::parse(&client.file_link(key.0, key.1, key.2).await?).map_err(|_| UPSTREAM)?;
@@ -66,7 +62,7 @@ async fn key_of(db: &SqlitePool, id: i64, file: i64) -> Result<Key, StatusCode> 
         return Err(StatusCode::BAD_REQUEST);
     }
     let row = transfer(db, id).await?;
-    if row["state"] != "ready" {
+    if row["state"] != "ready" && row["state"] != "transferring" {
         return Err(StatusCode::CONFLICT);
     }
     let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
