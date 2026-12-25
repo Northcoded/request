@@ -31,6 +31,14 @@ OMDb often has nothing but IMDb's score, above all for series. A free MDBList ke
 
 TMDB lacks the title lettering of some titles. A free key from [fanart.tv](https://fanart.tv/get-an-api-key/) fills those in: set `FANART_API_KEY` and pass it on as `REQUEST_FANART_API_KEY: "${FANART_API_KEY:-}"`. Personal and project keys both work. fanart.tv is asked only when TMDB has none, English lettering comes first, and series are found by their TheTVDB number. The server fetches the picture once from assets.fanart.tv, cuts away the empty space, and keeps it in the `covers` folder of the data folder. The page never contacts fanart.tv.
 
+The same key brings three more kinds of pictures, where fanart.tv has them:
+
+- **The real disc.** While a movie is on its way, its disc spins over the picture on its page and on its case under Downloads, with a ring for how far it is. Shows, and movies fanart.tv has no disc for, get one printed with their poster. That works without a key too.
+- **A picture for each season.** Choosing a season on a show's page fades its own background in.
+- **A character** from the show, cut out, standing in front of the banner. On a phone only on the tabs, because a title's page has no room for it.
+
+One question to fanart.tv covers all of a title's pictures and is remembered for a week. Discs and characters are cut to their outline and made smaller before they are kept. With reduced motion switched on, discs lie still and pictures change at once.
+
 Settings has a check for each key.
 
 Set `GUARDIAN_API_KEY` the same way, with `REQUEST_GUARDIAN_API_KEY: "${GUARDIAN_API_KEY:-}"`, to show the Guardian's or Observer's review: its stars, its own one-line summary, the critic and a link. A developer key from open-platform.theguardian.com is free for non-commercial use. A review appears only when it is certain to be about that title, by IMDb number, or by exact name together with the year. Many older and smaller films have none. Each title is looked up once a day at most, and Settings has a check for the key.

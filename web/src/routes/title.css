@@ -152,3 +152,10 @@
 .fn .fnaction.fncut{min-height:50px;padding:0 13px 0 15px}
 .fn .fnactions:has(.fnoutline~.fnoutline~.fnoutline) .fnoutline{flex:1 1 auto;padding:0 12px}
 .fn .fnactions:has(.fnoutline~.fnoutline~.fnoutline~.fnoutline) .fnoutline{flex:1 1 40%}}
+/* While a title is on its way, its disc spins over the picture. */
+.fntray{position:absolute;z-index:0;right:clamp(30px,7.5vw,170px);top:52%;translate:0 -50%;width:min(33vw,58svh,540px);pointer-events:none}
+/* On a phone it hangs from the bar, clear of the title. */
+@media(max-width:860px){.fntray{right:12px;top:calc(var(--bar) - 46px);translate:none;width:min(37vw,150px)}}
+/* A character from the show steps in front of its picture. */
+.fnfigure{position:absolute;z-index:0;right:clamp(30px,8vw,190px);bottom:0;height:min(70%,600px);max-width:36vw;object-fit:contain;object-position:50% 100%;pointer-events:none;filter:drop-shadow(0 10px 34px #000b);-webkit-mask:linear-gradient(#000 74%,#0000 99%);mask:linear-gradient(#000 74%,#0000 99%)}
+@media(max-width:860px){.fnfigure{right:4px;bottom:auto;top:calc(var(--bar) + 6px);height:min(38svh,330px);max-width:62vw}.full .fnfigure{display:none}}

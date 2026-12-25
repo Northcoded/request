@@ -76,12 +76,12 @@ async fn scores() -> Value {
 }
 
 async fn lettering() -> Value {
-    let name = "fanart.tv lettering";
+    let name = "fanart.tv pictures";
     if !crate::lettering::configured() {
         return row(
             name,
             "off",
-            "Add a free fanart.tv key for title lettering TMDB doesn't have.",
+            "Add a free fanart.tv key for title lettering TMDB doesn't have, real discs and season pictures.",
         );
     }
     let (ok, message) = crate::lettering::test().await;

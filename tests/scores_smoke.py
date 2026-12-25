@@ -177,7 +177,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         assert get("cinema/ratings/nonsense")[0] == 400
 
         # ---- Lettering ----
-        assert check("fanart.tv lettering")["state"] == "ok"
+        assert check("fanart.tv pictures")["state"] == "ok"
         title = get("cinema/title/movie/1")[1]
         assert title["logo"] is None and title["lettering"] is True
         code, found = get("cinema/lettering/movie/1")
@@ -253,7 +253,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         before = len(asked)
         assert 3.9 < get("cinema/lettering/movie/1")[1]["ratio"] < 4.1 and len(asked) == before  # Kept in the data folder.
         mode["fanart"] = 429
-        row = check("fanart.tv lettering")
+        row = check("fanart.tv pictures")
         assert row["state"] == "bad" and "limiting" in row["message"], row
         before = len(asked)
         # That there is none for this title is remembered too. Another one has to wait.
@@ -265,7 +265,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         app = start(REQUEST_MDBLIST_API_KEY="", REQUEST_FANART_API_KEY="")
         assert get("cinema/title/movie/1")[1]["lettering"] is False
         assert get("cinema/ratings/tt0000001")[1]["letterboxd"] is None
-        assert check("MDBList scores and ages")["state"] == check("fanart.tv lettering")["state"] == "off"
+        assert check("MDBList scores and ages")["state"] == check("fanart.tv pictures")["state"] == "off"
         log.seek(0)
         out = log.read() + "".join(seen)
         assert not any(k in out for k in KEYS.values()), "A key left the server"

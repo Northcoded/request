@@ -26,7 +26,11 @@
   import BookSide from './BookSide.svelte';
   import { Known } from './book.svelte';
   import Couch from './Couch.svelte';
+  import Disc from './Disc.svelte';
   import { ages } from './ages.svelte';
+  import { gallery, galleryAt, pieceOf, ready, type Pictures } from './gallery.svelte';
+  import { fade, fly } from 'svelte/transition';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { awardsAt, canDetail, discoverAt, fittingAt, follow, infoAt, libraryAt, loadInfo, loadLogo, loadScores, reviewAt, runtime, scoresAt, shelfAt, type Filled, type Review, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
   import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin } from 'lucide-svelte';
@@ -539,9 +543,6 @@
     done();
   });
   const novel=new Known(()=>spotlight?.kind==='book'&&!query.trim()?{title:spotlight.title,author:spotlight.book?.author||spotlight.author||'',work:spotlight.id}:undefined);
-  // Whoever lent something to this screen is named at its foot.
-  const lent=$derived((title.as==='art'&&title.logo?.src.startsWith('/api/')?'Lettering from fanart.tv. ':'')
-    +(couch||(focused?scores:bannerScores)?.letterboxd!=null?'Scores and ages from MDBList.':''));
   /** The small copy shows as soon as it is in. The full one fades in over it. */
   async function letter(img:HTMLImageElement,key:string,full:boolean){
     await img.decode().catch(()=>{});
@@ -607,6 +608,35 @@
   // What Request itself put in Jellyfin, so it can also clear it out again.
   type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale'|'premiere';id:number;title:string;last?:string|null;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null;next?:{season:number;finished:boolean};quality?:string|null;kept?:boolean;lost?:{why:string|null}|null};
   let watching=$state.raw<Watching[]>([]), season=$state(1);
+  // A show's own pictures: one for each season, and a character who steps in front of them.
+  let pictures=$state.raw<Pictures>(), artwork=$state(''), figure=$state('');
+  const showId=$derived(gallery.on&&bannerKey.startsWith('tv/')?bannerKey.slice(3):'');
+  $effect(()=>{
+    pictures=undefined;
+    return showId?follow(galleryAt('tv',showId),p=>pictures=p):undefined;
+  });
+  const seasonPicture=$derived(showId&&subject&&pictures?.seasons.includes(season)?pieceOf('tv',showId,'season-'+season):'');
+  $effect(()=>{
+    const src=seasonPicture;
+    if(!src){artwork='';return}
+    let live=true;
+    // The one before stays until this one can take its place.
+    void ready(src).then(()=>{if(live)artwork=src},()=>{if(live)artwork=''});
+    return ()=>{live=false};
+  });
+  const cast=$derived(showId&&pictures?.figure?pieceOf('tv',showId,'figure'):'');
+  $effect(()=>{
+    const src=cast;
+    figure='';
+    if(!src)return;
+    let live=true;
+    void ready(src).then(()=>{if(live)figure=src},()=>{});
+    return ()=>{live=false};
+  });
+  const slow=$derived(prefersReducedMotion.current?0:700);
+  // Whoever lent something to this screen is named at its foot.
+  const lent=$derived((artwork||figure||title.as==='art'&&title.logo?.src.startsWith('/api/')?'Lettering and pictures from fanart.tv. ':'')
+    +(couch||(focused?scores:bannerScores)?.letterboxd!=null?'Scores and ages from MDBList.':''));
   const movieKey=(t:string)=>t.replace(/[^a-z0-9]/gi,'').toLowerCase();
   async function loadWatching(){
     try{const r=await appFetch('/api/v1/watching',{signal:AbortSignal.timeout(12000)});if(r.ok)watching=await r.json()}catch{/* The buttons return with the next request. */}
@@ -651,14 +681,21 @@
   const finales=$derived(watching.filter(w=>w.kind==='finale').map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
   const premieres=$derived(watching.filter(w=>w.kind==='premiere').map((w):Item=>({id:'tmdb:movie:'+w.tmdb,kind:'movie',tmdb:w.tmdb,title:w.title,year:w.year,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
   const readySeasons=$derived(watching.filter(w=>w.kind==='season'&&w.tmdb===focused?.tmdb&&plays(w)).map(w=>w.season??0));
-  // Open on the season being watched, or else the first one.
-  let seasonOf='';
+  // Open on the season being watched, or else the first one. What is being watched can take a moment longer.
+  // A season someone picked, or asked for in the address, stays.
+  let seasonOf='', guess=0, opened=0;
   $effect(()=>{
-    const list=info?.season_list, key=subject;
+    const list=info?.season_list, key=subject, watched=readySeasons[0];
     if(list?.length)untrack(()=>{
-      // Fresher facts leave the season someone picked alone.
-      if(seasonOf===key&&!wantSeason&&list.some(s=>s.season===season))return;
-      seasonOf=key;season=list.find(s=>s.season===wantSeason)?.season??readySeasons[0]??list[0].season;wantSeason=0});
+      const has=(n:number|undefined)=>list.find(s=>s.season===n)?.season, asked=has(wantSeason), better=has(watched);
+      if(asked||seasonOf!==key||!has(season)||better&&season===guess&&Date.now()-opened<5000){
+        season=asked??better??list[0].season;
+        // The first season is only a guess for as long as nothing better is known.
+        guess=asked||better?0:season;
+        seasonOf=key;opened=Date.now();
+      }
+      wantSeason=0;
+    });
   });
   // The address says what is on screen, so a refresh, a bookmark or a shared link comes back to it.
   const address=$derived(focused&&canDetail(focused)
@@ -948,8 +985,11 @@
           {#if !i.backdrop}<img class="fnscene haze" src={i.poster} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/if}
           <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>tint(e.currentTarget as HTMLImageElement,i)} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
         {/key}
+        {#key artwork}{#if artwork}<img class="fnscene ofseason" src={artwork} alt="" transition:fade={{duration:slow}}/>{/if}{/key}
       {/if}
       </div>
+      {#if figure&&i&&!requests[requestKey(i)]?.busy}{#key figure}<img class="fnfigure" src={figure} alt="" in:fly={{x:slow?70:0,duration:slow}} out:fade={{duration:slow/2}}/>{/key}{/if}
+      {#if i&&subject&&requests[requestKey(i)]?.busy}<div class="fntray"><Disc kind={i.kind} tmdb={i.tmdb} poster={i.poster} share={requests[requestKey(i)]?.share}/></div>{/if}
       <div class="fncopy">
         {#if focused&&!subject}{@render goBack()}{/if}
         {#if i&&subject}
