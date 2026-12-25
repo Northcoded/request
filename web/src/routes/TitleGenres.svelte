@@ -19,8 +19,8 @@
   .kind{display:flex;align-items:center;gap:16px;margin-top:16px}
   .stamp{flex:none;display:grid;justify-items:center;padding:4px 8px 5px;background:var(--ink);color:var(--bg);font-weight:900;font-stretch:78%;font-size:23px;line-height:.92;letter-spacing:-.01em;white-space:nowrap}
   .stamp small{all:unset;font-size:9.5px;font-weight:800;font-stretch:112%;letter-spacing:.06em;line-height:1.2;text-transform:uppercase}
-  ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:0 20px}
-  li{font-weight:700;font-size:20px;line-height:1.5}
-  svg{display:block;height:1em;font-size:clamp(36px,2.5vw,44px);fill:currentColor}
+  ul{list-style:none;margin:0;padding:0;display:flex;min-width:0;align-items:center;gap:0 clamp(12px,1vw,20px)}
+  li{min-width:0;font-weight:700;font-size:20px;line-height:1.5}
+  svg{display:block;max-width:100%;height:1em;font-size:clamp(36px,2.5vw,44px);fill:currentColor}
   @media(max-width:619px){.kind{margin-top:12px;gap:13px}svg{font-size:34px}ul{gap:0 15px}}
 </style>

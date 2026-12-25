@@ -6,15 +6,17 @@
   import type { Info, Scores } from './titles';
   type Row = {value:string;name:string;mark:string;ink:string;said:string};
   let {info,scores,loading,given}:{info?:Info;scores?:Scores;loading:boolean;given?:Row[]}=$props();
-  // Each source keeps its own scale. TMDB's score stands in when the others have none.
+  // Each source keeps its own scale.
   const rows=$derived.by(():Row[]=>{
     if(given)return given;
-    const found=[
+    const found:Row[]=[
       ...(scores?.imdb!=null?[{value:scores.imdb.toFixed(1),name:'IMDb',mark:imdb,ink:'#f5c518',said:' out of 10'}]:[]),
       ...(scores?.critics!=null?[{value:scores.critics+'%',name:'Rotten Tomatoes',mark:tomatoes,ink:'#fa320a',said:''}]:[]),
       ...(scores?.metacritic!=null?[{value:String(scores.metacritic),name:'Metacritic',mark:metacritic,ink:'var(--ink)',said:' out of 100'}]:[]),
     ];
-    return found.length||loading||info?.score==null?found:[{value:info.score.toFixed(1),name:'TMDB',mark:tmdb,ink:'#01b4e4',said:' out of 10'}];
+    // A series rarely has more than IMDb's score, so TMDB's stands beside it.
+    if(found.length<2&&!loading&&info?.score!=null)found.push({value:info.score.toFixed(1),name:'TMDB',mark:tmdb,ink:'#01b4e4',said:' out of 10'});
+    return found;
   });
 </script>
 <ul class="marks" aria-label="Ratings" aria-busy={loading}>
@@ -30,6 +32,13 @@
   i :global(svg){width:100%;fill:currentColor}
   .src{font-size:clamp(15px,1.08vw,18px);font-weight:700;font-stretch:88%;letter-spacing:-.01em;line-height:1.05}
   .blank strong{background:#ffffff14;height:.8em;margin:.09em 0}
+  /* Two stand side by side, three stack. */
+  @media(min-width:620px){
+    .marks:has(li:nth-child(2):last-child){display:grid;grid-template-columns:auto auto;justify-content:space-between;gap:12px}
+    .marks:has(li:nth-child(2):last-child) li{display:grid;grid-template-columns:auto auto;justify-content:start;gap:3px 9px}
+    .marks:has(li:nth-child(2):last-child) strong{min-width:0}
+    .marks:has(li:nth-child(2):last-child) .src{grid-column:1/-1;font-size:15px;white-space:nowrap}
+  }
   @media(max-width:860px){strong{font-size:38px}}
   @media(max-width:619px){
     .marks{display:flex;gap:6px clamp(12px,6vw,26px);min-height:55px}

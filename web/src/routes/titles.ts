@@ -3,7 +3,7 @@ import { appFetch } from './session';
 export type Card = {id:string;title:string;year?:number;kind:string;overview?:string;poster?:string;backdrop?:string;tmdb?:string;imdb?:string;genreIds?:number[];link?:string};
 export type Star = {id:number;name:string;role:string|null;photo:string|null};
 export type Season = {season:number;episodes:number|null;year:string|null;finished:boolean};
-export type Episode = {number:number;name:string|null;date:string|null;minutes:number|null;overview:string|null;still:string|null};
+export type Episode = {number:number;name:string|null;date:string|null;minutes:number|null;overview:string|null;still:string|null;score?:number|null};
 export type Airing = {state:'airing'|'between'|'ended'|'cancelled'|'coming';next:string|null;season:number|null;episode:number|null;out:number|null;of:number|null;last:string|null};
 type Facts = {released:string|null;ended:string|null;studio:string|null;network:string|null;language:string|null;country:string|null;budget:number|null;takings:number|null;episodes:number|null;airing?:Airing|null};
 export type Info = {

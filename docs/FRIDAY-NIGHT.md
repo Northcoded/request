@@ -115,7 +115,7 @@ The rules live in `web/src/routes/title.css`, with `room.css` applying them to t
 
 Every screen opens with the same block (`Banner.svelte`, or the title page's own markup): lettering, facts between two lines, words and buttons, and the dark box with a stamp at its foot (`Stamp.svelte`).
 
-- **Shows** have a stamp for where they stand: On the air, Between seasons, Coming back, Complete or Cancelled, from TMDB.
+- **Shows** chart one season episode by episode from TMDB's scores, with an outline for each episode still to come. They also have a stamp for where they stand: On the air, Between seasons, Coming back, Complete or Cancelled, from TMDB.
 - **Books** (`src/books.rs`) are looked up in four parts, so a slow source never holds up the rest. Audible gives the overall and narration scores, the reader and the length. Open Library gives readers' scores. Wikidata gives prizes and the films and shows made from the book, which TMDB then describes. The Guardian gives a review if its key is set. Audible, Open Library and Wikidata need no key. Answers are kept for a day.
 - Without a film, a book's stamp is its listening time.
 - **Book details** in Settings looks up one filmed book to check all of this.
