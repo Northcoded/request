@@ -21,11 +21,11 @@ Request searches Prowlarr for movies, [TV seasons](TV-SEASONS.md) and, as an ext
 1. Your TorBox library first. A matching file there adds nothing new.
 2. Each approved indexer gets its own request, because Prowlarr's combined search waits for the slowest one. It uses the TMDB or IMDb ID when the indexer lists support for it, then title and year if that finds nothing suitable.
 3. Releases are refused for another title, year or ID, cinema recordings, samples, trailers, 3D, multi-movie packs, impossible sizes for the runtime, and names ending in a program or archive type.
-4. The rest are ranked: English or unmarked language, then 1080p, 2160p, 720p, then a sensible size, seeders, and the smaller file.
+4. The rest are ranked: English or unmarked language, then the [quality you chose](KEEPING.md#picture-quality), then 1080p, 2160p, 720p, then a picture every screen shows properly, a sensible size, seeders, and the smaller file.
 5. Duplicates merge by info hash. TorBox is asked which are cached, up to 100 at a time.
 6. A cached release's file list must hold exactly one plausible video of that movie. A program, shortcut, password note or archive-only release is refused before anything is added. If TorBox gives no file list, the release goes last and its files are checked before publishing.
 
-The page shows the quality, size and reason. If a copy fails, **Try next best** moves on. **Bad copy?** replaces one that plays badly, keeps the old one until another is known, and does not pick it again. Nothing switches by itself.
+The page shows the quality, size and reason. If a copy fails, **Try next best** moves on. **Bad copy?** replaces one that plays badly, keeps the old one in Jellyfin until another is ready, and does not pick it again. Nothing switches by itself, except when [TorBox deletes a file](KEEPING.md#why-titles-vanish).
 
 File names and sizes cannot prove that a video is genuine or harmless. Approve only indexers you trust and keep Jellyfin updated.
 

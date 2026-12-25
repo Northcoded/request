@@ -174,8 +174,16 @@ pub(crate) async fn probe(id: &str) -> bool {
     matches!(response.chunk().await,Ok(Some(bytes)) if !bytes.is_empty())
 }
 
-/// Each person's progress for these Jellyfin items. An error if any answer is missing.
-pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Vec<Value>>, StatusCode> {
+/// One item as Jellyfin knows it.
+#[derive(Default)]
+pub(crate) struct Known {
+    /// Each person's progress.
+    pub(crate) people: Vec<Value>,
+    pub(crate) name: Option<String>,
+    pub(crate) tmdb: Option<i64>,
+}
+/// What Jellyfin says about these items. An error if any answer is missing.
+pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Known>, StatusCode> {
     let jelly = Jellyfin::movies()?;
     let get = async |path: &str, query: &[(&str, &str)]| -> Result<Value, StatusCode> {
         let url = jelly.base.join(path).map_err(|_| BAD_UPSTREAM)?;
@@ -193,7 +201,7 @@ pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Vec<Value>
         response.json().await.map_err(|_| BAD_UPSTREAM)
     };
     let people = get("Users", &[]).await?;
-    let mut found: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut found: HashMap<String, Known> = HashMap::new();
     for person in people.as_array().ok_or(BAD_UPSTREAM)? {
         let user = person["Id"].as_str().ok_or(BAD_UPSTREAM)?;
         for ids in items.chunks(50) {
@@ -203,6 +211,7 @@ pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Vec<Value>
                     ("userId", user),
                     ("ids", &ids.join(",")),
                     ("enableUserData", "true"),
+                    ("fields", "ProviderIds"),
                 ],
             )
             .await?;
@@ -211,10 +220,12 @@ pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Vec<Value>
                 if let (Some(id), Some("Movie" | "Season")) =
                     (item["Id"].as_str(), item["Type"].as_str())
                 {
-                    found
-                        .entry(id.replace('-', ""))
-                        .or_default()
-                        .push(item["UserData"].clone());
+                    let known = found.entry(id.replace('-', "")).or_default();
+                    known.people.push(item["UserData"].clone());
+                    known.name = item["Name"].as_str().map(str::to_owned);
+                    known.tmdb = item["ProviderIds"]["Tmdb"]
+                        .as_str()
+                        .and_then(|n| n.parse().ok());
                 }
             }
         }
@@ -623,6 +634,8 @@ pub(crate) enum Problem {
     File,
     /// TorBox does not hold the file any more.
     TorBox,
+    /// TorBox did not answer, which says nothing about the file.
+    Quiet,
 }
 impl Problem {
     pub(crate) fn message(&self, show: bool) -> String {
@@ -639,6 +652,7 @@ impl Problem {
             Self::Jellyfin => "Jellyfin didn't answer Request. Check that it's running and that its API key still works.".into(),
             Self::File => "Request's file for Jellyfin is missing or can't be read. Check the streams folder.".into(),
             Self::TorBox => "TorBox no longer has this copy.".into(),
+            Self::Quiet => "TorBox didn't answer Request. Check again shortly.".into(),
         }
     }
 }
@@ -684,22 +698,25 @@ pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Value, Option<Prob
         match jellyfin.find(&local, &movies).await {
             Ok(Some(found)) => {
                 let transfer = entry["transfer_id"].as_i64().ok_or(DB)?;
+                item = Some(found);
                 match crate::debrid::video_file_name(db, transfer, file_id).await {
-                    Ok(_) => {
-                        item = Some(found);
-                        None
-                    }
-                    Err(_) => Some(Problem::TorBox),
+                    Ok(_) => None,
+                    Err(
+                        StatusCode::NOT_FOUND
+                        | StatusCode::CONFLICT
+                        | StatusCode::UNPROCESSABLE_ENTITY,
+                    ) => Some(Problem::TorBox),
+                    Err(_) => Some(Problem::Quiet),
                 }
             }
             Ok(None) => waiting(&jellyfin, (false, id)).await,
             Err(_) => Some(Problem::Jellyfin),
         }
     };
-    let next = match (&item, &problem) {
-        (Some(_), _) => "available",
+    let next = match (&problem, &item) {
+        (Some(_), _) => "repairing",
+        (None, Some(_)) => "available",
         (None, None) => "preparing",
-        _ => "repairing",
     };
     sqlx::query("UPDATE stream_movies SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed')")
         .bind(next).bind(item).bind(id)
@@ -733,19 +750,17 @@ pub(crate) async fn playback(
     if !is_capability_path(&format!("/stream/{token}")) {
         return Err(StatusCode::NOT_FOUND);
     }
-    let record: Option<(i64, i64, i64)> = sqlx::query_as(
-        "SELECT id,transfer_id,file_id FROM stream_movies
-         WHERE token_hash=?1 AND state IN ('preparing','available','repairing')
-         UNION ALL SELECT s.id,s.transfer_id,e.file_id FROM stream_episodes e
-         JOIN stream_seasons s ON s.id=e.season_id
-         WHERE e.token_hash=?1 AND s.state IN ('preparing','available','repairing')",
-    )
-    .bind(token_hash(&token))
-    .fetch_optional(&db)
-    .await
-    .map_err(|_| DB)?;
-    let (id, transfer_id, file_id) = record.ok_or(StatusCode::NOT_FOUND)?;
-    match crate::debrid::relay::serve(&db, (transfer_id, file_id), &method, &headers).await {
+    let hash = token_hash(&token);
+    let (kind, id, transfer, file) = playing(&db, &hash).await?.ok_or(StatusCode::NOT_FOUND)?;
+    let mut answer = crate::debrid::relay::serve(&db, (transfer, file), &method, &headers).await;
+    // TorBox may have let the file go since. Often it can be had back while the player waits.
+    if matches!(answer, Err(StatusCode::NOT_FOUND | StatusCode::CONFLICT))
+        && crate::debrid::movies::lost::played(&db, &kind, id, transfer).await
+        && let Some((_, _, transfer, file)) = playing(&db, &hash).await?
+    {
+        answer = crate::debrid::relay::serve(&db, (transfer, file), &method, &headers).await;
+    }
+    match answer {
         Ok(answer) => Ok(answer),
         Err(error) => {
             eprintln!(
@@ -761,6 +776,23 @@ pub(crate) async fn playback(
             )
         }
     }
+}
+/// What a playback token stands for: the kind of title, its number, the transfer and the file.
+async fn playing(
+    db: &SqlitePool,
+    hash: &str,
+) -> Result<Option<(String, i64, i64, i64)>, StatusCode> {
+    sqlx::query_as(
+        "SELECT 'movie',id,transfer_id,file_id FROM stream_movies
+         WHERE token_hash=?1 AND state IN ('preparing','available','repairing')
+         UNION ALL SELECT 'season',s.id,s.transfer_id,e.file_id FROM stream_episodes e
+         JOIN stream_seasons s ON s.id=e.season_id
+         WHERE e.token_hash=?1 AND s.state IN ('preparing','available','repairing')",
+    )
+    .bind(hash)
+    .fetch_optional(db)
+    .await
+    .map_err(|_| DB)
 }
 pub(crate) async fn remove(
     State(db): State<SqlitePool>,

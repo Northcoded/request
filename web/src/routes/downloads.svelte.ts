@@ -4,17 +4,20 @@ import { deviceHeader } from './push';
 /** A movie or a season on the Downloads page. */
 export type Title = {
   key: string; id: number; kind: 'movie' | 'tv'; state: 'going' | 'ready' | 'stopped' | 'waiting';
-  title: string; year?: number; season?: number; tmdb?: string; poster?: string;
+  title: string; year?: number; season?: number; tmdb?: string; poster?: string; quality?: string;
   link?: string; message: string; progress?: number; other?: boolean; last?: string; at: number;
+  /** TorBox holds on to it for good. */
+  kept?: boolean;
+  /** Its place in Jellyfin, when it has one: what Keep, Get it again and Clear it out work on. */
+  home?: string;
+  /** TorBox no longer has the file behind it. */
+  lost?: boolean;
 };
-type Ask = { id: number; kind: 'movie' | 'tv'; title: string; poster: string | null; year: number | null; season: number | null;
-  tmdb: string | null; state: string; message: string; progress: number | null; other: boolean; at: number };
-type Kept = { id: number; kind: 'movie' | 'season' | 'finale'; title: string; key?: string; year?: number; season?: number; tmdb?: string;
+type Ask = { id: number; subject?: string; kind: 'movie' | 'tv'; title: string; poster: string | null; year: number | null; season: number | null;
+  tmdb: string | null; quality?: string | null; state: string; message: string; progress: number | null; other: boolean; at: number };
+type Kept = { id: number; subject?: string; kind: 'movie' | 'season' | 'finale'; title: string; year?: number; season?: number; tmdb?: string | null;
+  quality?: string | null; kept?: boolean; lost?: { why: string | null } | null;
   state: string; link: string | null; art?: string | null; poster?: string | null; last?: string | null; at?: number };
-
-const plain = (t: string) => t.replace(/[^a-z0-9]/gi, '').toLowerCase();
-const subject = (t: { tmdb?: string | null; season?: number | null; title: string; year?: number | null; key?: string }) =>
-  t.season != null ? 'tv' + t.tmdb + ':' + t.season : 'movie' + (t.key ?? plain(t.title)) + ':' + t.year;
 
 /** What Request is doing about movies and shows. Reads its own notes only, so asking often costs nothing. */
 export class Reels {
@@ -24,18 +27,31 @@ export class Reels {
   said = $state('');
   loaded = $state(false);
   #titles = $derived.by(() => {
-    const asked = this.#asks.map((a): Title => ({
-      key: 'ask' + a.id, id: a.id, kind: a.kind, state: a.state === 'working' ? 'going' : 'stopped', title: a.title,
-      year: a.year ?? undefined, season: a.season ?? undefined, tmdb: a.tmdb ?? undefined, poster: a.poster ?? undefined,
-      message: a.message, progress: a.progress ?? undefined, other: a.other, at: a.at,
-    }));
-    const listed = new Set(this.#asks.map(subject));
-    const kept = this.#kept.filter(k => k.kind === 'finale' || k.state === 'available' || !listed.has(subject(k))).map((k): Title => ({
-      key: k.kind + k.id, id: k.id, kind: k.kind === 'movie' ? 'movie' : 'tv',
-      state: k.kind === 'finale' ? 'waiting' : k.state === 'available' ? 'ready' : 'going',
-      title: k.title, year: k.year, season: k.season, tmdb: k.tmdb, poster: k.art ?? k.poster ?? undefined, link: k.link ?? undefined,
-      message: k.kind === 'finale' ? '' : k.state === 'available' ? '' : 'Jellyfin hasn’t listed it yet.', last: k.last ?? undefined, at: k.at ?? 0,
-    }));
+    const homes = new Map(this.#kept.map(k => [k.subject, k]));
+    const asked = this.#asks.map((a): Title => {
+      const home = a.subject ? homes.get(a.subject) : undefined;
+      return {
+        key: 'ask' + a.id, id: a.id, kind: a.kind, state: a.state === 'working' ? 'going' : 'stopped', title: a.title,
+        year: a.year ?? undefined, season: a.season ?? undefined, tmdb: a.tmdb ?? undefined, poster: a.poster ?? home?.art ?? undefined,
+        quality: a.quality ?? undefined, message: a.message, progress: a.progress ?? undefined, other: a.other, at: a.at,
+        home: home?.lost ? home.kind + '/' + home.id : undefined, lost: !!home?.lost,
+      };
+    });
+    const listed = new Set(this.#asks.map(a => a.subject));
+    const kept = this.#kept.flatMap((k): Title[] => {
+      const base = {
+        key: k.kind + k.id, id: k.id, kind: k.kind === 'movie' ? 'movie' as const : 'tv' as const, title: k.title, year: k.year, season: k.season,
+        tmdb: k.tmdb ?? undefined, poster: k.art ?? k.poster ?? undefined, link: k.link ?? undefined, quality: k.quality ?? undefined,
+        kept: !!k.kept, lost: !!k.lost, last: k.last ?? undefined, at: k.at ?? 0, message: '',
+      };
+      if (k.kind === 'finale') return [{ ...base, state: 'waiting' }];
+      const home = k.kind + '/' + k.id;
+      if (k.state === 'available' && !k.lost) return [{ ...base, home, state: 'ready' }];
+      // The request for it says more.
+      if (listed.has(k.subject)) return [];
+      if (k.lost?.why) return [{ ...base, home, state: 'stopped', message: 'TorBox let this one go. ' + k.lost.why }];
+      return [{ ...base, home, state: 'going', message: k.lost ? 'TorBox let this one go. Request is finding another copy.' : 'Jellyfin hasn’t listed it yet.' }];
+    });
     return [...asked, ...kept];
   });
   #only = (state: Title['state']) => this.#titles.filter(t => t.state === state);
@@ -71,18 +87,24 @@ export class Reels {
     if (kept) this.#kept = kept;
     this.loaded = true;
   }
-  async #post(t: Title, path: string, good: string) {
+  /** Says what the server said, or the given words when it said nothing. */
+  async #post(t: Title, path: string, good = '') {
     if (this.busy) return;
     this.busy = t.key;
     this.said = '';
     try {
-      const r = await appFetch('/api/v1/' + path, { method: 'POST', headers: { ...deviceHeader() }, signal: AbortSignal.timeout(20000) });
-      this.said = r.ok ? good : 'That didn’t work. Try again shortly.';
+      const r = await appFetch('/api/v1/' + path, { method: 'POST', headers: { ...deviceHeader() }, signal: AbortSignal.timeout(60000) });
+      const said = (await r.json().catch(() => null))?.message;
+      this.said = r.ok ? (said ? t.title + ': ' + said : good)
+        : said ?? (r.status === 423 ? 'Another title is being checked. Try again shortly.' : 'That didn’t work. Try again shortly.');
       await this.load();
     } catch { this.said = 'The connection was interrupted. Try again.'; }
     this.busy = '';
   }
-  again = (t: Title) => this.#post(t, 'asks/' + t.id + '/again', '');
+  /** Once more: a request that stopped, or a title TorBox let go of. */
+  again = (t: Title) => this.#post(t, t.key.startsWith('ask') ? 'asks/' + t.id + '/again' : 'watching/' + t.home + '/again');
   dismiss = (t: Title) => this.#post(t, 'asks/' + t.id + '/dismiss', t.title + ' is off the list.');
+  clear = (t: Title) => this.#post(t, 'watching/' + t.home + '/done');
+  hold = (t: Title) => this.#post(t, 'watching/' + t.home + (t.kept ? '/let-go' : '/keep'));
   stopWaiting = (t: Title) => this.#post(t, 'watching/finale/' + t.id + '/done', 'Okay, Request won’t wait for ' + t.title + '.');
 }

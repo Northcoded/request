@@ -15,6 +15,7 @@
     AlertCircle,
     RefreshCw,
     SlidersHorizontal,
+    Pin,
   } from "lucide-svelte";
   import Cinema from "./Cinema.svelte";
   import Reel from "./Reel.svelte";
@@ -528,10 +529,12 @@
     const all = [...entries.going, ...entries.ready, ...entries.stopped], count = (n: number, one: string) => n ? n + " " + one + (n === 1 ? "" : "s") : "";
     return [count(all.filter(e => e.title?.kind === "movie").length, "movie"), count(all.filter(e => e.title?.kind === "tv").length + reels.waiting.length, "season"), count(all.filter(e => e.job).length, "audiobook")];
   });
+  // A lost title still has its place in Jellyfin, so clearing that one out is a choice of its own.
+  const clearable = $derived(Math.min(1000, unsuccessful.length) + reels.stopped.filter(t => !t.home).length);
   async function clearStopped() {
     const books = unsuccessful, films = reels.stopped;
     if (books.length) await dismissHistory(books);
-    for (const t of films) await reels.dismiss(t);
+    for (const t of films.filter(t => !t.home)) await reels.dismiss(t);
   }
   function current(book: Book) {
     return queue?.requests.find(
@@ -2149,11 +2152,12 @@
           aria-label={to ? (job ? "Listen to " : "Watch ") + name : undefined}>
           {#if job}{@render jobJacket(job)}{:else}<b class="plain" aria-hidden="true">{name}</b>{#if src}<img {src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e => e.currentTarget.setAttribute("hidden", "")}/>{/if}{/if}
           {#if to}<i aria-hidden="true">{job ? "Listen" : "Watch"} ↗</i>{/if}
+          {#if title?.quality === "2160p"}<em>4K</em>{/if}
         </svelte:element>
-        <strong>{name}</strong>
+        {#if title?.tmdb}<a class="name" href={titleAddress(title.kind, title.tmdb, title.title, title.season)}>{name}</a>{:else}<strong>{name}</strong>{/if}
         <small>{job ? job.book_author || "Audiobook" : title?.season != null ? "Season " + title.season : title?.year}</small>
         {#if job}<button aria-expanded={managing === job.job_id} aria-label={"Manage " + name} onclick={() => { managing = managing === job.job_id ? -1 : job.job_id; expandedJobs[job.job_id] = true; }}>Manage</button>
-        {:else if title?.tmdb}<a href={titleAddress("tv", title.tmdb, title.title, title.season)}>Show page</a>{/if}
+        {:else if title?.home}<button aria-pressed={!!title.kept} aria-label={(title.kept ? "Let go of " : "Keep ") + name} disabled={!!reels.busy} onclick={() => reels.hold(title)}><Pin size={14} fill={title.kept ? "currentColor" : "none"} />{reels.busy === title.key ? "Working…" : title.kept ? "Kept" : "Keep"}</button>{/if}
       </li>
     {/each}
   </ul>
@@ -2993,7 +2997,7 @@
     {#if stopped.length || previousAttempts.size}<section class="lot" aria-labelledby="lot-stopped">
       <div class="lothead"><h2 id="lot-stopped">Didn’t make it</h2>
         {#if previousAttempts.size}<button aria-pressed={earlier} onclick={() => (earlier = !earlier)}>Earlier attempts ({previousAttempts.size})</button>{/if}
-        {#if unsuccessful.length + reels.stopped.length > 1}<button disabled={busy} onclick={clearStopped}>Clear all ({Math.min(1000, unsuccessful.length) + reels.stopped.length})</button>{/if}
+        {#if clearable > 1}<button disabled={busy} onclick={clearStopped}>Clear all ({clearable})</button>{/if}
       </div>
       {@render lot(stopped)}
     </section>{/if}

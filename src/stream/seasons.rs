@@ -27,21 +27,6 @@ pub(crate) struct Publish {
     pub(crate) episodes: Vec<(u32, u32, i64)>,
 }
 
-pub(crate) async fn active(
-    db: &SqlitePool,
-    tmdb: i64,
-    season: u32,
-) -> Result<Option<i64>, StatusCode> {
-    sqlx::query_scalar(
-        "SELECT id FROM stream_seasons WHERE tmdb=? AND season=? AND state NOT IN ('removed','failed')",
-    )
-    .bind(tmdb)
-    .bind(season)
-    .fetch_optional(db)
-    .await
-    .map_err(|_| DB)
-}
-
 fn plain_dir(path: &Path) -> bool {
     path.symlink_metadata()
         .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
@@ -246,7 +231,7 @@ pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Seen, Option<Probl
     };
     sqlx::query("UPDATE stream_seasons SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed')")
         .bind(state)
-        .bind(seen.item.as_ref().filter(|_| problem.is_none()))
+        .bind(seen.item.as_ref())
         .bind(id)
         .execute(db)
         .await

@@ -30,6 +30,10 @@ Off by default. Request finds a cached copy, adds it to TorBox and publishes it 
 
 [TV seasons](docs/TV-SEASONS.md) requests a finished season in one go. **Done watching** clears a movie or season from Jellyfin and TorBox.
 
+## Picture quality, Keep and missing titles
+
+[Keeping titles](docs/KEEPING.md) covers choosing 4K, 1080p or 720p, holding on to a title for good, and what happens when TorBox deletes a file nobody has played for a month.
+
 ## Notifications
 
 [Notifications](docs/NOTIFICATIONS.md) tell a phone the moment a movie or season is ready, even with Request closed.

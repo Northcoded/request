@@ -3,6 +3,9 @@ pub(crate) mod asks;
 pub(crate) mod done;
 pub(crate) mod finale;
 pub(crate) mod follow;
+pub(crate) mod keep;
+pub(crate) mod lost;
+pub(crate) mod quality;
 pub(crate) mod shows;
 pub(crate) mod watched;
 use super::*;
@@ -61,7 +64,7 @@ pub(crate) fn approved(setting: &str) -> Result<Vec<u32>, StatusCode> {
     Ok(ids)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Movie {
     title: String,
@@ -72,6 +75,13 @@ pub(crate) struct Movie {
     /// The person rejected the current copy and asked for the next one.
     #[serde(default)]
     next: bool,
+    /// "2160p", "1080p" or "720p". Without it, what the household usually wants.
+    #[serde(default)]
+    quality: Option<String>,
+    /// With `next`: swap a copy that works for one in this quality. Without such a copy, nothing
+    /// changes.
+    #[serde(default)]
+    switch: bool,
 }
 
 /// What a release must turn out to be.
@@ -130,6 +140,10 @@ struct Ask {
     tmdb: Option<u64>,
     poll: bool,
     next: bool,
+    /// The quality to look for first.
+    want: Option<Quality>,
+    /// Nothing but this quality will do, because the copy in Jellyfin works.
+    only: Option<Quality>,
 }
 impl Ask {
     /// Whether Request already has a copy on the way.
@@ -142,20 +156,25 @@ impl Ask {
 }
 
 /// An answer the person can act on. `next` says another release is ready to try.
+#[derive(Default)]
 pub(crate) struct Refusal {
     status: StatusCode,
     message: Option<String>,
     next: Option<Value>,
     /// The published copy itself is the problem, so offer to replace it.
     replaceable: bool,
+    /// TorBox let this copy go and can't bring the same one back.
+    gone: bool,
+    /// This attempt is finished. Asking again would tell about the copy that was there before.
+    over: bool,
+    /// Nothing was wrong and nothing changed.
+    unchanged: bool,
 }
 impl From<StatusCode> for Refusal {
     fn from(status: StatusCode) -> Self {
         Self {
             status,
-            message: None,
-            next: None,
-            replaceable: false,
+            ..Default::default()
         }
     }
 }
@@ -175,9 +194,14 @@ fn refuse(status: StatusCode, message: impl Into<String>) -> Refusal {
     Refusal {
         status,
         message: Some(message.into()),
-        next: None,
-        replaceable: false,
+        ..Default::default()
     }
+}
+/// What is in Jellyfin now: Request's own number for it, and the transfer behind it.
+#[derive(Clone, Copy, Debug, sqlx::FromRow)]
+struct Shown {
+    id: i64,
+    transfer: i64,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -213,17 +237,21 @@ struct Shelf<'a> {
     db: &'a SqlitePool,
     key: String,
     year: i64,
+    /// Offered before the others.
+    want: Option<Quality>,
 }
 const COLUMNS: &str = "hash,name,source,quality,size,seeders,matched,checked,remote_id,via";
 impl Shelf<'_> {
     async fn first(&self, state: &str) -> Result<Option<Choice>, StatusCode> {
         sqlx::query_as(&format!(
             "SELECT {COLUMNS} FROM movie_choices WHERE title_key=? AND release_year=? AND state=?
-             AND (state!='ready' OR updated_at>unixepoch()-86400) ORDER BY position,id LIMIT 1"
+             AND (state!='ready' OR updated_at>unixepoch()-86400)
+             ORDER BY quality!=?,position,id LIMIT 1"
         ))
         .bind(&self.key)
         .bind(self.year)
         .bind(state)
+        .bind(self.want.map_or("", Quality::label))
         .fetch_optional(self.db)
         .await
         .map_err(|_| DB)
@@ -256,6 +284,50 @@ impl Shelf<'_> {
         .await
         .map_err(|_| DB)?;
         Ok(())
+    }
+    /// Whether another copy is on its way to take over from the one in Jellyfin.
+    async fn moving(&self, media: &str, shown: Option<Shown>) -> Result<bool, StatusCode> {
+        let (Some(shown), Some(used)) = (shown, self.first("used").await?) else {
+            return Ok(false);
+        };
+        let id = owner(self.db, media, &used.hash).await?;
+        Ok(id.is_some_and(|id| id != shown.transfer))
+    }
+    /// The new copy came to nothing. True when the one still in Jellyfin works and counts again.
+    async fn stay(&self, shown: Option<Shown>) -> Result<bool, StatusCode> {
+        let Some(shown) = shown else {
+            return Ok(false);
+        };
+        let back = sqlx::query(
+            "UPDATE movie_choices SET state='used',updated_at=unixepoch()
+             WHERE title_key=? AND release_year=? AND hash=
+             (SELECT substr(fingerprint,4) FROM debrid_transfers WHERE id=? AND state='ready')",
+        )
+        .bind(&self.key)
+        .bind(self.year)
+        .bind(shown.transfer)
+        .execute(self.db)
+        .await
+        .map_err(|_| DB)?;
+        Ok(back.rows_affected() == 1)
+    }
+    /// The best known copy in each quality, so a person can see what there is to choose from.
+    async fn options(&self) -> Vec<Value> {
+        let rows: Vec<(String, i64, String)> = sqlx::query_as(
+            "SELECT quality,size,via FROM movie_choices WHERE title_key=? AND release_year=?
+             AND (state='used' OR (state='ready' AND updated_at>unixepoch()-86400))
+             ORDER BY state!='used',position,id",
+        )
+        .bind(&self.key)
+        .bind(self.year)
+        .fetch_all(self.db)
+        .await
+        .unwrap_or_default();
+        Quality::CHOICES
+            .iter()
+            .filter_map(|q| rows.iter().find(|r| r.0 == q.label()))
+            .map(|(quality, size, via)| json!({"quality":quality,"size":size,"via":via}))
+            .collect()
     }
     /// Bad copies stay out. A release TorBox could not add gets another chance after a day.
     async fn avoid(&self) -> Result<HashSet<String>, StatusCode> {
@@ -333,15 +405,20 @@ impl Movie {
     fn choose(&self, files: &Value) -> Option<(Quality, i64, u64)> {
         choose(&self.wanted(), files)
     }
-    fn ask(&self) -> Ask {
+    fn ask(&self, want: Option<Quality>) -> Ask {
         Ask {
-            goal: Goal::Movie(self.wanted()),
+            goal: Goal::Movie(Wanted {
+                quality: want,
+                ..self.wanted()
+            }),
             title: self.title.clone(),
             media: "movie",
             rights: format!("Household-approved movie indexers ({})", self.year),
             tmdb: self.tmdb,
             poll: self.poll,
             next: self.next,
+            want,
+            only: want.filter(|_| self.switch),
         }
     }
 }
@@ -733,18 +810,28 @@ async fn start(
 ) -> Result<i64, StatusCode> {
     let kind = choice.kind();
     let fingerprint = format!("{}{}", kind.prefix(), choice.hash);
-    let owned: Option<(i64, String, String)> =
-        sqlx::query_as("SELECT id,state,media_type FROM debrid_transfers WHERE fingerprint=?")
-            .bind(&fingerprint)
-            .fetch_optional(db)
-            .await
-            .map_err(|_| DB)?;
+    let owned: Option<(i64, String, String, Option<i64>, String)> = sqlx::query_as(
+        "SELECT id,state,media_type,remote_id,rights FROM debrid_transfers WHERE fingerprint=?",
+    )
+    .bind(&fingerprint)
+    .fetch_optional(db)
+    .await
+    .map_err(|_| DB)?;
     let spent = match &owned {
-        Some((_, _, kind)) if kind != ask.media => return Err(StatusCode::CONFLICT),
-        Some((id, state, _)) if state != "failed" && state != "deleted" => return Ok(*id),
+        Some((_, _, kind, ..)) if kind != ask.media => return Err(StatusCode::CONFLICT),
+        Some((id, state, ..)) if state != "failed" && state != "deleted" => return Ok(*id),
         Some((id, ..)) => Some(*id),
         None => None,
     };
+    // An expired entry of Request's own can stay in the account without its files. It would stand
+    // in the way of the same release. Usually there is none, and TorBox says so.
+    if let Some((_, _, _, Some(remote), rights)) = &owned
+        && kind == Kind::Torrent
+        && choice.remote_id.is_none()
+        && rights != CLOUD
+    {
+        let _ = client.remove(kind, *remote).await;
+    }
     // Read the NZB before claiming anything, so a failed fetch leaves no trace.
     let nzb = match kind {
         Kind::Usenet => Some(super::usenet::fetch(db, &choice.hash).await.map_err(
@@ -822,29 +909,58 @@ async fn stock(
     ask: &Ask,
     client: &TorBox,
     shelf: &Shelf<'_>,
-    current: Option<String>,
+    current: &[String],
 ) -> Result<Vec<String>, Refusal> {
     let mut avoid = shelf.avoid().await?;
-    avoid.extend(current);
+    avoid.extend(current.iter().cloned());
     let mut notes = Vec::new();
     let mut choices = client.cloud_matches(&ask.goal, &avoid).await?;
-    if choices.is_empty() {
+    let wanted = |c: &Choice| ask.want.is_none_or(|q| c.quality == q.label());
+    if !choices.iter().any(wanted) {
         let mut goal = ask.goal.clone();
         if let (Goal::Movie(wanted), Some(id)) = (&mut goal, ask.tmdb) {
             (wanted.imdb, wanted.minutes) = crate::cinema::movie_facts(id).await;
         }
-        (choices, notes) = client.indexed(shelf.db, &goal, &avoid).await?;
+        let found = match client.indexed(shelf.db, &goal, &avoid).await {
+            // What is already in the account will do when the search can't be made.
+            Err(refusal) if !choices.is_empty() => {
+                notes.extend(refusal.message);
+                vec![]
+            }
+            answer => {
+                let (found, more) = answer?;
+                notes = more;
+                found
+            }
+        };
+        let (mut first, rest): (Vec<_>, Vec<_>) = found.into_iter().partition(wanted);
+        first.append(&mut choices);
+        first.extend(rest);
+        choices = first;
     }
     shelf.fill(&choices).await?;
     Ok(notes)
 }
 fn nothing(ask: &Ask, notes: &[String]) -> Refusal {
-    let mut message = if ask.next {
-        "No other suitable copy is ready."
-    } else {
-        "No copy is ready to play."
+    if let Some(quality) = ask.only {
+        let mut refusal = noted(
+            format!("No {} copy is ready, so nothing changed.", quality.name()),
+            notes,
+        );
+        refusal.unchanged = true;
+        return refusal;
     }
-    .to_owned();
+    noted(
+        if ask.next {
+            "No other suitable copy is ready."
+        } else {
+            "No copy is ready to play."
+        }
+        .into(),
+        notes,
+    )
+}
+fn noted(mut message: String, notes: &[String]) -> Refusal {
     for note in notes {
         message.push(' ');
         message.push_str(note);
@@ -858,6 +974,7 @@ async fn claim(
     ask: &Ask,
     client: &TorBox,
     shelf: &Shelf<'_>,
+    shown: Option<Shown>,
 ) -> Result<(i64, Vec<String>), Refusal> {
     // A pending submission owns its source across polls, restarts and retries.
     if !ask.next {
@@ -889,18 +1006,34 @@ async fn claim(
     }
     let mut notes = Vec::new();
     if !ask.next {
-        notes = stock(ask, client, shelf, None).await?;
+        notes = stock(ask, client, shelf, &[]).await?;
     }
     let choice = shelf.first("ready").await?;
     let Some(choice) = choice else {
         return Err(nothing(ask, &notes));
     };
+    if let Some(want) = ask.want
+        && choice.quality != want.label()
+    {
+        notes.push(match Quality::parse(&choice.quality) {
+            Some(got) => format!(
+                "No {} copy is ready, so this one is {}.",
+                want.name(),
+                got.name()
+            ),
+            None => format!(
+                "No {} copy is ready. This is the best other one.",
+                want.name()
+            ),
+        });
+    }
     shelf.take(&choice.hash).await?;
     match start(db, ask, client, &choice).await {
         Ok(id) => Ok((id, notes)),
         // Nothing was learned about this release, so keep it for the next attempt.
         Err(StatusCode::TOO_MANY_REQUESTS) => {
             shelf.mark(&choice.hash, "ready").await?;
+            shelf.stay(shown).await?;
             Err(refuse(
                 StatusCode::TOO_MANY_REQUESTS,
                 if choice.kind() == Kind::Usenet {
@@ -920,11 +1053,14 @@ async fn claim(
                     .map_err(|_| DB)?;
             }
             // An uncertain submission may have reached TorBox. Never repeat it automatically.
+            let mut stays = false;
             if state.is_none() {
                 shelf.mark(&choice.hash, "failed").await?;
+                stays = shelf.stay(shown).await?;
             }
             Err(shelf
-                .offer(refuse(
+                .offer(ended(
+                    stays,
                     status,
                     if status == NZB_GONE {
                         "The Usenet indexer couldn't supply this copy."
@@ -943,74 +1079,81 @@ async fn claim(
     }
 }
 
-/// Something Request already put in Jellyfin.
-#[derive(Clone, Copy)]
-enum Published {
-    Movie(i64),
-    Season(i64),
+/// The attempt came to nothing. Says so when the copy in Jellyfin is still good.
+fn ended(stays: bool, status: StatusCode, why: &str) -> Refusal {
+    let mut refusal = refuse(
+        status,
+        if stays {
+            format!("{why} The copy in Jellyfin stays.")
+        } else {
+            why.to_owned()
+        },
+    );
+    refusal.over = stays;
+    refusal
 }
 
-/// Replaces the copy a person called bad. It stays in place until another one is known.
+/// Makes room for another copy than the one a person called bad, switched from or lost. What is in
+/// Jellyfin stays there until the new one is ready.
 async fn replace(
     db: &SqlitePool,
     ask: &Ask,
     client: &TorBox,
     shelf: &Shelf<'_>,
-    published: Option<Published>,
+    shown: Option<Shown>,
 ) -> Result<Vec<String>, Refusal> {
     let mut old: Option<(i64, String)> = None;
-    if let Some(published) = published {
-        let (table, id) = match published {
-            Published::Movie(id) => ("stream_movies", id),
-            Published::Season(id) => ("stream_seasons", id),
-        };
-        old = sqlx::query_as(&format!(
-            "SELECT t.id,substr(t.fingerprint,4) FROM {table} s
-             JOIN debrid_transfers t ON t.id=s.transfer_id WHERE s.id=?"
-        ))
-        .bind(id)
-        .fetch_optional(db)
-        .await
-        .map_err(|_| DB)?;
-    } else if let Some(used) = shelf.first("used").await?
+    if let Some(used) = shelf.first("used").await?
         && let Some(id) = owner(db, ask.media, &used.hash).await?
     {
         old = Some((id, used.hash));
     }
+    let mut current: Vec<String> = old.iter().map(|o| o.1.clone()).collect();
+    if let Some(shown) = shown {
+        let copy: Option<(i64, String)> =
+            sqlx::query_as("SELECT id,substr(fingerprint,4) FROM debrid_transfers WHERE id=?")
+                .bind(shown.transfer)
+                .fetch_optional(db)
+                .await
+                .map_err(|_| DB)?;
+        current.extend(copy.iter().map(|c| c.1.clone()));
+        old = old.or(copy);
+    }
+    let fits = |found: Option<Choice>| {
+        found.is_some_and(|c| ask.only.is_none_or(|q| c.quality == q.label()))
+    };
     let mut notes = Vec::new();
-    if shelf.first("ready").await?.is_none() {
-        let current = old.as_ref().map(|o| o.1.clone());
-        notes = stock(ask, client, shelf, current).await?;
-        if shelf.first("ready").await?.is_none() {
+    if !fits(shelf.first("ready").await?) {
+        notes = stock(ask, client, shelf, &current).await?;
+        if !fits(shelf.first("ready").await?) {
             return Err(nothing(ask, &notes));
         }
-    }
-    match published {
-        Some(Published::Movie(id)) => {
-            stream::remove(State(db.clone()), Path(id)).await?;
-        }
-        Some(Published::Season(id)) => stream::seasons::remove(db, id).await?,
-        None => (),
     }
     if let Some((id, hash)) = old {
         // A copy that only left TorBox may come back later. One that was bad may not.
         let gone = matches!(
             super::inspect(State(db.clone()), Path(id)).await,
-            Err(StatusCode::NOT_FOUND)
+            Err(StatusCode::NOT_FOUND | StatusCode::GONE)
         );
         if gone {
             forget(db, id).await?;
         }
+        let state = match (gone, ask.only) {
+            (true, _) => "failed",
+            // Nothing was wrong with it, so a person can go back to it.
+            (false, Some(_)) => "ready",
+            (false, None) => "rejected",
+        };
         sqlx::query(
             "INSERT INTO movie_choices(title_key,release_year,position,hash,name,source,quality,
-             matched,state) VALUES(?,?,0,?,'','','','',?)
+             matched,state) VALUES(?1,?2,0,?3,'','','','',CASE ?4 WHEN 'ready' THEN 'failed' ELSE ?4 END)
              ON CONFLICT(title_key,release_year,hash)
-             DO UPDATE SET state=excluded.state,updated_at=unixepoch()",
+             DO UPDATE SET state=?4,updated_at=unixepoch()",
         )
         .bind(&shelf.key)
         .bind(shelf.year)
         .bind(hash)
-        .bind(if gone { "failed" } else { "rejected" })
+        .bind(state)
         .execute(db)
         .await
         .map_err(|_| DB)?;
@@ -1038,9 +1181,18 @@ fn ready(id: &str, verified: bool) -> Result<Json<Value>, StatusCode> {
 
 /// Checks the whole road: Jellyfin lists the movie and TorBox sends its bytes.
 async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Value>, Refusal> {
-    let (row, problem) = stream::look(db, id).await?;
+    let (mut row, mut problem) = stream::look(db, id).await?;
+    let mut gone = false;
+    if problem == Some(stream::Problem::TorBox) {
+        match lost::revive(db, row["transfer_id"].as_i64().ok_or(DB)?).await {
+            lost::Back::Here => (row, problem) = stream::look(db, id).await?,
+            lost::Back::Gone => gone = true,
+            lost::Back::Unsure => problem = Some(stream::Problem::Quiet),
+        }
+    }
     if let Some(problem) = problem {
-        let refusal = refuse(StatusCode::CONFLICT, problem.message(false));
+        let mut refusal = refuse(StatusCode::CONFLICT, problem.message(false));
+        refusal.gone = gone;
         // Only suggest another copy when this one is at fault.
         return Err(if problem == stream::Problem::TorBox {
             shelf.offer(replaceable(refusal)).await
@@ -1072,12 +1224,21 @@ fn unsent(status: StatusCode) -> Refusal {
         },
     )
 }
-/// The files are not what the release promised, so never offer it again.
-async fn reject(shelf: &Shelf<'_>, why: &str) -> Result<Refusal, StatusCode> {
+/// Drops the copy that was being prepared. True when the one in Jellyfin works and counts again.
+async fn drop_used(
+    shelf: &Shelf<'_>,
+    state: &str,
+    shown: Option<Shown>,
+) -> Result<bool, StatusCode> {
     if let Some(used) = shelf.first("used").await? {
-        shelf.mark(&used.hash, "rejected").await?;
+        shelf.mark(&used.hash, state).await?;
     }
-    Ok(shelf.offer(refuse(REVIEW, why)).await)
+    shelf.stay(shown).await
+}
+/// The files are not what the release promised, so never offer it again.
+async fn reject(shelf: &Shelf<'_>, shown: Option<Shown>, why: &str) -> Result<Refusal, StatusCode> {
+    let stays = drop_used(shelf, "rejected", shown).await?;
+    Ok(shelf.offer(ended(stays, REVIEW, why)).await)
 }
 fn replaceable(mut refusal: Refusal) -> Refusal {
     refusal.replaceable = true;
@@ -1090,6 +1251,7 @@ async fn explain(shelf: &Shelf<'_>, answer: Json<Value>, notes: &[String]) -> Js
     if let Ok(Some(used)) = shelf.first("used").await {
         value["choice"] = used.show();
         value["replaceable"] = json!(true);
+        value["options"] = json!(shelf.options().await);
     }
     if !notes.is_empty() {
         value["notes"] = json!(notes);
@@ -1106,25 +1268,27 @@ async fn obtain(
     db: &SqlitePool,
     ask: &Ask,
     shelf: &Shelf<'_>,
-    published: Option<Published>,
+    shown: Option<Shown>,
 ) -> Result<Step, Refusal> {
     let client = TorBox::new()?;
     let mut notes = Vec::new();
     if ask.next {
-        notes = replace(db, ask, &client, shelf, published).await?;
+        notes = replace(db, ask, &client, shelf, shown).await?;
     }
-    let (id, more) = claim(db, ask, &client, shelf).await?;
+    let (id, more) = claim(db, ask, &client, shelf, shown).await?;
     notes.extend(more);
     let info = match super::inspect(State(db.clone()), Path(id)).await {
         Ok(Json(info)) => info,
         Err(StatusCode::NOT_FOUND) => {
             forget(db, id).await?;
-            return Err(shelf
-                .offer(refuse(
-                    StatusCode::NOT_FOUND,
-                    "This copy is no longer in TorBox. Check again to add one.",
-                ))
-                .await);
+            // The same release may be added again, unless it was to take over from a good one.
+            let stays = shown.is_some() && drop_used(shelf, "failed", shown).await?;
+            let why = if stays {
+                "TorBox no longer has the new copy."
+            } else {
+                "This copy is no longer in TorBox. Check again to add one."
+            };
+            return Err(shelf.offer(ended(stays, StatusCode::NOT_FOUND, why)).await);
         }
         Err(status) => {
             return Err(shelf
@@ -1145,11 +1309,10 @@ async fn obtain(
         }
         Some("ready") => (),
         _ => {
-            if let Some(used) = shelf.first("used").await? {
-                shelf.mark(&used.hash, "failed").await?;
-            }
+            let stays = drop_used(shelf, "failed", shown).await?;
             return Err(shelf
-                .offer(refuse(
+                .offer(ended(
+                    stays,
                     StatusCode::CONFLICT,
                     "TorBox couldn't prepare this copy.",
                 ))
@@ -1163,49 +1326,77 @@ pub(crate) async fn request(
     State(db): State<SqlitePool>,
     Json(mut movie): Json<Movie>,
 ) -> Result<Json<Value>, Refusal> {
+    let answer = attempt(&db, &movie).await;
+    // TorBox let it go for good, so look for another copy without being asked twice.
+    if !movie.poll && !movie.next && matches!(&answer, Err(refusal) if refusal.gone) {
+        movie.next = true;
+        return attempt(&db, &movie).await;
+    }
+    answer
+}
+async fn attempt(db: &SqlitePool, movie: &Movie) -> Result<Json<Value>, Refusal> {
     if !enabled() {
         return Err(StatusCode::FORBIDDEN.into());
     }
     if !(1900..=2100).contains(&movie.year)
         || !valid_text(&movie.title, 160)
         || (movie.poll && movie.next)
+        || (movie.switch && !(movie.next && movie.quality.is_some()))
     {
         return Err(StatusCode::BAD_REQUEST.into());
     }
+    let chosen = quality::read(movie.quality.as_deref())?;
     let original = movie.title.clone();
-    movie.title = stream::safe_name(&original).ok_or(REVIEW)?;
+    let movie = &Movie {
+        title: stream::safe_name(&original).ok_or(REVIEW)?,
+        ..movie.clone()
+    };
     let key = stream::movie_key(&movie.title);
     if key.len() < 3 {
         return Err(REVIEW.into());
     }
-    let shelf = Shelf {
-        db: &db,
+    let mut shelf = Shelf {
+        db,
         key: key.clone(),
         year: movie.year,
+        want: chosen,
     };
     let lock = turn().await?;
-    let existing: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM stream_movies WHERE title_key=? AND release_year=?
+    let shown: Option<Shown> = sqlx::query_as(
+        "SELECT id,transfer_id AS transfer FROM stream_movies WHERE title_key=? AND release_year=?
          AND state NOT IN ('removed','failed') ORDER BY id DESC LIMIT 1",
     )
     .bind(&key)
     .bind(movie.year)
-    .fetch_optional(&db)
+    .fetch_optional(db)
     .await
     .map_err(|_| DB)?;
-    if let Some(id) = existing
-        && !movie.next
-    {
-        drop(lock);
-        let answer = verify(&db, id, &shelf).await?;
-        return Ok(explain(&shelf, answer, &[]).await);
+    let want = quality::wanted(db, chosen, "movie", shown).await;
+    shelf.want = want;
+    let tmdb = movie.tmdb.and_then(|n| i64::try_from(n).ok());
+    if let Some(shown) = shown {
+        // Titles from before these were kept.
+        sqlx::query(
+            "UPDATE stream_movies SET tmdb=coalesce(tmdb,?),name=coalesce(name,?) WHERE id=?",
+        )
+        .bind(tmdb)
+        .bind(&original)
+        .bind(shown.id)
+        .execute(db)
+        .await
+        .map_err(|_| DB)?;
+        if !movie.next && !shelf.moving("movie", Some(shown)).await? {
+            drop(lock);
+            let answer = verify(db, shown.id, &shelf).await?;
+            return Ok(explain(&shelf, answer, &[]).await);
+        }
     }
     stream::preflight()?;
     // Once Request is working on a copy, Jellyfin may still list the one being replaced.
-    let ask = movie.ask();
-    if existing.is_none() && !ask.working(&db, &shelf).await? {
+    let ask = movie.ask(want);
+    if shown.is_none() && !ask.working(db, &shelf).await? {
         let Json(library) = crate::cinema::library(axum::extract::Query(crate::cinema::Search {
-            q: original,
+            q: original.clone(),
             page: 0,
             match_only: false,
         }))
@@ -1233,10 +1424,18 @@ pub(crate) async fn request(
             return Err(REVIEW.into());
         }
     }
-    let (id, info, notes) = match obtain(&db, &ask, &shelf, existing.map(Published::Movie)).await? {
+    let (id, info, mut notes) = match obtain(db, &ask, &shelf, shown).await? {
         Step::Waiting(answer) => return Ok(answer),
         Step::Ready(id, info, notes) => (id, info, notes),
     };
+    // Someone went back to the copy that never left.
+    if let Some(shown) = shown
+        && shown.transfer == id
+    {
+        drop(lock);
+        let answer = verify(db, shown.id, &shelf).await?;
+        return Ok(explain(&shelf, answer, &notes).await);
+    }
     let named = movie.choose(&info["files"]).map(|(_, file, _)| file);
     let hidden = if named.is_none()
         && info["transfer"]["fingerprint"]
@@ -1250,25 +1449,196 @@ pub(crate) async fn request(
     let Some(file) = named.or(hidden) else {
         return Err(reject(
             &shelf,
+            shown,
             "This copy was refused. It doesn't hold one safe, full-length video.",
         )
         .await?);
     };
+    if let Some(shown) = shown {
+        // The new file must be there before the old one goes.
+        super::video_file_name(db, id, file).await?;
+        stream::remove(State(db.clone()), Path(shown.id))
+            .await
+            .map_err(changed)?;
+    }
     let (_, Json(row)) = stream::create(
         State(db.clone()),
         Json(stream::PublishMovie {
             transfer_id: id,
             file_id: file,
-            title: movie.title,
+            title: movie.title.clone(),
             year: movie.year,
             authorized: true,
             checked: hidden.is_some(),
         }),
     )
     .await?;
+    let new = row["id"].as_i64().ok_or(DB)?;
+    notes.extend(adopt(db, "movie", shown, new, &original).await?);
+    sqlx::query("UPDATE stream_movies SET tmdb=coalesce(?,tmdb) WHERE id=?")
+        .bind(tmdb)
+        .bind(new)
+        .execute(db)
+        .await
+        .map_err(|_| DB)?;
     drop(lock);
-    let answer = verify(&db, row["id"].as_i64().ok_or(DB)?, &shelf).await?;
+    let answer = verify(db, new, &shelf).await?;
     Ok(explain(&shelf, answer, &notes).await)
+}
+fn changed(status: StatusCode) -> Refusal {
+    refuse(
+        status,
+        "The old copy couldn't be taken out. Its file in the streams folder isn't the one Request wrote.",
+    )
+}
+/// One title Request has in Jellyfin.
+#[derive(Clone, Debug, sqlx::FromRow)]
+struct Title {
+    /// "movie" or "season".
+    kind: String,
+    id: i64,
+    name: String,
+    /// Zero for a season.
+    year: i64,
+    tmdb: Option<i64>,
+    season: Option<i64>,
+    /// Where its choices are kept.
+    shelf: String,
+    shelf_year: i64,
+    /// Its name in follows and asks.
+    subject: String,
+    transfer: i64,
+    fingerprint: String,
+    remote: Option<i64>,
+    /// Its number in Jellyfin.
+    item: Option<String>,
+    /// Who asked for it.
+    device: Option<String>,
+    kept: bool,
+    state: String,
+    at: i64,
+    quality: Option<String>,
+    lost: bool,
+    why: Option<String>,
+}
+impl Title {
+    async fn all(db: &SqlitePool) -> Result<Vec<Self>, StatusCode> {
+        sqlx::query_as("SELECT * FROM titles ORDER BY at DESC,id DESC")
+            .fetch_all(db)
+            .await
+            .map_err(|_| DB)
+    }
+    async fn one(db: &SqlitePool, kind: &str, id: i64) -> Result<Self, StatusCode> {
+        sqlx::query_as("SELECT * FROM titles WHERE kind=? AND id=?")
+            .bind(kind)
+            .bind(id)
+            .fetch_optional(db)
+            .await
+            .map_err(|_| DB)?
+            .ok_or(StatusCode::NOT_FOUND)
+    }
+    fn shown(&self) -> Shown {
+        Shown {
+            id: self.id,
+            transfer: self.transfer,
+        }
+    }
+    fn media(&self) -> &'static str {
+        if self.kind == "movie" { "movie" } else { "tv" }
+    }
+    fn shelf<'a>(&self, db: &'a SqlitePool) -> Shelf<'a> {
+        Shelf {
+            db,
+            key: self.shelf.clone(),
+            year: self.shelf_year,
+            want: None,
+        }
+    }
+    /// What to ask for to get it once more, in the quality it had.
+    fn body(&self) -> Value {
+        let quality = self.quality.as_deref().and_then(Quality::parse);
+        let quality = quality.map(Quality::label);
+        match self.season {
+            Some(season) => json!({"tmdb":self.tmdb,"season":season,"quality":quality}),
+            None => {
+                json!({"title":self.name,"year":self.year,"tmdb":self.tmdb,"quality":quality})
+            }
+        }
+    }
+    /// Another title played from the same files, such as a second season in one pack.
+    async fn shares(&self, db: &SqlitePool, kept: bool) -> Result<bool, StatusCode> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM titles WHERE transfer=? AND NOT (kind=? AND id=?) AND kept>=?)",
+        )
+        .bind(self.transfer)
+        .bind(&self.kind)
+        .bind(self.id)
+        .bind(kept)
+        .fetch_one(db)
+        .await
+        .map_err(|_| DB)
+    }
+}
+/// The table that holds one kind of title.
+fn table(kind: &str) -> Result<&'static str, StatusCode> {
+    match kind {
+        "movie" => Ok("stream_movies"),
+        "season" => Ok("stream_seasons"),
+        _ => Err(StatusCode::NOT_FOUND),
+    }
+}
+/// Hands what people decided about the old copy to the one that took its place.
+async fn adopt(
+    db: &SqlitePool,
+    kind: &'static str,
+    old: Option<Shown>,
+    new: i64,
+    name: &str,
+) -> Result<Option<String>, StatusCode> {
+    let table = table(kind)?;
+    let failed = |_| DB;
+    sqlx::query(&format!("UPDATE {table} SET name=? WHERE id=?"))
+        .bind(name)
+        .bind(new)
+        .execute(db)
+        .await
+        .map_err(failed)?;
+    let Some(old) = old else {
+        return Ok(None);
+    };
+    let tmdb = if kind == "movie" { "tmdb," } else { "" };
+    sqlx::query(&format!(
+        "UPDATE {table} SET ({tmdb}device,kept)=(SELECT {tmdb}device,kept FROM {table} WHERE id=?) WHERE id=?"
+    ))
+    .bind(old.id)
+    .bind(new)
+    .execute(db)
+    .await
+    .map_err(failed)?;
+    sqlx::query(&format!("UPDATE {table} SET kept=0 WHERE id=?"))
+        .bind(old.id)
+        .execute(db)
+        .await
+        .map_err(failed)?;
+    lost::found(db, kind, old.id).await;
+    watched::forget(db, kind, old.id).await;
+    Ok(keep::moved(db, kind, old.transfer, new).await)
+}
+/// Gives up on a copy that never became ready. The one in Jellyfin counts again.
+async fn abandon(db: &SqlitePool, subject: &str) {
+    let title: Option<Title> = sqlx::query_as("SELECT * FROM titles WHERE subject=?")
+        .bind(subject)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten();
+    let Some(title) = title else {
+        return;
+    };
+    let (shelf, shown) = (title.shelf(db), Some(title.shown()));
+    if shelf.moving(title.media(), shown).await == Ok(true) {
+        let _ = drop_used(&shelf, "failed", shown).await;
+    }
 }
 
 #[cfg(test)]
@@ -1281,6 +1651,8 @@ mod tests {
             tmdb: None,
             poll: false,
             next: false,
+            quality: None,
+            switch: false,
         }
     }
     #[test]

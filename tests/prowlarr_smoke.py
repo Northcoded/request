@@ -295,7 +295,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(copies) == 1 and copies[0].name.startswith("request-schema18-") and copies[0].stat().st_mode & 0o77 == 0
         old, new = sqlite3.connect(copies[0]), sqlite3.connect(data / "request.db")
         assert old.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "18"
-        assert new.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "25"
+        assert new.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "26"
         assert all(c.execute("SELECT count(*) FROM debrid_transfers WHERE title='Kept'").fetchone()[0] == 1 for c in (old, new))
         # A request that was under way before Downloads learned about them keeps its place.
         steps = sorted(Path("migrations").glob("*.sql"))
@@ -307,6 +307,11 @@ with tempfile.TemporaryDirectory() as tmp:
         trial.executescript(steps[24].read_text())
         assert trial.execute("SELECT title,state FROM asks").fetchall() == [("Casino", "working")]
         assert trial.execute("SELECT next_at,last_on FROM finales").fetchall() == [(0, None)]
+        # A movie from before names were kept is listed as people write it.
+        trial.execute("INSERT INTO debrid_transfers(id,title,media_type,fingerprint,rights,state,remote_id) VALUES(5,'x','movie','bt:%s','x','ready',9)" % h("dune"))
+        trial.execute("INSERT INTO stream_movies(transfer_id,file_id,title,title_key,release_year,state) VALUES(5,0,'Dune_ Part Two','duneparttwo',2024,'available')")
+        trial.executescript(steps[25].read_text())
+        assert trial.execute("SELECT kind,name,subject,kept,lost FROM titles").fetchall() == [("movie", "Dune: Part Two", "movie:duneparttwo:2024", 0, 0)]
 
         # One slow, one failing, one paused and one limited indexer do not stop the good ones.
         slow.set()

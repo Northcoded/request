@@ -101,6 +101,7 @@ pub(crate) async fn test(Json(input): Json<Test>) -> Result<Json<Value>, StatusC
                 tmdb: Some(10331),
                 imdb: Some(63350),
                 minutes: Some(96),
+                quality: None,
             }),
             "Night of the Living Dead (1968)",
         ),

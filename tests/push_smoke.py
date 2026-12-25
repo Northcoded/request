@@ -1,6 +1,5 @@
 """Notifications, from a closed page to a decrypted message on the phone. Loopback services only.
 Run from the repository root after both builds. Needs playwright and cryptography."""
-import base64
 import json
 import os
 import socket
@@ -17,62 +16,10 @@ from urllib.request import Request, urlopen
 
 import fake_cdn
 import ready
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from phone import Phone, b64, signed, unb64
 from playwright.sync_api import sync_playwright
 
 got, scanned, gone, down = [], [], [], []
-
-
-def b64(raw):
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
-
-
-def unb64(text):
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
-class Phone:
-    """What a browser keeps after subscribing."""
-    def __init__(self, name):
-        self.name, self.auth = name, os.urandom(16)
-        self.key = ec.generate_private_key(ec.SECP256R1())
-        self.public = self.key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
-
-    def subscription(self, everything=False):
-        return dict(endpoint=host + "/push/" + self.name, everything=everything,
-                    keys=dict(p256dh=b64(self.public), auth=b64(self.auth)))
-
-    def read(self, body):
-        salt, size, length = body[:16], int.from_bytes(body[16:20], "big"), body[20]
-        sender, sealed = body[21:21 + length], body[21 + length:]
-        assert size == 4096 and length == 65 and len(body) <= 4096
-        shared = self.key.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), sender))
-        derive = lambda salt, secret, info, n: HKDF(hashes.SHA256(), n, salt, info).derive(secret)
-        secret = derive(self.auth, shared, b"WebPush: info\0" + self.public + sender, 32)
-        plain = AESGCM(derive(salt, secret, b"Content-Encoding: aes128gcm\0", 16)).decrypt(
-            derive(salt, secret, b"Content-Encoding: nonce\0", 12), sealed, None)
-        assert plain.endswith(b"\x02")
-        return json.loads(plain[:-1])
-
-    def messages(self):
-        return [m for name, m in got if name == self.name]
-
-
-def signed(header, origin):
-    """RFC 8292: the push service checks who sent it."""
-    fields = dict(p.strip().split("=", 1) for p in header.removeprefix("vapid ").split(","))
-    head, claims, signature = fields["t"].split(".")
-    raw = unb64(signature)
-    ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), unb64(fields["k"])).verify(
-        encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")),
-        (head + "." + claims).encode(), ec.ECDSA(hashes.SHA256()))
-    claims = json.loads(unb64(claims))
-    assert claims["aud"] == origin and time.time() < claims["exp"] < time.time() + 86400 and claims["sub"].startswith("https://")
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -121,7 +68,8 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply(b"", 410)
         assert self.headers["Content-Encoding"] == "aes128gcm" and self.headers["TTL"] and len(self.headers["Topic"]) == 32
         signed(self.headers["Authorization"], host)
-        got.append((name, phones[name].read(body)))
+        phones[name].receive(body)
+        got.append(name)
         self.reply(b"", 201)
 
 
@@ -170,14 +118,14 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     try:
         ready.wait(address)
         # Only push services are accepted, and only real keys.
-        api("push", dict(mine.subscription(), endpoint="https://example.org/x"), 400)
-        api("push", dict(mine.subscription(), keys=dict(p256dh=b64(b"\x04" + b"a" * 64), auth=b64(mine.auth))), 400)
+        api("push", dict(mine.subscription(host), endpoint="https://example.org/x"), 400)
+        api("push", dict(mine.subscription(host), keys=dict(p256dh=b64(b"\x04" + b"a" * 64), auth=b64(mine.auth))), 400)
         key = api("push")["key"]
         assert len(unb64(key)) == 65 and api("push")["key"] == key
-        ids = {p.name: api("push", p.subscription(p is house))["device"] for p in (mine, house)}
-        assert api("push", mine.subscription())["device"] == ids["mine"]
+        ids = {p.name: api("push", p.subscription(host, p is house))["device"] for p in (mine, house)}
+        assert api("push", mine.subscription(host))["device"] == ids["mine"]
         api("push/test", dict(device=ids["mine"]), 204)
-        assert [m["title"] for m in mine.messages()] == ["You're all set"] and not house.messages()
+        assert [m["title"] for m in mine.inbox] == ["You're all set"] and not house.inbox
         api("push/test", dict(device="nobody"), 502)
 
         # Ask, close the page, and let the server finish on its own.
@@ -185,11 +133,11 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         time.sleep(12)
         assert len(got) == 1, "The page was still open"
         scanned.append(1)
-        until(lambda: len(mine.messages()) == 2 and len(house.messages()) == 1)
-        m = mine.messages()[-1]
+        until(lambda: len(mine.inbox) == 2 and len(house.inbox) == 1)
+        m = mine.inbox[-1]
         assert m["title"] == "Garden Film is ready" and m["body"].startswith("2024 · 1080p\n"), m
         assert m["icon"].endswith("/poster.jpg") and m["image"].endswith("/back.jpg") and m["url"] == "/?open=movie/1"
-        assert m["play"].startswith(host + "/web/") and (m["unread"], house.messages()[-1]["unread"]) == (2, 1)
+        assert m["play"].startswith(host + "/web/") and (m["unread"], house.inbox[-1]["unread"]) == (2, 1)
         api("push/seen", dict(device=ids["mine"]), 204)
 
         # Whoever watches it finish on the page is left alone. The rest of the house still hears.
@@ -197,7 +145,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         assert movie(2, "River Film")["state"] == "scanning"
         scanned.append(1)
         assert movie(2, "River Film", poll=True)["state"] == "available"
-        until(lambda: len(house.messages()) == 2)
+        until(lambda: len(house.inbox) == 2)
         # An audiobook that finished, and one that will be retried from another source.
         db = sqlite3.connect(data / "request.db", timeout=20)
         for n, title in ((901, "Dracula"), (902, "Emma")):
@@ -208,16 +156,16 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         db.execute("UPDATE acquisition_jobs SET state='completed' WHERE id=901")
         db.commit()
         db.close()
-        until(lambda: any(m["title"] == "Dracula is ready" for m in mine.messages()))
-        assert not any("River" in m["title"] or "Emma" in m["title"] for m in mine.messages())
+        until(lambda: any(m["title"] == "Dracula is ready" for m in mine.inbox))
+        assert not any("River" in m["title"] or "Emma" in m["title"] for m in mine.inbox)
 
         # Something goes wrong while nobody looks. A device that is gone is forgotten.
         scanned.clear()
         gone.append("house")
         assert movie(3, "Harbour Film")["state"] == "scanning"
         down.append(1)
-        until(lambda: mine.messages()[-1]["title"] == "Harbour Film needs a hand", 150)
-        assert "Jellyfin didn't answer" in mine.messages()[-1]["body"]
+        until(lambda: mine.inbox[-1]["title"] == "Harbour Film needs a hand", 150)
+        assert "Jellyfin didn't answer" in mine.inbox[-1]["body"]
         until(lambda: sqlite3.connect(data / "request.db", timeout=20).execute(
             "SELECT count(*) FROM push_devices").fetchone()[0] == 1)
         down.clear()
@@ -229,7 +177,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         phone = phones["browser"]
         context.add_init_script("""PushManager.prototype.subscribe=async function(o){
             window.asked=o;return {toJSON:()=>(%s),options:{applicationServerKey:o.applicationServerKey},unsubscribe:async()=>true}}"""
-                                % json.dumps({k: v for k, v in phone.subscription().items() if k != "everything"}))
+                                % json.dumps({k: v for k, v in phone.subscription(host).items() if k != "everything"}))
         page = context.new_page()
         page.set_default_timeout(9000)
         errors = []
@@ -242,7 +190,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         bell.get_by_role("button", name="Turn on notifications").click()
         bell.get_by_role("button", name="Send a test").click()
         bell.get_by_text("Sent.", exact=False).wait_for()
-        assert phone.messages()[-1]["title"] == "You're all set"
+        assert phone.inbox[-1]["title"] == "You're all set"
         page.wait_for_timeout(1200)
         page.screenshot(path=os.environ.get("SHOT", str(data / "shot.png")))
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -274,7 +222,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
 
         log.flush()
         text = (data / "log").read_text()
-        for secret in ("/push/", "torbox-key", mine.subscription()["keys"]["auth"], ids["mine"]):
+        for secret in ("/push/", "torbox-key", mine.subscription(host)["keys"]["auth"], ids["mine"]):
             assert secret not in text, secret
         print("Push smoke passed: signing, encryption, closed page, house scope, audiobooks, trouble, gone devices, browser")
     finally:

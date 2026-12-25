@@ -6,9 +6,10 @@
   import Stamp from './Stamp.svelte';
   import Prowlarr from './Prowlarr.svelte';
   import Notifications from './Notifications.svelte';
+  import Usual from './Usual.svelte';
   import { turnOff } from './push';
   type Check = {name:string;state:'ok'|'off'|'bad';message:string};
-  let {more,art}:{more:()=>void;art:string[]}=$props();
+  let {more,art,requests=false}:{more:()=>void;art:string[];requests?:boolean}=$props();
   let checks=$state.raw<Check[]>([]), busy=$state(false), problem=$state('');
   const words={ok:'Working',off:'Off',bad:'Needs attention'};
   async function check(){
@@ -50,6 +51,7 @@
       <li class="tile"><em class="state {c.state}">{words[c.state]}</em><strong>{c.name}</strong><span>{c.message}</span></li>
     {:else}{#if !problem}<li class="tile"><em class="state">Checking</em><strong>Checking your setup…</strong><span>This takes a few seconds.</span></li>{/if}{/each}
   </ul>
+  {#if requests}<Usual/>{/if}
   <Prowlarr/>
   <Notifications/>
   {#if person}

@@ -271,6 +271,48 @@ type TransferRow = (
     Option<i64>,
     Option<String>,
 );
+/// Where an item stands at TorBox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    Here,
+    Coming,
+    Failed,
+    /// It was there, and TorBox has let it go. The entry can stay in the list without its files.
+    Gone,
+}
+fn held(item: &Value) -> Held {
+    let files = item["files"].as_array().is_some_and(|f| !f.is_empty());
+    let state = item["download_state"].as_str().unwrap_or("").to_lowercase();
+    if item["download_present"] == true && files {
+        Held::Here
+    } else if state.starts_with("failed") {
+        Held::Failed
+    } else if state.contains("expired") || state.contains("missing") {
+        Held::Gone
+    } else {
+        Held::Coming
+    }
+}
+/// The item behind a transfer, when TorBox holds its files.
+async fn present(db: &SqlitePool, row: &Value) -> Result<Value, StatusCode> {
+    let remote = row["remote_id"]
+        .as_i64()
+        .filter(|_| row["state"] == "ready" || row["state"] == "transferring")
+        .ok_or(StatusCode::CONFLICT)?;
+    let item = TorBox::new()?.item(kind_of(row), remote).await?;
+    if held(&item) != Held::Here {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    // Something looked at it in a bad moment before.
+    if row["state"] != "ready" {
+        sqlx::query("UPDATE debrid_transfers SET state='ready',updated_at=unixepoch() WHERE id=? AND state='transferring'")
+            .bind(row["id"].as_i64())
+            .execute(db)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    Ok(item)
+}
 fn kind_of(row: &Value) -> Kind {
     Kind::of(row["fingerprint"].as_str().unwrap_or(""))
 }
@@ -402,15 +444,13 @@ pub(crate) async fn inspect(
             )
         })
         .collect();
-    let state = if item["download_present"] == true && !files.is_empty() {
-        "ready"
-    } else if item["download_state"]
-        .as_str()
-        .is_some_and(|s| s.to_lowercase().starts_with("failed"))
-    {
-        "failed"
-    } else {
-        "transferring"
+    let state = match held(&item) {
+        Held::Here if !files.is_empty() => "ready",
+        Held::Failed => "failed",
+        Held::Gone => return Err(StatusCode::NOT_FOUND),
+        // What was complete before does not start arriving again.
+        Held::Coming if row["state"] == "ready" => return Err(StatusCode::NOT_FOUND),
+        _ => "transferring",
     };
     sqlx::query("UPDATE debrid_transfers SET state=?,updated_at=unixepoch() WHERE id=? AND state!='deleted'")
         .bind(state).bind(id).execute(&db).await
@@ -470,23 +510,20 @@ pub(crate) async fn holds(
     files: &std::collections::HashSet<i64>,
 ) -> Result<bool, StatusCode> {
     let row = transfer(db, id).await?;
-    let Some(remote) = row["remote_id"]
-        .as_i64()
-        .filter(|_| row["state"] == "ready")
-    else {
-        return Ok(false);
-    };
-    let item = match TorBox::new()?.item(kind_of(&row), remote).await {
-        Err(StatusCode::NOT_FOUND) => return Ok(false),
-        other => other?,
-    };
-    let here: std::collections::HashSet<i64> = item["files"]
+    match present(db, &row).await {
+        Ok(item) => Ok(files.is_subset(&numbers(&item))),
+        Err(StatusCode::NOT_FOUND | StatusCode::CONFLICT) => Ok(false),
+        Err(status) => Err(status),
+    }
+}
+/// The numbers TorBox gave the files of one item.
+fn numbers(item: &Value) -> std::collections::HashSet<i64> {
+    item["files"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|f| f["id"].as_i64())
-        .collect();
-    Ok(item["download_present"] == true && files.is_subset(&here))
+        .collect()
 }
 /// Validate a manually selected movie file against a ready, Request-owned TorBox item.
 /// This POC deliberately does not guess between multiple similarly named video files.
@@ -499,14 +536,10 @@ pub(crate) async fn video_file_name(
         return Err(StatusCode::BAD_REQUEST);
     }
     let row = transfer(db, transfer_id).await?;
-    if row["media_type"] != "movie" || row["state"] != "ready" {
+    if row["media_type"] != "movie" {
         return Err(StatusCode::CONFLICT);
     }
-    let remote = row["remote_id"].as_i64().ok_or(StatusCode::CONFLICT)?;
-    let item = TorBox::new()?.item(kind_of(&row), remote).await?;
-    if item["download_present"] != true {
-        return Err(StatusCode::CONFLICT);
-    }
+    let item = present(db, &row).await?;
     let entries = item["files"].as_array().ok_or(UPSTREAM)?;
     let file = entries
         .iter()
@@ -530,6 +563,26 @@ mod tests {
         assert_eq!(info_hash(&"A".repeat(40)), Some("a".repeat(40)));
         assert_eq!(info_hash(&"A".repeat(39)), None);
         assert_eq!(info_hash(&"Z".repeat(40)), None);
+    }
+    #[test]
+    fn tells_gone_from_coming() {
+        let file = json!([{"id":0,"name":"a.mkv","size":1}]);
+        let at = |present: bool, state: &str, files: &Value| {
+            held(&json!({"download_present":present,"download_state":state,"files":files}))
+        };
+        assert_eq!(at(true, "cached", &file), Held::Here);
+        assert_eq!(at(true, "cached", &Value::Null), Held::Coming);
+        assert_eq!(at(false, "downloading", &Value::Null), Held::Coming);
+        assert_eq!(at(false, "metaDL", &Value::Null), Held::Coming);
+        for gone in ["expired", "missing", "Reported Missing", "missingFiles"] {
+            assert_eq!(at(false, gone, &file), Held::Gone, "{gone}");
+        }
+        assert_eq!(at(false, "failed (encrypted)", &file), Held::Failed);
+        // Older answers without a state.
+        assert_eq!(
+            held(&json!({"download_present":true,"files":file})),
+            Held::Here
+        );
     }
     #[test]
     fn metadata_is_bounded() {

@@ -5,6 +5,7 @@
 </script>
 <script lang="ts">
   import ReleaseChoice, {type Choice} from './ReleaseChoice.svelte';
+  import Picture, {called, type Option} from './Picture.svelte';
   import TitleScores from './TitleScores.svelte';
   import TitleGenres from './TitleGenres.svelte';
   import TitleMoney from './TitleMoney.svelte';
@@ -26,7 +27,7 @@
   import { Known } from './book.svelte';
   import { canDetail, loadInfo, loadScores, loadAwards, loadReview, runtime, type Review, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
-  import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass } from 'lucide-svelte';
+  import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin } from 'lucide-svelte';
   import { appFetch } from './session';
   import { ahead as preload, along, arrive, picture, scene, sharpen } from './motion';
   import { colourOf, plain, type Colour } from './colour';
@@ -506,7 +507,7 @@
     }
     ({shade,colour}=found);
   }
-  type Progress = {cleared?:boolean; busy:boolean; message:string; link?:string; choice?:Choice; next?:Choice; notes?:string[]; replaceable?:boolean};
+  type Progress = {cleared?:boolean; busy:boolean; message:string; link?:string; choice?:Choice; next?:Choice; notes?:string[]; replaceable?:boolean; options?:Option[]};
   let requests=$state<Record<string,Progress>>({});
   const messages:Record<number,string>={
     400:'Check the title and release year.',
@@ -519,21 +520,27 @@
     503:'Check your movie sources, Jellyfin and streaming paths.'
   };
   // What Request itself put in Jellyfin, so it can also clear it out again.
-  type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale';id:number;title:string;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null};
+  type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale';id:number;title:string;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null;quality?:string|null;kept?:boolean;lost?:{why:string|null}|null};
   let watching=$state.raw<Watching[]>([]), season=$state(1);
   const movieKey=(t:string)=>t.replace(/[^a-z0-9]/gi,'').toLowerCase();
   async function loadWatching(){
     try{const r=await appFetch('/api/v1/watching',{signal:AbortSignal.timeout(12000)});if(r.ok)watching=await r.json()}catch{/* The buttons return with the next request. */}
   }
-  $effect(()=>{if(movieRequests)void loadWatching()});
+  $effect(()=>{if(movieRequests){void loadWatching();void loadUsual()}});
+  // The picture quality to ask for: chosen here for one title, or else what the household usually wants.
+  let wish=$state<Record<string,string>>({}), usual=$state('1080p');
+  async function loadUsual(){
+    try{const r=await appFetch('/api/v1/quality',{signal:AbortSignal.timeout(12000)});if(r.ok)usual=(await r.json()).usual}catch{/* 1080p, as always. */}
+  }
   const seasonal=(i:Item)=>showRequests&&i.kind==='tv'&&!!subject&&!!info?.season_list?.length;
   const requestKey=(i:Item)=>seasonal(i)?i.id+':'+season:i.id;
   const finale=(i:Item)=>watching.find(w=>w.kind==='finale'&&w.tmdb===i.tmdb&&w.season===season);
   const mine=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='season'&&w.tmdb===i.tmdb&&w.season===season)
-    :i.kind==='movie'?watching.find(w=>w.kind==='movie'&&w.year===i.year&&w.key===movieKey(i.title)):undefined;
+    :i.kind==='movie'?watching.find(w=>w.kind==='movie'&&(w.tmdb&&i.tmdb?w.tmdb===i.tmdb:w.year===i.year&&w.key===movieKey(i.title))):undefined;
+  const plays=(w?:Watching)=>!!w&&w.state==='available'&&!w.lost;
   const finished=$derived(watching.filter(w=>w.watched));
   const finales=$derived(watching.filter(w=>w.kind==='finale').map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
-  const readySeasons=$derived(watching.filter(w=>w.kind==='season'&&w.tmdb===focused?.tmdb&&w.state==='available').map(w=>w.season??0));
+  const readySeasons=$derived(watching.filter(w=>w.kind==='season'&&w.tmdb===focused?.tmdb&&plays(w)).map(w=>w.season??0));
   // Open on the season being watched, or else the first one.
   $effect(()=>{
     const list=info?.season_list;
@@ -585,7 +592,7 @@
     let message='The connection was interrupted. Try again.';
     try{
       const r=await appFetch('/api/v1/shows/finale',{method:'POST',headers:{'Content-Type':'application/json',...deviceHeader()},
-        body:JSON.stringify({tmdb:Number(i.tmdb),season}),signal:AbortSignal.timeout(20000)});
+        body:JSON.stringify({tmdb:Number(i.tmdb),season,...(wish[key]?{quality:wish[key]}:{})}),signal:AbortSignal.timeout(20000)});
       message=(await r.json().catch(()=>null))?.message||'That didn’t work. Try again shortly.';
       if(r.ok)await loadWatching();
     }catch{/* The message already says so. */}
@@ -617,36 +624,59 @@
     requests[key]={busy:false,message,cleared:!watching.includes(w)};
     clearing=false;
   }
-  const details=(r:{choice?:Choice;notes?:string[];replaceable?:boolean})=>({choice:r.choice,notes:r.notes,replaceable:!!r.replaceable});
+  /** Keep: TorBox holds on to it for good. Once more lets it go again. */
+  async function hold(i:Item,w:Watching){
+    if(clearing)return;
+    clearing=true;
+    const key=requestKey(i);
+    let message='The connection was interrupted. Try again.';
+    try{
+      const r=await appFetch('/api/v1/watching/'+w.kind+'/'+w.id+(w.kept?'/let-go':'/keep'),{method:'POST',signal:AbortSignal.timeout(60000)});
+      const answer=await r.json().catch(()=>null);
+      message=answer?.message||'That didn’t work. Try again shortly.';
+      if(r.ok)watching=watching.map(x=>x.kind===w.kind&&x.id===w.id?{...x,kept:!!answer?.kept,watched:x.watched&&!answer?.kept}:x);
+    }catch{/* The message already says so. */}
+    requests[key]={busy:false,message,cleared:true};
+    clearing=false;
+  }
+  const details=(r:{choice?:Choice;notes?:string[];replaceable?:boolean;options?:Option[]},before?:Progress)=>
+    ({choice:r.choice,notes:r.notes??before?.notes,options:r.options??before?.options,replaceable:!!r.replaceable});
   let mounted=true;
   onMount(()=>()=>{mounted=false});
-  async function requestMovie(i:Item,next=false){
+  /** `next`: another copy than this one. `swap`: only one in the chosen quality, or else nothing changes. */
+  async function requestMovie(i:Item,next=false,swap=false){
     const show=seasonal(i), key=requestKey(i), what=show?'season':'movie';
     if(requests[key]?.busy)return;
-    const data=show?{tmdb:Number(i.tmdb),season}:{title:i.title,year:i.year,tmdb:i.tmdb?Number(i.tmdb):null};
-    requests[key]={busy:true,message:next?'Finding another copy…':'Checking Jellyfin and cached copies…'};
+    const quality=wish[key], known=requests[key]?.options;
+    const data={...(show?{tmdb:Number(i.tmdb),season}:{title:i.title,year:i.year,tmdb:i.tmdb?Number(i.tmdb):null}),...(quality?{quality}:{})};
+    requests[key]={busy:true,options:known,message:swap?'Looking for a '+called(quality)+' copy. The one you have stays until it’s ready.'
+      :next||mine(i)?.lost?'Finding another copy…':'Checking Jellyfin and cached copies…'};
     try{
       let turns=9;
       for(let attempt=0;attempt<turns&&mounted;attempt++){
         const response=await appFetch(show?'/api/v1/shows/request':'/api/v1/movies/request',{
           method:'POST',headers:{'Content-Type':'application/json',...deviceHeader()},
-          body:JSON.stringify({...data,poll:attempt>0,...(next&&attempt===0?{next:true}:{})}),signal:AbortSignal.timeout(120000)
+          body:JSON.stringify({...data,poll:attempt>0,...(next&&attempt===0?{next:true,...(swap?{switch:true}:{})}:{})}),signal:AbortSignal.timeout(120000)
         });
         if(!response.ok){
           const why=await response.json().catch(()=>null);
           requests[key]={busy:false,message:why?.message||messages[response.status]||'A provider could not be reached. Check again later.',
-            next:why?.next??undefined,replaceable:!!why?.replaceable};
+            next:why?.next??undefined,replaceable:!!why?.replaceable,options:known};
+          // The copy they had is still the one they have.
+          if(swap)delete wish[key];
+          void loadWatching();
           return;
         }
         const result=await response.json();
         if(result.state==='available'&&/^https?:\/\//i.test(result.link)){
-          requests[key]={busy:false,link:result.link,...details(result),message:result.verified
+          requests[key]={busy:false,link:result.link,...details(result,requests[key]),message:result.verified
             ?(result.total?'All '+result.total+' files are ready. The first one returned video data.':'Jellyfin returned video data.'):'In Jellyfin. Playback could not be verified.'};
-          void loadWatching();
+          await loadWatching();
+          delete wish[key];
           return;
         }
         if(!['scanning','waiting'].includes(result.state))throw new Error();
-        Object.assign(requests[key],details(result),{replaceable:false});
+        Object.assign(requests[key],details(result,requests[key]),{replaceable:false});
         const usenet=result.choice?.via==='usenet';
         // A Usenet download can take several minutes. Keep watching for up to about 15.
         if(usenet)turns=90;
@@ -672,36 +702,52 @@
       {#if logo.small}<img src={logo.small} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" onload={e=>letter(e.currentTarget as HTMLImageElement,key,false)}/>{/if}
       <img class="sharp" src={logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" onload={e=>letter(e.currentTarget as HTMLImageElement,key,true)} onerror={()=>noLetter(key)}/></i>{/key}{/if}</h1>
 {/snippet}
+{#snippet chooser(i:Item,w:Watching|undefined,note='')}
+  {@const key=requestKey(i)}
+  <Picture value={wish[key]??(w?w.quality:usual)} options={requests[key]?.options} {note} disabled={requests[key]?.busy||clearing} pick={q=>{if(w&&q===w.quality)delete wish[key];else wish[key]=q}}/>
+{/snippet}
 {#snippet acting(i:Item)}
   {@const w=mine(i)}
-  {@const asked=requests[requestKey(i)]}
+  {@const key=requestKey(i)}
+  {@const asked=requests[key]}
+  {@const show=seasonal(i)}
+  {@const ours=!!w&&plays(w)&&/^https?:\/\//i.test(w.link??'')}
+  {@const other=ours&&!!wish[key]&&wish[key]!==w?.quality}
+  {@const stays='The copy you have stays until the new one is ready.'}
   <div class="fnactions">
-    {#if seasonal(i)}
-      {@const link=w?.state==='available'?w.link:asked?.link}
+    {#if ours&&w&&(show||movieRequests&&i.kind==='movie')}
+      <div class="fnpair">
+        {#if other}<button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i,true,true)}>{asked?.busy?'Looking…':'Get it in '+called(wish[key])}</button>
+        {:else}<a class="fnaction" href={w.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> {show?'Open season '+season:'Open in Jellyfin'}</a>{/if}
+        {#if focused}{@render chooser(i,w,stays)}{/if}
+      </div>
+      {#if other}<a class="fnoutline" href={w.link} target="_blank" rel="noreferrer"><Play size={16}/> Open</a>{/if}
+    {:else if show}
+      {@const link=w?undefined:asked?.link}
       {@const open=info?.season_list?.find(s=>s.season===season)?.finished===false}
       {#if link&&/^https?:\/\//i.test(link)}
         <a class="fnaction" href={link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open season {season}</a>
       {:else}
-        {#if open}
+        {#if open&&!w}
           {@const f=finale(i)}
           {#if f}<button class="fnoutline" disabled={clearing} onclick={()=>done(i,f)}><Hourglass size={16}/> Waiting for the finale · Stop</button>
-          {:else}<button class="fnaction" disabled={clearing} onclick={()=>waitFor(i)}><Hourglass size={16}/> Get it when it’s finished</button>{/if}
-        {:else}<button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i)}>
-          {asked?.busy?'Checking…':(asked&&!asked.cleared)||w?'Check again':'Request season '+season}
-        </button>{/if}
+          {:else}<div class="fnpair"><button class="fnaction" disabled={clearing} onclick={()=>waitFor(i)}><Hourglass size={16}/> Get it when it’s finished</button>{@render chooser(i,undefined)}</div>{/if}
+        {:else}<div class="fnpair"><button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i)}>
+          {asked?.busy?'Checking…':w?.lost?'Get it again':(asked&&!asked.cleared)||w?'Check again':'Request season '+season}
+        </button>{@render chooser(i,w)}</div>{/if}
         {#if i.link&&/^https?:\/\//i.test(i.link)}<a class="fnoutline" href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin</a>{/if}
       {/if}
-    {:else if i.link&&/^https?:\/\//i.test(i.link)}
+    {:else if i.link&&!w?.lost&&/^https?:\/\//i.test(i.link)}
       <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open in {i.book?'Audiobookshelf':'Jellyfin'}</a>
     {:else if i.kind==='book'}
       <button class="fnaction" onclick={()=>detail(i)}>Open the book</button>
     {:else if movieRequests&&i.kind==='movie'&&i.year}
-      {#if asked?.link}
+      {#if asked?.link&&!w?.lost}
         <a class="fnaction" href={asked.link} target="_blank" rel="noreferrer"><Play size={16}/> Open in Jellyfin</a>
       {:else}
-        <button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i)}>
-          {asked?.busy?'Checking…':asked&&!asked.cleared?'Check again':'Request movie'}
-        </button>
+        <div class="fnpair"><button class="fnaction" disabled={asked?.busy} onclick={()=>requestMovie(i)}>
+          {asked?.busy?'Checking…':w?.lost?'Get it again':asked&&!asked.cleared?'Check again':'Request movie'}
+        </button>{#if focused}{@render chooser(i,w)}{/if}</div>
       {/if}
       {#if !focused}<button class="fnoutline" onclick={()=>detail(i)}>View details</button>{/if}
     {:else if !focused&&i.kind!=='book'}
@@ -709,8 +755,9 @@
     {:else if streaming&&i.kind==='movie'}
       <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
     {/if}
-    {#if w&&!asked?.busy&&focused}
-      <button class="fnoutline" disabled={clearing} onclick={()=>done(i,w)}><Trash2 size={16}/> {clearing?'Removing…':'Done watching'}</button>
+    {#if w&&!asked?.busy&&!other&&focused}
+      {#if plays(w)}<button class="fnoutline" aria-pressed={!!w.kept} disabled={clearing} onclick={()=>hold(i,w)}><Pin size={16} fill={w.kept?'currentColor':'none'}/> {w.kept?'Kept':'Keep'}</button>{/if}
+      <button class="fnoutline" disabled={clearing} onclick={()=>done(i,w)}><Trash2 size={16}/> {clearing?'Working…':w.lost?'Clear it out':'Done watching'}</button>
     {/if}
     {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled>Trailer</button>{/if}
     {#if i.kind==='book'}<button class="fnoutline" onclick={()=>leave('Home')}>Browse audiobooks →</button>{:else}
@@ -718,6 +765,9 @@
       <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check size={17}/> Saved{:else}<Plus size={17}/> My list{/if}</button>
     {/if}
   </div>
+  {#if w?.lost&&!asked&&focused}
+    <p role="status">TorBox let this copy go. {w.lost.why??'Request is finding another one.'}</p>
+  {/if}
   {#if asked}
     <p role="status">{asked.message}</p>
     {#if asked.busy}<span class="fnwork" aria-hidden="true"></span>{/if}
@@ -740,7 +790,7 @@
       <button onclick={()=>leave('Browse',query.trim())}>Search audiobook providers for “{query.trim()}” →</button>
     </div>
   {:else if tab==='Settings'&&!focused}
-    <CinemaSettings more={()=>leave('Settings')} art={posters}/>
+    <CinemaSettings more={()=>leave('Settings')} art={posters} requests={movieRequests}/>
   {:else}
     {@const i=spotlight}
     {@const shop=store&&!focused}
@@ -804,7 +854,7 @@
       {#if focused&&subject}{@render goBack()}{/if}
     </div>
   {/if}
-  {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false}:w)}}/>{/if}
+  {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed,held)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false,kept:held}:w)}}/>{/if}
   {#if !persisted||warning||availabilityWarning||problem}
     <div class="fninfo" role="status">
       {#if !persisted}Browser storage unavailable. Changes may be lost.{/if}

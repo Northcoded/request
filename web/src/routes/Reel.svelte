@@ -2,10 +2,11 @@
   // One movie or season on the Downloads page, in the same card as an audiobook.
   import { Film } from 'lucide-svelte';
   import { titleAddress } from './address';
+  import { called } from './Picture.svelte';
   import type { Reels, Title } from './downloads.svelte';
   let {title:t,reels}:{title:Title;reels:Reels}=$props();
   let broken=$state(false);
-  const word=$derived(t.state==='going'?(t.progress?Math.floor(t.progress*100)+'%':'On the way'):t.state==='ready'?'Ready':t.state==='stopped'?'Failed':t.last?day(t.last):'No date yet');
+  const word=$derived(t.state==='going'?(t.progress?Math.floor(t.progress*100)+'%':'On the way'):t.state==='ready'?'Ready':t.state==='stopped'?(t.lost?'Gone':'Failed'):t.last?day(t.last):'No date yet');
   const page=$derived(t.tmdb?titleAddress(t.kind,t.tmdb,t.title,t.season):undefined);
   function day(d:string){return new Date(d+'T12:00').toLocaleDateString([],{day:'numeric',month:'short',...(d.slice(0,4)===String(new Date().getFullYear())?{}:{year:'numeric'})})}
 </script>
@@ -15,7 +16,7 @@
   </div>
   <div class="info">
     <div class="line">
-      <div><strong>{t.title}</strong><small>{t.season!=null?'Season '+t.season:t.year??'Movie'}</small></div>
+      <div><strong>{t.title}</strong><small>{[t.season!=null?'Season '+t.season:t.year??'Movie',called(t.quality)].filter(Boolean).join(' · ')}</small></div>
       <b class:failed={t.state==='stopped'} class:done={t.state==='ready'}>{word}</b>
     </div>
     {#if t.state==='going'}
@@ -27,9 +28,10 @@
     {:else if t.message}<small>{t.message}</small>{/if}
     <div class="reelacts">
       {#if t.link&&t.state==='ready'}<a class="primary" href={t.link} target="_blank" rel="noreferrer">Watch in Jellyfin ↗</a>{/if}
-      {#if t.state==='stopped'}<button class="primary" disabled={!!reels.busy} onclick={()=>reels.again(t)}>{reels.busy===t.key?'Working…':t.other?'Try another copy':'Try again'}</button>{/if}
+      {#if t.state==='stopped'}<button class="primary" disabled={!!reels.busy} onclick={()=>reels.again(t)}>{reels.busy===t.key?'Working…':t.lost?'Get it again':t.other?'Try another copy':'Try again'}</button>{/if}
       {#if page}<a class="aside" href={page}>{t.kind==='tv'?'Show page':'Movie page'}</a>{/if}
-      {#if t.state==='stopped'}<button class="aside" disabled={!!reels.busy} aria-label={'Remove '+t.title+' from the list'} onclick={()=>reels.dismiss(t)}>Remove</button>{/if}
+      {#if t.state==='stopped'&&t.home}<button class="aside" disabled={!!reels.busy} aria-label={'Clear out '+t.title} onclick={()=>reels.clear(t)}>Clear it out</button>
+      {:else if t.state==='stopped'}<button class="aside" disabled={!!reels.busy} aria-label={'Remove '+t.title+' from the list'} onclick={()=>reels.dismiss(t)}>Remove</button>{/if}
       {#if t.state==='waiting'}<button class="aside" disabled={!!reels.busy} aria-label={'Stop waiting for '+t.title} onclick={()=>reels.stopWaiting(t)}>Stop waiting</button>{/if}
     </div>
   </div>

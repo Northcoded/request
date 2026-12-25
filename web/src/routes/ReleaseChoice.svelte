@@ -5,11 +5,12 @@
   };
 </script>
 <script lang="ts">
+  import { called } from './Picture.svelte';
   let {choice=undefined,next=undefined,notes=[],replaceable=false,busy=false,ontry}:
     {choice?:Choice;next?:Choice;notes?:string[];replaceable?:boolean;busy?:boolean;ontry:()=>void}=$props();
   let sure=$state(false);
   const gb=(n:number)=>n>0?(n/1e9).toFixed(1)+' GB':'';
-  const facts=(c:Choice)=>[c.quality,gb(c.size),c.via==='usenet'?'Usenet':c.cached?'cached':'not cached'].filter(Boolean).join(' · ');
+  const facts=(c:Choice)=>[called(c.quality)??c.quality,gb(c.size),c.via==='usenet'?'Usenet':c.cached?'cached':'not cached'].filter(Boolean).join(' · ');
 </script>
 {#if choice||next||replaceable||notes.length}
   <div class="why">

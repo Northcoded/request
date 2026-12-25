@@ -19,7 +19,16 @@ async fn torbox() -> Value {
         return row(name, "bad", "No key reached Request. Set TORBOX_API_KEY.");
     }
     match crate::debrid::reachable().await {
-        Ok(()) => row(name, "ok", "Connected."),
+        Ok(()) => match crate::debrid::movies::lost::vanished() {
+            None => row(name, "ok", "Connected."),
+            Some((missing, all)) => row(
+                name,
+                "bad",
+                format!(
+                    "Connected, but {missing} of the {all} titles Request added aren't in this account. Is this the right API key?"
+                ),
+            ),
+        },
         Err(StatusCode::TOO_MANY_REQUESTS) => row(
             name,
             "bad",

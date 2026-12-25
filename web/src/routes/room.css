@@ -178,13 +178,18 @@ main:has(>.desktop){background:none}
 .readywall .job-jacket{position:absolute;inset:0;width:auto;height:auto;aspect-ratio:auto;border-radius:0}
 .readywall .plain{padding:14px;font-size:20px;font-weight:900;text-align:center;overflow-wrap:anywhere}
 .readywall i{position:absolute;left:0;bottom:0;font-style:normal;background:#4fd685;color:#0d0a08;font-weight:900;font-stretch:80%;font-size:16px;line-height:1;text-transform:uppercase;padding:7px 9px 8px}
-.readywall strong{font-size:17px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+.readywall :is(strong,.name){font-size:17px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+.readywall .name{color:inherit;text-decoration:none}
+.readywall .name:hover{text-decoration:underline}
+.readywall em{position:absolute;right:0;top:0;font-style:normal;background:#f6f3ec;color:#0d0a08;font-weight:900;font-stretch:78%;font-size:16px;line-height:1;padding:6px 8px 7px}
 .readywall small{opacity:.8;font-size:14px}
-.readywall li>button,.readywall li>a:not(.poster){display:inline-flex;align-items:center;min-height:44px;padding:0;margin:0;font-size:14px;font-weight:700;color:#f6f3ec;opacity:.85;text-decoration:none}
+.readywall li>button{gap:6px;display:inline-flex;align-items:center;min-height:44px;padding:0;margin:0;font-size:14px;font-weight:700;color:#f6f3ec;opacity:.85;text-decoration:none}
+.readywall li>button[aria-pressed=true]{opacity:1}
+.readywall li>button[aria-pressed=true] svg{color:var(--accent)}
 .readywall+.jobs{margin-top:16px}
 @media(max-width:619px){
   .readywall{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 10px}
-  .readywall strong{font-size:15px}
+  .readywall :is(strong,.name){font-size:15px}
   .lot .job{grid-template-columns:112px minmax(0,1fr);min-height:168px}
   .lot .thumb{min-height:168px}
   .lot .info{padding:14px 14px 12px}

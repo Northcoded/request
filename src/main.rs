@@ -82,6 +82,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (pipeline, worker) = pipeline::start(db.clone(), stopping.clone()).await;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
     tokio::spawn(debrid::movies::follow::run(db.clone()));
+    tokio::spawn(debrid::movies::lost::run(db.clone()));
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
     let collection = pipeline::collection::Cache::default();
@@ -188,7 +189,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/watching", get(debrid::movies::done::list))
         .route(
             "/api/v1/watching/{kind}/{id}/keep",
-            axum::routing::post(debrid::movies::watched::keep),
+            axum::routing::post(debrid::movies::keep::keep),
+        )
+        .route(
+            "/api/v1/watching/{kind}/{id}/let-go",
+            axum::routing::post(debrid::movies::keep::let_go),
+        )
+        .route(
+            "/api/v1/watching/{kind}/{id}/again",
+            axum::routing::post(debrid::movies::lost::again),
+        )
+        .route(
+            "/api/v1/quality",
+            get(debrid::movies::quality::get).post(debrid::movies::quality::set),
         )
         .route(
             "/api/v1/watching/{kind}/{id}/done",

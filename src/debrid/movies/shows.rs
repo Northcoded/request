@@ -6,29 +6,20 @@ pub(crate) fn enabled() -> bool {
     super::enabled() && seasons::enabled()
 }
 
-#[derive(Deserialize)]
+/// The same choices as for a movie.
+#[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Show {
-    tmdb: i64,
-    season: u32,
+    pub(super) tmdb: i64,
+    pub(super) season: u32,
     #[serde(default)]
-    poll: bool,
+    pub(super) poll: bool,
     #[serde(default)]
-    next: bool,
-}
-
-impl Show {
-    pub(super) fn asked(tmdb: i64, season: u32, poll: bool) -> Self {
-        Self {
-            tmdb,
-            season,
-            poll,
-            next: false,
-        }
-    }
-    pub(super) fn which(&self) -> (i64, u32) {
-        (self.tmdb, self.season)
-    }
+    pub(super) next: bool,
+    #[serde(default)]
+    pub(super) quality: Option<String>,
+    #[serde(default)]
+    pub(super) switch: bool,
 }
 
 fn missing_note(missing: &[u32]) -> Option<String> {
@@ -42,7 +33,15 @@ fn missing_note(missing: &[u32]) -> Option<String> {
 
 /// Jellyfin lists every episode, and TorBox sends the first one.
 async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Value>, Refusal> {
-    let (seen, problem) = seasons::look(db, id).await?;
+    let (mut seen, mut problem) = seasons::look(db, id).await?;
+    let mut gone = false;
+    if problem == Some(stream::Problem::TorBox) {
+        match lost::revive(db, seen.transfer).await {
+            lost::Back::Here => (seen, problem) = seasons::look(db, id).await?,
+            lost::Back::Gone => gone = true,
+            lost::Back::Unsure => problem = Some(stream::Problem::Quiet),
+        }
+    }
     if let Some(problem) = problem {
         if problem == stream::Problem::NotListed && seen.listed > 0 {
             return Err(refuse(
@@ -53,7 +52,8 @@ async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Valu
                 ),
             ));
         }
-        let refusal = refuse(StatusCode::CONFLICT, problem.message(true));
+        let mut refusal = refuse(StatusCode::CONFLICT, problem.message(true));
+        refusal.gone = gone;
         return Err(if problem == stream::Problem::TorBox {
             shelf.offer(replaceable(refusal)).await
         } else {
@@ -97,33 +97,59 @@ async fn in_jellyfin(show: &Show, wanted: &Season) -> Result<Option<Json<Value>>
 
 pub(crate) async fn request(
     State(db): State<SqlitePool>,
-    Json(show): Json<Show>,
+    Json(mut show): Json<Show>,
 ) -> Result<Json<Value>, Refusal> {
+    let answer = attempt(&db, &show).await;
+    if !show.poll && !show.next && matches!(&answer, Err(refusal) if refusal.gone) {
+        show.next = true;
+        return attempt(&db, &show).await;
+    }
+    answer
+}
+async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
     if !enabled() {
         return Err(StatusCode::FORBIDDEN.into());
     }
-    if show.tmdb <= 0 || !(1..=100).contains(&show.season) || (show.poll && show.next) {
+    if show.tmdb <= 0
+        || !(1..=100).contains(&show.season)
+        || (show.poll && show.next)
+        || (show.switch && !(show.next && show.quality.is_some()))
+    {
         return Err(StatusCode::BAD_REQUEST.into());
     }
-    let shelf = Shelf {
-        db: &db,
+    let chosen = quality::read(show.quality.as_deref())?;
+    let mut shelf = Shelf {
+        db,
         // The colons keep it apart from movie keys, which are only letters and digits.
         key: format!("tv:{}:{}", show.tmdb, show.season),
         year: 0,
+        want: chosen,
     };
     let lock = turn().await?;
-    let existing = seasons::active(&db, show.tmdb, show.season).await?;
-    if let Some(id) = existing
+    let shown: Option<Shown> = sqlx::query_as(
+        "SELECT id,transfer_id AS transfer FROM stream_seasons WHERE tmdb=? AND season=?
+         AND state NOT IN ('removed','failed')",
+    )
+    .bind(show.tmdb)
+    .bind(show.season)
+    .fetch_optional(db)
+    .await
+    .map_err(|_| DB)?;
+    let want = quality::wanted(db, chosen, "season", shown).await;
+    shelf.want = want;
+    if let Some(shown) = shown
         && !show.next
+        && !shelf.moving("tv", Some(shown)).await?
     {
         drop(lock);
-        let answer = verify(&db, id, &shelf).await?;
+        let answer = verify(db, shown.id, &shelf).await?;
         return Ok(explain(&shelf, answer, &[]).await);
     }
     seasons::preflight()?;
-    let wanted = crate::titles::season(show.tmdb, show.season)
+    let mut wanted = crate::titles::season(show.tmdb, show.season)
         .await
         .map_err(|why| refuse(StatusCode::CONFLICT, why))?;
+    wanted.quality = want;
     let title = stream::safe_name(&wanted.titles[0]).ok_or(REVIEW)?;
     let ask = Ask {
         rights: format!("Household-approved TV indexers (season {})", show.season),
@@ -132,19 +158,27 @@ pub(crate) async fn request(
         tmdb: None,
         poll: show.poll,
         next: show.next,
+        want,
+        only: want.filter(|_| show.switch),
         goal: Goal::Season(wanted.clone()),
     };
-    if existing.is_none()
-        && !ask.working(&db, &shelf).await?
-        && let Some(answer) = in_jellyfin(&show, &wanted).await?
+    if shown.is_none()
+        && !ask.working(db, &shelf).await?
+        && let Some(answer) = in_jellyfin(show, &wanted).await?
     {
         return Ok(answer);
     }
-    let (id, info, mut notes) =
-        match obtain(&db, &ask, &shelf, existing.map(Published::Season)).await? {
-            Step::Waiting(answer) => return Ok(answer),
-            Step::Ready(id, info, notes) => (id, info, notes),
-        };
+    let (id, info, mut notes) = match obtain(db, &ask, &shelf, shown).await? {
+        Step::Waiting(answer) => return Ok(answer),
+        Step::Ready(id, info, notes) => (id, info, notes),
+    };
+    if let Some(shown) = shown
+        && shown.transfer == id
+    {
+        drop(lock);
+        let answer = verify(db, shown.id, &shelf).await?;
+        return Ok(explain(&shelf, answer, &notes).await);
+    }
     let rows = info["files"].as_array().ok_or(UPSTREAM)?;
     let picked = season::episodes(&wanted, &listed(&info)).and_then(|(found, missing)| {
         let files: Option<Vec<_>> = found
@@ -159,13 +193,17 @@ pub(crate) async fn request(
     let Some((episodes, missing)) = picked else {
         return Err(reject(
             &shelf,
+            shown,
             "This copy was refused. It doesn't hold the full season as safe, separate episodes.",
         )
         .await?);
     };
     notes.extend(missing_note(&missing));
+    if let Some(shown) = shown {
+        seasons::remove(db, shown.id).await.map_err(changed)?;
+    }
     let published = seasons::create(
-        &db,
+        db,
         &seasons::Publish {
             transfer_id: id,
             tmdb: show.tmdb,
@@ -176,8 +214,9 @@ pub(crate) async fn request(
         },
     )
     .await?;
+    notes.extend(adopt(db, "season", shown, published, &wanted.titles[0]).await?);
     drop(lock);
-    let answer = verify(&db, published, &shelf).await?;
+    let answer = verify(db, published, &shelf).await?;
     Ok(explain(&shelf, answer, &notes).await)
 }
 
