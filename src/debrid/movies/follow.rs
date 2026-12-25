@@ -26,6 +26,14 @@ pub(crate) async fn movie(
         body: json!({"title":movie.title,"year":movie.year,"tmdb":movie.tmdb,"poll":true}),
         name: movie.title.clone(),
     };
+    asks::begin(
+        &db,
+        &subject.key,
+        subject.kind,
+        &subject.body,
+        &subject.name,
+    )
+    .await;
     let answer = super::request(State(db.clone()), Json(movie)).await;
     note(&db, subject, push::device(&headers), &answer).await;
     answer
@@ -36,13 +44,21 @@ pub(crate) async fn show(
     Json(show): Json<shows::Show>,
 ) -> Answer {
     let (tmdb, season) = show.which();
-    let answer = shows::request(State(db.clone()), Json(show)).await;
     let subject = Subject {
         kind: "tv",
         key: format!("tv:{tmdb}:{season}"),
         body: json!({"tmdb":tmdb,"season":season,"poll":true}),
         name: format!("Season {season}"),
     };
+    asks::begin(
+        &db,
+        &subject.key,
+        subject.kind,
+        &subject.body,
+        &subject.name,
+    )
+    .await;
+    let answer = shows::request(State(db.clone()), Json(show)).await;
     note(&db, subject, push::device(&headers), &answer).await;
     answer
 }
@@ -58,15 +74,22 @@ async fn note(db: &SqlitePool, subject: Subject, device: Option<String>, answer:
         Ok(Json(v)) => v["state"] != "available",
         Err(refusal) => {
             if passing(refusal) {
-                let _ = sqlx::query("UPDATE follows SET page_at=unixepoch() WHERE subject=?")
-                    .bind(&subject.key)
-                    .execute(db)
-                    .await;
+                let followed =
+                    sqlx::query("UPDATE follows SET page_at=unixepoch() WHERE subject=?")
+                        .bind(&subject.key)
+                        .execute(db)
+                        .await
+                        .is_ok_and(|r| r.rows_affected() == 1);
+                // Nothing would try again by itself, so say so.
+                if !followed {
+                    asks::settle(db, &subject.key, answer).await;
+                }
                 return;
             }
             false
         }
     };
+    asks::settle(db, &subject.key, answer).await;
     if waiting {
         let _ = sqlx::query(
             "INSERT INTO follows(kind,subject,body,name,device,page_at) VALUES(?,?,?,?,?,unixepoch())
@@ -109,6 +132,7 @@ pub(super) async fn hand_over(
     device: Option<&str>,
 ) {
     let (key, body) = season_body(tmdb, season);
+    asks::begin(db, &key, "tv", &body, name).await;
     let _ = sqlx::query(
         "INSERT INTO follows(kind,subject,body,name,device,page_at) VALUES('tv',?,?,?,?,0)
          ON CONFLICT(subject) DO UPDATE SET device=coalesce(excluded.device,device)",
@@ -225,6 +249,7 @@ async fn check(db: &SqlitePool, follow: Follow) {
         .execute(db)
         .await;
     let body: Value = serde_json::from_str(&raw).unwrap_or_default();
+    asks::begin(db, &key, &kind, &body, &name).await;
     let state = State(db.clone());
     let answer = if kind == "tv" {
         match serde_json::from_value(body.clone()) {
@@ -238,11 +263,15 @@ async fn check(db: &SqlitePool, follow: Follow) {
         }
     };
     let message = match &answer {
-        Ok(Json(v)) if v["state"] == "available" => ready_message(&key, &body, &name, v).await,
+        Ok(Json(v)) if v["state"] == "available" => {
+            asks::forget(db, &key).await;
+            ready_message(&key, &body, &name, v).await
+        }
         _ if age > 12 * 3600 => {
+            asks::stop(db, &key, "It still wasn't ready after twelve hours.", true).await;
             trouble(&key, &body, &name, "It still isn't ready. Take a look?").await
         }
-        Ok(_) => return,
+        Ok(_) => return asks::settle(db, &key, &answer).await,
         Err(refusal) if passing(refusal) => return,
         // Jellyfin may be restarting, so give it a few chances.
         Err(_) if misses < 4 => {
@@ -260,6 +289,9 @@ async fn check(db: &SqlitePool, follow: Follow) {
             trouble(&key, &body, &name, why).await
         }
     };
+    if age <= 12 * 3600 {
+        asks::settle(db, &key, &answer).await;
+    }
     // Someone may have come back to the page in the meantime. Then it shows there instead.
     let ours = sqlx::query("DELETE FROM follows WHERE id=? AND page_at<unixepoch()-?")
         .bind(id)

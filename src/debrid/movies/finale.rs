@@ -61,18 +61,27 @@ pub(crate) async fn add(
 }
 
 pub(super) async fn list(db: &SqlitePool) -> Result<Vec<Value>, StatusCode> {
-    type Row = (i64, i64, i64, String, Option<String>, Option<String>, bool);
+    type Row = (
+        i64,
+        i64,
+        i64,
+        String,
+        Option<String>,
+        Option<String>,
+        bool,
+        Option<String>,
+    );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id,tmdb,season,name,poster,backdrop,ended_at IS NOT NULL FROM finales ORDER BY name,season",
+        "SELECT id,tmdb,season,name,poster,backdrop,ended_at IS NOT NULL,last_on FROM finales ORDER BY name,season",
     )
     .fetch_all(db)
     .await
     .map_err(|_| DB)?;
     Ok(rows
         .into_iter()
-        .map(|(id, tmdb, season, title, poster, backdrop, ended)| {
+        .map(|(id, tmdb, season, title, poster, backdrop, ended, last)| {
             json!({"kind":"finale","id":id,"tmdb":tmdb.to_string(),"season":season,"title":title,
-                "poster":poster,"backdrop":backdrop,"state":if ended {"ended"} else {"airing"},"link":null})
+                "poster":poster,"backdrop":backdrop,"state":if ended {"ended"} else {"airing"},"link":null,"last":last})
         })
         .collect())
 }
@@ -111,7 +120,14 @@ pub(super) async fn check(db: &SqlitePool) {
     later(db, id, AGAIN).await;
     crate::titles::forget_season(tmdb, season);
     match crate::titles::season(tmdb, season).await {
-        Err(crate::titles::AIRING) => return,
+        Err(crate::titles::AIRING) => {
+            let _ = sqlx::query("UPDATE finales SET last_on=? WHERE id=?")
+                .bind(crate::titles::last_night(tmdb, season))
+                .bind(id)
+                .execute(db)
+                .await;
+            return;
+        }
         Err(_) => return later(db, id, 3600).await,
         Ok(_) => (),
     }

@@ -133,6 +133,8 @@ class Fake(BaseHTTPRequestHandler):
             # Jellyfin sees the same folder somewhere else.
             return self.reply(dict(Items=[dict(Id=h(f.name)[:32], SeasonId=h(f.parent.name)[:32],
                                                Path="/media/shows/" + str(f.relative_to(shows))) for f in files]))
+        if path.endswith("/Images/Primary"):
+            return self.reply({}, 404)
         if path.startswith("/Shows/"):
             return self.reply(dict(Items=[dict(Id="1" * 32, LocationType="Virtual")]))
         if path.startswith("/Videos/"):
@@ -227,9 +229,24 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
 
         # Refused before anything is searched or added.
         assert "still airing" in season(4, 409)["message"]
+        # Downloads remembers why, and lets go of it when told.
+        ask, = api("asks")
+        assert (ask["state"], ask["season"], ask["tmdb"], ask["other"]) == ("failed", 4, "77", False), ask
+        assert "still airing" in ask["message"]
+        for _ in range(50):
+            if api("asks")[0]["title"] == "Our Show":
+                break
+            time.sleep(.1)
+        assert api("asks")[0]["title"] == "Our Show"
+        api("asks/%d/dismiss" % ask["id"], code=204, post=True)
+        api("asks/%d/dismiss" % ask["id"], code=404, post=True)
+        api("asks/999/again", code=404, post=True)
+        assert api("asks") == []
         assert "no episode list" in season(9, 409)["message"]
         season(0, 400)
         season(1, 409, poll=True)
+        for ask in api("asks"):
+            api("asks/%d/dismiss" % ask["id"], code=204, post=True)
         assert not searches and not submits
 
         # The full, safe pack wins over an infected one, half a season, a single episode and another show.
@@ -238,6 +255,9 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         assert found["state"] == "scanning" and (found["listed"], found["total"]) == (2, 4), found
         assert submits == [h("full")] and found["choice"]["quality"] == "1080p", found
         assert found["choice"]["matched"] == "Title and season" and found["choice"]["checked"]
+        ask, = api("asks")
+        assert (ask["state"], ask["progress"], ask["message"]) == ("working", .5, "Jellyfin has added 2 of 4 episodes."), ask
+        api("asks/%d/dismiss" % ask["id"], code=404, post=True)     # Still running, so it stays.
         folder = shows / "Our Show (2019) [tmdbid-77]" / "Season 01"
         files = sorted(folder.iterdir())
         assert [f.name for f in files] == ["Our Show S01E0%d.strm" % n for n in range(1, 5)]
@@ -246,6 +266,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         found = season(1, poll=True)
         assert found["state"] == "available" and found["verified"] and found["total"] == 4, found
         assert found["link"].endswith("id=" + h("Season 01")[:32]), found
+        assert api("asks") == []
         assert len(submits) == 1 and len(searches) == 1
 
         # Every episode plays, with seeking.
@@ -327,6 +348,23 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         ui.get_by_role("button", name="Request season 3").wait_for()
         ui.get_by_role("button", name="TV Shows", exact=True).first.click()
         ui.get_by_role("heading", name="Waiting for the finale").wait_for()
+        # Everything meets on one page: what is ready, what stopped, and what waits for its finale.
+        season(9, 409)
+        ui.get_by_role("button", name="Downloads").click()
+        ready = page.locator("section[aria-labelledby=lot-ready]")
+        assert "Season 2" in ready.inner_text() and ready.get_by_role("link", name="Watch Our Show").get_attribute("href").startswith("http")
+        stopped = page.locator("section[aria-labelledby=lot-stopped] .reel")
+        stopped.get_by_text("no episode list", exact=False).wait_for()
+        stopped.get_by_role("button", name="Try again").click()
+        stopped.get_by_text("no episode list", exact=False).wait_for()
+        stopped.get_by_role("button", name="Remove Our Show from the list").click()
+        stopped.wait_for(state="detached")
+        waiting = page.locator("section[aria-labelledby=lot-waiting] .reel")
+        assert "Season 4" in waiting.inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=os.environ.get("SHOT2", str(data / "shot2.png")))
+        waiting.get_by_role("link", name="Show page").click()
+        ui.get_by_role("group", name="Season").wait_for()
         assert not errors, errors
         browser.close()
 
@@ -344,6 +382,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         count = len(submits)
         look()
         assert len(submits) == count and [w["state"] for w in api("watching") if w["kind"] == "finale"] == ["airing"]
+        assert [w["last"] for w in api("watching") if w["kind"] == "finale"] == ["2999-01-01"]
         over.append(1)
         look()
         now = api("watching")

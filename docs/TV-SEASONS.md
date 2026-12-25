@@ -33,7 +33,7 @@ Episodes need `S01E02` or `1x02` in their names. Anime that only counts episodes
 
 A season that is still on the air has **Get it when it's finished** instead of a request button. Request asks TMDB twice a day whether the last episode is out. It searches nothing until then. Afterwards it looks for the full season twice a day, adds it and sends a [notification](NOTIFICATIONS.md) to the device that asked. It stops looking 30 days after the finale and says so.
 
-Everything you're waiting for is at the top of the **TV Shows** tab.
+Everything you're waiting for is at the top of the **TV Shows** tab, and on [Downloads](FRIDAY-NIGHT.md#downloads) with the date of the last episode.
 
 ## Done watching
 

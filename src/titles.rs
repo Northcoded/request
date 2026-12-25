@@ -312,6 +312,14 @@ pub(crate) fn forget_season(id: i64, number: u32) {
         .unwrap_or_else(|e| e.into_inner())
         .remove(&format!("season/{id}/{number}"));
 }
+/// The day the last listed episode of a season is due, from what `season` just read. Asks nobody.
+pub(crate) fn last_night(id: i64, number: u32) -> Option<String> {
+    let data = recall(&format!("season/{id}/{number}"))?;
+    list(&data[&format!("season/{number}")]["episodes"])
+        .filter_map(|e| text(&e["air_date"], 10))
+        .max()
+        .filter(|d| *d > today())
+}
 pub(crate) const AIRING: &str =
     "This season is still airing. Request it once the last episode is out.";
 /// Everything needed to find one season, or a plain reason why it cannot be requested.

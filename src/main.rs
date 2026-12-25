@@ -176,6 +176,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/shows/finale",
             axum::routing::post(debrid::movies::finale::add),
         )
+        .route("/api/v1/asks", get(debrid::movies::asks::list))
+        .route(
+            "/api/v1/asks/{id}/again",
+            axum::routing::post(debrid::movies::asks::again),
+        )
+        .route(
+            "/api/v1/asks/{id}/dismiss",
+            axum::routing::post(debrid::movies::asks::dismiss),
+        )
         .route("/api/v1/watching", get(debrid::movies::done::list))
         .route(
             "/api/v1/watching/{kind}/{id}/keep",
