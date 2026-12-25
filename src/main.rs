@@ -14,7 +14,9 @@ mod discovery;
 mod engines;
 mod integrations;
 mod jellyfin;
+mod lettering;
 mod library;
+mod mdblist;
 mod pipeline;
 mod prowlarr;
 mod push;
@@ -102,6 +104,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/v1/cinema/person/{id}", get(titles::person))
         .route("/api/v1/cinema/ratings/{imdb}", get(titles::ratings))
+        .route("/api/v1/cinema/lettering/{kind}/{id}", get(lettering::find))
+        .route(
+            "/api/v1/cinema/lettering/{kind}/{id}/picture",
+            get(lettering::picture),
+        )
         .route("/api/v1/cinema/awards/{imdb}", get(titles::awards))
         .route("/api/v1/cinema/review/{kind}/{id}", get(reviews::review))
         .route_service(

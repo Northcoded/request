@@ -27,6 +27,12 @@ Opening a movie or series with a TMDB ID adds its cast, director or creators, ru
 
 Set `OMDB_API_KEY` in Arcane and pass it to the container as `REQUEST_OMDB_API_KEY: "${OMDB_API_KEY:-}"` to add IMDb, Rotten Tomatoes critic and Metacritic scores. Without it, only the TMDB score appears. A free key allows 1,000 lookups a day. Request keeps scores in memory for a day and waits 15 minutes after a refused key or a used-up allowance. OMDb accepts its key only in the address, so keep outbound URL logging off.
 
+OMDb often has nothing but IMDb's score, above all for series. A free MDBList key brings Rotten Tomatoes, Metacritic and Letterboxd in one lookup. Make one under Preferences → API on [mdblist.com](https://mdblist.com/preferences/#api), set `MDBLIST_API_KEY` in Arcane and pass it on as `REQUEST_MDBLIST_API_KEY: "${MDBLIST_API_KEY:-}"`. Where both have a score, MDBList's counts. Awards and box office still come from OMDb, and either key works alone. A free account allows 1,000 lookups a day. Request remembers each title for a day, and when the allowance is used up it leaves MDBList alone for as long as that asks. MDBList takes its key in the address too.
+
+TMDB lacks the title lettering of some titles. A free key from [fanart.tv](https://fanart.tv/get-an-api-key/) fills those in: set `FANART_API_KEY` and pass it on as `REQUEST_FANART_API_KEY: "${FANART_API_KEY:-}"`. Personal and project keys both work. fanart.tv is asked only when TMDB has none, English lettering comes first, and series are found by their TheTVDB number. The server fetches the picture once from assets.fanart.tv, cuts away the empty space, and keeps it in the `covers` folder of the data folder. The page never contacts fanart.tv.
+
+Settings has a check for each key.
+
 Set `GUARDIAN_API_KEY` the same way, with `REQUEST_GUARDIAN_API_KEY: "${GUARDIAN_API_KEY:-}"`, to show the Guardian's or Observer's review: its stars, its own one-line summary, the critic and a link. A developer key from open-platform.theguardian.com is free for non-commercial use. A review appears only when it is certain to be about that title, by IMDb number, or by exact name together with the year. Many older and smaller films have none. Each title is looked up once a day at most, and Settings has a check for the key.
 
 A trailer contacts YouTube's privacy-enhanced player only after someone presses Trailer.
@@ -79,18 +85,18 @@ Run python3 tests/movie_request_smoke.py after cargo build. Fixtures use loopbac
 
 ## Title pages
 
-A title's page is built from one TMDB answer and one OMDb answer, plus the film series or the season's episodes when there is one. No other key is needed.
+A title's page is built from one TMDB answer and one OMDb answer, plus the film series or the season's episodes when there is one. MDBList adds more scores, and fanart.tv lettering where TMDB has none. No other key is needed.
 
-- **One block, one screen.** The film's logo, who made it, the story, the buttons and the ratings sit together on the first screen. Without a logo, the title is set in type. Dark logos are turned white.
+- **One block, one screen.** The film's logo, who made it, the story, the buttons and the ratings sit together on the first screen. Without a logo, the title is set in type. The space stays empty until it is clear which of the two it will be, three seconds at most. Dark logos are turned white.
 - **Colour** comes from the strongest hue in the picture, kept light enough to read. A picture without colour gets warm white.
 - **Genres** have their own lettering, drawn from open fonts into `web/static/genres.svg`. A genre it doesn't know is set in plain type.
-- **Awards** appear between laurels with who gave them and for what: filled for a win, outlined for a nomination. The names come from www.wikidata.org, which needs no key, and are looked up when an OMDb key is set. The award OMDb leads with always comes first. If the film's own Wikidata page lacks it, its category is taken from the pages of the people who were up for it. Small awards only show when there is no famous one. Settings has a check for it under Award names.
+- **Awards** appear between laurels with who gave them and for what: filled for a win, outlined for a nomination. The names come from www.wikidata.org, which needs no key, and are looked up when an OMDb or MDBList key is set. The award OMDb leads with always comes first. If the film's own Wikidata page lacks it, its category is taken from the pages of the people who were up for it. Small awards only show when there is no famous one. Settings has a check for it under Award names.
 - Ratings, awards and box office share one dark, see-through box beside the story.
 - **Box office** is one stamp with the verdict, earnings and cost. Cinemas keep roughly half of each ticket, so green starts at twice the budget (Hit) and five times is a Smash hit. Red is Fell short below twice, and Flop below the budget itself. In its first 60 days a film that isn't a hit yet says In theatres instead. Neither figure includes marketing, streaming or discs.
 - **The cast** comes first below the banner, with TMDB's portraits, followed by the people who made it. Choose someone to see what they are known for.
 - **The trailer** loads from YouTube only after someone presses Trailer.
 - **Crew, money and awards** are left out when the source has none.
-- **Ratings** name their source and keep its own scale. TMDB's score appears only when the others have none. The source marks come from the Simple Icons package and belong to their owners.
+- **Ratings** name their source and keep its own scale: IMDb out of 10, Letterboxd out of 5, the others out of 100. Up to four fit in one row on a phone. TMDB's score appears only when the others have none. The source marks come from the Simple Icons package and belong to their owners.
 
 ## Addresses
 

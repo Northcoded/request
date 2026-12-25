@@ -8,6 +8,8 @@ export type Airing = {state:'airing'|'between'|'ended'|'cancelled'|'coming';next
 type Facts = {released:string|null;ended:string|null;studio:string|null;network:string|null;language:string|null;country:string|null;budget:number|null;takings:number|null;episodes:number|null;airing?:Airing|null};
 export type Info = {
   logo?:{src:string;small?:string|null;ratio:number}|null;facts?:Facts;
+  /** TMDB has no lettering for it, but there may be some elsewhere. */
+  lettering?:boolean;
   crew?:{id:number;name:string;jobs:string;photo?:string|null}[];collection?:{id:number;name:string}|null;
   /** When a movie can be watched at home, and whether that day has come. */
   home?:{on:string|null;out:boolean}|null;
@@ -15,7 +17,7 @@ export type Info = {
   tagline:string|null;minutes:number|null;seasons:number|null;genres:string[];certificate:string|null;makers:string[];
   cast:Star[];trailer:{key:string;name:string|null}|null;related:Card[];imdb:string|null;score:number|null;votes:number;
 };
-export type Scores = {imdb:number|null;imdb_votes:number|null;critics:number|null;metacritic:number|null;awards:string|null;box_office?:string|null};
+export type Scores = {imdb:number|null;imdb_votes:number|null;critics:number|null;metacritic:number|null;letterboxd?:number|null;awards:string|null;box_office?:string|null};
 export type Review = {stars:number|null;text:string;critic:string|null;paper:string;url:string};
 export type Honour = {body:string;won:number;nominated:number;best:string|null};
 export type Person = {name:string;photo:string|null;born:string|null;died:string|null;place:string|null;about:string|null;titles:Card[]};
@@ -37,6 +39,8 @@ function once<T>(path:string):Promise<T>{
 }
 export const canDetail=(i:{kind:string;tmdb?:string}|undefined)=>!!i&&(i.kind==='movie'||i.kind==='tv')&&/^\d+$/.test(i.tmdb??'');
 export const loadInfo=(i:{kind:string;tmdb?:string})=>once<Info>('cinema/title/'+i.kind+'/'+i.tmdb);
+/** The film's own lettering, from TMDB or else from fanart.tv. */
+export const loadLogo=(i:{kind:string;tmdb?:string},info:Info):Promise<Info['logo']>=>info.logo||!info.lettering?Promise.resolve(info.logo):once<Info['logo']>('cinema/lettering/'+i.kind+'/'+i.tmdb);
 export const loadScores=(imdb:string)=>once<Scores>('cinema/ratings/'+imdb);
 export const loadAwards=(imdb:string)=>once<Honour[]>('cinema/awards/'+imdb);
 export const loadReview=(i:{kind:string;tmdb?:string})=>once<Review|null>('cinema/review/'+i.kind+'/'+i.tmdb);

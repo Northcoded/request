@@ -234,6 +234,7 @@ fn shape(data: &Value, kind: &str) -> Value {
         "trailer":trailer(data),
         "related":related,
         "imdb":text(&data["imdb_id"],12).or_else(||text(&data["external_ids"]["imdb_id"],12)),
+        "tvdb":data["external_ids"]["tvdb_id"].as_u64(),
         // A handful of votes says little, so leave the score out.
         "score":data["vote_average"].as_f64().filter(|n|*n>0. && votes>=20).map(|n|(n*10.).round()/10.),
         "votes":votes,
@@ -524,7 +525,9 @@ pub async fn title(Path((kind, id)): Path<(String, u64)>) -> Result<Json<Value>,
     if let Some(found) = recall(&key) {
         return Ok(Json(found));
     }
-    let found = shape(&tmdb(key.clone(), more).await?, &kind);
+    let mut found = shape(&tmdb(key.clone(), more).await?, &kind);
+    // The page asks for it separately, so the rest of it doesn't wait.
+    found["lettering"] = json!(found["logo"].is_null() && crate::lettering::configured());
     keep(key, &found, 12 * HOUR);
     Ok(Json(found))
 }
@@ -638,14 +641,42 @@ fn is_imdb(id: &str) -> bool {
     id.strip_prefix("tt")
         .is_some_and(|d| (7..=10).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit()))
 }
+fn omdb_key() -> Result<String, StatusCode> {
+    secret("REQUEST_OMDB_API_KEY").or_else(|_| secret("OMDB_API_KEY"))
+}
+/// OMDb knows awards and box office, MDBList has more and fresher scores. Either works alone.
 pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode> {
     if !is_imdb(&imdb) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let token = secret("REQUEST_OMDB_API_KEY").or_else(|_| secret("OMDB_API_KEY"))?;
+    let (said, scored) = tokio::join!(omdb(&imdb), crate::mdblist::scores(&imdb));
+    match (said, scored) {
+        (Err(why), Err(_)) if omdb_key().is_ok() => Err(why),
+        (Err(_), Err(why)) => Err(why),
+        (said, scored) => Ok(Json(together(
+            said.unwrap_or_default(),
+            scored.unwrap_or_default(),
+        ))),
+    }
+}
+/// MDBList's score counts where both have one. OMDb fills in the rest.
+fn together(mut said: Value, scored: Value) -> Value {
+    if !said.is_object() {
+        said = scores(&Value::Null);
+    }
+    said["letterboxd"] = Value::Null;
+    for (name, score) in scored.as_object().into_iter().flatten() {
+        if !score.is_null() {
+            said[name] = score.clone();
+        }
+    }
+    said
+}
+async fn omdb(imdb: &str) -> Result<Value, StatusCode> {
+    let token = omdb_key()?;
     let key = format!("omdb/{imdb}");
     if let Some(found) = recall(&key) {
-        return Ok(Json(found));
+        return Ok(found);
     }
     // A refused key or a used-up daily allowance is not worth asking about again right away.
     if recall("omdb/rest").is_some() {
@@ -657,7 +688,7 @@ pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode
             "REQUEST_OMDB_API_URL",
             "https://www.omdbapi.com/",
         )?)
-        .query(&[("i", imdb.as_str()), ("apikey", token.trim())])
+        .query(&[("i", imdb), ("apikey", token.trim())])
         .send()
         .await
         .map_err(|_| BAD)?;
@@ -672,13 +703,27 @@ pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode
     let known = data["Response"] == "True";
     let found = scores(&data);
     keep(key, &found, if known { 24 * HOUR } else { HOUR });
-    Ok(Json(found))
+    Ok(found)
 }
 
+/// How long to leave a service alone after it said it had enough.
+pub(crate) fn pause(headers: &axum::http::HeaderMap) -> Duration {
+    let seconds = headers
+        .get(axum::http::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok())
+        .unwrap_or(900);
+    Duration::from_secs(seconds.clamp(60, 86_400))
+}
 async fn small_json(response: &mut reqwest::Response) -> Result<Value, StatusCode> {
+    json_within(response, 200_000).await
+}
+pub(crate) async fn json_within(
+    response: &mut reqwest::Response,
+    most: usize,
+) -> Result<Value, StatusCode> {
     let mut raw = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| BAD)? {
-        if raw.len() + chunk.len() > 200_000 {
+        if raw.len() + chunk.len() > most {
             return Err(BAD);
         }
         raw.extend_from_slice(&chunk);
@@ -1028,7 +1073,9 @@ pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode>
         return Err(StatusCode::BAD_REQUEST);
     }
     // Off together with the other lookups, so an install without them stays silent.
-    secret("REQUEST_OMDB_API_KEY").or_else(|_| secret("OMDB_API_KEY"))?;
+    if !crate::mdblist::configured() {
+        omdb_key()?;
+    }
     let key = format!("awards/{imdb}");
     if let Some(found) = recall(&key) {
         return Ok(Json(found));
@@ -1036,8 +1083,8 @@ pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode>
     if recall("awards/rest").is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    let said = ratings(Path(imdb.clone())).await.ok();
-    let lead = said.and_then(|Json(v)| headline(v["awards"].as_str()?));
+    let said = omdb(&imdb).await.ok();
+    let lead = said.and_then(|v| headline(v["awards"].as_str()?));
     let (given, all) = prizes(&imdb, lead.as_ref()).await?;
     let found = json!(honours(&given, lead.as_ref()));
     keep(key, &found, if all { 24 * HOUR } else { HOUR / 6 });
@@ -1054,8 +1101,8 @@ pub(crate) async fn test_scores() -> (bool, &'static str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove("omdb/rest");
-    match ratings(Path("tt0063350".into())).await {
-        Ok(Json(v)) if v["imdb"].is_number() => (true, "OMDb scores are working."),
+    match omdb("tt0063350").await {
+        Ok(v) if v["imdb"].is_number() => (true, "OMDb scores are working."),
         Ok(_) => (false, "OMDb answered without a score. Try again later."),
         Err(StatusCode::SERVICE_UNAVAILABLE) => (
             false,
