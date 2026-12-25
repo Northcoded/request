@@ -154,7 +154,7 @@ fn recording(v: &serde_json::Value) -> Option<AudioBook> {
             chapters.push(name)
         }
         for reader in section["readers"].as_array().into_iter().flatten() {
-            let name = field(reader, "reader_name");
+            let name = field(reader, "display_name");
             if !name.is_empty() && readers.len() < 100 {
                 readers.insert(name);
             }
@@ -225,7 +225,17 @@ pub async fn public_domain(
     };
     let mut response = client
         .http
-        .get("https://librivox.org/api/feed/audiobooks/")
+        .get(
+            crate::cinema::provider(
+                "REQUEST_LIBRIVOX_URL",
+                "https://librivox.org/api/feed/audiobooks/",
+            )
+            .and_then(|u| {
+                u.join("/api/feed/audiobooks/")
+                    .map_err(|_| StatusCode::BAD_GATEWAY)
+            })
+            .map_err(|status| (status, "LibriVox is temporarily unavailable"))?,
+        )
         .query(&[
             ("title", q),
             ("format", "json"),
@@ -234,9 +244,12 @@ pub async fn public_domain(
         ])
         .send()
         .await
-        .map_err(failure)?
-        .error_for_status()
         .map_err(failure)?;
+    // Nothing found is an answer too.
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(Json(Vec::new()));
+    }
+    response = response.error_for_status().map_err(failure)?;
     let mut bytes = Vec::new();
     let invalid = (StatusCode::BAD_GATEWAY, "Unexpected LibriVox response");
     while let Some(chunk) = response.chunk().await.map_err(failure)? {
@@ -258,7 +271,10 @@ pub async fn public_domain(
         None if result
             .get("error")
             .and_then(|v| v.as_str())
-            .is_some_and(|v| v.to_lowercase().contains("no results")) =>
+            .is_some_and(|v| {
+                let v = v.to_lowercase();
+                v.contains("no results") || v.contains("could not be found")
+            }) =>
         {
             Vec::new()
         }
@@ -338,7 +354,7 @@ mod tests {
     use super::*;
     #[test]
     fn reads_recording_metadata() {
-        let book=recording(&serde_json::json!({"title":"Test","id":9,"authors":null,"description":"<b>Book</b> &amp; friends","sections":[{"title":"Part 1","readers":[{"reader_name":"Jo"}]},{"readers":[{"reader_name":"Jo"}]}]})).unwrap();
+        let book=recording(&serde_json::json!({"title":"Test","id":9,"authors":null,"description":"<b>Book</b> &amp; friends","sections":[{"title":"Part 1","readers":[{"display_name":"Jo"}]},{"readers":[{"display_name":"Jo"}]}]})).unwrap();
         assert_eq!(book.description.as_deref(), Some("Book & friends"));
         assert_eq!(book.readers, ["Jo"]);
         assert_eq!(book.sections, Some(2));

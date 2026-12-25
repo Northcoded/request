@@ -6,6 +6,7 @@ waits out the old 38 second failure window.
 import hashlib
 import json
 import os
+import ready
 import shutil
 import signal
 import socket
@@ -129,7 +130,7 @@ with tempfile.TemporaryDirectory() as directory:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         addr = f"127.0.0.1:{sock.getsockname()[1]}"
-    opts = dict(BIND=addr, DATA_DIR=root, ENABLE_LAN_QUEUE="true", ENABLE_ACQUISITION="true",
+    opts = dict(BIND=addr, DATA_DIR=root, ENABLE_LAN_QUEUE="true", ENABLE_ACQUISITION="true", ENABLE_LIBRIVOX="false",
                 ENABLE_AUDIOBOOKBAY_SEARCH="true", ENABLE_BAY_DOWNLOADS="true", INBOX=inbox,
                 IMPORT_DIR=output, STAGING_DIR=staging, QBIT_URL=upstream, QBIT_SAVE_PATH=save,
                 QBIT_USERNAME="test", QBIT_PASSWORD="test", ABS_URL=upstream, ABS_TOKEN="private-token",
@@ -140,7 +141,7 @@ with tempfile.TemporaryDirectory() as directory:
     base = f"http://{addr}/api/v1/"
     try:
         # A missing folder turns downloads off and nothing else. It heals alone.
-        time.sleep(1)
+        ready.wait(addr)
         assert process.poll() is None
         snapshot = call("queue")[1]
         assert "REQUEST_INBOX" in snapshot["problem"] and str(root) not in snapshot["problem"], snapshot

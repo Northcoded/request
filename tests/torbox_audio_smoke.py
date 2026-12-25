@@ -83,6 +83,15 @@ class Fake(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url, q = urlsplit(self.path), {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        if url.path == "/api/feed/audiobooks/":
+            wanted = "Old Story" if q.get("title") == "^Old Story" or q.get("id") == "77" else None
+            return self.answer(dict(books=[dict(id="77", title=wanted, language="English", num_sections="2", authors=[dict(first_name="Ann", last_name="Writer")], sections=[
+                dict(section_number=str(n), listen_url="https://archive.org/download/old_story/%d_64kb.mp3" % n, readers=[dict(reader_id="1")]) for n in (1, 2)])]) if wanted
+                else dict(error="Audiobooks could not be found"), 200 if wanted else 404)
+        if url.path == "/metadata/old_story/files":
+            return self.answer(dict(result=[dict(name="%s_64kb.mp3" % n, size=str(len(d)), sha1=hashlib.sha1(d).hexdigest()) for n, d in zip("12", audio.values())]))
+        if url.path.startswith("/download/old_story/"):
+            return self.answer(audio["10" if "/1_" in url.path else "2"])
         if url.path == "/api/libraries/books/items":
             rows = [dict(id="item-" + p.name, path=str(p), mediaType="book", media=dict(numAudioFiles=2, metadata=dict(title=p.name)))
                     for p in output.glob("*/*") if p.is_dir()] if scans else []
@@ -166,7 +175,7 @@ with tempfile.TemporaryDirectory() as directory:
                 ENABLE_TORBOX="true", ENABLE_TORBOX_AUDIOBOOKS="true", TORBOX_API_URL=host + "/", TORBOX_API_KEY="torbox-key",
                 INBOX=inbox, IMPORT_DIR=output, STAGING_DIR=staging, ABS_URL=host, ABS_TOKEN="test", ABS_LIBRARY_ID="books")
     env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
-    opts.update(PROWLARR_URL=host, PROWLARR_API_KEY="p", AUDIOBOOK_INDEXERS="1,3", ENABLE_TORBOX_USENET="true", SLSKD_URL=host, SLSKD_API_KEY="s",
+    opts.update(LIBRIVOX_URL=host, ARCHIVE_URL=host, PROWLARR_URL=host, PROWLARR_API_KEY="p", AUDIOBOOK_INDEXERS="1,3", ENABLE_TORBOX_USENET="true", SLSKD_URL=host, SLSKD_API_KEY="s",
                 ENABLE_SLSKD_DOWNLOADS="true", SLSKD_INBOX=soul)
     env.update({"REQUEST_" + k: str(v) for k, v in opts.items()})
     # AudiobookBay has a fixed address. A dead proxy keeps this test off the live site.
@@ -299,6 +308,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert len(list((output / "Ann Writer" / "Moon Story").iterdir())) == 2
         # Nothing matches on Prowlarr, so Soulseek takes it.
         assert click("Hill Story")["external_id"].startswith("soul:")
+        # Nobody has it but LibriVox's volunteers.
+        row = click("Old Story")
+        assert row["provider"] == "librivox" and row["external_id"] == "77", row
+        done = wait(lambda r: r["job_id"] == row["job_id"] and r["state"] in ("completed", "failed"))
+        assert done["state"] == "completed" and done["source"] == "LibriVox", done
+        assert [p.read_bytes() for p in sorted((output / "Ann Writer" / "Old Story").iterdir())] == list(audio.values())
         log.flush()
         assert "torbox-key" not in (root / "log").read_text() and "/cdn/" not in (root / "log").read_text()
         print("TorBox audiobooks passed: resume, audio only, own items, backup, lost answer, pause, restart, remove, source order")

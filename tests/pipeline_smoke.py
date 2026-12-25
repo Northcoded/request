@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory() as temp:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         address = "127.0.0.1:%d" % sock.getsockname()[1]
-    settings = dict(BIND=address, DATA_DIR=root/"db", ENABLE_LAN_QUEUE="true", ENABLE_AUDIOBOOKBAY_SEARCH="true", ENABLE_SOURCE_FALLBACK="true", ENABLE_ACQUISITION="true",
+    settings = dict(BIND=address, DATA_DIR=root/"db", ENABLE_LAN_QUEUE="true", ENABLE_AUDIOBOOKBAY_SEARCH="true", ENABLE_SOURCE_FALLBACK="true", ENABLE_ACQUISITION="true", ENABLE_LIBRIVOX="false",
                     PROWLARR_URL=upstream, PROWLARR_API_KEY="test", SOURCES=manifest, EXPORT_INDEX=index, IMPORT_DIR=library, INBOX=inbox, STAGING_DIR=stage, ABS_URL=upstream,
                     ABS_TOKEN="test", ABS_LIBRARY_ID="books", QBIT_URL=upstream, QBIT_USERNAME="test",
                     QBIT_PASSWORD="test", SLSKD_URL=upstream, SLSKD_API_KEY="test")

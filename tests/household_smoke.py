@@ -61,6 +61,11 @@ with household(REQUEST_WATCHED_SECONDS=1, REQUEST_ALARM_SECONDS=1, REQUEST_LOST_
     ui.get_by_text("My list couldn’t be changed.", exact=False).wait_for()
     assert ui.get_by_role("button", name="Saved").count() == 0
     new.unroute("**/api/v1/my-list")
+    # A tap counts even when the app is gone a moment later.
+    ui.get_by_role("button", name="My list", exact=True).and_(new.locator(".fnoutline")).click()
+    new.goto("about:blank")
+    until(lambda: [i["title"] for i in api("my-list")][0] == "First Film")
+    api("my-list", dict(title=first, save=False), 204)
 
     # ---- The next season ----
     def finish(tmdb, season):

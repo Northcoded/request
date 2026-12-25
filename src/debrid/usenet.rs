@@ -146,7 +146,7 @@ pub(crate) async fn fetch(db: &SqlitePool, id: &str) -> Result<Nzb, Trouble> {
 async fn outside(address: &str) -> Result<Vec<u8>, Trouble> {
     let url = Url::parse(address).map_err(|_| Trouble::Bad)?;
     let whole = async {
-        let mut response = audio::open(url, None)
+        let mut response = audio::open(url, None, audio::Reach::Anywhere)
             .await
             .map_err(|_| Trouble::Unreachable)?;
         if response.status() == StatusCode::TOO_MANY_REQUESTS {

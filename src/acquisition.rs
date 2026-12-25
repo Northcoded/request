@@ -29,7 +29,7 @@ pub async fn providers(
             id: "librivox",
             name: "LibriVox",
             discovery: true,
-            acquisition: false,
+            acquisition: crate::pipeline::librivox::enabled(),
         },
         Provider {
             id: "audiobookbay",
@@ -741,7 +741,7 @@ pub async fn manage(
 ) -> Result<StatusCode, StatusCode> {
     guard()?;
     if matches!(action.as_str(), "pause" | "resume") {
-        let changed=sqlx::query("UPDATE acquisition_jobs SET transport=?,next_poll=0 WHERE id=? AND state='transferring' AND managed=1 AND removed=0 AND paused=? AND transport IS NULL AND command IS NULL AND request_id IN (SELECT id FROM media_requests WHERE provider IN ('slskd','audiobookbay'))")
+        let changed=sqlx::query("UPDATE acquisition_jobs SET transport=?,next_poll=0 WHERE id=? AND state='transferring' AND managed=1 AND removed=0 AND paused=? AND transport IS NULL AND command IS NULL AND (source='LibriVox' OR request_id IN (SELECT id FROM media_requests WHERE provider IN ('slskd','audiobookbay')))")
             .bind(&action).bind(id).bind(action=="resume").execute(&db).await.map_err(internal)?;
         return Ok(if changed.rows_affected() == 1 {
             StatusCode::NO_CONTENT
@@ -758,7 +758,7 @@ pub async fn manage(
         WHERE id=? AND state='failed' AND managed=1 AND removed=0 AND command IS NULL
         AND COALESCE(error,'') NOT LIKE 'Could not remove.%'
         AND id=(SELECT max(newer.id) FROM acquisition_jobs newer WHERE newer.request_id=acquisition_jobs.request_id)
-        AND request_id IN (SELECT id FROM media_requests WHERE provider IN ('slskd','audiobookbay'))")
+        AND (source='LibriVox' OR request_id IN (SELECT id FROM media_requests WHERE provider IN ('slskd','audiobookbay')))")
         .bind(&action).bind(id).execute(&db).await.map_err(internal)?;
     if failed.rows_affected() == 1 {
         return Ok(StatusCode::NO_CONTENT);
@@ -769,7 +769,7 @@ pub async fn manage(
             return Ok(StatusCode::NO_CONTENT);
         }
     }
-    let result=sqlx::query("UPDATE acquisition_jobs SET command=?, next_poll=0 WHERE id=? AND command IS NULL AND transport IS NULL AND removed=0 AND state IN ('queued','transferring') AND (managed=1 OR sent=0) AND request_id IN (SELECT id FROM media_requests WHERE provider IN ('slskd','audiobookbay'))").bind(action).bind(id).execute(&db).await.map_err(internal)?;
+    let result=sqlx::query("UPDATE acquisition_jobs SET command=?, next_poll=0 WHERE id=? AND command IS NULL AND transport IS NULL AND removed=0 AND state IN ('queued','transferring') AND (managed=1 OR sent=0) AND (source='LibriVox' OR request_id IN (SELECT id FROM media_requests WHERE provider IN ('slskd','audiobookbay')))").bind(action).bind(id).execute(&db).await.map_err(internal)?;
     Ok(if result.rows_affected() == 1 {
         StatusCode::NO_CONTENT
     } else {

@@ -131,6 +131,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         ui.get_by_label("Find a title").fill("Friday special")
         ui.locator(".fntile").first.click()
         ui.locator(".fnoutline[aria-pressed]:visible").click()
+        for _ in range(60):
+            if json.loads(urlopen(base+"/api/v1/my-list").read()):
+                break
+            time.sleep(.1)
         page.goto(base, wait_until="domcontentloaded")
         link.wait_for()
         click("My list")

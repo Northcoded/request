@@ -750,6 +750,31 @@ async fn from_prowlarr(db: &SqlitePool, wish: &Wish, responded: &mut bool) -> Pi
     Ok(Some(row))
 }
 
+/// LibriVox's volunteers have read many books that are out of copyright. The last resort, because
+/// most people would rather have the reading they know.
+async fn from_librivox(db: &SqlitePool, wish: &Wish) -> Picked {
+    let Some((title, author)) = &wish.book else {
+        return Ok(None);
+    };
+    let found = librivox::find(title, author)
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let Some(id) = found else {
+        return Ok(None);
+    };
+    acquisition::insert_book(
+        db,
+        acquisition::NewRequest {
+            key: format!("librivox:{id}"),
+            title: title.clone(),
+        },
+        Some((format!("lv:{id}"), String::new())),
+        wish.book.clone(),
+    )
+    .await
+    .map(Some)
+}
+
 /// Looks for Soulseek backups after a TorBox job starts, without keeping the person waiting.
 fn soulseek_backups(db: SqlitePool, engine: Arc<discovery::Engine>, wish: Wish, job: i64) {
     tokio::spawn(async move {
@@ -776,7 +801,8 @@ pub async fn download(
 ) -> std::result::Result<Json<acquisition::Row>, StatusCode> {
     let soul = input.soul && enabled();
     let torrent = input.bay && crate::audiobookbay::direct_enabled();
-    if !input.authorized || !(soul || torrent) {
+    let free = librivox::enabled();
+    if !input.authorized || !(soul || torrent || free) {
         return Err(StatusCode::FORBIDDEN);
     }
     let title = words(&input.title);
@@ -797,6 +823,7 @@ pub async fn download(
         book,
     };
     let mut responded = false;
+    let mut trouble = None;
     if torrent && cloud::enabled() {
         // TorBox first. A source that is down must not hide the ones after it.
         for prowlarr in [false, true] {
@@ -812,16 +839,40 @@ pub async fn download(
                 return Ok(row);
             }
         }
-        if soul && let Some(row) = from_soulseek(&db, &engine, &wish, &mut responded).await? {
-            return Ok(row);
+        if soul {
+            match from_soulseek(&db, &engine, &wish, &mut responded).await {
+                Ok(Some(row)) => return Ok(row),
+                Ok(None) => {}
+                Err(why) => trouble = Some(why),
+            }
         }
     } else {
-        if soul && let Some(row) = from_soulseek(&db, &engine, &wish, &mut responded).await? {
-            return Ok(row);
+        if soul {
+            match from_soulseek(&db, &engine, &wish, &mut responded).await {
+                Ok(Some(row)) => return Ok(row),
+                Ok(None) => {}
+                Err(why) => trouble = Some(why),
+            }
         }
-        if torrent && let Some(row) = from_bay(&db, &wish, &mut responded).await? {
-            return Ok(row);
+        if torrent && trouble.is_none() {
+            match from_bay(&db, &wish, &mut responded).await {
+                Ok(Some(row)) => return Ok(row),
+                Ok(None) => {}
+                Err(why) => trouble = Some(why),
+            }
         }
+    }
+    if free {
+        match from_librivox(&db, &wish).await {
+            Ok(Some(row)) => return Ok(row),
+            // What it lacks says nothing about the others.
+            Ok(None) => responded |= !(soul || torrent),
+            Err(StatusCode::BAD_GATEWAY) if soul || torrent => {}
+            Err(why) => trouble = trouble.or(Some(why)),
+        }
+    }
+    if let Some(why) = trouble {
+        return Err(why);
     }
     Err(if responded {
         StatusCode::NOT_FOUND
