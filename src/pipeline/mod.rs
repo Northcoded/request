@@ -4,6 +4,7 @@ pub(crate) mod cloud;
 pub mod collection;
 mod convert;
 mod fallback;
+pub(crate) mod librivox;
 mod media;
 pub mod offline;
 mod patience;
@@ -75,7 +76,9 @@ fn hex(s: &str, n: usize) -> bool {
 }
 impl Source {
     fn destination(&self) -> String {
-        if (self.key.starts_with("soul:") || self.key.starts_with("bay:"))
+        if (self.key.starts_with("soul:")
+            || self.key.starts_with("bay:")
+            || self.engine == "librivox")
             && safe(&self.author)
             && safe(&self.title)
         {
@@ -193,7 +196,10 @@ fn load_sources() -> Result<Vec<Source>> {
             }
             sources.push(s);
         }
-    } else if sources.is_empty() && !crate::audiobookbay::direct_configured() && !soul::configured()
+    } else if sources.is_empty()
+        && !crate::audiobookbay::direct_configured()
+        && !soul::configured()
+        && !librivox::configured()
     {
         return Err(
             "No download source is set up. Set REQUEST_SOURCES or enable a download client",
@@ -388,6 +394,7 @@ pub async fn start(db: SqlitePool, mut stop: Stop) -> (Arc<Catalog>, Option<Join
 struct Job {
     transport: Option<String>,
     managed: bool,
+    one_click: bool,
     command: Option<String>,
     book_author: Option<String>,
     title: String,
@@ -498,7 +505,7 @@ impl Worker {
         }
     }
     async fn tick(&self, lane: &str) -> Result<()> {
-        let jobs=sqlx::query_as::<_,Job>(&format!("SELECT j.transport,j.managed,j.command,r.book_author,r.title,j.id, CASE WHEN j.transfer_key IS NOT NULL THEN j.transfer_key WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.peer_position,j.waits,j.source FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND (j.paused=0 OR j.transport IS NOT NULL OR j.command IS NOT NULL) AND j.next_poll<=unixepoch() AND {lane} ORDER BY j.next_poll,j.id LIMIT 8")).fetch_all(&self.db).await.map_err(|_|DB)?;
+        let jobs=sqlx::query_as::<_,Job>(&format!("SELECT j.transport,j.managed,j.one_click,j.command,r.book_author,r.title,j.id, CASE WHEN j.transfer_key IS NOT NULL THEN j.transfer_key WHEN r.provider='librivox' THEN 'librivox:'||r.external_id ELSE r.external_id END AS key,j.state,j.fingerprint,j.sent,j.peer_position,j.waits,j.source FROM acquisition_jobs j JOIN media_requests r ON j.request_id=r.id WHERE j.state NOT IN ('failed','cancelled','completed') AND (j.paused=0 OR j.transport IS NOT NULL OR j.command IS NOT NULL) AND j.next_poll<=unixepoch() AND {lane} ORDER BY j.next_poll,j.id LIMIT 8")).fetch_all(&self.db).await.map_err(|_|DB)?;
         let mut shelf = None;
         for j in jobs {
             if let Some(cmd) = j.transport.as_deref() {
@@ -587,6 +594,15 @@ impl Worker {
         }
         let id = j.id;
         let entries = self.catalog.snapshot();
+        // A source someone approved for this recording goes first.
+        let ours = j.source.as_deref() == Some(librivox::NAME)
+            || librivox::configured()
+                && j.key.starts_with("librivox:")
+                && j.fingerprint.as_ref().is_none_or(|f| f.starts_with("lv:"))
+                && !entries.iter().any(|s| s.key == j.key);
+        if ours {
+            return self.librivox_step(j).await;
+        }
         let mut selection = if j.key.starts_with("soul:") {
             let mut s = soul::load(&self.db, j).await?;
             if let Some(a) = &j.book_author {

@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as directory:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         addr=f"127.0.0.1:{sock.getsockname()[1]}"
-    opts=dict(BIND=addr,DATA_DIR=root,ENABLE_LAN_QUEUE="true",ENABLE_ACQUISITION="true",
+    opts=dict(BIND=addr,DATA_DIR=root,ENABLE_LAN_QUEUE="true",ENABLE_ACQUISITION="true",ENABLE_LIBRIVOX="false",
         ENABLE_SLSKD_DOWNLOADS="true",SLSKD_INBOX=soul,INBOX=inbox,IMPORT_DIR=output,
         STAGING_DIR=stage,SLSKD_URL=upstream,SLSKD_API_KEY="test",ABS_URL=upstream,
         ENABLE_SOURCE_FALLBACK="true",ABS_TOKEN="test",ABS_LIBRARY_ID="books")

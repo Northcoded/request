@@ -22,6 +22,8 @@ Off by default. Request finds a cached copy, adds it to TorBox and publishes it 
 
 [TorBox audiobooks](docs/TORBOX-AUDIOBOOKS.md) copies only audio files to the server and needs no torrent client.
 
+[LibriVox](docs/LIBRIVOX.md) downloads free recordings of books that are out of copyright, by your own pick or when no other source has one.
+
 ## Usenet through TorBox
 
 [Usenet](docs/USENET.md) adds movies and audiobooks that have no cached torrent, without a news server or download client.

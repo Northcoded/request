@@ -43,7 +43,13 @@ async fn link(key: Key, fresh: bool) -> Result<Url, StatusCode> {
 async fn read(key: Key, range: Option<String>) -> Result<reqwest::Response, StatusCode> {
     let mut last = UPSTREAM;
     for fresh in [false, true] {
-        match audio::open(link(key, fresh).await?, range.clone()).await {
+        match audio::open(
+            link(key, fresh).await?,
+            range.clone(),
+            audio::Reach::Anywhere,
+        )
+        .await
+        {
             Ok(r) if matches!(r.status().as_u16(), 200 | 206 | 416) => return Ok(r),
             Ok(r) if r.status() == StatusCode::TOO_MANY_REQUESTS => {
                 return Err(StatusCode::TOO_MANY_REQUESTS);

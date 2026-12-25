@@ -12,7 +12,9 @@ pub(super) fn window(reason: &str) -> Option<i64> {
         | "qBittorrent connection failed"
         | "slskd rejected transfer lookup"
         | cloud::BUSY
-        | cloud::DOWN => Some(24 * HOUR),
+        | cloud::DOWN
+        | librivox::QUIET
+        | librivox::DOWN => Some(24 * HOUR),
         clients::INDEXING => Some(6 * HOUR),
         // A client can list nothing while it starts up. A transfer that stays
         // missing was never accepted or was removed there.
@@ -81,6 +83,7 @@ mod tests {
         let mut j = Job {
             transport: None,
             managed: true,
+            one_click: true,
             command: None,
             book_author: None,
             title: "Example".into(),

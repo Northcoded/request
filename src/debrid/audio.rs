@@ -85,11 +85,33 @@ pub(super) fn fixture(url: &Url) -> bool {
             .is_some_and(|ip| ip.is_loopback())
 }
 
-/// Opens an address TorBox gave us. Resolves it once, refuses private networks and connects
+/// How far an address may lead.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Reach {
+    /// TorBox and indexers keep files on servers all over.
+    Anywhere,
+    /// The Internet Archive and its own storage servers.
+    Archive,
+}
+impl Reach {
+    /// Fixtures may serve files from loopback, under the same rule as the addresses they stand in for.
+    fn fixture(self, url: &Url) -> bool {
+        match self {
+            Self::Anywhere => fixture(url),
+            Self::Archive => crate::pipeline::librivox::fixture(url),
+        }
+    }
+    fn allows(self, host: &str) -> bool {
+        self == Self::Anywhere || host == "archive.org" || host.ends_with(".archive.org")
+    }
+}
+
+/// Opens an address someone else gave us. Resolves it once, refuses private networks and connects
 /// only to the addresses that were checked. Every redirect is checked the same way.
-pub(super) async fn open(
+pub(crate) async fn open(
     mut url: Url,
     range: Option<String>,
+    reach: Reach,
 ) -> Result<reqwest::Response, StatusCode> {
     for _ in 0..4 {
         let mut client = Client::builder()
@@ -97,9 +119,14 @@ pub(super) async fn open(
             .no_proxy()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(20));
-        if !fixture(&url) {
+        if reach == Reach::Archive {
+            // A public library likes to know who is calling.
+            client = client.user_agent("Request/0.1 (https://github.com/Northcoded/request)");
+        }
+        if !reach.fixture(&url) {
             let host = url.host_str().ok_or(UPSTREAM)?.to_owned();
             if url.scheme() != "https"
+                || !reach.allows(&host)
                 || !url.username().is_empty()
                 || url.password().is_some()
                 || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok()
@@ -198,26 +225,35 @@ impl TorBox {
         size: u64,
     ) -> Result<reqwest::Response, StatusCode> {
         let url = Url::parse(&self.file_link(kind, id, file).await?).map_err(|_| UPSTREAM)?;
-        let response = open(url, Some(format!("bytes={offset}-"))).await?;
-        let status = response.status();
-        if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-            return Err(StatusCode::GATEWAY_TIMEOUT);
-        }
-        let range = response
-            .headers()
-            .get("content-range")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        let resumed = status == StatusCode::PARTIAL_CONTENT
-            && range == format!("bytes {offset}-{}/{size}", size.saturating_sub(1));
-        let whole = status == StatusCode::OK
-            && offset == 0
-            && response.content_length().is_none_or(|n| n == size);
-        if resumed || whole {
-            Ok(response)
-        } else {
-            Err(UPSTREAM)
-        }
+        part(url, offset, size, Reach::Anywhere).await
+    }
+}
+/// Opens a file at `offset`, and makes sure the answer continues exactly there.
+pub(crate) async fn part(
+    url: Url,
+    offset: u64,
+    size: u64,
+    reach: Reach,
+) -> Result<reqwest::Response, StatusCode> {
+    let response = open(url, Some(format!("bytes={offset}-")), reach).await?;
+    let status = response.status();
+    if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        return Err(StatusCode::GATEWAY_TIMEOUT);
+    }
+    let range = response
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let resumed = status == StatusCode::PARTIAL_CONTENT
+        && range == format!("bytes {offset}-{}/{size}", size.saturating_sub(1));
+    let whole = status == StatusCode::OK
+        && offset == 0
+        && response.content_length().is_none_or(|n| n == size);
+    if resumed || whole {
+        Ok(response)
+    } else {
+        Err(UPSTREAM)
     }
 }
 
@@ -258,7 +294,19 @@ mod tests {
             "https://localhost/a",
             "https://u:p@example.com/a",
         ] {
-            assert!(open(Url::parse(bad).unwrap(), None).await.is_err(), "{bad}");
+            for reach in [Reach::Anywhere, Reach::Archive] {
+                let opened = open(Url::parse(bad).unwrap(), None, reach).await;
+                assert!(opened.is_err(), "{bad}");
+            }
+        }
+        for (host, ok) in [
+            ("archive.org", true),
+            ("ia800505.us.archive.org", true),
+            ("archive.org.example.com", false),
+            ("evilarchive.org", false),
+        ] {
+            assert_eq!(Reach::Archive.allows(host), ok, "{host}");
+            assert!(Reach::Anywhere.allows(host));
         }
     }
     #[test]

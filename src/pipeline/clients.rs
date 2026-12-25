@@ -489,10 +489,13 @@ impl Shelf {
         }
     }
     pub(super) fn owned(&self, source: &Source) -> Result<Option<String>> {
+        let named = source.key.starts_with("soul:") || source.key.starts_with("bay:");
+        self.holds(source, named)
+    }
+    /// `any`: another recording of the same book counts too.
+    pub(super) fn holds(&self, source: &Source, any: bool) -> Result<Option<String>> {
         let mut ids = std::collections::HashSet::new();
-        if !source.author.is_empty()
-            && (source.key.starts_with("soul:") || source.key.starts_with("bay:"))
-        {
+        if any && !source.author.is_empty() {
             ids.extend(
                 self.books
                     .get(&crate::library::identity(&source.title, &source.author))
@@ -533,6 +536,9 @@ impl Clients {
         }
         if !j.managed {
             return Err("Transfer ownership unknown. Manage it in the download client.");
+        }
+        if j.source.as_deref() == Some(librivox::NAME) {
+            return librivox::stop(j);
         }
         if j.key.starts_with("bay:") {
             let hash = j

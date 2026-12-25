@@ -23,6 +23,7 @@ Back up the stopped data volume first. New books use TorBox. A download that alr
 1. AudiobookBay.
 2. Prowlarr, limited to `AUDIOBOOK_INDEXERS`. Copies TorBox already holds come first.
 3. Soulseek, when nothing above matches.
+4. [LibriVox](LIBRIVOX.md), a free reading by volunteers, when nobody else has it.
 
 With `REQUEST_ENABLE_SOURCE_FALLBACK=true`, Request also saves a second torrent and up to two Soulseek folders as backups. It moves to the next one if the torrent fails, holds no usable audio, or makes no progress for 15 minutes.
 

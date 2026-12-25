@@ -549,7 +549,7 @@
   async function api(path: string, body?: object) {
     const send = () => appFetch("/api/v1/" + path, {
       keepalive: path === "bookmarks" && !!body,
-      signal: AbortSignal.timeout(path === "books/download" ? 105000 : path.startsWith("audiobooks/audiobookbay?") ? 48000 : 16000),
+      signal: AbortSignal.timeout(path === "books/download" ? 118000 : path.startsWith("audiobooks/audiobookbay?") ? 48000 : 16000),
       ...(body
         ? {
             method: "POST",
@@ -814,7 +814,7 @@
   let bayNotice = $state("");
   const listingId = (url: string) => url.split("#")[0].replace(/\/+$/, "");
   let directBay = $state(false);
-  let viaTorBox = $state(false);
+  let viaTorBox = $state(false), directVox = $state(false);
   async function getListing(source: Listing, direct = false) {
     if (
       direct &&
@@ -879,6 +879,9 @@
     downloadError = $state("");
   const canSoul = $derived(prefs.soul && directSoul);
   const canBay = $derived(prefs.bay && directBay);
+  // LibriVox needs no key, so its recordings show wherever they can be downloaded.
+  const canVox = $derived(prefs.audio && directVox);
+  const canGet = $derived(canSoul || canBay || canVox);
   async function downloadBook(book: Book) {
     if (busy) return;
     if (!window.confirm("Download “" + book.title + "”? Confirm you have permission to download this recording." +
@@ -1044,6 +1047,8 @@
       job.updated_at-job.recovery_lookup<50 && !job.alternatives && !!job.progress_at &&
       job.updated_at-job.progress_at>=900;
   }
+  /** Request runs these transfers, so it can pause, restart and remove them. */
+  const ours=(j:Job)=>["slskd","audiobookbay"].includes(j.provider) || j.source==="LibriVox";
   function phase(job: Job) {
     if(job.command) return ({pause:"Pausing",resume:"Resuming",restart:"Restarting",remove:"Removing"} as Record<string,string>)[job.command] ?? "Updating";
     if(job.paused) return "Paused";
@@ -1051,7 +1056,7 @@
       if (lookingAgain(job)) return "Looking for another recording";
       if (job.error?.startsWith("No progress")) return "Stalled";
       const label=({metadata:"Getting file details",queued:"Queued",stalled:"Stalled",stopped:"Stopped in qBittorrent",
-        cloud:"TorBox is downloading",copying:"Copying from TorBox",checking:"Checking files",moving:"Moving files",allocating:"Preparing storage"} as Record<string,string>)[job.client_state??""];
+        cloud:"TorBox is downloading",copying:job.source==="LibriVox"?"Downloading":"Copying from TorBox",checking:"Checking files",moving:"Moving files",allocating:"Preparing storage"} as Record<string,string>)[job.client_state??""];
       if(label)return label;
       if(job.peer_position!=null && !job.speed)return "Waiting in line";
       if(!job.bytes_total || job.bytes_done==null)return "Waiting for progress";
@@ -1102,6 +1107,12 @@
       return job.state === "failed"
         ? "TorBox was unavailable for too long. Restart to continue."
         : job.error+". Request will keep trying for up to a day.";
+    if (job.error === "archive.org isn’t responding" || job.error === "LibriVox isn’t responding")
+      return job.state === "failed"
+        ? "LibriVox’s files couldn’t be reached for too long. Restart to continue."
+        : job.error+". Request will keep trying for up to a day.";
+    if (job.error?.startsWith("LibriVox has no complete"))
+      return "LibriVox lists this recording, but not all of its files are there. Try another version.";
     if (job.error === "Awaiting Audiobookshelf indexing")
       return job.state === "failed"
         ? "Audiobookshelf never listed this book. The files are saved. Check its library folder, then restart."
@@ -1239,12 +1250,13 @@
   let providerLoad: Promise<void> | undefined;
   function loadProviders() {
     return api("providers")
-      .then((items: { id: string; discovery: boolean }[]) => {
+      .then((items: { id: string; discovery: boolean; acquisition?: boolean }[]) => {
         soulEnabled = items.some((i) => i.id === "slskd" && i.discovery);
         directSoul = items.some((i) => i.id === "soul-download" && i.discovery);
         bayEnabled = items.some((i) => i.id === "audiobookbay" && i.discovery);
         directBay = items.some((i) => i.id === "bay-download" && i.discovery);
         viaTorBox = items.some((i) => i.id === "bay-torbox");
+        directVox = items.some((i) => i.id === "librivox" && i.acquisition);
         if (selected === "Home" && !shelfVersion) void browse("trending");
       })
       .catch(() => {});
@@ -1553,7 +1565,7 @@
     if (id !== generation) return;
     const criteria=!advanced && !prefs.extras && intent(submitted);
     if(criteria) {downloadError="";await searchIntent(criteria,id);return;}
-    if (simple || (focused && !["all", "bay", "soul"].includes(mode)))
+    if (simple || (focused && !["all", "bay", "soul", ...(canVox ? ["audio"] : [])].includes(mode)))
       mode = "all";
     if (simple) {
       downloadError = "";
@@ -1646,7 +1658,7 @@
             engines: merged.get(book.key)?.engines,
           });
       });
-    if (!focused && prefs.audio && (mode === "all" || mode === "audio"))
+    if ((!focused && prefs.audio || canVox) && (mode === "all" || mode === "audio"))
       search("LibriVox", "audiobooks/public-domain", (data: AudioBook[]) => {
         for (const b of data) {
           const key = "librivox:" + b.id;
@@ -2244,7 +2256,7 @@
               <button class="primary" onclick={()=>searchAgain(job)}>Find a recording</button>
             {:else if job.state==="failed" && !previousAttempts.has(job.job_id)}
               <button class="primary" onclick={()=>searchAgain(job)}>Find another recording</button>
-            {:else if job.paused && job.managed && job.state==="transferring" && ["slskd","audiobookbay"].includes(job.provider)}
+            {:else if job.paused && job.managed && job.state==="transferring" && ours(job)}
               <button class="primary" disabled={busy} onclick={()=>mutate("queue/jobs/"+job.job_id+"/resume")}>Resume</button>
             {/if}
             <details class="manage" open={expandedJobs[job.job_id] ?? false}
@@ -2274,7 +2286,7 @@
                         : "Restarting…"}
                 </small>
               {:else}
-                {#if !job.paused && job.managed && job.state === "transferring" && ["slskd", "audiobookbay"].includes(job.provider)}
+                {#if !job.paused && job.managed && job.state === "transferring" && ours(job)}
                   <button
                     disabled={busy}
                     onclick={() =>
@@ -2290,7 +2302,7 @@
                 {#if !["failed","requested","awaiting_selection"].includes(job.state)}
                   <button onclick={() => searchAgain(job)}>Search again</button>
                 {/if}
-                {#if ["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider)}
+                {#if ["queued", "transferring"].includes(job.state) && ours(job)}
                   <button
                     disabled={busy}
                     onclick={() => manage(job, "restart")}
@@ -2298,7 +2310,7 @@
                     Restart
                   </button>
                 {/if}
-                {#if (job.state==="failed" && job.managed && !previousAttempts.has(job.job_id) && !job.error?.startsWith("Could not remove.")) || job.state === "requested" || (["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider))}
+                {#if (job.state==="failed" && job.managed && !previousAttempts.has(job.job_id) && !job.error?.startsWith("Could not remove.")) || job.state === "requested" || (["queued", "transferring"].includes(job.state) && ours(job))}
                   <button disabled={busy} onclick={() => manage(job, "remove")}>
                     {job.state==="failed" ? "Clean up unfinished files" : "Remove"}
                   </button>
@@ -2315,7 +2327,7 @@
                     onclick={() =>
                       job.state === "failed" &&
                       job.managed &&
-                      ["slskd", "audiobookbay"].includes(job.provider) &&
+                      ours(job) &&
                       !job.error?.startsWith("Could not remove.")
                         ? manage(job, "restart")
                         : mutate("activity/" + job.job_id + "/retry")}
@@ -2370,6 +2382,7 @@
     <aside class="transfer-note">
       <div role="status"><strong>{tracked.title}</strong>
         <small>{phase(tracked)}{tracked.state==="transferring"?" · "+transferSummary(tracked):""}</small>
+        {#if tracked.provider==="librivox" && tracked.one_click}<small>Only LibriVox had this one: a free reading by volunteers.</small>{/if}
       </div>
       <button onclick={()=>navigate("Downloads")}>View downloads</button>
       <button aria-label="Dismiss download update" onclick={()=>recent=undefined}><X size={18}/></button>
@@ -2410,7 +2423,7 @@
             <button class="fnaction" onclick={() => navigate("Downloads")}>
               {featuredJob.state === "completed" ? "View download" : "View progress"}
             </button>
-          {:else if queue?.enabled && (canSoul || canBay)}
+          {:else if queue?.enabled && canGet}
             <button class="fnaction" disabled={busy || !featuredMatch || featuredMatch.state === "checking"}
               onclick={() => downloadBook(featuredBook)}>
               <Download size={18} />{resolving===featuredBook.title ? "Finding recording…" : !featuredMatch || featuredMatch.state === "checking" ? "Checking library…" : "Download"}
@@ -2772,7 +2785,7 @@
                     : "View progress"}
                 </button>
               {:else if !book.author_name.length}<small>Author unknown</small>
-              {:else if !canBay && !canSoul}<small>Downloads disabled</small>
+              {:else if !canGet}<small>Downloads disabled</small>
               {:else}<button
                   class="primary"
                   disabled={busy || !queue?.enabled}
@@ -2796,7 +2809,7 @@
       {/if}
     {:else}
       <div class="actions">
-        {#each [["all", "All sources"], ...(prefs.soul && soulEnabled ? [["soul", "Soulseek"]] : []), ...(!focused && prefs.books ? [["books", "Open Library"]] : []), ...(!focused && prefs.audio ? [["audio", "LibriVox"]] : []), ...(!focused && prefs.approved && queue?.enabled ? [["approved", "Approved"]] : []), ...(prefs.bay && bayEnabled ? [["bay", "AudiobookBay"]] : [])] as [key, label]}<button
+        {#each [["all", "All sources"], ...(prefs.soul && soulEnabled ? [["soul", "Soulseek"]] : []), ...(!focused && prefs.books ? [["books", "Open Library"]] : []), ...(!focused && prefs.audio || canVox ? [["audio", "LibriVox"]] : []), ...(!focused && prefs.approved && queue?.enabled ? [["approved", "Approved"]] : []), ...(prefs.bay && bayEnabled ? [["bay", "AudiobookBay"]] : [])] as [key, label]}<button
             aria-pressed={mode === key}
             onclick={() => {
               if (focused && searchedAll && submitted === bookQuery.trim()) {
@@ -3199,6 +3212,11 @@
                   : "Direct downloads disabled"}
               </small>
             </article>
+            <article class="integration-card">
+              <strong>LibriVox</strong><small>Search enabled</small><small>
+                {directVox ? "Downloads enabled, from archive.org" : "Downloads disabled"}
+              </small>
+            </article>
           {:else}{#each providers as provider}<article class="integration-card">
                 <strong class:configured={provider.discovery}>
                   {provider.name}
@@ -3327,7 +3345,7 @@
                   {:else if queue?.requests.some((j) => sameBook(j, book))}
                     <button class="fnaction" onclick={() => { dialog.close(); navigate("Downloads"); }}>View progress</button>
                   {:else}
-                    <button class="fnaction" disabled={busy || !queue?.enabled || !book.author_name[0] || (!canSoul && !canBay)}
+                    <button class="fnaction" disabled={busy || !queue?.enabled || !book.author_name[0] || !canGet}
                       onclick={() => downloadBook(book)}>Download</button>
                   {/if}
                 {:else if book.brief}
@@ -3335,10 +3353,10 @@
                   {#if !focused}<button class="fnoutline" onclick={() => find(book.title, "books")}>Find book</button>{/if}
                 {:else}
                   {#if job && !["cancelled", "failed"].includes(job.state)}
-                    <button class="fnaction" onclick={() => { dialog.close(); navigate("Downloads"); }}>{job.state} · View activity</button>
+                    <button class="fnaction" onclick={() => { dialog.close(); navigate("Downloads"); }}>{canVox && book.recording ? phase(job) : job.state} · View activity</button>
                   {:else}
                     <button class="fnaction" disabled={busy || !queue?.enabled} onclick={() => requestBook(book)}>
-                      {busy ? "Saving…" : queue?.enabled ? "Request " + (book.recording ? "recording" : "book") : "Queue unavailable"}
+                      {busy ? "Saving…" : !queue?.enabled ? "Queue unavailable" : book.recording ? (canVox ? "Download recording" : "Request recording") : "Request book"}
                     </button>
                   {/if}
                   {#if !book.recording}<button class="fnoutline" onclick={() => find(book.title, "audio")}>Find recordings</button>{/if}
@@ -3352,7 +3370,7 @@
             </div>
             {#if saveError}<p role="alert">{saveError}</p>{/if}
             <p class="fine" role="status">{notice || [
-              local ? "In your Audiobookshelf library" : book.recording ? "LibriVox recording" : "",
+              local ? "In your Audiobookshelf library" : book.recording ? (canVox ? "Read by volunteers, and free to use in the USA. Elsewhere, check that the book is out of copyright" : "LibriVox recording") : "",
               !local && !book.key.startsWith("abs:") ? "Audiobookshelf · " + (ownership[book.key]?.state ?? "Checking…") : "",
               !local && edition && !book.recording ? "The available recording may differ" : "",
               (simple || (smart && selected==="Browse")) && !local && canBay ? "Only download recordings you have permission to use. Torrents can also share files" : "",
@@ -3385,7 +3403,7 @@
               {i === 0 ? "First choice" : "Alternative"} · {candidate.engine} · {candidate.tracks}
               tracks · {size(candidate.bytes)}
             </span><br />
-          {:else}No approved source yet. Your request will stay pending.{/each}
+          {:else}{canVox && book.recording ? "Comes straight from LibriVox’s files at archive.org." : "No approved source yet. Your request will stay pending."}{/each}
         {:else if sources}Automatic acquisition is off.{:else}Source status
           unavailable.{/if}
       </p>{/if}

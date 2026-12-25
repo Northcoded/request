@@ -1,5 +1,6 @@
 //! Audiobooks through TorBox. TorBox fetches the torrent, then only audio files are copied
 //! into private staging. Names inside the torrent never become paths here.
+//! LibriVox recordings are copied and imported the same way.
 use super::*;
 use crate::debrid::{self, Kind, TorBox, audio::OWNED, usenet};
 use serde_json::Value;
@@ -27,7 +28,10 @@ pub(crate) fn enabled() -> bool {
 
 /// Another recording may work, so a saved backup is worth trying.
 pub(super) fn hopeless(reason: &str) -> bool {
-    matches!(reason, "Transfer failed" | EMPTY | GAPS | POST)
+    matches!(
+        reason,
+        "Transfer failed" | EMPTY | GAPS | POST | librivox::GAPS
+    )
 }
 
 fn reason(status: StatusCode) -> &'static str {
@@ -38,14 +42,42 @@ fn reason(status: StatusCode) -> &'static str {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-struct Part {
-    id: i64,
-    bytes: i64,
-    ext: String,
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub(super) struct Part {
+    #[serde(default)]
+    pub(super) id: i64,
+    pub(super) bytes: i64,
+    pub(super) ext: String,
+    /// Where it is at archive.org, and what it must add up to.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) sha1: String,
+}
+/// Where the files of a recording are read from.
+pub(super) enum Origin<'a> {
+    TorBox(&'a TorBox, Kind, i64),
+    Archive,
+}
+impl Origin<'_> {
+    async fn read(&self, part: &Part, have: i64) -> Result<reqwest::Response> {
+        match self {
+            Self::TorBox(client, kind, id) => client
+                .read_file(*kind, *id, part.id, have as u64, part.bytes as u64)
+                .await
+                .map_err(reason),
+            Self::Archive => librivox::read(part, have as u64).await,
+        }
+    }
+    fn down(&self) -> &'static str {
+        match self {
+            Self::TorBox(..) => DOWN,
+            Self::Archive => librivox::DOWN,
+        }
+    }
 }
 impl Part {
-    fn file(&self, n: usize) -> String {
+    pub(super) fn file(&self, n: usize) -> String {
         format!("{:04}.{}", n + 1, self.ext)
     }
 }
@@ -109,6 +141,7 @@ fn parts(files: &Value, complete: bool) -> Result<Vec<Part>> {
                 id,
                 bytes: t.bytes,
                 ext,
+                ..Default::default()
             })
         })
         .collect()
@@ -117,11 +150,21 @@ fn parts(files: &Value, complete: bool) -> Result<Vec<Part>> {
 fn folder(stage: &Path, job: i64) -> PathBuf {
     stage.join(format!("torbox-{job}"))
 }
-fn load(dir: &Path) -> Option<Vec<Part>> {
+pub(super) fn load(dir: &Path) -> Option<Vec<Part>> {
     serde_json::from_slice(&std::fs::read(dir.join(LIST)).ok()?).ok()
 }
+/// Starts an empty private folder that knows what belongs in it.
+pub(super) fn prepare(dir: &Path, list: &[Part]) -> Result<()> {
+    clear(dir)?;
+    std::fs::create_dir(dir).map_err(|_| SPACE)?;
+    let raw = serde_json::to_vec(list).map_err(|_| BAD)?;
+    let part = dir.join("0000.part");
+    std::fs::write(&part, raw)
+        .and_then(|()| std::fs::rename(&part, dir.join(LIST)))
+        .map_err(|_| SPACE)
+}
 /// Removes only Request's own numbered files, never an unknown one.
-fn clear(dir: &Path) -> Result<()> {
+pub(super) fn clear(dir: &Path) -> Result<()> {
     let Ok(meta) = dir.symlink_metadata() else {
         return Ok(());
     };
@@ -254,7 +297,7 @@ impl Worker {
         };
         if let Some(list) = load(&dir) {
             return self
-                .cloud_copy(j, &client, (kind, remote), &dir, &list)
+                .copy(j, &Origin::TorBox(&client, kind, remote), &dir, &list)
                 .await;
         }
         let info = match client.watch(kind, remote).await {
@@ -276,13 +319,7 @@ impl Worker {
             return Ok(());
         }
         let list = parts(&info.files, j.book_author.is_some())?;
-        clear(&dir)?;
-        std::fs::create_dir(&dir).map_err(|_| SPACE)?;
-        let raw = serde_json::to_vec(&list).map_err(|_| BAD)?;
-        let part = dir.join("0000.part");
-        std::fs::write(&part, raw)
-            .and_then(|()| std::fs::rename(&part, dir.join(LIST)))
-            .map_err(|_| SPACE)?;
+        prepare(&dir, &list)?;
         sqlx::query("UPDATE debrid_transfers SET state='ready',updated_at=unixepoch() WHERE id=?")
             .bind(row.id)
             .execute(&self.db)
@@ -359,11 +396,10 @@ impl Worker {
     }
 
     /// Copies for one turn, then records progress. Restarts and pauses resume mid-file.
-    async fn cloud_copy(
+    pub(super) async fn copy(
         &self,
         j: &Job,
-        client: &TorBox,
-        remote: (Kind, i64),
+        origin: &Origin<'_>,
         dir: &Path,
         list: &[Part],
     ) -> Result<()> {
@@ -379,13 +415,13 @@ impl Worker {
             };
             if have > part.bytes {
                 std::fs::remove_file(&path).map_err(|_| SPACE)?;
-                return Err(DOWN);
+                return Err(origin.down());
             }
             finished += have;
             if have == part.bytes || trouble.is_some() || started.elapsed() >= TURN {
                 continue;
             }
-            match fetch(client, remote, part, &path, have, started).await {
+            match fetch(origin, part, &path, have, started).await {
                 Ok(n) => {
                     fresh += n;
                     finished += n;
@@ -412,17 +448,22 @@ impl Worker {
         }
     }
 
-    /// Checks and imports the copied files, then clears the private copy.
     pub(super) async fn cloud_import(&self, s: &mut Source, id: i64) -> Result<()> {
-        let dir = folder(&self.stage, id);
+        self.import_copy(s, id, &folder(&self.stage, id)).await
+    }
+    /// Checks and imports the copied files, then clears the private copy.
+    pub(super) async fn import_copy(&self, s: &mut Source, id: i64, dir: &Path) -> Result<()> {
         let dest = self.library.join(s.destination());
-        let Some(list) = load(&dir) else {
+        let Some(list) = load(dir) else {
             return Err("The copied files are missing. Restart this download.");
         };
         s.tracks.clear();
         for (n, part) in list.iter().enumerate() {
             let name = part.file(n);
             let sha256 = tokio::task::block_in_place(|| {
+                if !part.sha1.is_empty() {
+                    intact(&dir.join(&name), &part.sha1)?;
+                }
                 media::hash_file(&dir.join(&name), None, part.bytes)
             })?;
             s.tracks.push(Track {
@@ -432,28 +473,49 @@ impl Worker {
                 remote: String::new(),
             });
         }
-        self.publish_from(s, id, &dest, &dir).await?;
+        self.publish_from(s, id, &dest, dir).await?;
         self.advance(id, "importing").await?;
-        if clear(&dir).is_err() {
-            eprintln!("A finished TorBox copy could not be cleared from staging.");
+        if clear(dir).is_err() {
+            eprintln!("A finished copy could not be cleared from staging.");
         }
         Ok(())
     }
 }
 
+/// Whether a file adds up to what its source says it should.
+fn intact(path: &Path, sha1: &str) -> Result<()> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|_| SPACE)?;
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
+    let mut buf = [0; 65536];
+    loop {
+        match file.read(&mut buf).map_err(|_| SPACE)? {
+            0 => break,
+            n => hash.update(&buf[..n]),
+        }
+    }
+    let found: String = hash
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if found.eq_ignore_ascii_case(sha1) {
+        Ok(())
+    } else {
+        Err("Checksum mismatch")
+    }
+}
+
 /// Appends to one file until it is complete or the turn ends. Returns the new bytes either way.
 async fn fetch(
-    client: &TorBox,
-    remote: (Kind, i64),
+    origin: &Origin<'_>,
     part: &Part,
     path: &Path,
     have: i64,
     started: Instant,
 ) -> std::result::Result<i64, (i64, &'static str)> {
-    let mut response = client
-        .read_file(remote.0, remote.1, part.id, have as u64, part.bytes as u64)
-        .await
-        .map_err(|e| (0, reason(e)))?;
+    let mut response = origin.read(part, have).await.map_err(|why| (0, why))?;
     let mut out = tokio::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -466,7 +528,7 @@ async fn fetch(
         match response.chunk().await {
             Ok(Some(chunk)) => {
                 if have + fresh + chunk.len() as i64 > part.bytes {
-                    end = Err("TorBox sent more data than expected");
+                    end = Err("The source sent more data than expected");
                     break;
                 }
                 if out.write_all(&chunk).await.is_err() {
@@ -477,12 +539,12 @@ async fn fetch(
             }
             Ok(None) => {
                 if have + fresh < part.bytes {
-                    end = Err(DOWN);
+                    end = Err(origin.down());
                 }
                 break;
             }
             Err(_) => {
-                end = Err(DOWN);
+                end = Err(origin.down());
                 break;
             }
         }
