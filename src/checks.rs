@@ -63,12 +63,12 @@ async fn omdb() -> Value {
 }
 
 async fn scores() -> Value {
-    let name = "MDBList scores";
+    let name = "MDBList scores and ages";
     if !crate::mdblist::configured() {
         return row(
             name,
             "off",
-            "Add a free MDBList key for Letterboxd, and for Rotten Tomatoes on shows.",
+            "Add a free MDBList key for Common Sense Media ages, Letterboxd, and Rotten Tomatoes on shows.",
         );
     }
     let (ok, message) = crate::mdblist::test().await;

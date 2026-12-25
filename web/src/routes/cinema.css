@@ -59,6 +59,9 @@
 .fntile>span:last-child{opacity:.67;font-size:13px}
 .fnart{position:relative;aspect-ratio:2/3;overflow:hidden;background:color-mix(in oklab,var(--hot) 22%,var(--bg));display:grid;place-items:center;text-align:center;color:var(--ink);font:bold 1.4em var(--face);margin-bottom:10px;transition:transform .2s;overflow-wrap:anywhere}
 .land .fnart{aspect-ratio:16/9}
+.fnage{position:absolute;z-index:1;left:0;bottom:0;padding:4px 7px 4px;background:var(--ink);color:var(--bg);font:900 17px/1 var(--face);font-stretch:78%;letter-spacing:-.01em;font-variant-numeric:lining-nums}
+.fnrow{transition:opacity .25s ease}
+.fnrow.turning{opacity:.3}
 .fnart img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .fnprogress{position:absolute;bottom:0;left:0;height:5px;background:var(--hot)}
 .fntile:hover .fnart{transform:translateY(-5px)}

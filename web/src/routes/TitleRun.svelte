@@ -1,13 +1,9 @@
 <script lang="ts">
   // One season as a row of bars, an episode each: taller is better liked, an outline hasn't aired yet.
-  import { loadEpisodes, type Episode } from './titles';
+  import { episodesAt, follow, type Episode } from './titles';
   let {tmdb,season}:{tmdb:string;season:number}=$props();
   let episodes=$state.raw<Episode[]>([]);
-  $effect(()=>{
-    let current=true;
-    loadEpisodes(tmdb,season).then(e=>{if(current)episodes=e},()=>{if(current)episodes=[]});
-    return ()=>{current=false};
-  });
+  $effect(()=>follow(episodesAt(tmdb,season),e=>episodes=e,()=>episodes=[]));
   const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
   const out=(e:Episode)=>!!e.date&&e.date<=today;
   const scored=$derived(episodes.filter(e=>e.score&&out(e)));

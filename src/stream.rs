@@ -306,6 +306,8 @@ impl Jellyfin {
         if !response.status().is_success() {
             return Err(BAD_UPSTREAM);
         }
+        // Something is about to change, so the page shouldn't open with the shelf from before.
+        crate::known::drop(&crate::cinema::shelf_key(&self.base, 0)).await;
         Ok(())
     }
     /// One page of the library with file paths. New arrivals come first, so the usual answer is

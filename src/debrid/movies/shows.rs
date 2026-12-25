@@ -77,11 +77,11 @@ async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Valu
 
 /// The season in Jellyfin when something other than Request put it there.
 async fn in_jellyfin(show: &Show, wanted: &Season) -> Result<Option<Json<Value>>, Refusal> {
-    let Json(library) = crate::cinema::library(axum::extract::Query(crate::cinema::Search {
+    let library = crate::cinema::look(crate::cinema::Search {
         q: wanted.titles[0].clone(),
         page: 0,
         match_only: false,
-    }))
+    })
     .await?;
     let id = show.tmdb.to_string();
     for i in library["items"].as_array().ok_or(UPSTREAM)? {

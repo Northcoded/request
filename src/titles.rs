@@ -1,38 +1,14 @@
 //! Cast, trailers, related titles and scores for one movie, series or person.
 //! Shaped on the server, so the page gets a few kilobytes and never a key.
-use crate::cinema::{bounded, client, secret, tmdb_titles};
+use crate::{
+    cinema::{bounded, client, secret, tmdb_titles},
+    known::{self, Answer, DAY, HOUR, Newest, Span, keep, recall, tell},
+};
 use axum::{Json, extract::Path, http::StatusCode};
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    sync::{LazyLock, Mutex},
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, time::Duration};
 
 const BAD: StatusCode = StatusCode::BAD_GATEWAY;
-pub(crate) const HOUR: Duration = Duration::from_secs(3600);
-type Cache = HashMap<String, (Instant, Duration, Value)>;
-static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
-
-pub(crate) fn recall(key: &str) -> Option<Value> {
-    let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let (at, keep, value) = cache.get(key)?;
-    (at.elapsed() < *keep).then(|| value.clone())
-}
-pub(crate) fn forget(key: &str) {
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
-}
-pub(crate) fn keep(key: String, value: &Value, time: Duration) {
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= 600 {
-        cache.retain(|_, (at, keep, _)| at.elapsed() < *keep);
-        if cache.len() >= 600 {
-            cache.clear();
-        }
-    }
-    cache.insert(key, (Instant::now(), time, value.clone()));
-}
-
 async fn tmdb(path: String, more: &str) -> Result<Value, StatusCode> {
     let token = secret("REQUEST_TMDB_TOKEN")?;
     let request = client()?
@@ -224,10 +200,7 @@ fn shape(data: &Value, kind: &str) -> Value {
         "seasons":data["number_of_seasons"].as_u64().filter(|n|*n>0),
         "season_list":season_list(data, &today()),
         "genres":list(&data["genres"]).filter_map(|g|text(&g["name"],40)).take(3).collect::<Vec<_>>(),
-        "home":if kind=="movie" {
-            let h=home_of(data,&today());
-            json!({"on":h.on,"days":h.days,"out":h.out,"ripe":h.ripe})
-        } else {Value::Null},
+        "home":if kind=="movie" {dates_of(data)} else {Value::Null},
         "certificate":certificate(data),
         "makers":makers,
         "cast":cast,
@@ -241,14 +214,14 @@ fn shape(data: &Value, kind: &str) -> Value {
     })
 }
 /// Today in UTC as "2026-12-22", which compares like TMDB's dates.
-fn today() -> String {
+pub(crate) fn today() -> String {
     let days = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() / 86400) as i64;
     date(days)
 }
 /// Days since 1970 as a calendar date.
-fn date(days: i64) -> String {
+pub(crate) fn date(days: i64) -> String {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -261,7 +234,7 @@ fn date(days: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 /// A calendar date as days since 1970.
-fn days(date: &str) -> Option<i64> {
+pub(crate) fn days(date: &str) -> Option<i64> {
     let mut parts = date
         .get(..10)?
         .splitn(3, '-')
@@ -318,9 +291,8 @@ pub(crate) struct Home {
     /// Worth looking for. Earlier copies come from a cinema or are fakes.
     pub(crate) ripe: bool,
 }
-/// TMDB lists the day of the first digital, disc or TV release in many countries. A good copy is
-/// around once the first of them has passed.
-fn home_of(data: &Value, today: &str) -> Home {
+/// TMDB lists the day of the first digital, disc or TV release in many countries.
+fn dates_of(data: &Value) -> Value {
     let on = |kinds: &'static [u64]| {
         list(&data["release_dates"]["results"])
             .flat_map(|r| list(&r["release_dates"]))
@@ -335,31 +307,50 @@ fn home_of(data: &Value, today: &str) -> Home {
     let home = on(&[4, 5, 6])
         .filter(|d| cinema.as_ref().is_none_or(|c| d >= c))
         .min();
+    json!({"on":home,"cinema":cinema,"released":data["status"]=="Released"})
+}
+/// A good copy is around once the first day at home has passed. The dates are kept, so this is
+/// worked out whenever someone looks.
+fn stand(dates: &Value, today: &str) -> Home {
+    let on = text(&dates["on"], 10);
+    let cinema = text(&dates["cinema"], 10);
     let now = days(today).unwrap_or(0);
-    let until = home.as_deref().and_then(days).map(|d| d - now);
+    let until = on.as_deref().and_then(days).map(|d| d - now);
     let since = cinema.as_deref().and_then(days).map(|d| now - d);
     let old = |enough: i64| match (until, since) {
         (Some(left), _) => left <= 0,
         (None, Some(since)) => since >= enough,
-        (None, None) => data["status"] == "Released",
+        (None, None) => dates["released"] == true,
     };
     Home {
         out: old(120),
         ripe: old(30),
-        on: home,
+        on,
         days: until,
     }
 }
-/// None when TMDB can't be asked.
+/// MDBList often knows a day at home before TMDB does. The first one counts, as long as it isn't
+/// from before the cinemas.
+fn sooner(dates: &mut Value, more: &Value) {
+    let cinema = text(&dates["cinema"], 10);
+    let first = [&dates["on"], &more["on"], &more["disc"]["on"]]
+        .into_iter()
+        .filter_map(|d| text(d, 10))
+        .filter(|d| cinema.as_ref().is_none_or(|c| d >= c))
+        .min();
+    dates["on"] = json!(first);
+}
+/// Where a movie stands today, from the newest dates there are. None when TMDB can't be asked.
 pub(crate) async fn home(id: u64) -> Option<Home> {
-    let Json(v) = title(Path(("movie".into(), id))).await.ok()?;
-    let v = &v["home"];
-    Some(Home {
-        on: text(&v["on"], 10),
-        days: v["days"].as_i64(),
-        out: v["out"] == true,
-        ripe: v["ripe"] == true,
-    })
+    known::doubt(&format!("movie/{id}")).await;
+    let found = about("movie", id, true).await.ok()?.value;
+    let mut dates = found["home"].clone();
+    if let Some(imdb) = text(&found["imdb"], 12).filter(|i| is_imdb(i))
+        && let Ok(more) = crate::mdblist::about(&imdb, true).await
+    {
+        sooner(&mut dates, &more.value["home"]);
+    }
+    Some(stand(&dates, &today()))
 }
 /// Where a series stands: what is out, what comes next, or how it ended.
 fn airing(data: &Value) -> Value {
@@ -413,10 +404,7 @@ fn year_of(date: &Value) -> Option<i64> {
 }
 /// Asks TMDB again the next time, instead of repeating what it said earlier.
 pub(crate) fn forget_season(id: i64, number: u32) {
-    CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&format!("season/{id}/{number}"));
+    known::forget(&format!("season/{id}/{number}"));
 }
 /// The day the last listed episode of a season is due, from what `season` just read. Asks nobody.
 pub(crate) fn last_night(id: i64, number: u32) -> Option<String> {
@@ -503,7 +491,7 @@ fn season_of(
     })
 }
 /// Recommendations usually name their own type. Fill it in when they do not.
-fn with_kind(list: &Value, kind: &str) -> Value {
+pub(crate) fn with_kind(list: &Value, kind: &str) -> Value {
     let mut list = list.clone();
     for row in list["results"].as_array_mut().into_iter().flatten() {
         if !row["media_type"].is_string() {
@@ -513,72 +501,117 @@ fn with_kind(list: &Value, kind: &str) -> Value {
     list
 }
 
-pub async fn title(Path((kind, id)): Path<(String, u64)>) -> Result<Json<Value>, StatusCode> {
-    let more = match kind.as_str() {
+/// Old films hardly change. One still in the cinema gets new dates, and a running show new episodes.
+fn lasts(found: &Value, today: &str) -> Duration {
+    let now = days(today).unwrap_or(0);
+    let since = |date: &Value| date.as_str().and_then(days).map(|d| now - d);
+    let facts = &found["facts"];
+    match facts["airing"]["state"].as_str() {
+        Some("ended" | "cancelled") if since(&facts["airing"]["last"]).is_none_or(|n| n > 60) => {
+            30 * DAY
+        }
+        Some("airing") => 6 * HOUR,
+        Some(_) => DAY,
+        None if !stand(&found["home"], today).out => 6 * HOUR,
+        None => match since(&facts["released"]) {
+            Some(n) if n > 365 => 30 * DAY,
+            Some(_) => 2 * DAY,
+            None => DAY,
+        },
+    }
+}
+async fn about(kind: &str, id: u64, newest: bool) -> Result<Answer, StatusCode> {
+    let more = match kind {
         "movie" => "credits,videos,release_dates,recommendations,images",
         "tv" => {
             "aggregate_credits,credits,videos,content_ratings,recommendations,external_ids,images"
         }
         _ => return Err(StatusCode::NOT_FOUND),
     };
-    let key = format!("{kind}/{id}");
-    if let Some(found) = recall(&key) {
-        return Ok(Json(found));
+    let (key, kind) = (format!("{kind}/{id}"), kind.to_owned());
+    let path = key.clone();
+    let mut answer = tell(&key, newest, move || async move {
+        let found = shape(&tmdb(path, more).await?, &kind);
+        let span = Span::of(lasts(&found, &today()));
+        Ok((found, span))
+    })
+    .await?;
+    let found = &mut answer.value;
+    if found["home"].is_object() {
+        let home = stand(&found["home"], &today());
+        found["home"]["days"] = json!(home.days);
+        found["home"]["out"] = json!(home.out);
+        found["home"]["ripe"] = json!(home.ripe);
     }
-    let mut found = shape(&tmdb(key.clone(), more).await?, &kind);
     // The page asks for it separately, so the rest of it doesn't wait.
     found["lettering"] = json!(found["logo"].is_null() && crate::lettering::configured());
-    keep(key, &found, 12 * HOUR);
-    Ok(Json(found))
+    Ok(answer)
+}
+pub async fn title(
+    Path((kind, id)): Path<(String, u64)>,
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
+    about(&kind, id, newest).await
+}
+/// The same for the rest of Request.
+pub(crate) async fn facts(kind: &str, id: u64) -> Result<Value, StatusCode> {
+    Ok(about(kind, id, false).await?.value)
 }
 
 /// Every film of a series, in the order they came out.
-pub async fn collection(Path(id): Path<u64>) -> Result<Json<Value>, StatusCode> {
+pub async fn collection(Path(id): Path<u64>, Newest(newest): Newest) -> Result<Answer, StatusCode> {
     let key = format!("collection/{id}");
-    if let Some(found) = recall(&key) {
-        return Ok(Json(found));
-    }
-    let mut data = tmdb(key.clone(), "").await?;
-    if let Some(parts) = data["parts"].as_array_mut() {
-        // Announced films have no date yet and come last.
-        parts.sort_by_key(|p| {
-            let date = p["release_date"].as_str().unwrap_or("").to_owned();
-            (date.is_empty(), date)
-        });
-    }
-    let Json(titles) = tmdb_titles(&with_kind(&json!({"results":data["parts"]}), "movie"))?;
-    let found = json!({"name":text(&data["name"],120),"titles":titles});
-    keep(key, &found, 24 * HOUR);
-    Ok(Json(found))
+    let path = key.clone();
+    tell(&key, newest, move || async move {
+        let mut data = tmdb(path, "").await?;
+        if let Some(parts) = data["parts"].as_array_mut() {
+            // Announced films have no date yet and come last.
+            parts.sort_by_key(|p| {
+                let date = p["release_date"].as_str().unwrap_or("").to_owned();
+                (date.is_empty(), date)
+            });
+        }
+        let Json(titles) = tmdb_titles(&with_kind(&json!({"results":data["parts"]}), "movie"))?;
+        let found = json!({"name":text(&data["name"],120),"titles":titles});
+        Ok((found, Span::of(7 * DAY)))
+    })
+    .await
 }
 /// One season's episodes, with a picture each.
-pub async fn episodes(Path((id, season)): Path<(u64, u32)>) -> Result<Json<Value>, StatusCode> {
-    let key = format!("episodes/{id}/{season}");
-    if let Some(found) = recall(&key) {
-        return Ok(Json(found));
-    }
-    let data = tmdb(format!("tv/{id}/season/{season}"), "").await?;
-    let found: Vec<_> = list(&data["episodes"])
-        .filter_map(|e| {
-            Some(
-                json!({"number":e["episode_number"].as_u64()?,"name":text(&e["name"],160),
-                "date":text(&e["air_date"],10),"minutes":e["runtime"].as_u64().filter(|n|*n>0),
-                "overview":text(&e["overview"],400),"still":picture(&e["still_path"],"w300"),
-                // A few early votes say little.
-                "score":e["vote_average"].as_f64().filter(|n|*n>0. && e["vote_count"].as_u64().unwrap_or(0)>=5)
-                    .map(|n|(n*10.).round()/10.)}),
-            )
-        })
-        .take(80)
-        .collect();
-    let found = json!(found);
-    keep(key, &found, 12 * HOUR);
-    Ok(Json(found))
+pub async fn episodes(
+    Path((id, season)): Path<(u64, u32)>,
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
+    tell(&format!("episodes/{id}/{season}"), newest, move || async move {
+        let data = tmdb(format!("tv/{id}/season/{season}"), "").await?;
+        let found: Vec<_> = list(&data["episodes"])
+            .filter_map(|e| {
+                Some(
+                    json!({"number":e["episode_number"].as_u64()?,"name":text(&e["name"],160),
+                    "date":text(&e["air_date"],10),"minutes":e["runtime"].as_u64().filter(|n|*n>0),
+                    "overview":text(&e["overview"],400),"still":picture(&e["still_path"],"w300"),
+                    // A few early votes say little.
+                    "score":e["vote_average"].as_f64().filter(|n|*n>0. && e["vote_count"].as_u64().unwrap_or(0)>=5)
+                        .map(|n|(n*10.).round()/10.)}),
+                )
+            })
+            .take(80)
+            .collect();
+        // Pictures and scores follow in the weeks after an episode.
+        let now = days(&today()).unwrap_or(0);
+        let settled = !found.is_empty()
+            && found
+                .iter()
+                .all(|e| e["date"].as_str().and_then(days).is_some_and(|d| now - d > 60));
+        let span = Span::of(if settled { 30 * DAY } else { 6 * HOUR });
+        Ok((json!(found), span))
+    })
+    .await
 }
 /// Name, year and artwork for a notification. Null when TMDB is off or silent.
 pub(crate) async fn card(kind: &str, id: u64) -> Value {
-    match title(Path((kind.into(), id))).await {
-        Ok(Json(v)) => v["card"].clone(),
+    match facts(kind, id).await {
+        Ok(v) => v["card"].clone(),
         Err(_) => Value::Null,
     }
 }
@@ -607,14 +640,14 @@ fn person_shape(data: &Value) -> Value {
         "place":text(&data["place_of_birth"],120),"about":text(&data["biography"],700),
         "titles":titles})
 }
-pub async fn person(Path(id): Path<u64>) -> Result<Json<Value>, StatusCode> {
+pub async fn person(Path(id): Path<u64>, Newest(newest): Newest) -> Result<Answer, StatusCode> {
     let key = format!("person/{id}");
-    if let Some(found) = recall(&key) {
-        return Ok(Json(found));
-    }
-    let found = person_shape(&tmdb(key.clone(), "combined_credits").await?);
-    keep(key, &found, 24 * HOUR);
-    Ok(Json(found))
+    let path = key.clone();
+    tell(&key, newest, move || async move {
+        let found = person_shape(&tmdb(path, "combined_credits").await?);
+        Ok((found, Span::of(7 * DAY)))
+    })
+    .await
 }
 
 fn scores(data: &Value) -> Value {
@@ -645,18 +678,28 @@ fn omdb_key() -> Result<String, StatusCode> {
     secret("REQUEST_OMDB_API_KEY").or_else(|_| secret("OMDB_API_KEY"))
 }
 /// OMDb knows awards and box office, MDBList has more and fresher scores. Either works alone.
-pub async fn ratings(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode> {
+pub async fn ratings(
+    Path(imdb): Path<String>,
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
     if !is_imdb(&imdb) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let (said, scored) = tokio::join!(omdb(&imdb), crate::mdblist::scores(&imdb));
+    let (said, scored) = tokio::join!(omdb(&imdb, newest), crate::mdblist::about(&imdb, newest));
     match (said, scored) {
         (Err(why), Err(_)) if omdb_key().is_ok() => Err(why),
         (Err(_), Err(why)) => Err(why),
-        (said, scored) => Ok(Json(together(
-            said.unwrap_or_default(),
-            scored.unwrap_or_default(),
-        ))),
+        (said, scored) => {
+            let old = |a: &Result<Answer, StatusCode>| a.as_ref().is_ok_and(|a| a.old);
+            let old = old(&said) || old(&scored);
+            let part = |a: Result<Answer, StatusCode>| a.map(|a| a.value).unwrap_or_default();
+            let mut scored = part(scored);
+            let mut value = together(part(said), scored["scores"].take());
+            for name in ["age", "home"] {
+                value[name] = scored[name].take();
+            }
+            Ok(Answer { value, old })
+        }
     }
 }
 /// MDBList's score counts where both have one. OMDb fills in the rest.
@@ -672,38 +715,49 @@ fn together(mut said: Value, scored: Value) -> Value {
     }
     said
 }
-async fn omdb(imdb: &str) -> Result<Value, StatusCode> {
+async fn omdb(imdb: &str, newest: bool) -> Result<Answer, StatusCode> {
     let token = omdb_key()?;
-    let key = format!("omdb/{imdb}");
-    if let Some(found) = recall(&key) {
-        return Ok(found);
-    }
-    // A refused key or a used-up daily allowance is not worth asking about again right away.
-    if recall("omdb/rest").is_some() {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    // OMDb only accepts its key in the address, so this request must never be logged.
-    let mut response = client()?
-        .get(crate::cinema::provider(
-            "REQUEST_OMDB_API_URL",
-            "https://www.omdbapi.com/",
-        )?)
-        .query(&[("i", imdb), ("apikey", token.trim())])
-        .send()
-        .await
-        .map_err(|_| BAD)?;
-    if response.status() == StatusCode::UNAUTHORIZED {
-        keep("omdb/rest".into(), &Value::Null, HOUR / 4);
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    if !response.status().is_success() {
-        return Err(BAD);
-    }
-    let data = small_json(&mut response).await?;
-    let known = data["Response"] == "True";
-    let found = scores(&data);
-    keep(key, &found, if known { 24 * HOUR } else { HOUR });
-    Ok(found)
+    let imdb = imdb.to_owned();
+    tell(&format!("omdb/{imdb}"), newest, move || async move {
+        // A refused key or a used-up daily allowance is not worth asking about again right away.
+        if recall("omdb/rest").is_some() {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        // OMDb only accepts its key in the address, so this request must never be logged.
+        let mut response = client()?
+            .get(crate::cinema::provider(
+                "REQUEST_OMDB_API_URL",
+                "https://www.omdbapi.com/",
+            )?)
+            .query(&[("i", imdb.as_str()), ("apikey", token.trim())])
+            .send()
+            .await
+            .map_err(|_| BAD)?;
+        if response.status() == StatusCode::UNAUTHORIZED {
+            keep("omdb/rest".into(), &Value::Null, HOUR / 4);
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        if !response.status().is_success() {
+            return Err(BAD);
+        }
+        let data = small_json(&mut response).await?;
+        // "2008", or "2019–2023" for a show.
+        let year = |s: &str| s.get(s.len().checked_sub(4)?..)?.parse::<i64>().ok();
+        let this: i64 = today()[..4].parse().unwrap_or(0);
+        let fresh = if data["Response"] != "True" {
+            HOUR
+        } else if data["Year"]
+            .as_str()
+            .and_then(year)
+            .is_some_and(|y| y + 1 < this)
+        {
+            30 * DAY
+        } else {
+            DAY
+        };
+        Ok((scores(&data), Span::of(fresh)))
+    })
+    .await
 }
 
 /// How long to leave a service alone after it said it had enough.
@@ -1068,7 +1122,10 @@ async fn prizes(
     Ok((out, all))
 }
 /// Which awards a title won or was nominated for. Wikidata needs no key.
-pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode> {
+pub async fn awards(
+    Path(imdb): Path<String>,
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
     if !is_imdb(&imdb) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -1076,19 +1133,17 @@ pub async fn awards(Path(imdb): Path<String>) -> Result<Json<Value>, StatusCode>
     if !crate::mdblist::configured() {
         omdb_key()?;
     }
-    let key = format!("awards/{imdb}");
-    if let Some(found) = recall(&key) {
-        return Ok(Json(found));
-    }
-    if recall("awards/rest").is_some() {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    let said = omdb(&imdb).await.ok();
-    let lead = said.and_then(|v| headline(v["awards"].as_str()?));
-    let (given, all) = prizes(&imdb, lead.as_ref()).await?;
-    let found = json!(honours(&given, lead.as_ref()));
-    keep(key, &found, if all { 24 * HOUR } else { HOUR / 6 });
-    Ok(Json(found))
+    tell(&format!("awards/{imdb}"), newest, move || async move {
+        if recall("awards/rest").is_some() {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        let said = omdb(&imdb, false).await.ok();
+        let lead = said.and_then(|v| headline(v.value["awards"].as_str()?));
+        let (given, all) = prizes(&imdb, lead.as_ref()).await?;
+        let found = json!(honours(&given, lead.as_ref()));
+        Ok((found, Span::of(if all { 7 * DAY } else { HOUR / 6 })))
+    })
+    .await
 }
 
 /// Whether TMDB accepts the token.
@@ -1097,12 +1152,11 @@ pub(crate) async fn test_tmdb() -> bool {
 }
 /// Looks up one public-domain film, for the checks in Settings.
 pub(crate) async fn test_scores() -> (bool, &'static str) {
-    CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove("omdb/rest");
-    match omdb("tt0063350").await {
-        Ok(v) if v["imdb"].is_number() => (true, "OMDb scores are working."),
+    known::forget("omdb/rest");
+    // A real question every time, or the check would only show that an old answer is still there.
+    known::drop("omdb/tt0063350").await;
+    match omdb("tt0063350", true).await {
+        Ok(v) if v.value["imdb"].is_number() => (true, "OMDb scores are working."),
         Ok(_) => (false, "OMDb answered without a score. Try again later."),
         Err(StatusCode::SERVICE_UNAVAILABLE) => (
             false,
@@ -1119,13 +1173,10 @@ pub(crate) async fn test_scores() -> (bool, &'static str) {
 /// Asks what one film was up for, for the checks in Settings. Its Oscar nomination is only on the
 /// pages of the people who were nominated, so this tries every step.
 pub(crate) async fn test_awards() -> (bool, &'static str) {
-    {
-        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        cache.remove("awards/rest");
-        cache.remove("awards/tt4154796");
-    }
-    match awards(Path("tt4154796".into())).await {
-        Ok(Json(v)) if list(&v).any(|a| a["body"] == "Oscar" && a["best"].is_string()) => {
+    known::forget("awards/rest");
+    known::drop("awards/tt4154796").await;
+    match awards(Path("tt4154796".into()), Newest(true)).await {
+        Ok(v) if list(&v.value).any(|a| a["body"] == "Oscar" && a["best"].is_string()) => {
             (true, "Wikidata names who gave each award.")
         }
         Ok(_) => (
@@ -1261,31 +1312,72 @@ mod tests {
         };
         let today = "2026-12-25";
         // In theatres, with a day for home.
-        let h = home_of(
-            &film(
+        let h = stand(
+            &dates_of(&film(
                 &[(3, "2026-12-18"), (4, "2027-02-02"), (5, "2027-03-09")],
                 "2026-12-18",
-            ),
+            )),
             today,
         );
         assert_eq!((h.on.as_deref(), h.days), (Some("2027-02-02"), Some(39)));
         assert!(!h.out && !h.ripe);
         // Out on the day itself.
-        assert!(home_of(&film(&[(3, "2026-11-01"), (4, today)], "2026-11-01"), today).out);
+        assert!(
+            stand(
+                &dates_of(&film(&[(3, "2026-11-01"), (4, today)], "2026-11-01")),
+                today
+            )
+            .out
+        );
         // No day known: worth a look after a month, and surely out after four.
-        let h = home_of(&film(&[(3, "2026-11-20")], "2026-11-20"), today);
+        let h = stand(&dates_of(&film(&[(3, "2026-11-20")], "2026-11-20")), today);
         assert!(!h.out && h.ripe && h.on.is_none());
-        assert!(home_of(&film(&[], "1942-11-26"), today).out);
+        assert!(stand(&dates_of(&film(&[], "1942-11-26")), today).out);
         // A digital date before the cinemas is a mistake, and a festival isn't a release.
-        let h = home_of(
-            &film(
+        let h = stand(
+            &dates_of(&film(
                 &[(1, "2026-05-01"), (4, "2026-01-01"), (3, "2026-12-20")],
                 "2026-12-20",
-            ),
+            )),
             today,
         );
         assert!(!h.out && !h.ripe && h.on.is_none());
-        assert!(!home_of(&json!({"status":"Post Production"}), today).ripe);
+        assert!(!stand(&dates_of(&json!({"status":"Post Production"})), today).ripe);
+    }
+    #[test]
+    fn the_first_day_at_home_counts() {
+        let of = |on: Value, more: Value| {
+            let mut dates = json!({"on":on,"cinema":"2026-10-02","released":true});
+            sooner(&mut dates, &more);
+            dates["on"].clone()
+        };
+        let disc = json!({"on":null,"disc":{"on":"2027-01-19"}});
+        assert_eq!(of(Value::Null, disc.clone()), "2027-01-19");
+        assert_eq!(of(json!("2027-02-02"), disc.clone()), "2027-01-19");
+        assert_eq!(of(json!("2026-12-01"), disc), "2026-12-01");
+        assert!(of(Value::Null, json!({"on":"2026-09-01"})).is_null());
+        assert!(of(Value::Null, Value::Null).is_null());
+    }
+    #[test]
+    fn old_answers_last_longer() {
+        let today = "2026-12-25";
+        let film = |on: Option<&str>, cinema: &str| json!({"home":{"on":on,"cinema":cinema,"released":true},"facts":{"released":cinema}});
+        assert_eq!(lasts(&film(None, "2026-12-18"), today), 6 * HOUR);
+        assert_eq!(
+            lasts(&film(Some("2027-02-01"), "2026-10-02"), today),
+            6 * HOUR
+        );
+        assert_eq!(
+            lasts(&film(Some("2026-11-20"), "2026-08-02"), today),
+            2 * DAY
+        );
+        assert_eq!(lasts(&film(None, "1994-09-23"), today), 30 * DAY);
+        let show =
+            |state: &str, last: &str| json!({"facts":{"airing":{"state":state,"last":last}}});
+        assert_eq!(lasts(&show("airing", "2026-12-20"), today), 6 * HOUR);
+        assert_eq!(lasts(&show("between", "2026-06-20"), today), DAY);
+        assert_eq!(lasts(&show("ended", "2026-12-20"), today), DAY);
+        assert_eq!(lasts(&show("ended", "2013-09-29"), today), 30 * DAY);
     }
     #[test]
     fn a_film_is_from_its_own_country() {

@@ -1646,11 +1646,11 @@ async fn attempt(db: &SqlitePool, movie: &Movie) -> Result<Json<Value>, Refusal>
     // Once Request is working on a copy, Jellyfin may still list the one being replaced.
     let ask = movie.ask(want);
     if shown.is_none() && !ask.working(db, &shelf).await? {
-        let Json(library) = crate::cinema::library(axum::extract::Query(crate::cinema::Search {
+        let library = crate::cinema::look(crate::cinema::Search {
             q: original.clone(),
             page: 0,
             match_only: false,
-        }))
+        })
         .await?;
         let items = library["items"].as_array().ok_or(UPSTREAM)?;
         for i in items.iter().filter(|i| i["kind"] == "movie") {

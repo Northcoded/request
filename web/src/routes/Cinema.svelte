@@ -1,5 +1,5 @@
 <script module lang="ts">
-  type Kept = {tab:string;focused?:unknown;trail:unknown[];query:string;showSearch:boolean;y:number;rails:Record<string,number>};
+  type Kept = {tab:string;age?:number;focused?:unknown;trail:unknown[];query:string;showSearch:boolean;y:number;rails:Record<string,number>};
   // Each place the person has been, by its number in the browser's history. Survives a visit to the audiobook side.
   const views:Kept[]=[];
 </script>
@@ -25,7 +25,9 @@
   import TitleAir from './TitleAir.svelte';
   import BookSide from './BookSide.svelte';
   import { Known } from './book.svelte';
-  import { canDetail, loadInfo, loadLogo, loadScores, loadAwards, loadReview, runtime, type Review, type Honour, type Info, type Scores } from './titles';
+  import Couch from './Couch.svelte';
+  import { ages } from './ages.svelte';
+  import { awardsAt, canDetail, discoverAt, fittingAt, follow, infoAt, libraryAt, loadInfo, loadLogo, loadScores, reviewAt, runtime, scoresAt, shelfAt, type Filled, type Review, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
   import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin } from 'lucide-svelte';
   import { appFetch } from './session';
@@ -37,18 +39,18 @@
   import './motion.css';
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
-  type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book};
+  type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number};
   type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
   type Shelf = {name:string;items:Item[];note?:string;wide?:boolean};
-  let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,problem,returning=false,heading=$bindable('')}:{
+  let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,couch=false,problem,returning=false,heading=$bindable('')}:{
     heading?:string;
     returning?:boolean;
-    start?:string;searching?:boolean;openBook:(id:string,title:string,author:string,year?:number,cover?:number)=>void;books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number,from?:string)=>void;streaming:boolean;movieRequests:boolean;showRequests?:boolean;problem:string
+    start?:string;searching?:boolean;openBook:(id:string,title:string,author:string,year?:number,cover?:number)=>void;books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number,from?:string)=>void;streaming:boolean;movieRequests:boolean;showRequests?:boolean;/** Ages are known, so shelves can be picked by them. */couch?:boolean;problem:string
   }=$props();
   const kept=untrack(()=>returning?views[window.history.state?.at]:undefined);
-  let tab=$state(kept?.tab??untrack(()=>start)), query=$state(kept?.query??''), showSearch=$state(kept?.showSearch??untrack(()=>lookingFor)), focused=$state.raw<Item|undefined>(kept?.focused as Item|undefined), input=$state<HTMLInputElement>();
+  let tab=$state(kept?.tab??untrack(()=>start)), query=$state(kept?.query??''), age=$state(kept?.age??0), showSearch=$state(kept?.showSearch??untrack(()=>lookingFor)), focused=$state.raw<Item|undefined>(kept?.focused as Item|undefined), input=$state<HTMLInputElement>();
   let loading=$state(true), searching=$state(false), warning=$state(''), listTrouble=$state('');
-  let results=$state.raw<Item[]>([]), library=$state.raw<Item[]>([]), local=$state.raw<Item[]>([]);
+  let results=$state.raw<Item[]>([]), local=$state.raw<Item[]>([]), libraryPages=$state.raw<Item[][]>([]), gone=$state.raw<string[]>([]);
   let online=$state.raw<Record<string,Item[]>>({}), saved=$state.raw<Record<string,Item>>({});
   let hasTmdb=$state(false), hasJelly=$state(false), more=$state(false), page=0, paging=$state(false);
   let jellyLinks=$state.raw(new Map<string,string>()), availabilityWarning=$state(false);
@@ -69,6 +71,7 @@
     }
     return out;
   }
+  const library=$derived(unique(libraryPages.flat(),1000000).filter(i=>!i.link||!gone.includes(i.link)));
   const known=$derived(new Map(library.flatMap(i=>keys(i).map(k=>[k,i] as const))));
   function enrich(i:Item):Item {
     const match=keys(i).map(k=>known.get(k)).find(Boolean);
@@ -133,24 +136,19 @@
     const key=subject;
     info=undefined;scores=undefined;honours=[];review=null;detailing=!!key;
     if(!key)return;
-    let current=true;
-    const [kind,tmdb]=key.split('/');
-    void (async()=>{
-      try{
-        const found=await loadInfo({kind,tmdb});
-        if(!current)return;
-        info=found;
-        void loadReview({kind,tmdb}).then(r=>{if(current)review=r}).catch(()=>{});
-        if(found.imdb){
-          // Wikidata can take a few seconds. The plain count stands in until the names arrive.
-          void loadAwards(found.imdb).then(h=>{if(current)honours=h}).catch(()=>{});
-          const s=await loadScores(found.imdb).catch(()=>undefined);
-          if(current)scores=s;
-        }
-      }catch{/* The basic page still works without details. */}
-      finally{if(current)detailing=false}
-    })();
-    return ()=>{current=false};
+    const [kind,tmdb]=key.split('/'), stops:(()=>void)[]=[], done=()=>{detailing=false};
+    let begun=false;
+    // Each part may come twice: what is known already, and what changed since.
+    stops.push(follow(infoAt({kind,tmdb}),found=>{
+      info=found;
+      if(begun)return;
+      begun=true;
+      stops.push(follow(reviewAt({kind,tmdb}),r=>review=r));
+      if(!found.imdb)return done();
+      // Wikidata can take a few seconds. The plain count stands in until the names arrive.
+      stops.push(follow(awardsAt(found.imdb),h=>honours=h),follow(scoresAt(found.imdb),s=>{scores=s;done()},done));
+    },done));
+    return ()=>{for(const stop of stops)stop()};
   });
   let ahead:ReturnType<typeof setTimeout>|undefined;
   function prepare(i:Item){
@@ -161,7 +159,22 @@
   // The wall behind Settings is made of whatever is on the shelves.
   const posters=$derived([...library,...movies,...shows,...tapes].map(i=>i.poster).filter((p):p is string=>!!p).slice(0,28));
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
-  const pool=$derived(reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
+  // The youngest on the couch decides what these two tabs show. Until the shelves for that age are in, the old ones stay.
+  const aisle=$derived(tab==='TV Shows'?'tv':'movie'), aged=$derived(couch&&(tab==='Movies'||tab==='TV Shows')?age:0);
+  let fitted=$state.raw<{kind:string;age:number;rows:Filled[]}>(), unfit=$state(false), retry=$state(0);
+  const fit=$derived(aged&&fitted?.kind===aisle?fitted:undefined), turning=$derived(!!aged&&!unfit&&fit?.age!==aged);
+  $effect(()=>{
+    const kind=aisle, n=aged;
+    void retry;
+    unfit=false;
+    if(!n)return;
+    return follow(fittingAt(kind,n),rows=>{ages.learn(rows.flatMap(r=>r.items));fitted={kind,age:n,rows}},()=>unfit=true);
+  });
+  // Older arrivals in Jellyfin count too, so all of it is read once an age is chosen.
+  $effect(()=>{if(aged&&more&&!paging&&page<30)untrack(()=>void nextPage())});
+  const suits=(i:Item,n:number)=>(ages.of(i)??99)<=n;
+  const fitting=$derived(fit?library.filter(i=>i.kind===aisle&&suits(i,fit.age)):[]);
+  const pool=$derived(fit?[...fit.rows.flatMap(r=>r.items).map(enrich),...fitting]:reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
   // A banner picks its film once the main list is in, and then keeps it. Whatever arrives later joins the shelves.
   let arriving=$state(false), scrolled=$state(false);
   onMount(()=>{
@@ -170,18 +183,27 @@
     window.addEventListener('scroll',look,{passive:true});
     return ()=>window.removeEventListener('scroll',look);
   });
-  let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,string>>({});
+  let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,Item>>({});
   const list=$derived(reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
   const choosing=$derived(arriving||(!focused&&!store&&!!list&&!listed[list]));
   // The same film has one ID from TMDB and another once it is found in Jellyfin.
   const who=(i:Item)=>canDetail(i)?i.kind+'/'+i.tmdb:i.id;
-  const spotlight=$derived(focused ? enrich(focused) : choosing ? undefined : pool.find(i=>who(i)===pinned[tab])??pool[0]);
+  const slot=$derived(tab+(fit?.age??''));
+  const spotlight=$derived.by(()=>{
+    if(focused)return enrich(focused);
+    if(choosing)return;
+    const mine=pinned[slot];
+    // It stays when a newer list no longer has it.
+    return mine?pool.find(i=>who(i)===who(mine))??enrich(mine):pool[0];
+  });
   $effect(()=>{
     const i=spotlight;
-    if(!focused&&!store&&i&&untrack(()=>pinned[tab])!==who(i))pinned={...untrack(()=>pinned),[tab]:who(i)};
+    if(!focused&&!store&&i&&!untrack(()=>pinned[slot]))pinned={...untrack(()=>pinned),[slot]:i};
   });
   const inList=(name:string)=>{if(!listed[name])listed={...listed,[name]:true}};
   const short=(i:Item)=>!!i.minutes&&i.minutes<90;
+  let filled=$state.raw<Record<string,Filled>>({});
+  const extra=(name:string):Shelf[]=>filled[name]?[{name:filled[name].name,note:filled[name].note,items:filled[name].items.map(enrich)}]:[];
   const shelves=$derived.by(()=>{
     let rows:Shelf[]=[];
     if(query.trim())rows=[{name:'Search results',items:searchItems}];
@@ -198,6 +220,8 @@
       {name:'Comedy aisle',items:comedies},{name:'From the vault',items:vintage},{name:'The back wall',items:tapes}];
     else if(reading)rows=[{name:'Continue listening',items:listening},...bookRows,{name:'Perfect for a long drive',items:audio.filter(i=>(i.minutes||0)>300)},
       {name:'Your shelves',items:audio},{name:'Classics worth revisiting',items:classics.slice(0,4)}];
+    else if(aged&&(fit||unfit))rows=[{name:aisle==='tv'?'Series in Jellyfin':'In Jellyfin',items:fitting,wide:true},
+      ...(fit?.rows??[]).map(r=>({name:r.name,note:r.note,items:r.items.map(enrich)}))];
     else if(tab==='TV Shows')rows=[{name:'Waiting for the finale',note:'Request gets these once they’re finished.',items:finales,wide:true},{name:'Series in Jellyfin',items:library.filter(i=>i.kind==='tv'),wide:true},
       {name:'Series to explore',items:shows},{name:'A little mystery',items:shows.filter(i=>i.genreIds?.includes(9648)||i.genres?.includes('Mystery'))}];
     else if(tab==='Settings')rows=[];
@@ -205,24 +229,39 @@
     else rows=[
       ...(tab==='Movies'?[{name:'Waiting until they’re out',note:'Request gets these as soon as there’s a good copy.',items:premieres,wide:true}]:[]),
       {name:'In Jellyfin',items:library.filter(i=>tab==='Home'||i.kind==='movie'),wide:true},
+      ...extra('at-home'),
       {name:'Late Night Comedies',note:'One more before bed.',items:comedies},
+      ...extra('letterboxd'),
       {name:'Classic cinema',note:'Before 1961. Bring your own intermission.',items:vintage,wide:true},
       {name:'Movies to explore',items:movies},
       {name:'Under 90 minutes',items:movies.filter(short)},
       ...(tab==='Home'?[{name:'Continue listening',items:listening},{name:'TV Shows',items:shows,wide:true},...bookRows,{name:'On your bookshelf',items:audio}]:[])];
     return arriving?[]:rows.filter(r=>r.items.length);
   });
+  // Every poster on the page says how old one should be, where Common Sense Media does.
+  $effect(()=>{
+    if(!couch)return;
+    const items=[...shelves.flatMap(r=>r.items.slice(0,60)),...(aged?library:[])];
+    untrack(()=>ages.want(items));
+  });
   async function get<T>(path:string,signal?:AbortSignal):Promise<T>{
     const response=await appFetch(url+path,{signal:signal||AbortSignal.timeout(16000)});
     if(!response.ok)throw new Error(String(response.status));
     return response.json();
   }
+  // Whatever is listened to stops with the page.
+  let stops:(()=>void)[]=[];
+  onMount(()=>()=>{for(const stop of stops)stop()});
+  /** Settles with the first answer. A newer one simply takes its place. */
+  const listen=<T,>(at:string&{readonly of?:T},say:(v:T)=>void)=>new Promise<void>((done,fail)=>{stops.push(follow(at,v=>{say(v);done()},fail))});
   async function nextPage(){
     paging=true;
+    const n=page;
     try{
-      const data=await get<{items:Item[];total:number}>('library?page='+page);
-      hasJelly=true;page++;more=data.total>page*100;
-      library=unique([...library,...data.items],1000000);
+      await listen(libraryAt<Item>(n),data=>{
+        const pages=[...libraryPages];pages[n]=data.items;libraryPages=pages;gone=[];
+        hasJelly=true;page=Math.max(page,n+1);more=data.total>page*100;
+      });
     }catch(e){if(String(e)!=='Error: 503')warning='Jellyfin is unavailable. Check its address and key.'}
     finally{paging=false}
   }
@@ -247,9 +286,11 @@
     availabilityRequest?.abort();
     const ctrl=availabilityRequest=new AbortController();
     jellyLinks=new Map();availabilityWarning=false;
-    loading=true;warning='';page=0;library=[];hasJelly=false;more=false;online={};hasTmdb=false;
+    for(const stop of stops)stop();
+    stops=[];
+    loading=true;warning='';page=0;libraryPages=[];gone=[];hasJelly=false;more=false;online={};hasTmdb=false;
     async function shelf(name:string){
-      try{const list=await get<Item[]>('discover/'+name);online={...online,[name]:list}}
+      try{await listen(discoverAt<Item>(name),list=>{online={...online,[name]:list}})}
       finally{
         // Without TMDB the banner shows something from Jellyfin, so give that a chance to answer.
         if(online[name]?.length)inList(name);else void firstPage.then(()=>inList(name));
@@ -257,6 +298,7 @@
     }
     async function discover(){
       try{await shelf('movies');hasTmdb=true;
+        for(const name of ['at-home','letterboxd'])void listen(shelfAt(name),row=>{filled={...filled,[name]:row}}).catch(()=>{/* The other shelves are enough. */});
         const checks=await Promise.allSettled(['series','classics','comedy'].map(shelf));
         if(checks.some(c=>c.status==='rejected'))warning='Some TMDB shelves could not load.';
       }catch(e){
@@ -272,7 +314,7 @@
   // Where the person is, was, and how far they had scrolled, so Back returns to exactly there.
   let at=0, screen=$state<HTMLElement>(), pressed:HTMLElement|undefined;
   const rails=()=>[...(screen?.querySelectorAll<HTMLElement>('.fnrail[data-row]')??[])];
-  const here=():Kept=>({tab,focused,trail,query,showSearch,y:window.scrollY,
+  const here=():Kept=>({tab,age,focused,trail,query,showSearch,y:window.scrollY,
     rails:Object.fromEntries(rails().filter(r=>r.scrollLeft>0).map(r=>[r.dataset.row!,r.scrollLeft]))});
   function keep(){views[at]=here()}
   function step(){
@@ -292,6 +334,7 @@
     settled=false;arriving=!!place.kind;
     focused=undefined;trail=[];
     tab=place.kind?(place.kind==='tv'?'TV Shows':'Movies'):place.tab??'Home';
+    age=place.age??0;
     query=place.query??'';showSearch=!!query;top();
     if(place.kind&&place.tmdb){
       const {kind,tmdb}=place;
@@ -338,7 +381,7 @@
       return t.dataset.id===left.id&&box.bottom>0&&box.top<innerHeight&&box.right>0&&box.left<innerWidth;
     }):undefined;
     void scene(move,()=>{
-      tab=v.tab;focused=v.focused as Item|undefined;trail=v.trail as Item[];query=v.query;showSearch=v.showSearch;stepping=false;
+      tab=v.tab;age=v.age??0;focused=v.focused as Item|undefined;trail=v.trail as Item[];query=v.query;showSearch=v.showSearch;stepping=false;
     },left?banner:undefined,()=>{
       settle(v);
       const t=tile();t?.focus({preventScroll:true});
@@ -473,15 +516,17 @@
     if(!key)return;
     const [kind,tmdb]=key.split('/');
     const words=()=>{if(untrack(()=>title).as==='wait')lettering={key,as:'text'}};
-    let current=true;
-    loadInfo({kind,tmdb}).then(async v=>{
-      if(current)bannerFacts={key,info:v};
+    let current=true, begun=false;
+    const stop=follow(infoAt({kind,tmdb}),async v=>{
+      bannerFacts={key,info:v};
+      if(begun)return;
+      begun=true;
       const logo=await loadLogo({kind,tmdb},v).catch(()=>null);
       if(!current||untrack(()=>title).as!=='wait')return;
       if(logo)lettering={key,as:'wait',logo};else words();
-    },()=>{if(current)words()});
+    },words);
     const enough=setTimeout(words,3000);
-    return ()=>{current=false;clearTimeout(enough)};
+    return ()=>{current=false;stop();clearTimeout(enough)};
   });
   // The banner says how good a title is too, not only what it is about.
   let bannerRated=$state.raw<{key:string;scores?:Scores}>();
@@ -489,15 +534,14 @@
   $effect(()=>{
     const key=bannerKey,imdb=bannerInfo?.imdb;
     if(!key||!bannerInfo||focused)return;
-    let current=true;
-    const done=(scores?:Scores)=>{if(current)bannerRated={key,scores}};
-    if(imdb)loadScores(imdb).then(done,()=>done());else done();
-    return ()=>{current=false};
+    const done=(scores?:Scores)=>{bannerRated={key,scores}};
+    if(imdb)return follow(scoresAt(imdb),done,()=>done());
+    done();
   });
   const novel=new Known(()=>spotlight?.kind==='book'&&!query.trim()?{title:spotlight.title,author:spotlight.book?.author||spotlight.author||'',work:spotlight.id}:undefined);
   // Whoever lent something to this screen is named at its foot.
   const lent=$derived((title.as==='art'&&title.logo?.src.startsWith('/api/')?'Lettering from fanart.tv. ':'')
-    +((focused?scores:bannerScores)?.letterboxd!=null?'Scores from MDBList.':''));
+    +(couch||(focused?scores:bannerScores)?.letterboxd!=null?'Scores and ages from MDBList.':''));
   /** The small copy shows as soon as it is in. The full one fades in over it. */
   async function letter(img:HTMLImageElement,key:string,full:boolean){
     await img.decode().catch(()=>{});
@@ -577,14 +621,28 @@
   const requestKey=(i:Item)=>seasonal(i)?i.id+':'+season:i.id;
   const finale=(i:Item)=>watching.find(w=>w.kind==='finale'&&w.tmdb===i.tmdb&&w.season===season);
   const premiere=(i:Item)=>i.kind==='movie'?watching.find(w=>w.kind==='premiere'&&w.tmdb===i.tmdb):undefined;
-  const homeOf=(i:Item)=>i.kind==='movie'?(focused?info:bannerInfo)?.home:undefined;
+  const today=()=>new Date().toISOString().slice(0,10);
+  const coming=(i:Item)=>i.kind==='movie'?(focused?scores:bannerScores)?.home:undefined;
+  /** The first day at home anyone knows of, and whether it has come. */
+  function homeOf(i:Item):Info['home']{
+    if(i.kind!=='movie')return;
+    const h=(focused?info:bannerInfo)?.home, more=coming(i);
+    const on=[h?.on,more?.on,more?.disc?.on].filter((d):d is string=>!!d&&(!h?.cinema||d>=h.cinema)).sort()[0];
+    return on?{on,out:on<=today()}:h;
+  }
+  function onDisc(i:Item){
+    const d=coming(i)?.disc;
+    return !d?.uhd?'':d.on>today()?'The 4K disc comes out on '+onDay(d.on)+'. The best copies follow then.'
+      :'It’s out on 4K disc'+(d.vision?' with Dolby Vision':'')+', so there are great copies around.';
+  }
   const onDay=(d:string)=>new Date(d+'T12:00').toLocaleDateString([],{day:'numeric',month:'long',...(d.slice(0,4)===String(new Date().getFullYear())?{}:{year:'numeric'})});
   /** What to expect of a movie that isn't out at home yet, or that Request is waiting for. */
   function outlook(i:Item,waits:boolean){
     const h=homeOf(i), seen=info?.facts?.released;
-    if(h?.on&&!h.out)return 'It’s out at home on '+onDay(h.on)+'.'+(waits?' Request looks for it from then on.':'');
+    const disc=coming(i)?.disc, later=disc?.uhd&&h?.on&&disc.on>h.on?' The 4K disc follows on '+onDay(disc.on)+'.':'';
+    if(h?.on&&!h.out)return 'It’s out at home on '+onDay(h.on)+'.'+(waits?' Request looks for it from then on.':'')+later;
     if(waits)return h?.out?'Request looks every day until there’s a good copy.':'Request looks for it as soon as it’s out at home.';
-    return seen&&seen<=new Date().toISOString().slice(0,10)?'It’s only in theatres so far. Early copies are often fakes.':'It isn’t out yet.';
+    return seen&&seen<=today()?'It’s only in theatres so far. Early copies are often fakes.':'It isn’t out yet.';
   }
   const mine=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='season'&&w.tmdb===i.tmdb&&w.season===season)
     :i.kind==='movie'?watching.find(w=>w.kind==='movie'&&(w.tmdb&&i.tmdb?w.tmdb===i.tmdb:w.year===i.year&&w.key===movieKey(i.title))):undefined;
@@ -594,14 +652,18 @@
   const premieres=$derived(watching.filter(w=>w.kind==='premiere').map((w):Item=>({id:'tmdb:movie:'+w.tmdb,kind:'movie',tmdb:w.tmdb,title:w.title,year:w.year,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
   const readySeasons=$derived(watching.filter(w=>w.kind==='season'&&w.tmdb===focused?.tmdb&&plays(w)).map(w=>w.season??0));
   // Open on the season being watched, or else the first one.
+  let seasonOf='';
   $effect(()=>{
-    const list=info?.season_list;
-    if(list?.length)untrack(()=>{season=list.find(s=>s.season===wantSeason)?.season??readySeasons[0]??list[0].season;wantSeason=0});
+    const list=info?.season_list, key=subject;
+    if(list?.length)untrack(()=>{
+      // Fresher facts leave the season someone picked alone.
+      if(seasonOf===key&&!wantSeason&&list.some(s=>s.season===season))return;
+      seasonOf=key;season=list.find(s=>s.season===wantSeason)?.season??readySeasons[0]??list[0].season;wantSeason=0});
   });
   // The address says what is on screen, so a refresh, a bookmark or a shared link comes back to it.
   const address=$derived(focused&&canDetail(focused)
     ?titleAddress(focused.kind,focused.tmdb!,focused.title,focused.kind==='tv'&&(info?.season_list?.length??0)>1?season:undefined)
-    :tabAddress(tab,query.trim()));
+    :tabAddress(tab,query.trim(),aged));
   $effect(()=>{heading=focused?.title??(query.trim()?'Search':tab)});
   $effect(()=>{
     const next=address;
@@ -655,9 +717,8 @@
   function dropped(w:{kind:string;id:number;link:string|null},also?:string){
     watching=watching.filter(x=>x.kind!==w.kind||x.id!==w.id);
     if(w.kind!=='movie')return;
-    const gone=(x:{link?:string})=>!!x.link&&(x.link===w.link||x.link===also);
-    library=library.filter(x=>!gone(x));
-    jellyLinks=new Map([...jellyLinks].filter(([,link])=>!gone({link})));
+    gone=[...gone,...[w.link,also].filter((l):l is string=>!!l)];
+    jellyLinks=new Map([...jellyLinks].filter(([,link])=>link!==w.link&&link!==also));
     if(focused)focused={...focused,link:undefined};
   }
   async function done(i:Item,w:Watching){
@@ -773,7 +834,7 @@
 {/snippet}
 {#snippet chooser(i:Item,w:Watching|undefined,note='')}
   {@const key=requestKey(i)}
-  <Picture value={wish[key]??(w?w.quality:usual)} options={requests[key]?.options} {note} disabled={requests[key]?.busy||clearing} pick={q=>{if(w&&q===w.quality)delete wish[key];else wish[key]=q}}/>
+  <Picture value={wish[key]??(w?w.quality:usual)} options={requests[key]?.options} note={[note,onDisc(i)].filter(Boolean).join(' ')} disabled={requests[key]?.busy||clearing} pick={q=>{if(w&&q===w.quality)delete wish[key];else wish[key]=q}}/>
 {/snippet}
 {#snippet onward(i:Item)}
   <div class="fnpair"><button class="fnaction" disabled={clearing} onclick={()=>waitFor(i)}><Hourglass size={16}/> Keep looking</button>{@render chooser(i,undefined)}</div>
@@ -898,7 +959,7 @@
             <div class="fnact">
               {#if info?.tagline||!info&&detailing}<p class="fnline">{info?.tagline??''}</p>{/if}
               {#if i.overview}<Blurb text={i.overview} full/>{/if}
-              <TitleGenres {info}/>
+              <TitleGenres {info} age={scores?.age} title={i.title} waiting={couch&&detailing&&!!info}/>
               {#if review}<TitleReview {review}/>{/if}
               {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
               {@render acting(i)}
@@ -919,7 +980,7 @@
               {#if bannerInfo?.tagline}<p class="fnline">{bannerInfo.tagline}</p>
               {:else if i.kind==='book'&&novel.sound?.series}<p class="fnline">{novel.sound.series}{novel.sound.place?' · Book '+novel.sound.place:''}</p>{/if}
               {#if i.overview||novel.sound?.about}<Blurb text={i.overview||novel.sound?.about||''} full={false}/>{/if}
-              <TitleGenres info={bannerInfo}/>
+              <TitleGenres info={bannerInfo} age={bannerScores?.age} title={i.title} waiting={couch&&!!bannerInfo?.imdb&&bannerRated?.key!==bannerKey}/>
               {#if i.kind==='book'&&novel.review}<TitleReview review={novel.review}/>{/if}
               {@render acting(i)}
             </div>
@@ -938,6 +999,11 @@
       {#if focused&&subject}{@render goBack()}{/if}
     </div>
   {/if}
+  {#if couch&&!focused&&!query.trim()&&(tab==='Movies'||tab==='TV Shows')}
+    <Couch bind:age/>
+    {#if unfit}<div class="fninfo" role="status">Ages come from Common Sense Media through MDBList, and MDBList isn’t answering. <button onclick={()=>retry++}>Try again</button></div>
+    {:else if fit&&!turning&&!fit.rows.length&&!fitting.length}<div class="fninfo" role="status">Common Sense Media has nothing here for someone that young.</div>{/if}
+  {/if}
   {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed,held)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false,kept:held}:w)}}/>{/if}
   {#if listTrouble||warning||availabilityWarning||problem}
     <div class="fninfo" role="status">
@@ -950,7 +1016,7 @@
   {/if}
   {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {review} open={detail}/>{/if}
   {#each shelves as row}
-    <div class="fnrow">
+    <div class="fnrow" class:turning={turning&&!focused&&!query.trim()}>
       <div class="fnheading">
         <h2>{row.name}</h2>{#if row.note}<span>{row.note}</span>{/if}
         <button aria-label={'Previous '+row.name} onclick={e=>move(e.currentTarget,-1)}><ChevronLeft/></button>
@@ -962,10 +1028,11 @@
           <button class="fntile" data-id={card.id} onclick={()=>detail(card)} onpointerenter={()=>prepare(card)} onpointerleave={()=>clearTimeout(ahead)} onfocus={()=>prepare(card)}>
             <span class="fnart">{card.title}
               {#if src}{#key src}<img use:arrive src={src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/key}{/if}
+              {#if couch&&ages.of(card)}<b class="fnage" title="Common Sense Media: age {ages.of(card)} and up">{ages.of(card)}+</b>{/if}
               {#if card.book?.progress&&!card.book.finished}<span class="fnprogress" style="width:{card.book.progress*100}%"></span>{/if}
             </span>
             <strong>{card.title}</strong>
-            <span>{card.book?.author||card.author||[card.kind==='tv'?'Series':card.kind==='book'?'Book':'Movie',card.year,card.link?'Jellyfin':''].filter(Boolean).join(' · ')}</span>
+            <span>{card.tag||card.book?.author||card.author||[card.kind==='tv'?'Series':card.kind==='book'?'Book':'Movie',card.year,card.link?'Jellyfin':''].filter(Boolean).join(' · ')}</span>
           </button>
         {/each}
       </div>

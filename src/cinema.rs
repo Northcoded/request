@@ -11,6 +11,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+use crate::known::{Answer, DAY, HOUR, Newest, Span, tell};
+
 const BAD: StatusCode = StatusCode::BAD_GATEWAY;
 const OFF: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 
@@ -89,7 +91,28 @@ pub struct Search {
     pub(crate) match_only: bool,
 }
 
-pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, StatusCode> {
+/// Where one page of the library is kept.
+pub(crate) fn shelf_key(base: &Url, page: u32) -> String {
+    format!("jellyfin/{base}/{page}")
+}
+/// The library as it was last time, right away. A moment later the page hears what changed at home.
+pub async fn library(
+    Query(search): Query<Search>,
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
+    let (base, _) = jelly()?;
+    if search.match_only || !search.q.trim().is_empty() {
+        let value = look(search).await?;
+        return Ok(Answer { value, old: false });
+    }
+    tell(&shelf_key(&base, search.page), newest, move || async move {
+        let found = look(search).await?;
+        Ok((found, Span::within(Duration::from_secs(15), 7 * DAY)))
+    })
+    .await
+}
+/// What Jellyfin says right now.
+pub(crate) async fn look(search: Search) -> Result<Value, StatusCode> {
     let (base, key) = jelly()?;
     const LIBRARY_PAGE: u32 = 100;
     const MATCH_PAGE: u32 = 500;
@@ -166,9 +189,9 @@ pub async fn library(Query(search): Query<Search>) -> Result<Json<Value>, Status
                 .as_u64()
                 .is_some_and(|total| u64::from(offset + limit) < total))
         .then(|| search.page + 1);
-        return Ok(Json(json!({"items":items,"next_page":next_page})));
+        return Ok(json!({"items":items,"next_page":next_page}));
     }
-    Ok(Json(json!({"items":items,"total":total})))
+    Ok(json!({"items":items,"total":total}))
 }
 
 pub async fn image(Path((id, kind)): Path<(String, String)>) -> Result<Response, StatusCode> {
@@ -197,35 +220,52 @@ pub async fn image(Path((id, kind)): Path<(String, String)>) -> Result<Response,
         .into_response())
 }
 
+/// One of TMDB's lists, as it comes.
+pub(crate) async fn listed(path: &str, more: &[(&str, &str)]) -> Result<Value, StatusCode> {
+    let token = secret("REQUEST_TMDB_TOKEN")?;
+    let req = client()?
+        .get(tmdb(path)?)
+        .bearer_auth(token.trim())
+        .query(&[("language", "en-CA"), ("include_adult", "false")])
+        .query(more);
+    serde_json::from_slice(&bounded(req, 1_000_000).await?).map_err(|_| BAD)
+}
 pub async fn discover(
     Path(shelf): Path<String>,
     Query(search): Query<Search>,
-) -> Result<Json<Value>, StatusCode> {
-    let token = secret("REQUEST_TMDB_TOKEN")?;
-    let path = match shelf.as_str() {
-        "movies" => "trending/movie/week",
-        "series" => "trending/tv/week",
-        "comedy" => "discover/movie?with_genres=35&with_runtime.lte=100&vote_count.gte=100",
-        "classics" => "discover/movie?primary_release_date.lte=1960-12-31&vote_count.gte=200",
-        "search" if (2..=120).contains(&search.q.chars().count()) => "search/multi",
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
+    secret("REQUEST_TMDB_TOKEN")?;
+    let (path, fresh) = match shelf.as_str() {
+        "movies" => ("trending/movie/week", 3 * HOUR),
+        "series" => ("trending/tv/week", 3 * HOUR),
+        "comedy" => (
+            "discover/movie?with_genres=35&with_runtime.lte=100&vote_count.gte=100",
+            DAY,
+        ),
+        "classics" => (
+            "discover/movie?primary_release_date.lte=1960-12-31&vote_count.gte=200",
+            DAY,
+        ),
+        "search" if (2..=120).contains(&search.q.chars().count()) => {
+            let data = listed("search/multi", &[("query", &search.q)]).await?;
+            let Json(value) = tmdb_titles(&data)?;
+            return Ok(Answer { value, old: false });
+        }
         _ => return Err(StatusCode::BAD_REQUEST),
     };
-    let mut req = client()?
-        .get(tmdb(path)?)
-        .bearer_auth(token.trim())
-        .query(&[("language", "en-CA"), ("include_adult", "false")]);
-    if shelf == "search" {
-        req = req.query(&[("query", search.q)]);
-    }
-    let mut data: Value =
-        serde_json::from_slice(&bounded(req, 1_000_000).await?).map_err(|_| BAD)?;
-    // The first series fills the banner, so shows that few people have rated wait further down.
-    if shelf == "series"
-        && let Some(rows) = data["results"].as_array_mut()
-    {
-        rows.sort_by_key(|r| r["vote_count"].as_u64().unwrap_or(0) < 200);
-    }
-    tmdb_titles(&data)
+    tell(&format!("shelf/{shelf}"), newest, move || async move {
+        let mut data = listed(path, &[]).await?;
+        // The first series fills the banner, so shows that few people have rated wait further down.
+        if shelf == "series"
+            && let Some(rows) = data["results"].as_array_mut()
+        {
+            rows.sort_by_key(|r| r["vote_count"].as_u64().unwrap_or(0) < 200);
+        }
+        let Json(value) = tmdb_titles(&data)?;
+        Ok((value, Span::of(fresh)))
+    })
+    .await
 }
 
 /// IMDb ID and runtime for a movie. Both only sharpen a search, so any trouble means None.

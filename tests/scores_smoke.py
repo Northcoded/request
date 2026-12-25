@@ -64,7 +64,7 @@ class Fake(BaseHTTPRequestHandler):
             if mode["mdblist"] != 200 or not found:
                 return self.answer(mode["mdblist"] if mode["mdblist"] != 200 else 404, dict(error="no"), {"Retry-After": "7200"})
             rows = [dict(source=s, value=v, score=1, votes=n, url="/x") for s, (v, n) in found.items()] + [dict(source="trakt", value=None, votes=None)]
-            return self.answer(200, dict(title="x", ratings=rows))
+            return self.answer(200, dict(title="x", ratings=rows, **(dict(commonsense=True, age_rating=17) if path.endswith("tt0903747/") else {})))
         if path.startswith("/v3/"):
             # This key belongs to a person, so it only works in the header for those.
             if self.headers["client-key"] != KEYS["fanart"]:
@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         # ---- Scores ----
         code, s = get("cinema/ratings/tt0000001")
         assert code == 200 and s == dict(imdb=7.4, imdb_votes=90000, critics=91, metacritic=64, letterboxd=3.6,
-                                         awards="Won 2 Oscars. 9 wins & 9 nominations total", box_office="$1,000,000"), s
+                                         awards="Won 2 Oscars. 9 wins & 9 nominations total", box_office="$1,000,000", age=None, home=None), s
         before = len(asked)
         assert get("cinema/ratings/tt0000001")[1] == s and len(asked) == before  # Remembered.
         # MDBList doesn't know it, so OMDb's stand alone.
@@ -167,13 +167,13 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         assert s["imdb"] == 7.1 and asked[-2:].count("/imdb/any/tt0000003/") == 1, (s, asked[-3:])
         before = sum(a.startswith("/imdb/") for a in asked)
         assert get("cinema/ratings/tt0000004")[1]["imdb"] == 7.1 and sum(a.startswith("/imdb/") for a in asked) == before
-        row = check("MDBList scores")
+        row = check("MDBList scores and ages")
         assert row["state"] == "bad" and "allowance is used up" in row["message"], row
         mode["mdblist"] = 401
-        row = check("MDBList scores")
+        row = check("MDBList scores and ages")
         assert row["state"] == "bad" and "refused the key" in row["message"], row
         mode["mdblist"] = 200
-        assert check("MDBList scores") == dict(name="MDBList scores", state="ok", message="Rotten Tomatoes and Letterboxd scores are working.")
+        assert check("MDBList scores and ages") == dict(name="MDBList scores and ages", state="ok", message="Scores and Common Sense Media ages are working.")
         assert get("cinema/ratings/nonsense")[0] == 400
 
         # ---- Lettering ----
@@ -256,14 +256,16 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         row = check("fanart.tv lettering")
         assert row["state"] == "bad" and "limiting" in row["message"], row
         before = len(asked)
-        assert get("cinema/lettering/movie/3")[0] == 429 and len(asked) == before
+        # That there is none for this title is remembered too. Another one has to wait.
+        assert get("cinema/lettering/movie/3") == (200, None)
+        assert get("cinema/lettering/movie/6")[0] == 429 and not [a for a in asked[before:] if a.startswith("/v3/")]
         # Without the keys everything works as before.
         app.terminate()
         app.wait()
         app = start(REQUEST_MDBLIST_API_KEY="", REQUEST_FANART_API_KEY="")
         assert get("cinema/title/movie/1")[1]["lettering"] is False
         assert get("cinema/ratings/tt0000001")[1]["letterboxd"] is None
-        assert check("MDBList scores")["state"] == check("fanart.tv lettering")["state"] == "off"
+        assert check("MDBList scores and ages")["state"] == check("fanart.tv lettering")["state"] == "off"
         log.seek(0)
         out = log.read() + "".join(seen)
         assert not any(k in out for k in KEYS.values()), "A key left the server"

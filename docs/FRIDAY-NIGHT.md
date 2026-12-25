@@ -25,9 +25,9 @@ Redeploy an image built from this change. Both integrations are optional.
 
 Opening a movie or series with a TMDB ID adds its cast, director or creators, runtime, Canadian or US certificate, trailer and related titles from TMDB. Choosing a person shows what they are known for. The page opens first and the rest fills in. Hovering over a title starts loading it early.
 
-Set `OMDB_API_KEY` in Arcane and pass it to the container as `REQUEST_OMDB_API_KEY: "${OMDB_API_KEY:-}"` to add IMDb, Rotten Tomatoes critic and Metacritic scores. Without it, only the TMDB score appears. A free key allows 1,000 lookups a day. Request keeps scores in memory for a day and waits 15 minutes after a refused key or a used-up allowance. OMDb accepts its key only in the address, so keep outbound URL logging off.
+Set `OMDB_API_KEY` in Arcane and pass it to the container as `REQUEST_OMDB_API_KEY: "${OMDB_API_KEY:-}"` to add IMDb, Rotten Tomatoes critic and Metacritic scores. Without it, only the TMDB score appears. A free key allows 1,000 lookups a day. Request remembers the scores of a new title for a day and of an older one for a month, and waits 15 minutes after a refused key or a used-up allowance. OMDb accepts its key only in the address, so keep outbound URL logging off.
 
-OMDb often has nothing but IMDb's score, above all for series. A free MDBList key brings Rotten Tomatoes, Metacritic and Letterboxd in one lookup. Make one under Preferences → API on [mdblist.com](https://mdblist.com/preferences/#api), set `MDBLIST_API_KEY` in Arcane and pass it on as `REQUEST_MDBLIST_API_KEY: "${MDBLIST_API_KEY:-}"`. Where both have a score, MDBList's counts. Awards and box office still come from OMDb, and either key works alone. A free account allows 1,000 lookups a day. Request remembers each title for a day, and when the allowance is used up it leaves MDBList alone for as long as that asks. MDBList takes its key in the address too.
+OMDb often has nothing but IMDb's score, above all for series. A free MDBList key brings Rotten Tomatoes, Metacritic and Letterboxd in one lookup, along with [ages](#ages) and the days a movie comes home. Make one under Preferences → API on [mdblist.com](https://mdblist.com/preferences/#api), set `MDBLIST_API_KEY` in Arcane and pass it on as `REQUEST_MDBLIST_API_KEY: "${MDBLIST_API_KEY:-}"`. Where both have a score, MDBList's counts. Awards and box office still come from OMDb, and either key works alone. A free account allows 1,000 lookups a day. Request remembers each title for a week at most, as MDBList asks of households, and when the allowance is used up it leaves MDBList alone for as long as that asks. MDBList takes its key in the address too.
 
 TMDB lacks the title lettering of some titles. A free key from [fanart.tv](https://fanart.tv/get-an-api-key/) fills those in: set `FANART_API_KEY` and pass it on as `REQUEST_FANART_API_KEY: "${FANART_API_KEY:-}"`. Personal and project keys both work. fanart.tv is asked only when TMDB has none, English lettering comes first, and series are found by their TheTVDB number. The server fetches the picture once from assets.fanart.tv, cuts away the empty space, and keeps it in the `covers` folder of the data folder. The page never contacts fanart.tv.
 
@@ -36,6 +36,23 @@ Settings has a check for each key.
 Set `GUARDIAN_API_KEY` the same way, with `REQUEST_GUARDIAN_API_KEY: "${GUARDIAN_API_KEY:-}"`, to show the Guardian's or Observer's review: its stars, its own one-line summary, the critic and a link. A developer key from open-platform.theguardian.com is free for non-commercial use. A review appears only when it is certain to be about that title, by IMDb number, or by exact name together with the year. Many older and smaller films have none. Each title is looked up once a day at most, and Settings has a check for the key.
 
 A trailer contacts YouTube's privacy-enhanced player only after someone presses Trailer.
+
+What all of these said is kept on disk, so a title someone opened before opens at once, also after an update or while a service is down. News is fetched behind it and appears on the page by itself. See [Data model](DATABASE.md).
+
+## Ages
+
+With an MDBList key, posters carry the age Common Sense Media gives a title, and a title's page has it as a stamp beside the certificate. Choosing the stamp shows the reasons, as far as MDBList has them: violence and scares, kissing and nudity, language, drinking and drugs, and what other parents say. A link opens the search at commonsensemedia.org, where the full review is.
+
+Common Sense Media has no public API, so MDBList is the source. Where it has no Common Sense age, it works one out from IMDb's parents guide or with AI. Request shows such an age only on the title's own page, as About 12+, and says there that it is an estimate.
+
+**Youngest on the couch** on Movies and TV Shows narrows the page to titles that suit an age, by Common Sense Media's own word. Estimates and titles without an age stay out. It fills the page with family titles from TMDB and filters what is in Jellyfin. The choice is part of the address, such as `/movies?age=5`. It is a filter for whoever holds the phone and doesn't lock anything.
+
+Ages for a whole page cost one lookup per 200 titles and are kept for a week.
+
+## Shelves
+
+- **New at home** holds movies whose first digital or disc release was in the last three months, by TMDB's dates, newest first.
+- **Letterboxd's best** takes the best known films of a decade in the order Letterboxd's members rate them. The decade changes every day. It needs the MDBList key.
 
 ## Optional offline shortlist
 
@@ -85,7 +102,7 @@ Run python3 tests/movie_request_smoke.py after cargo build. Fixtures use loopbac
 
 ## Title pages
 
-A title's page is built from one TMDB answer and one OMDb answer, plus the film series or the season's episodes when there is one. MDBList adds more scores, and fanart.tv lettering where TMDB has none. No other key is needed.
+A title's page is built from one TMDB answer and one OMDb answer, plus the film series or the season's episodes when there is one. MDBList adds more scores and the [age](#ages), and fanart.tv lettering where TMDB has none. No other key is needed.
 
 - **One block, one screen.** The film's logo, who made it, the story, the buttons and the ratings sit together on the first screen. Without a logo, the title is set in type. The space stays empty until it is clear which of the two it will be, three seconds at most. Dark logos are turned white.
 - **Colour** comes from the strongest hue in the picture, kept light enough to read. A picture without colour gets warm white.

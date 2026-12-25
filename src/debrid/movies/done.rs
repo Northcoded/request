@@ -66,7 +66,7 @@ pub(super) struct Next {
 /// None when there is no next season yet, or when it is already here or on its way.
 pub(super) async fn following(db: &SqlitePool, title: &Title) -> Option<Next> {
     let (tmdb, season) = (title.tmdb?, title.season? + 1);
-    let Json(show) = crate::titles::title(Path(("tv".into(), u64::try_from(tmdb).ok()?)))
+    let show = crate::titles::facts("tv", u64::try_from(tmdb).ok()?)
         .await
         .ok()?;
     let found = show["season_list"]

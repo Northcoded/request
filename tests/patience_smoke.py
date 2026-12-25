@@ -5,7 +5,7 @@ import sqlite3
 import time
 
 import house
-from house import MOVIES, account, arrive, dated, day, deleted, expire, grow, household, magnets, mine, movie, other, play, release, room, searches, sessions, submits
+from house import MOVIES, RELEASES, account, arrive, dated, day, deleted, expire, grow, household, magnets, mine, movie, other, play, release, room, searches, sessions, submits
 from playwright.sync_api import sync_playwright
 
 soon = dict(cached=False)
@@ -27,6 +27,9 @@ MOVIES[11]["release_date"] = day(-10)
 nobody = movie(12, "Nobody Has It")
 cinema = movie(13, "Cinema Film", release_dates=dated((3, day(-5))))
 MOVIES[13]["release_date"] = day(-5)
+sooner = movie(15, "Sooner Film", release_dates=dated((3, day(-30)), (5, day(70))), imdb_id="tt0000015")
+MOVIES[15]["release_date"] = day(-30)
+RELEASES["tt0000015"] = dict(digital=dict(date=day(9), detail="Apple TV"), physical=dict(date=day(60), formats=["4K", "Blu-ray"], dolby_vision=True, upcoming=True))
 late = movie(14, "Late Film", dict(tag="1080p.WEB", size=6, seeders=60, **soon))
 house.show(77, "Our Show", 1)
 house.cache.pop(house.releases.pop()[1])
@@ -34,7 +37,7 @@ parts = ["Our.Show.S01E%02d.1080p.mkv" % n for n in range(1, 5)]
 half = release("Our Show", "S01.1080p.HALF", 4, 500, parts[:2], cached=False)
 whole = release("Our Show", "S01.1080p.WHOLE", 4, 50, parts, cached=False)
 
-with household(REQUEST_LOST_SECONDS=2, REQUEST_STUCK_SECONDS=4) as home, sync_playwright() as pw:
+with household(REQUEST_LOST_SECONDS=2, REQUEST_STUCK_SECONDS=4, REQUEST_MDBLIST_API_KEY="mdblist-key") as home, sync_playwright() as pw:
     api, ask, shelf, file_of, until = home.api, home.ask, home.shelf, home.file_of, home.until
 
     def wish(number):
@@ -152,6 +155,10 @@ with household(REQUEST_LOST_SECONDS=2, REQUEST_STUCK_SECONDS=4) as home, sync_pl
     sql("UPDATE premieres SET next_at=0,created_at=created_at-90000")
     until(lambda: "Early Film is ready" in mine.titles(), 30)
     assert shelf(11, "premiere") is None and shelf(11)["quality"] == "1080p"
+    # TMDB only knows the disc. MDBList knows it can be rented before that.
+    got = api("movies/wait", dict(title="Sooner Film", year=2024, tmdb=15))["message"]
+    assert shelf(15, "premiere")["last"] == day(9) and got.startswith("Got it. It's out at home on "), (got, shelf(15, "premiere"))
+    api("watching/premiere/%d/done" % shelf(15, "premiere")["id"], post=True)
     # In theatres, and TMDB has no day for home yet: too early to look.
     assert api("movies/wait", dict(title="Cinema Film", year=2024, tmdb=13))["message"] == "Got it. Request looks for it as soon as it's out at home."
     time.sleep(6)
