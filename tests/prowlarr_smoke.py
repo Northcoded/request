@@ -295,8 +295,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(copies) == 1 and copies[0].name.startswith("request-schema18-") and copies[0].stat().st_mode & 0o77 == 0
         old, new = sqlite3.connect(copies[0]), sqlite3.connect(data / "request.db")
         assert old.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "18"
-        assert new.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "24"
+        assert new.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "25"
         assert all(c.execute("SELECT count(*) FROM debrid_transfers WHERE title='Kept'").fetchone()[0] == 1 for c in (old, new))
+        # A request that was under way before Downloads learned about them keeps its place.
+        steps = sorted(Path("migrations").glob("*.sql"))
+        trial = sqlite3.connect(":memory:")
+        for step in steps[:24]:
+            trial.executescript(step.read_text())
+        trial.execute("INSERT INTO follows(kind,subject,body,name,page_at) VALUES('movie','movie:casino:1995','{}','Casino',0)")
+        trial.execute("INSERT INTO finales(tmdb,season,name,next_at) VALUES(7,2,'Our Show',9999999999)")
+        trial.executescript(steps[24].read_text())
+        assert trial.execute("SELECT title,state FROM asks").fetchall() == [("Casino", "working")]
+        assert trial.execute("SELECT next_at,last_on FROM finales").fetchall() == [(0, None)]
 
         # One slow, one failing, one paused and one limited indexer do not stop the good ones.
         slow.set()

@@ -13,7 +13,7 @@
     <button aria-label="Search everything" onclick={search}><Search/></button>
     <button aria-label="My list" aria-current={current==='My list'?'page':undefined} onclick={()=>go('My list')}><Heart/></button>
     <button aria-label="Audiobook library" onclick={()=>leave('Library')}><Library/></button>
-    <button aria-label="Downloads" onclick={()=>leave('Downloads')}><Download/></button>
+    <button aria-label="Downloads" aria-current={current==='Downloads'?'page':undefined} onclick={()=>leave('Downloads')}><Download/></button>
     <button aria-label="Settings" aria-current={current==='Settings'?'page':undefined} onclick={()=>go('Settings')}><Settings/></button>
   </div>
 </div>

@@ -1,6 +1,6 @@
 # Friday Night discovery
 
-Request opens on Home. Movies, TV Shows, Audiobooks and Video Store share a search box. Open Audiobooks → Browse audiobooks for the full book workflow, or bookmark `/?view=books`. Downloads and Settings are still available from the top bar.
+Request opens on Home. Movies, TV Shows, Audiobooks and Video Store share a search box. Open Audiobooks → Browse audiobooks for the full book workflow, or bookmark `/?view=books`. [Downloads](#downloads) and Settings are in the top bar.
 
 ## Enable online discovery
 
@@ -110,6 +110,17 @@ The rules live in `web/src/routes/title.css`, with `room.css` applying them to t
 - Square corners, two-pixel buttons, and thick lines instead of boxes.
 - Facts sit between two lines. A state, such as an age rating, the box office or a connection in Settings, is a stamp.
 - The colour comes from the picture on screen. Screens without a picture use Request's orange on near-black.
+
+## Downloads
+
+The arrow in the top bar opens one page for movies, seasons and audiobooks, grouped by what is happening to them.
+
+- **On the way:** what Request is working on, with a share of the whole when TorBox, Jellyfin or a download client reports one.
+- **Didn't make it:** the reason in plain words. **Try another copy** appears when the copy was the problem, and **Try again** otherwise. Trying carries on when the page closes.
+- **Ready:** a wall of posters. Tapping one opens Jellyfin or Audiobookshelf. **Manage** under a book has its checks, timeline and history.
+- **Waiting on a season:** seasons set to **Get it when it's finished**, with the date of the last episode when TMDB lists it.
+
+Movies and seasons are kept in the `asks` table (schema 25) from the first tap until they are ready or removed from the list. `GET /api/v1/asks` lists them from that table only, so an open page never costs a request to TorBox or an indexer. `POST /api/v1/asks/{id}/again` tries a stopped one once more, and `POST /api/v1/asks/{id}/dismiss` takes it off the list. A request that was cut off, by a restart for example, shows as interrupted after four minutes.
 
 ## Books, shows and the other screens
 

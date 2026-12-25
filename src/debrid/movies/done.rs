@@ -2,6 +2,9 @@
 use super::*;
 use crate::stream::seasons;
 
+type MovieRow = (i64, String, String, i64, String, Option<String>, i64);
+type SeasonRow = (i64, String, i64, i64, String, Option<String>, i64);
+
 pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>>, StatusCode> {
     if !enabled() {
         return Ok(Json(vec![]));
@@ -10,15 +13,15 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
         id.and_then(|id| ready(&id, true).ok())
             .map(|Json(v)| v["link"].clone())
     };
-    let movies: Vec<(i64, String, String, i64, String, Option<String>)> = sqlx::query_as(
-        "SELECT id,title,title_key,release_year,state,jellyfin_item_id FROM stream_movies
+    let movies: Vec<MovieRow> = sqlx::query_as(
+        "SELECT id,title,title_key,release_year,state,jellyfin_item_id,created_at FROM stream_movies
          WHERE state NOT IN ('removed','failed') ORDER BY id DESC LIMIT 500",
     )
     .fetch_all(&db)
     .await
     .map_err(|_| DB)?;
-    let shows: Vec<(i64, String, i64, i64, String, Option<String>)> = sqlx::query_as(
-        "SELECT id,title,tmdb,season,state,jellyfin_item_id FROM stream_seasons
+    let shows: Vec<SeasonRow> = sqlx::query_as(
+        "SELECT id,title,tmdb,season,state,jellyfin_item_id,created_at FROM stream_seasons
          WHERE state NOT IN ('removed','failed') ORDER BY id DESC LIMIT 500",
     )
     .fetch_all(&db)
@@ -34,13 +37,13 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
     Ok(Json(
         movies
             .into_iter()
-            .map(|(id, title, key, year, state, item)| {
+            .map(|(id, title, key, year, state, item, at)| {
                 json!({"kind":"movie","id":id,"title":title,"key":key,"year":year,"state":state,
-                    "watched":offer("movie", id),"art":art(&item),"link":link(item)})
+                    "watched":offer("movie", id),"art":art(&item),"link":link(item),"at":at})
             })
-            .chain(shows.into_iter().map(|(id, title, tmdb, season, state, item)| {
+            .chain(shows.into_iter().map(|(id, title, tmdb, season, state, item, at)| {
                 json!({"kind":"season","id":id,"title":title,"tmdb":tmdb.to_string(),"season":season,
-                    "state":state,"watched":offer("season", id),"art":art(&item),"link":link(item)})
+                    "state":state,"watched":offer("season", id),"art":art(&item),"link":link(item),"at":at})
             }))
             .chain(finales)
             .collect(),
@@ -84,6 +87,18 @@ pub(crate) async fn finish(
         ));
     }
     watched::forget(&db, &kind, id).await;
+    let subject = if kind == "movie" {
+        "SELECT 'movie:'||title_key||':'||release_year FROM stream_movies WHERE id=?"
+    } else {
+        "SELECT 'tv:'||tmdb||':'||season FROM stream_seasons WHERE id=?"
+    };
+    if let Ok(Some(key)) = sqlx::query_scalar::<_, String>(subject)
+        .bind(id)
+        .fetch_optional(&db)
+        .await
+    {
+        asks::forget(&db, &key).await;
+    }
     let shared: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM stream_movies WHERE transfer_id=?1 AND state NOT IN ('removed','failed')
          UNION ALL SELECT 1 FROM stream_seasons WHERE transfer_id=?1 AND state NOT IN ('removed','failed'))",

@@ -147,3 +147,47 @@ main:has(>.desktop){background:none}
 .hero .slider button{min-width:44px;min-height:44px}
 .hero .fnline{font-size:clamp(19px,1.5vw,26px)!important}
 .hero .bookmark{padding:0 13px!important;min-width:0;flex:none!important}
+
+/* Downloads: one list for movies, shows and books, grouped by what is happening to them. */
+.lot{margin:0 0 34px}
+.lot h2{margin:0 0 12px}
+.lothead{display:flex;flex-wrap:wrap;align-items:center;gap:0 20px;margin-bottom:12px}
+.lothead h2{margin:0;flex:1}
+.lothead button{font-size:15px;font-weight:700;min-height:44px;opacity:.85}
+.lothead button[aria-pressed=true]{color:var(--accent);opacity:1}
+.lot .jobs{gap:12px;align-items:stretch;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
+.lot .jobs>:only-child{max-width:860px}
+.lot .job{grid-template-columns:132px minmax(0,1fr);gap:0;padding:0;min-height:198px}
+.lot .thumb{position:relative;align-self:stretch;aspect-ratio:auto;height:auto;width:auto;min-width:0;min-height:198px;border-radius:0;background:#ffffff14}
+.lot .thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top}
+.lot .thumb .job-jacket{position:absolute;inset:0;width:auto;height:auto;aspect-ratio:auto;border-radius:0}
+.lot .info{padding:18px 20px 16px}
+.lot .line{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.lot .transfer-progress{min-height:0}
+.lot progress{width:100%;overflow:hidden;position:relative}
+.lot progress:not([value]){background:linear-gradient(90deg,#ffffff1f 0 35%,var(--accent) 50%,#ffffff1f 65%) 0 0/300% 100%;animation:sweep 1.8s linear infinite}
+.lot progress:not([value])::-webkit-progress-bar{background:none}
+@keyframes sweep{from{background-position:130% 0}to{background-position:-20% 0}}
+.lot .manage{margin-top:8px}
+@media(prefers-reduced-motion:reduce){.lot progress:not([value]){animation:none}}
+.readywall{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:24px 14px;align-items:start}
+.readywall li{min-width:0;display:grid;justify-items:start}
+.readywall .poster{position:relative;display:grid;place-items:center;width:100%;aspect-ratio:2/3;overflow:hidden;background:oklch(.3 .07 42);color:#ffe6c6;margin-bottom:10px;transition:transform .2s}
+.readywall a.poster:is(:hover,:focus-visible){transform:translateY(-4px)}
+.readywall .poster img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.readywall .job-jacket{position:absolute;inset:0;width:auto;height:auto;aspect-ratio:auto;border-radius:0}
+.readywall .plain{padding:14px;font-size:20px;font-weight:900;text-align:center;overflow-wrap:anywhere}
+.readywall i{position:absolute;left:0;bottom:0;font-style:normal;background:#4fd685;color:#0d0a08;font-weight:900;font-stretch:80%;font-size:16px;line-height:1;text-transform:uppercase;padding:7px 9px 8px}
+.readywall strong{font-size:17px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+.readywall small{opacity:.8;font-size:14px}
+.readywall li>button,.readywall li>a:not(.poster){display:inline-flex;align-items:center;min-height:44px;padding:0;margin:0;font-size:14px;font-weight:700;color:#f6f3ec;opacity:.85;text-decoration:none}
+.readywall+.jobs{margin-top:16px}
+@media(max-width:619px){
+  .readywall{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 10px}
+  .readywall strong{font-size:15px}
+  .lot .job{grid-template-columns:112px minmax(0,1fr);min-height:168px}
+  .lot .thumb{min-height:168px}
+  .lot .info{padding:14px 14px 12px}
+}
+.said{min-height:1.5em;margin:0 0 6px}
+.lot .soft{margin-top:14px}

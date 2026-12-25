@@ -17,6 +17,8 @@
     SlidersHorizontal,
   } from "lucide-svelte";
   import Cinema from "./Cinema.svelte";
+  import Reel from "./Reel.svelte";
+  import { Reels, type Title } from "./downloads.svelte";
   import { along, scene } from "./motion";
   let cinema=$state(true), streaming=$state(false), movieRequests=$state(false), showRequests=$state(false);
   let seedTitle=$state(""), seedYear=$state<number>();
@@ -429,7 +431,6 @@
     preview = $state<Book | null>(null);
   let queue = $state<Snapshot>(),
     activity = $state<Job[]>([]),
-    filter = $state("All"),
     queueError = $state(""),
     notice = $state(""),
     busy = $state(false),
@@ -503,17 +504,35 @@
       notice="Couldn’t clear history. Refresh Downloads and try again.";
     } finally {busy=false;}
   }
-  let visible = $derived(
-    activity.filter(
-      (j) =>
-        (filter === "All" && !previousAttempts.has(j.job_id)) ||
-        (filter === "Active"
-          ? !terminal.includes(j.state)
-          : filter === "Transfers"
-            ? j.state === "transferring"
-            : filter === "History" && terminal.includes(j.state)),
-    ),
-  );
+  // Movies, shows and audiobooks share one page, sorted by what is happening to them.
+  type Entry = {at:number; key:string; job?:Job; title?:Title};
+  const reels = new Reels(() => !cinema && selected === "Downloads");
+  let earlier = $state(false), allReady = $state(false), managing = $state(-1);
+  const entries = $derived.by(() => {
+    const jobs = (want: (j: Job) => boolean) => activity.filter(want).map((j): Entry => ({at: j.updated_at, key: "book" + j.job_id, job: j}));
+    const films = (rows: Title[]) => rows.map((t): Entry => ({at: t.at, key: t.key, title: t}));
+    const sort = (rows: Entry[]) => rows.sort((a, b) => b.at - a.at);
+    return {
+      going: sort([...films(reels.going), ...jobs(j => !terminal.includes(j.state) || !!j.command)]),
+      ready: sort([...films(reels.ready), ...jobs(j => j.state === "completed" && !j.command)]),
+      stopped: sort([...films(reels.stopped), ...jobs(j => ["failed", "cancelled"].includes(j.state) && !j.command && (earlier || !previousAttempts.has(j.job_id)))]),
+    };
+  });
+  const nameOf = (e: Entry) => e.title ? e.title.title + (e.title.season != null ? ", season " + e.title.season : "") : friendlyTitle(e.job!.title);
+  /** How far along, for the big word in the dark box. */
+  function share(e: Entry) {
+    const done = e.title?.progress ?? (e.job?.state === "transferring" && e.job.bytes_total && e.job.bytes_done != null ? e.job.bytes_done / e.job.bytes_total : 0);
+    return done > 0 ? Math.floor(done * 100) + "%" : "On the way";
+  }
+  const kinds = $derived.by(() => {
+    const all = [...entries.going, ...entries.ready, ...entries.stopped], count = (n: number, one: string) => n ? n + " " + one + (n === 1 ? "" : "s") : "";
+    return [count(all.filter(e => e.title?.kind === "movie").length, "movie"), count(all.filter(e => e.title?.kind === "tv").length + reels.waiting.length, "season"), count(all.filter(e => e.job).length, "audiobook")];
+  });
+  async function clearStopped() {
+    const books = unsuccessful, films = reels.stopped;
+    if (books.length) await dismissHistory(books);
+    for (const t of films) await reels.dismiss(t);
+  }
   function current(book: Book) {
     return queue?.requests.find(
       (j) =>
@@ -1442,7 +1461,6 @@
     }
     if (name === "Downloads") {
       recent=undefined;
-      filter = "All";
       limit = 100;
       void refresh();
     }
@@ -2021,9 +2039,9 @@
   <Cinema bind:heading start={startTab} searching={startSearch} {openBook} books={library} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} {returning} problem={queue?.problem||""}/>
 {/if}
 {#if !cinema}
-  <div class="fn roombar"><TopBar current="Audiobooks" go={visit} search={()=>visit("Home",true)} leave={turnTo}/></div>
+  <div class="fn roombar"><TopBar current={selected === "Downloads" ? "Downloads" : "Audiobooks"} go={visit} search={()=>visit("Home",true)} leave={turnTo}/></div>
 {/if}
-<header style:display={cinema?"none":undefined}>
+<header style:display={cinema || selected === "Downloads" ? "none" : undefined}>
   <nav aria-label="Main">
     {#each nav as [name, Icon]}<button
         aria-current={selected === name || (["Browse","Home"].includes(selected) && name==="For you") ? "page" : undefined}
@@ -2112,6 +2130,207 @@
       <span>{friendlyTitle(job.title)}</span>
     {/if}
   </span>
+{/snippet}
+{#snippet lot(rows: Entry[])}
+  <div class="jobs">
+    {#each rows as entry (entry.key)}
+      {#if entry.job}{@render bookJob(entry.job)}{:else if entry.title}<Reel title={entry.title} {reels}/>{/if}
+    {/each}
+  </div>
+{/snippet}
+{#snippet readyWall(rows: Entry[])}
+  <ul class="readywall">
+    {#each rows as {key, job, title} (key)}
+      {@const src = job ? jobCover(job) : title?.poster}
+      {@const name = job ? friendlyTitle(job.title) : title?.title ?? ""}
+      {@const to = job ? (job.item_id ? "/api/v1/activity/" + job.job_id + "/open" : "") : title?.link}
+      <li>
+        <svelte:element this={to ? "a" : "span"} class="poster" href={to || undefined} target={to ? "_blank" : undefined} rel={to ? "noreferrer" : undefined}
+          aria-label={to ? (job ? "Listen to " : "Watch ") + name : undefined}>
+          {#if job}{@render jobJacket(job)}{:else}<b class="plain" aria-hidden="true">{name}</b>{#if src}<img {src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e => e.currentTarget.setAttribute("hidden", "")}/>{/if}{/if}
+          {#if to}<i aria-hidden="true">{job ? "Listen" : "Watch"} ↗</i>{/if}
+        </svelte:element>
+        <strong>{name}</strong>
+        <small>{job ? job.book_author || "Audiobook" : title?.season != null ? "Season " + title.season : title?.year}</small>
+        {#if job}<button aria-expanded={managing === job.job_id} aria-label={"Manage " + name} onclick={() => { managing = managing === job.job_id ? -1 : job.job_id; expandedJobs[job.job_id] = true; }}>Manage</button>
+        {:else if title?.tmdb}<a href={titleAddress("tv", title.tmdb, title.title, title.season)}>Show page</a>{/if}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+{#snippet bookJob(job: Job)}
+        <article class="job">
+          <div class="thumb">{@render jobJacket(job)}</div>
+          <div class="info">
+            <div class="line">
+              <div>
+                <strong>
+                  {friendlyTitle(job.title)}
+                </strong>
+                {#if job.book_author}<small>{job.book_author}</small>{/if}
+                {#if job.fallback_from}<small>The previous download stopped. Request tried another recording.</small>{/if}
+                {#if expandedJobs[job.job_id]}<small>
+                    {(
+                      {
+                        librivox: "LibriVox",
+                        slskd: "Soulseek",
+                        audiobookbay: "AudiobookBay",
+                        openlibrary: "Open Library",
+                        audible: "Audible",
+                        google: "Google Books",
+                        hardcover: "Hardcover",
+                      } as Record<string, string>
+                    )[job.provider] || job.provider} · Attempt
+                    {job.attempt + 1} · {new Date(
+                      job.updated_at * 1000,
+                    ).toLocaleString()}
+                  </small>{/if}
+              </div>
+              <b
+                class:failed={job.state === "failed"}
+                class:done={job.state === "completed"}
+              >
+                {phase(job)}
+              </b>
+            </div>
+            {#if expandedJobs[job.job_id]}{#if job.listing}<a
+                  href={job.listing}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  AudiobookBay listing ↗
+                </a>{/if}
+
+              {#if job.source === "Audiobookshelf"}<small>
+                  Already in Audiobookshelf · No transfer needed
+                </small>
+              {:else if job.source}<small>
+                  Source · {job.source}
+                </small>{/if}{/if}
+            {#if job.state==="transferring"}
+              <div class="transfer-progress">
+                {#if job.bytes_total && job.bytes_total>0 && job.bytes_done!=null}
+                  <progress aria-label="Transferred bytes" max={job.bytes_total} value={job.bytes_done}></progress>
+                {:else if !job.paused && job.client_state!=="stopped"}
+                  <progress aria-label="Waiting for download details"></progress>
+                {/if}
+                <small>{transferSummary(job)}</small>
+              </div>
+            {:else if ["queued","searching","verifying","importing"].includes(job.state) && !job.command}
+              <div class="transfer-progress">
+                <progress aria-label={phase(job)}></progress>
+                <small>{job.state==="verifying"?"Checking file integrity and audio playback.":job.state==="importing"?"Waiting for Audiobookshelf to index the book.":job.state==="queued"?"Waiting for the download client.":"Looking for a recording."}</small>
+              </div>
+            {/if}
+            {#if job.error}<small role="status">{explain(job)}</small>{/if}
+            {#if job.item_id}<a class="primary"
+                href={"/api/v1/activity/" + job.job_id + "/open"}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Listen in Audiobookshelf ↗
+              </a>{/if}
+            {#if soulEnabled && prefs.soul && job.provider==="audiobookbay" && !job.command && !previousAttempts.has(job.job_id) && ["failed","transferring","cancelled"].includes(job.state)}
+              <button class="soft" disabled={busy} onclick={()=>trySoul(job.title,job.book_author,job)}>Search Soulseek</button>
+            {/if}
+            {#if job.command}
+              <small role="status">Updating download…</small>
+            {:else if ["requested","awaiting_selection"].includes(job.state)}
+              <button class="primary" onclick={()=>searchAgain(job)}>Find a recording</button>
+            {:else if job.state==="failed" && !previousAttempts.has(job.job_id)}
+              <button class="primary" onclick={()=>searchAgain(job)}>Find another recording</button>
+            {:else if job.paused && job.managed && job.state==="transferring" && ["slskd","audiobookbay"].includes(job.provider)}
+              <button class="primary" disabled={busy} onclick={()=>mutate("queue/jobs/"+job.job_id+"/resume")}>Resume</button>
+            {/if}
+            <details class="manage" open={expandedJobs[job.job_id] ?? false}
+              ontoggle={event=>expandedJobs[job.job_id]=event.currentTarget.open}>
+              <summary>Manage download</summary>
+            <div class="actions">
+              {#if job.state==="completed" && job.item_id}
+                <button disabled={syncing || checkingJob!=null} onclick={()=>verifyImport(job)}>
+                  {checkingJob===job.job_id ? "Checking library…" : "Verify in Audiobookshelf"}
+                </button>
+                <button disabled={busy} onclick={()=>downloadAgain(job)}>Download again</button>
+              {/if}
+              <button
+                aria-expanded={!!history[job.job_id]}
+                onclick={() => showHistory(job.job_id)}
+              >
+                Timeline
+              </button>
+              {#if terminal.includes(job.state) && !job.command}<button disabled={busy} onclick={()=>dismissHistory([job])}>Remove from history</button>{/if}
+              {#if job.command}<small>
+                  {job.command === "pause"
+                    ? "Pausing…"
+                    : job.command === "resume"
+                      ? "Resuming…"
+                      : job.command === "remove"
+                        ? "Removing…"
+                        : "Restarting…"}
+                </small>
+              {:else}
+                {#if !job.paused && job.managed && job.state === "transferring" && ["slskd", "audiobookbay"].includes(job.provider)}
+                  <button
+                    disabled={busy}
+                    onclick={() =>
+                      mutate(
+                        "queue/jobs/" +
+                          job.job_id +
+                          (job.paused ? "/resume" : "/pause"),
+                      )}
+                  >
+                    {job.paused ? "Resume" : "Pause"}
+                  </button>
+                {/if}
+                {#if !["failed","requested","awaiting_selection"].includes(job.state)}
+                  <button onclick={() => searchAgain(job)}>Search again</button>
+                {/if}
+                {#if ["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider)}
+                  <button
+                    disabled={busy}
+                    onclick={() => manage(job, "restart")}
+                  >
+                    Restart
+                  </button>
+                {/if}
+                {#if (job.state==="failed" && job.managed && !previousAttempts.has(job.job_id) && !job.error?.startsWith("Could not remove.")) || job.state === "requested" || (["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider))}
+                  <button disabled={busy} onclick={() => manage(job, "remove")}>
+                    {job.state==="failed" ? "Clean up unfinished files" : "Remove"}
+                  </button>
+                {/if}
+                {#if job.state === "requested"}<button
+                    disabled={busy}
+                    onclick={() => mutate("activity/" + job.job_id + "/cancel")}
+                  >
+                    Cancel
+                  </button>
+                {:else if ["cancelled", "failed"].includes(job.state) && !activity.some((other) => other.provider === job.provider && other.external_id === job.external_id && other.job_id > job.job_id)}
+                  <button
+                    disabled={busy}
+                    onclick={() =>
+                      job.state === "failed" &&
+                      job.managed &&
+                      ["slskd", "audiobookbay"].includes(job.provider) &&
+                      !job.error?.startsWith("Could not remove.")
+                        ? manage(job, "restart")
+                        : mutate("activity/" + job.job_id + "/retry")}
+                  >
+                    Restart
+                  </button>{/if}{/if}
+            </div>
+            {#if libraryChecks[job.job_id] && checkingJob!==job.job_id}
+              <p role="status">{libraryChecks[job.job_id]}</p>
+            {/if}
+            {#if history[job.job_id]}<ol class="timeline">
+                {#each [...history[job.job_id]].reverse() as event}<li>
+                    {event.state.replaceAll("_", " ")} · {new Date(
+                      event.created_at * 1000,
+                    ).toLocaleString()}
+                  </li>{/each}
+              </ol>{/if}
+            </details>
+          </div>
+        </article>
 {/snippet}
 {#snippet collectionShelf(items: LibraryItem[], grid = false)}
   <div class={grid ? "library-grid" : "shelf"}>
@@ -2734,268 +2953,68 @@
       {/if}
     {/if}
   {:else if selected === "Downloads"}
-    {@const latest = activity.find(j => !terminal.includes(j.state)) ?? activity.find(j => j.state === "completed") ?? activity[0]}
-    {@const done = activity.filter(j => j.state === "completed").length}
-    <div class="fn lit desktop" style={mood(latest && jobCover(latest))}>
-      <Banner name="Downloads" cover={latest && jobCover(latest)} art={shelfArt}
-        facts={[active + " active", done + " finished", unsuccessful.length + " stopped", lastSync ? "Updated " + lastSync : ""]}
-        marks={activity.length ? [{value: String(done), name: "Finished"}, ...(active ? [{value: String(active), name: "On the way"}] : []), ...(unsuccessful.length ? [{value: String(unsuccessful.length), name: "Didn’t make it"}] : [])] : []}>
-        {#snippet stamp()}<Stamp name="Downloads" label="Right now" word={active ? "On the way" : activity.length ? "All done" : "All quiet"} mood={active ? "open" : activity.length ? "up" : "plain"}/>{/snippet}
+    {@const {going, ready, stopped} = entries}
+    {@const latest = going[0] ?? ready[0] ?? stopped[0]}
+    {@const cover = latest?.job ? jobCover(latest.job) : latest?.title?.poster}
+    {@const empty = !latest && !reels.waiting.length}
+    {@const loading = !reels.loaded || (!queueError && (!queue || (queue.enabled && !activityReady)))}
+    <div class="fn lit desktop" style={mood(cover)}>
+      <Banner name="Downloads" {cover} art={shelfArt}
+        facts={empty ? ["Movies", "Shows", "Audiobooks"] : kinds}
+        marks={empty ? [] : [{value: String(ready.length), name: "Ready"}, ...(going.length ? [{value: String(going.length), name: "On the way"}] : []), ...(stopped.length ? [{value: String(stopped.length), name: "Didn’t make it"}] : []), ...(reels.waiting.length ? [{value: String(reels.waiting.length), name: "Waiting"}] : [])]}>
+        {#snippet stamp()}<Stamp name="Downloads" label={going[0]?.title?.title ?? (going[0]?.job ? friendlyTitle(going[0].job.title) : "Right now")} word={going.length ? share(going[0]) : latest ? "All done" : loading ? "One moment" : "All quiet"} mood={going.length ? "open" : latest ? "up" : "plain"}/>{/snippet}
         {#if latest}
-          <p class="fnline">{latest.state === "completed" ? "Fresh off the press." : terminal.includes(latest.state) ? "Last one didn’t make it." : "Coming in now."}</p>
-          <p><strong>{friendlyTitle(latest.title)}</strong>{latest.book_author ? " by " + latest.book_author : ""} · {phase(latest)}</p>
-        {:else}<p class="fnline">Nothing on the way.</p><p>Books you request turn up here.</p>{/if}
+          <p class="fnline">{going.length ? "Coming in now." : ready.length ? "Fresh off the press." : "Last one didn’t make it."}</p>
+          <p>{#if latest.job}<strong>{friendlyTitle(latest.job.title)}</strong>{latest.job.book_author ? " by " + latest.job.book_author : ""} · {phase(latest.job)}
+            {:else if latest.title}<strong>{latest.title.title}</strong>{latest.title.season ? ", season " + latest.title.season : ""} · {latest.title.message || (ready.length ? "Ready to watch" : "Stopped")}{/if}</p>
+          {#if going.length > 1}<p>Then {going.slice(1, 4).map(nameOf).join(", ")}{going.length > 4 ? " and " + (going.length - 4) + " more" : ""}.</p>{/if}
+        {:else}<p class="fnline">{loading ? "Looking…" : "Nothing on the way."}</p><p>Movies, shows and books you request turn up here.</p>{/if}
         <div class="fnactions">
-          {#if latest?.item_id}<a class="fnaction" href={"/api/v1/activity/" + latest.job_id + "/open"} target="_blank" rel="noreferrer">Start listening ↗</a>
-          {:else}<button class="fnaction" onclick={() => navigate("Browse")}>Find a book</button>{/if}
-          <button class="fnoutline refresh" onclick={refresh} class:healthy={live && !queueError && activityReady}>
+          {#if latest?.title?.link && !going.length}<a class="fnaction" href={latest.title.link} target="_blank" rel="noreferrer">Start watching ↗</a>
+          {:else if latest?.job?.item_id && !going.length}<a class="fnaction" href={"/api/v1/activity/" + latest.job.job_id + "/open"} target="_blank" rel="noreferrer">Start listening ↗</a>
+          {:else}<button class="fnaction" onclick={() => visit("Home")}>Find something</button>{/if}
+          <button class="fnoutline refresh" onclick={() => { void refresh(); void reels.load(); }} class:healthy={live && !queueError && activityReady}>
             <RefreshCw size={16} />{live && !queueError && activityReady ? "Live" : "Refresh"}
           </button>
         </div>
       </Banner>
     </div>
     {@render warning()}
-    {#if !queue}{#if !queueError}<p>
-          Checking queue…
-        </p>{/if}{:else if !queue.enabled}<p>
+    {#if queue && !queue.enabled && !movieRequests}<p>
         The household queue is off. Set <code>
           REQUEST_ENABLE_LAN_QUEUE=true
         </code> on your trusted LAN to enable requests.
-      </p>{:else}
-      <div class="tabs">
-        {#each ["All", "Active", "Transfers", "History"] as f}<button
-            aria-pressed={filter === f}
-            onclick={() => (filter = f)}
-          >
-            {f}{#if f === "Active"}<b>{active}</b>{/if}
-          </button>{/each}
+      </p>{/if}
+    <p class="said" role="status">{notice || reels.said}</p>
+    {#if going.length}<section class="lot" aria-labelledby="lot-going">
+      <h2 id="lot-going">On the way</h2>
+      {@render lot(going)}
+    </section>{/if}
+    {#if stopped.length || previousAttempts.size}<section class="lot" aria-labelledby="lot-stopped">
+      <div class="lothead"><h2 id="lot-stopped">Didn’t make it</h2>
+        {#if previousAttempts.size}<button aria-pressed={earlier} onclick={() => (earlier = !earlier)}>Earlier attempts ({previousAttempts.size})</button>{/if}
+        {#if unsuccessful.length + reels.stopped.length > 1}<button disabled={busy} onclick={clearStopped}>Clear all ({Math.min(1000, unsuccessful.length) + reels.stopped.length})</button>{/if}
       </div>
-      <div class="queue-tools">
-        <span role="status">{notice}</span>
-        {#if filter==="All" && previousAttempts.size}
-          <button onclick={()=>filter="History"}>Earlier attempts ({previousAttempts.size})</button>
-        {/if}
-        {#if (filter==="All" || filter==="History") && unsuccessful.length}
-          <button disabled={busy} onclick={()=>dismissHistory(unsuccessful)}>Clear failed and cancelled ({Math.min(1000,unsuccessful.length)})</button>
-        {/if}
-        {#if filter==="History" && past.length}
-          <button disabled={busy} onclick={()=>dismissHistory(past)}>Clear history ({Math.min(1000,past.length)})</button>
-        {/if}
+      {@render lot(stopped)}
+    </section>{/if}
+    {#if ready.length}{@const books = past.filter(j => j.state === "completed")}<section class="lot" aria-labelledby="lot-ready">
+      <div class="lothead"><h2 id="lot-ready">Ready</h2>
+        {#if books.length > 1}<button disabled={busy} onclick={() => dismissHistory(books)}>Clear book history ({Math.min(1000, books.length)})</button>{/if}
       </div>
-      <div class="jobs">
-      {#each visible as job (job.job_id)}
-        <article class="job">
-          <div class="thumb">{@render jobJacket(job)}</div>
-          <div class="info">
-            <div class="line">
-              <div>
-                <strong>
-                  {focused ? friendlyTitle(job.title) : job.title}
-                </strong>
-                {#if job.book_author}<small>{job.book_author}</small>{/if}
-                {#if job.fallback_from}<small>The previous download stopped. Request tried another recording.</small>{/if}
-                {#if !focused || history[job.job_id]}<small>
-                    {(
-                      {
-                        librivox: "LibriVox",
-                        slskd: "Soulseek",
-                        audiobookbay: "AudiobookBay",
-                        openlibrary: "Open Library",
-                        audible: "Audible",
-                        google: "Google Books",
-                        hardcover: "Hardcover",
-                      } as Record<string, string>
-                    )[job.provider] || job.provider} · Attempt
-                    {job.attempt + 1} · {new Date(
-                      job.updated_at * 1000,
-                    ).toLocaleString()}
-                  </small>{/if}
-              </div>
-              <b
-                class:failed={job.state === "failed"}
-                class:done={job.state === "completed"}
-              >
-                {phase(job)}
-              </b>
-            </div>
-            {#if !focused || history[job.job_id]}{#if job.listing}<a
-                  href={job.listing}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  AudiobookBay listing ↗
-                </a>{/if}
-
-              {#if job.source === "Audiobookshelf"}<small>
-                  Already in Audiobookshelf · No transfer needed
-                </small>
-              {:else if job.source}<small>
-                  Source · {job.source}
-                </small>{/if}{/if}
-            {#if job.state==="transferring"}
-              <div class="transfer-progress">
-                {#if job.bytes_total && job.bytes_total>0 && job.bytes_done!=null}
-                  <progress aria-label="Transferred bytes" max={job.bytes_total} value={job.bytes_done}></progress>
-                {:else if !job.paused && job.client_state!=="stopped"}
-                  <progress aria-label="Waiting for download details"></progress>
-                {/if}
-                <small>{transferSummary(job)}</small>
-              </div>
-            {:else if ["queued","searching","verifying","importing"].includes(job.state) && !job.command}
-              <div class="transfer-progress">
-                <progress aria-label={phase(job)}></progress>
-                <small>{job.state==="verifying"?"Checking file integrity and audio playback.":job.state==="importing"?"Waiting for Audiobookshelf to index the book.":job.state==="queued"?"Waiting for the download client.":"Looking for a recording."}</small>
-              </div>
-            {/if}
-            {#if job.error}<small role="status">{explain(job)}</small>{/if}
-            {#if job.item_id}<a class="primary"
-                href={"/api/v1/activity/" + job.job_id + "/open"}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Listen in Audiobookshelf ↗
-              </a>{/if}
-            {#if soulEnabled && prefs.soul && job.provider==="audiobookbay" && !job.command && !previousAttempts.has(job.job_id) && ["failed","transferring","cancelled"].includes(job.state)}
-              <button class="soft" disabled={busy} onclick={()=>trySoul(job.title,job.book_author,job)}>Search Soulseek</button>
-            {/if}
-            {#if focused && job.command}
-              <small role="status">Updating download…</small>
-            {:else if focused && ["requested","awaiting_selection"].includes(job.state)}
-              <button class="primary" onclick={()=>searchAgain(job)}>Find a recording</button>
-            {:else if focused && job.state==="failed" && !previousAttempts.has(job.job_id)}
-              <button class="primary" onclick={()=>searchAgain(job)}>Find another recording</button>
-            {:else if focused && job.paused && job.managed && job.state==="transferring" && ["slskd","audiobookbay"].includes(job.provider)}
-              <button class="primary" disabled={busy} onclick={()=>mutate("queue/jobs/"+job.job_id+"/resume")}>Resume</button>
-            {/if}
-            {#if terminal.includes(job.state) && !job.command}
-              <button class="clear-entry" disabled={busy} onclick={()=>dismissHistory([job])}>Remove from history</button>
-            {/if}
-            <details class="manage" open={expandedJobs[job.job_id] ?? !focused}
-              ontoggle={event=>expandedJobs[job.job_id]=event.currentTarget.open}>
-              <summary>Manage download</summary>
-            <div class="actions">
-              {#if job.state==="completed" && job.item_id}
-                <button disabled={syncing || checkingJob!=null} onclick={()=>verifyImport(job)}>
-                  {checkingJob===job.job_id ? "Checking library…" : "Verify in Audiobookshelf"}
-                </button>
-                <button disabled={busy} onclick={()=>downloadAgain(job)}>Download again</button>
-              {/if}
-              <button
-                aria-expanded={!!history[job.job_id]}
-                onclick={() => showHistory(job.job_id)}
-              >
-                Timeline
-              </button>
-              {#if job.command}<small>
-                  {job.command === "pause"
-                    ? "Pausing…"
-                    : job.command === "resume"
-                      ? "Resuming…"
-                      : job.command === "remove"
-                        ? "Removing…"
-                        : "Restarting…"}
-                </small>
-              {:else}
-                {#if (!focused || !job.paused) && job.managed && job.state === "transferring" && ["slskd", "audiobookbay"].includes(job.provider)}
-                  <button
-                    disabled={busy}
-                    onclick={() =>
-                      mutate(
-                        "queue/jobs/" +
-                          job.job_id +
-                          (job.paused ? "/resume" : "/pause"),
-                      )}
-                  >
-                    {job.paused ? "Resume" : "Pause"}
-                  </button>
-                {/if}
-                {#if !focused || !["failed","requested","awaiting_selection"].includes(job.state)}
-                  <button onclick={() => searchAgain(job)}>Search again</button>
-                {/if}
-                {#if ["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider)}
-                  <button
-                    disabled={busy}
-                    onclick={() => manage(job, "restart")}
-                  >
-                    Restart
-                  </button>
-                {/if}
-                {#if (job.state==="failed" && job.managed && !previousAttempts.has(job.job_id) && !job.error?.startsWith("Could not remove.")) || job.state === "requested" || (["queued", "transferring"].includes(job.state) && ["slskd", "audiobookbay"].includes(job.provider))}
-                  <button disabled={busy} onclick={() => manage(job, "remove")}>
-                    {job.state==="failed" ? "Clean up unfinished files" : "Remove"}
-                  </button>
-                {/if}
-                {#if !focused && ["requested", "awaiting_selection"].includes(job.state)}<button
-                    onclick={() => find(job.title, "all")}
-                  >
-                    {focused ? "Find a recording" : "Review releases"}
-                  </button>{/if}
-                {#if job.state === "requested"}<button
-                    disabled={busy}
-                    onclick={() => mutate("activity/" + job.job_id + "/cancel")}
-                  >
-                    Cancel
-                  </button>
-                {:else if ["cancelled", "failed"].includes(job.state) && !activity.some((other) => other.provider === job.provider && other.external_id === job.external_id && other.job_id > job.job_id)}
-                  <button
-                    disabled={busy}
-                    onclick={() =>
-                      job.state === "failed" &&
-                      job.managed &&
-                      ["slskd", "audiobookbay"].includes(job.provider) &&
-                      !job.error?.startsWith("Could not remove.")
-                        ? manage(job, "restart")
-                        : mutate("activity/" + job.job_id + "/retry")}
-                  >
-                    {focused ? "Restart" : "Retry"}
-                  </button>{/if}{/if}
-            </div>
-            {#if libraryChecks[job.job_id] && checkingJob!==job.job_id}
-              <p role="status">{libraryChecks[job.job_id]}</p>
-            {/if}
-            {#if history[job.job_id]}<ol class="timeline">
-                {#each [...history[job.job_id]].reverse() as event}<li>
-                    {event.state.replaceAll("_", " ")} · {new Date(
-                      event.created_at * 1000,
-                    ).toLocaleString()}
-                  </li>{/each}
-              </ol>{/if}
-            </details>
-          </div>
-        </article>
-      {:else}<div class="empty">
-          <Activity size={28} />
-          <h2>
-            {!activityReady && !queueError
-              ? "Loading activity…"
-              : queueError
-                ? "Downloads unavailable"
-                : filter === "History"
-                  ? "No past requests yet"
-                  : filter==="Transfers" ? "Nothing downloading right now" : filter==="Active" ? "You’re all caught up" : "No downloads yet"}
-          </h2>
-          {#if active && filter !== "Active"}<button
-              class="soft"
-              onclick={() => (filter = "Active")}
-            >
-              View {active} active
-            </button>{:else if !active}<button
-              class="soft"
-              onclick={() => navigate("Browse")}
-            >
-              Browse catalog
-            </button>{/if}
-        </div>{/each}
-      </div>
-      {#if more}<button
-          class="soft"
-          onclick={() => {
-            limit += 100;
-            void refresh();
-          }}
-        >
-          Load older activity
-        </button>{/if}{/if}
+      {@render readyWall(allReady ? ready : ready.slice(0, 18))}
+      {#each past.filter(j => j.job_id === managing) as j (j.job_id)}<div class="jobs">{@render bookJob(j)}</div>{/each}
+      {#if ready.length > 18}<button class="soft" onclick={() => (allReady = !allReady)}>{allReady ? "Show fewer" : "Show all " + ready.length}</button>{/if}
+    </section>{/if}
+    {#if reels.waiting.length}<section class="lot" aria-labelledby="lot-waiting">
+      <h2 id="lot-waiting">Waiting on a season</h2>
+      {@render lot(reels.waiting.map((t): Entry => ({at: 0, key: t.key, title: t})))}
+    </section>{/if}
+    {#if empty && !loading}<div class="empty">
+        <Activity size={28} />
+        <h2>{queueError ? "Downloads unavailable" : "No downloads yet"}</h2>
+        <button class="soft" onclick={() => visit("Home")}>Find something</button>
+      </div>{/if}
+    {#if more}<button class="soft" onclick={() => { limit += 100; void refresh(); }}>Load older activity</button>{/if}
   {:else if selected === "Settings"}
     {#key seedTitle}<MovieStream {seedTitle} {seedYear}/>{/key}
     {#if focused}

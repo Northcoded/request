@@ -131,11 +131,15 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.locator('dialog').evaluate('d => Promise.all(d.getAnimations().map(a => a.finished))')
         assert p.locator('dialog').bounding_box()['width'] <= 360
         p.get_by_text('Request recording').click()
+        q.get_by_text('Manage download',exact=True).first.click()
         q.get_by_text('Cancel',exact=True).first.click()
-        q.get_by_text('Retry',exact=True).first.click()
+        q.get_by_text('Restart',exact=True).first.click()
+        fresh = q.locator('.job').filter(has=q.locator('details:not([open])')).first
+        fresh.get_by_text('Manage download',exact=True).click()
         q.get_by_text('Attempt 2',exact=False).first.wait_for()
         p.keyboard.press('Escape')
         p.locator('nav').get_by_role('button',name='Downloads').click()
+        p.get_by_text('Manage download',exact=True).first.click()
         p.get_by_text('Attempt 2',exact=False).first.wait_for()
         p.get_by_text('Timeline').first.click()
         p.get_by_text('requested ·',exact=False).first.wait_for()
@@ -154,6 +158,9 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         ctx.route("**/api/v1/sources**", lambda route: route.fulfill(json=dict(
             enabled=True, results=[dict(key="librivox:342", title="Dracula", engine="audiobook-dl"),
                                    dict(key="librivox:987", title="Another reading", engine="local")])))
+        # Downloads belongs to everything, so the audiobook menu and its search are not on it.
+        assert not p.locator("nav").is_visible()
+        p.get_by_role("button", name="Audiobook library", exact=True).click()
         p.get_by_role("button", name="Browse books", exact=True).click()
         p.get_by_role("button", name="All sources", exact=True).click()
         p.get_by_text("Open Library unavailable", exact=False).wait_for()
@@ -234,7 +241,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.route("**/api/v1/soulseek**",soul)
         p.route("**/api/v1/books/search**",lambda r:r.fulfill(json=[dict(key="/works/OL1W",title="Dracula",author_name=["Bram Stoker"])]))
         with p.expect_response("**/api/v1/providers"):
-            p.reload(wait_until="domcontentloaded")
+            p.goto("http://" + address + "/audiobooks/find", wait_until="domcontentloaded")
         p.get_by_label("Search catalog").fill("Dracula")
         p.get_by_label("Search catalog").press("Enter")
         p.get_by_role("button",name="More options").wait_for()
@@ -271,6 +278,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Download via slskd",exact=True).click()
         p.locator("h1").filter(has_text="Downloads").wait_for()
         assert calls==["GET","POST"],calls
+        p.get_by_role("button",name="Audiobook library",exact=True).click()
         p.get_by_role("button",name="Audiobook settings",exact=True).click()
         p.get_by_text("Advanced settings",exact=True).click()
         p.get_by_label("Show other sources").check()
@@ -398,9 +406,11 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.locator(".thumb img[src='/covers/frankenstein.webp']").wait_for()
         p.locator(".thumb img[src*='/cover/id/42']").wait_for()
         check_cover(".thumb img[src*='/cover/id/42']")
-        first = p.locator(".job").first
+        # Finished books stand on the wall. One tap plays, and Manage opens the rest.
+        assert p.get_by_role("link", name="Listen to Dracula").first.get_attribute("href") == "/api/v1/activity/11/open"
+        p.get_by_role("button", name="Manage Dracula").first.click()
+        first = p.locator(".readywall + .jobs .job")
         assert not first.get_by_text("Remove",exact=True).is_visible()
-        first.get_by_text("Manage download",exact=True).click()
         first.get_by_text("Timeline",exact=True).wait_for()
         assert first.get_by_text("Remove from history",exact=True).is_visible()
         library_snapshot = dict(stale=False, synced=100, progress_available=False, items=[
@@ -449,6 +459,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             route.fulfill(json=ids)
         p.route("**/api/v1/queue/history/clear", clear)
         p.locator(".refresh").click()
+        first = p.locator(".job").first
         first.get_by_text("Getting file details").wait_for()
         first.get_by_text("0 connected seeds", exact=False).wait_for()
         assert p.locator(".job").count() == 1
@@ -467,10 +478,12 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         first.get_by_text("50% ·",exact=False).wait_for()
         assert first.locator("details.manage[open]").count() == 1
         p.get_by_text("Earlier attempts (2)").click()
-        first.get_by_text("Remove from history",exact=True).click()
-        p.get_by_text("Removed from history.").wait_for()
-        p.get_by_text("Clear failed and cancelled (1)").click()
-        p.get_by_text("No past requests yet",exact=False).wait_for()
+        old = p.locator("section[aria-labelledby=lot-stopped]")
+        for text in ("Removed from history.", "Removed from history."):
+            old.get_by_text("Manage download",exact=True).first.click()
+            old.get_by_text("Remove from history",exact=True).first.click()
+            p.get_by_text(text).wait_for()
+        old.wait_for(state="hidden")
         assert [j["job_id"] for j in jobs] == [33]
         queries, actions = [], []
         def alternative(route):
@@ -489,7 +502,6 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             route.fulfill(status=204)
         p.route("**/api/v1/soulseek**",alternative)
         p.route("**/api/v1/queue/jobs/33/pause",pause)
-        p.get_by_role("button",name="All",exact=True).click()
         first.get_by_text("Search Soulseek",exact=True).click()
         drawer.get_by_text("Choose recording").wait_for()
         assert queries==["Holidays on Ice David Sedaris audiobook","Holidays on Ice David Sedaris"]
