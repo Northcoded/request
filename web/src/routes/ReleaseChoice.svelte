@@ -1,7 +1,7 @@
 <script lang="ts" module>
   export type Choice = {
     name:string; source:string; quality:string; size:number;
-    seeders:number|null; matched:string; cached:boolean; checked:boolean; via?:string;
+    seeders:number|null; matched:string; cached:boolean; checked:boolean; via?:string; wait?:boolean;
   };
 </script>
 <script lang="ts">
@@ -10,7 +10,7 @@
     {choice?:Choice;next?:Choice;notes?:string[];replaceable?:boolean;busy?:boolean;ontry:()=>void}=$props();
   let sure=$state(false);
   const gb=(n:number)=>n>0?(n/1e9).toFixed(1)+' GB':'';
-  const facts=(c:Choice)=>[called(c.quality)??c.quality,gb(c.size),c.via==='usenet'?'Usenet':c.cached?'cached':'not cached'].filter(Boolean).join(' · ');
+  const facts=(c:Choice)=>[called(c.quality)??c.quality,gb(c.size),c.via==='usenet'?'Usenet':c.wait?'':c.cached?'cached':'not cached'].filter(Boolean).join(' · ');
 </script>
 {#if choice||next||replaceable||notes.length}
   <div class="why">
@@ -22,13 +22,14 @@
           <li>Matched by {choice.matched.replace(/^[A-Z](?=[a-z])/,c=>c.toLowerCase())}</li>
           <li>{choice.via==='usenet'?'TorBox downloads it from Usenet first. Its files are checked before it reaches Jellyfin':choice.checked?choice.matched.includes('season')?'File list checked: the season’s episodes, no programs':'File list checked: one full-length video, no programs':'File list wasn’t available before it was added'}</li>
           {#if choice.seeders!=null}<li>{choice.seeders} {choice.seeders===1?'person was':'people were'} sharing it</li>{/if}
+          {#if choice.wait}<li>TorBox didn’t have it, so it downloads it first</li>{/if}
           <li class="name">{choice.name}</li>
         </ul>
       </details>
     {/if}
     {#each notes as note}<p>{note}</p>{/each}
     {#if next}
-      <p>Next best: <b>{facts(next)}</b> · {next.source}</p>
+      <p>Next best: <b>{facts(next)}</b> · {next.source}{next.wait?'. TorBox has to download it first.':''}</p>
       <button class="fnoutline" disabled={busy} onclick={ontry}>Try next best</button>
     {:else if replaceable}
       {#if sure}

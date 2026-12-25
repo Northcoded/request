@@ -24,6 +24,7 @@ Request searches Prowlarr for movies, [TV seasons](TV-SEASONS.md) and, as an ext
 4. The rest are ranked: English or unmarked language, then the [quality you chose](KEEPING.md#picture-quality), then 1080p, 2160p, 720p, then a picture every screen shows properly, a sensible size, seeders, and the smaller file.
 5. Duplicates merge by info hash. TorBox is asked which are cached, up to 100 at a time.
 6. A cached release's file list must hold exactly one plausible video of that movie. A program, shortcut, password note or archive-only release is refused before anything is added. If TorBox gives no file list, the release goes last and its files are checked before publishing.
+7. When TorBox has no usable copy, or none in the quality you picked, the best ones go to TorBox as a [download](PATIENCE.md).
 
 The page shows the quality, size and reason. If a copy fails, **Try next best** moves on. **Bad copy?** replaces one that plays badly, keeps the old one in Jellyfin until another is ready, and does not pick it again. Nothing switches by itself, except when [TorBox deletes a file](KEEPING.md#why-titles-vanish).
 

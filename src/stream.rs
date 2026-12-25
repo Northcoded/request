@@ -182,6 +182,42 @@ pub(crate) struct Known {
     pub(crate) name: Option<String>,
     pub(crate) tmdb: Option<i64>,
 }
+/// Whether someone has this movie or season on right now, paused or not. No answer counts as no.
+pub(crate) async fn on_screen(item: &str) -> bool {
+    let plain = |v: &Value| v.as_str().map(|s| s.replace('-', "").to_lowercase());
+    let Ok(sessions) = sessions().await else {
+        return false;
+    };
+    let item = item.to_lowercase();
+    sessions.as_array().into_iter().flatten().any(|s| {
+        let on = &s["NowPlayingItem"];
+        [&on["Id"], &on["SeasonId"]]
+            .into_iter()
+            .any(|id| plain(id).as_deref() == Some(&item))
+    })
+}
+async fn sessions() -> Result<Value, StatusCode> {
+    let jelly = Jellyfin::movies()?;
+    let mut response = jelly
+        .http
+        .get(jelly.base.join("Sessions").map_err(|_| BAD_UPSTREAM)?)
+        .header("Authorization", jelly.authorization.clone())
+        .query(&[("activeWithinSeconds", "900")])
+        .send()
+        .await
+        .map_err(|_| BAD_UPSTREAM)?;
+    if !response.status().is_success() {
+        return Err(BAD_UPSTREAM);
+    }
+    let mut raw = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| BAD_UPSTREAM)? {
+        if raw.len() + chunk.len() > 4_000_000 {
+            return Err(BAD_UPSTREAM);
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&raw).map_err(|_| BAD_UPSTREAM)
+}
 /// What Jellyfin says about these items. An error if any answer is missing.
 pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Known>, StatusCode> {
     let jelly = Jellyfin::movies()?;

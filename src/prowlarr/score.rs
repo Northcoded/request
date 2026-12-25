@@ -142,6 +142,11 @@ pub(crate) struct Rank {
 }
 
 impl Rank {
+    /// With what TorBox just counted, instead of what the indexer said a while ago.
+    pub(crate) fn shared_by(mut self, people: u64) -> Self {
+        self.seeders = u64::from(64 - people.leading_zeros());
+        self
+    }
     /// What a person notices: the right language, then picture quality.
     pub(crate) fn level(&self) -> (bool, bool, bool, Quality, bool) {
         (

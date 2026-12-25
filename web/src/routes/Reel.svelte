@@ -24,12 +24,15 @@
         {#if t.progress}<progress aria-label={'Progress for '+t.title} max="1" value={t.progress}></progress>{:else}<progress aria-label={'Working on '+t.title}></progress>{/if}
         <small>{t.message}</small>
       </div>
-    {:else if t.state==='waiting'}<small>{t.last?'The last episode is out '+day(t.last)+'. Request gets the whole season after that.':'Request gets the whole season once the last episode is out.'}</small>
+    {:else if t.state==='waiting'}<small>{t.kind==='movie'?(t.last?'It’s out at home '+day(t.last)+'. Request looks for it from then on.':t.looking?'Request looks every day until there’s a good copy.':'Request looks for it as soon as it’s out at home.')
+      :t.last?'The last episode is out '+day(t.last)+'. Request gets the whole season after that.':'Request gets the whole season once the last episode is out.'}</small>
     {:else if t.message}<small>{t.message}</small>{/if}
     <div class="reelacts">
       {#if t.link&&t.state==='ready'}<a class="primary" href={t.link} target="_blank" rel="noreferrer">Watch in Jellyfin ↗</a>{/if}
       {#if t.state==='stopped'}<button class="primary" disabled={!!reels.busy} onclick={()=>reels.again(t)}>{reels.busy===t.key?'Working…':t.lost?'Get it again':t.other?'Try another copy':'Try again'}</button>{/if}
       {#if page}<a class="aside" href={page}>{t.kind==='tv'?'Show page':'Movie page'}</a>{/if}
+      {#if t.state==='going'&&t.key.startsWith('ask')}<button class="aside" disabled={!!reels.busy} aria-label={'Stop getting '+t.title} onclick={()=>reels.stop(t)}>{reels.busy===t.key?'Stopping…':'Stop'}</button>{/if}
+      {#if t.state==='stopped'&&!t.home&&t.tmdb}<button class="aside" disabled={!!reels.busy} aria-label={'Keep looking for '+t.title} onclick={()=>reels.wait(t)}>Keep looking</button>{/if}
       {#if t.state==='stopped'&&t.home}<button class="aside" disabled={!!reels.busy} aria-label={'Clear out '+t.title} onclick={()=>reels.clear(t)}>Clear it out</button>
       {:else if t.state==='stopped'}<button class="aside" disabled={!!reels.busy} aria-label={'Remove '+t.title+' from the list'} onclick={()=>reels.dismiss(t)}>Remove</button>{/if}
       {#if t.state==='waiting'}<button class="aside" disabled={!!reels.busy} aria-label={'Stop waiting for '+t.title} onclick={()=>reels.stopWaiting(t)}>Stop waiting</button>{/if}

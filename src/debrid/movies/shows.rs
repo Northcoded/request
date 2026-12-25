@@ -20,6 +20,8 @@ pub(crate) struct Show {
     pub(super) quality: Option<String>,
     #[serde(default)]
     pub(super) switch: bool,
+    #[serde(skip)]
+    pub(super) instant: bool,
 }
 
 fn missing_note(missing: &[u32]) -> Option<String> {
@@ -124,6 +126,8 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
         key: format!("tv:{}:{}", show.tmdb, show.season),
         year: 0,
         want: chosen,
+        only: chosen.filter(|_| show.switch),
+        patient: downloads() && !show.instant,
     };
     let lock = turn().await?;
     let shown: Option<Shown> = sqlx::query_as(
@@ -160,6 +164,7 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
         next: show.next,
         want,
         only: want.filter(|_| show.switch),
+        patient: downloads() && !show.instant,
         goal: Goal::Season(wanted.clone()),
     };
     if shown.is_none()
@@ -200,6 +205,9 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
     };
     notes.extend(missing_note(&missing));
     if let Some(shown) = shown {
+        if on_screen(db, "season", shown).await {
+            return Ok(after_the_show(&shelf, &notes).await);
+        }
         seasons::remove(db, shown.id).await.map_err(changed)?;
     }
     let published = seasons::create(

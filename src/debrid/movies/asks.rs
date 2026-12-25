@@ -59,9 +59,32 @@ pub(super) async fn forget(db: &SqlitePool, key: &str) {
         .await;
 }
 
+/// "About 12 minutes left."
+fn left(seconds: i64) -> String {
+    let some =
+        |n: i64, unit: &str| format!("About {n} {unit}{} left.", if n == 1 { "" } else { "s" });
+    match seconds {
+        ..=90 => "Almost there.".into(),
+        91..=5400 => some((seconds + 30) / 60, "minute"),
+        _ => some((seconds + 1800) / 3600, "hour"),
+    }
+}
 /// How far along it is, in words and as a share of the whole.
-fn standing(v: &Value) -> (String, Option<f64>) {
+pub(super) fn standing(v: &Value) -> (String, Option<f64>) {
     let progress = v["progress"].as_f64().filter(|p| *p > 0. && *p <= 1.);
+    match v["phase"].as_str() {
+        Some("watching") => {
+            let why =
+                "The new copy is ready. It takes over as soon as nobody is watching the old one.";
+            return (why.into(), None);
+        }
+        Some("line") => {
+            let why =
+                "TorBox is busy with your other downloads. This one starts when there's room.";
+            return (why.into(), None);
+        }
+        _ => (),
+    }
     if v["state"] == "scanning" {
         return match (v["listed"].as_f64(), v["total"].as_f64()) {
             (Some(n), Some(of)) if n > 0. && of > 0. => (
@@ -71,12 +94,26 @@ fn standing(v: &Value) -> (String, Option<f64>) {
             _ => ("Jellyfin is adding it to the library.".into(), None),
         };
     }
-    let from = if v["choice"]["via"] == "usenet" {
-        "TorBox is downloading it from Usenet."
-    } else {
-        "TorBox is getting it ready."
+    if v["choice"]["via"] == "usenet" {
+        return ("TorBox is downloading it from Usenet.".into(), progress);
+    }
+    if v["choice"]["wait"] != true {
+        return ("TorBox is getting it ready.".into(), progress);
+    }
+    let words = match v["phase"].as_str() {
+        Some("metadata") => {
+            "TorBox doesn't have it yet. It's looking for people who share it.".into()
+        }
+        Some("queued") => "TorBox doesn't have it yet. It's next in line there.".into(),
+        Some("stalled") => "TorBox is downloading it, but nobody shares the rest right now.".into(),
+        Some("checking") => "TorBox is checking what it downloaded.".into(),
+        _ if progress == Some(1.) => "TorBox has all of it and is putting it away.".into(),
+        _ => match v["eta"].as_i64() {
+            Some(eta) => format!("TorBox is downloading it. {}", left(eta)),
+            None => "TorBox doesn't have it yet, so it's downloading it first.".into(),
+        },
     };
-    (from.into(), progress)
+    (words, progress)
 }
 fn reason(refusal: &Refusal) -> String {
     refusal.message.clone().unwrap_or_else(|| {
@@ -206,6 +243,28 @@ pub(crate) async fn again(
     Ok(StatusCode::ACCEPTED)
 }
 
+/// Someone changed their mind. What TorBox was getting is dropped, and a copy in Jellyfin stays.
+pub(crate) async fn stop_it(
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, StatusCode> {
+    if !enabled() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let (subject, kind): (String, String) =
+        sqlx::query_as("SELECT subject,kind FROM asks WHERE id=?")
+            .bind(id)
+            .fetch_optional(&db)
+            .await
+            .map_err(|_| DB)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+    // Nothing may publish it in the meantime.
+    let _lock = turn().await?;
+    call_off(&db, &subject, if kind == "tv" { "tv" } else { "movie" }).await?;
+    forget(&db, &subject).await;
+    Ok(Json(json!({"message":"Stopped."})))
+}
+
 /// Takes a stopped request off the page. One that is still running stays.
 pub(crate) async fn dismiss(
     State(db): State<SqlitePool>,
@@ -239,6 +298,19 @@ mod tests {
         let v = json!({"state":"waiting","progress":0.4,"choice":{"via":"usenet"}});
         assert_eq!(standing(&v).1, Some(0.4));
         assert_eq!(standing(&json!({"state":"waiting"})).1, None);
+        let v = json!({"state":"waiting","progress":0.5,"eta":700,"phase":"cloud","choice":{"via":"torrent","wait":true}});
+        let (words, share) = standing(&v);
+        assert_eq!(words, "TorBox is downloading it. About 12 minutes left.");
+        assert_eq!(share, Some(0.5));
+        let v = json!({"state":"waiting","progress":0,"phase":"metadata","choice":{"wait":true}});
+        assert!(standing(&v).0.contains("looking for people"));
+        assert!(
+            standing(&json!({"phase":"watching"}))
+                .0
+                .contains("nobody is watching")
+        );
+        assert_eq!(left(60), "Almost there.");
+        assert_eq!(left(3 * 3600), "About 3 hours left.");
         assert!(reason(&StatusCode::NOT_FOUND.into()).starts_with("No good copy"));
         assert_eq!(reason(&refuse(StatusCode::CONFLICT, "Why")), "Why");
     }

@@ -527,7 +527,8 @@
   }
   const kinds = $derived.by(() => {
     const all = [...entries.going, ...entries.ready, ...entries.stopped], count = (n: number, one: string) => n ? n + " " + one + (n === 1 ? "" : "s") : "";
-    return [count(all.filter(e => e.title?.kind === "movie").length, "movie"), count(all.filter(e => e.title?.kind === "tv").length + reels.waiting.length, "season"), count(all.filter(e => e.job).length, "audiobook")];
+    const waiting = (kind: string) => reels.waiting.filter(t => t.kind === kind).length;
+    return [count(all.filter(e => e.title?.kind === "movie").length + waiting("movie"), "movie"), count(all.filter(e => e.title?.kind === "tv").length + waiting("tv"), "season"), count(all.filter(e => e.job).length, "audiobook")];
   });
   // A lost title still has its place in Jellyfin, so clearing that one out is a choice of its own.
   const clearable = $derived(Math.min(1000, unsuccessful.length) + reels.stopped.filter(t => !t.home).length);
@@ -3010,7 +3011,7 @@
       {#if ready.length > 18}<button class="soft" onclick={() => (allReady = !allReady)}>{allReady ? "Show fewer" : "Show all " + ready.length}</button>{/if}
     </section>{/if}
     {#if reels.waiting.length}<section class="lot" aria-labelledby="lot-waiting">
-      <h2 id="lot-waiting">Waiting on a season</h2>
+      <h2 id="lot-waiting">Waiting for</h2>
       {@render lot(reels.waiting.map((t): Entry => ({at: 0, key: t.key, title: t})))}
     </section>{/if}
     {#if empty && !loading}<div class="empty">

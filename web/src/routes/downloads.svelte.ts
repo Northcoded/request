@@ -8,6 +8,8 @@ export type Title = {
   link?: string; message: string; progress?: number; other?: boolean; last?: string; at: number;
   /** TorBox holds on to it for good. */
   kept?: boolean;
+  /** A movie Request already looks for, rather than one that isn't out yet. */
+  looking?: boolean;
   /** Its place in Jellyfin, when it has one: what Keep, Get it again and Clear it out work on. */
   home?: string;
   /** TorBox no longer has the file behind it. */
@@ -15,9 +17,9 @@ export type Title = {
 };
 type Ask = { id: number; subject?: string; kind: 'movie' | 'tv'; title: string; poster: string | null; year: number | null; season: number | null;
   tmdb: string | null; quality?: string | null; state: string; message: string; progress: number | null; other: boolean; at: number };
-type Kept = { id: number; subject?: string; kind: 'movie' | 'season' | 'finale'; title: string; year?: number; season?: number; tmdb?: string | null;
+type Kept = { id: number; subject?: string; kind: 'movie' | 'season' | 'finale' | 'premiere'; title: string; year?: number; season?: number; tmdb?: string | null;
   quality?: string | null; kept?: boolean; lost?: { why: string | null } | null;
-  state: string; link: string | null; art?: string | null; poster?: string | null; last?: string | null; at?: number };
+  state: string; link: string | null; art?: string | null; poster?: string | null; last?: string | null; looking?: boolean; at?: number };
 
 /** What Request is doing about movies and shows. Reads its own notes only, so asking often costs nothing. */
 export class Reels {
@@ -40,11 +42,11 @@ export class Reels {
     const listed = new Set(this.#asks.map(a => a.subject));
     const kept = this.#kept.flatMap((k): Title[] => {
       const base = {
-        key: k.kind + k.id, id: k.id, kind: k.kind === 'movie' ? 'movie' as const : 'tv' as const, title: k.title, year: k.year, season: k.season,
+        key: k.kind + k.id, id: k.id, kind: k.kind === 'movie' || k.kind === 'premiere' ? 'movie' as const : 'tv' as const, title: k.title, year: k.year, season: k.season,
         tmdb: k.tmdb ?? undefined, poster: k.art ?? k.poster ?? undefined, link: k.link ?? undefined, quality: k.quality ?? undefined,
-        kept: !!k.kept, lost: !!k.lost, last: k.last ?? undefined, at: k.at ?? 0, message: '',
+        kept: !!k.kept, lost: !!k.lost, last: k.last ?? undefined, looking: k.looking, at: k.at ?? 0, message: '',
       };
-      if (k.kind === 'finale') return [{ ...base, state: 'waiting' }];
+      if (k.kind === 'finale' || k.kind === 'premiere') return [{ ...base, state: 'waiting' }];
       const home = k.kind + '/' + k.id;
       if (k.state === 'available' && !k.lost) return [{ ...base, home, state: 'ready' }];
       // The request for it says more.
@@ -88,12 +90,13 @@ export class Reels {
     this.loaded = true;
   }
   /** Says what the server said, or the given words when it said nothing. */
-  async #post(t: Title, path: string, good = '') {
+  async #post(t: Title, path: string, good = '', body?: object) {
     if (this.busy) return;
     this.busy = t.key;
     this.said = '';
     try {
-      const r = await appFetch('/api/v1/' + path, { method: 'POST', headers: { ...deviceHeader() }, signal: AbortSignal.timeout(60000) });
+      const r = await appFetch('/api/v1/' + path, { method: 'POST', headers: { ...deviceHeader(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(60000) });
       const said = (await r.json().catch(() => null))?.message;
       this.said = r.ok ? (said ? t.title + ': ' + said : good)
         : said ?? (r.status === 423 ? 'Another title is being checked. Try again shortly.' : 'That didn’t work. Try again shortly.');
@@ -103,8 +106,13 @@ export class Reels {
   }
   /** Once more: a request that stopped, or a title TorBox let go of. */
   again = (t: Title) => this.#post(t, t.key.startsWith('ask') ? 'asks/' + t.id + '/again' : 'watching/' + t.home + '/again');
+  /** Changed your mind: TorBox drops it, and a copy in Jellyfin stays. */
+  stop = (t: Title) => this.#post(t, 'asks/' + t.id + '/stop', 'Okay, Request stopped getting ' + t.title + '.');
+  /** Nothing was there today. Request looks again by itself. */
+  wait = (t: Title) => this.#post(t, t.kind === 'tv' ? 'shows/finale' : 'movies/wait', '', {
+    tmdb: Number(t.tmdb), ...(t.kind === 'tv' ? { season: t.season } : { title: t.title, year: t.year }), ...(t.quality ? { quality: t.quality } : {}) });
   dismiss = (t: Title) => this.#post(t, 'asks/' + t.id + '/dismiss', t.title + ' is off the list.');
   clear = (t: Title) => this.#post(t, 'watching/' + t.home + '/done');
   hold = (t: Title) => this.#post(t, 'watching/' + t.home + (t.kept ? '/let-go' : '/keep'));
-  stopWaiting = (t: Title) => this.#post(t, 'watching/finale/' + t.id + '/done', 'Okay, Request won’t wait for ' + t.title + '.');
+  stopWaiting = (t: Title) => this.#post(t, 'watching/' + (t.kind === 'tv' ? 'finale/' : 'premiere/') + t.id + '/done', 'Okay, Request won’t wait for ' + t.title + '.');
 }

@@ -158,7 +158,7 @@ pub(super) async fn revive(db: &SqlitePool, transfer: i64) -> Back {
     if let Some(id) = remote.filter(|_| rights.as_deref() != Some(CLOUD)) {
         let _ = client.remove(kind, id).await;
     }
-    let id = match client.submit(&hash, true).await {
+    let id = match client.submit(&hash, &[], true).await {
         Ok(id) => id,
         Err(StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY) => return Back::Gone,
         Err(_) => return Back::Unsure,
@@ -596,7 +596,7 @@ async fn act(db: &SqlitePool) {
         return;
     }
     begin(db, &title).await;
-    let answer = search(db, &title).await;
+    let answer = search(db, &title, wanted > 0).await;
     match &answer {
         // Not a good moment. The title stays on the list, and the next try is in a while.
         Err(refusal) if follow::passing(refusal) => return asks::forget(db, &title.subject).await,
@@ -692,16 +692,19 @@ async fn begin(db: &SqlitePool, title: &Title) {
         .execute(db)
         .await;
 }
-async fn search(db: &SqlitePool, title: &Title) -> Result<Json<Value>, Refusal> {
+/// `wanted`: someone waits for it, so TorBox may download a copy it doesn't have yet.
+async fn search(db: &SqlitePool, title: &Title, wanted: bool) -> Result<Json<Value>, Refusal> {
     let mut body = title.body();
     body["next"] = json!(true);
     let state = State(db.clone());
     let bad = |_| Refusal::from(StatusCode::BAD_REQUEST);
     if title.kind == "movie" {
-        let movie = serde_json::from_value(body).map_err(bad)?;
+        let mut movie: Movie = serde_json::from_value(body).map_err(bad)?;
+        movie.instant = !wanted;
         super::request(state, Json(movie)).await
     } else {
-        let show = serde_json::from_value(body).map_err(bad)?;
+        let mut show: shows::Show = serde_json::from_value(body).map_err(bad)?;
+        show.instant = !wanted;
         shows::request(state, Json(show)).await
     }
 }

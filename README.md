@@ -34,6 +34,8 @@ Off by default. Request finds a cached copy, adds it to TorBox and publishes it 
 
 [Keeping titles](docs/KEEPING.md) covers choosing 4K, 1080p or 720p, holding on to a title for good, and what happens when TorBox deletes a file nobody has played for a month.
 
+[Patience](docs/PATIENCE.md) covers copies TorBox has to download first, movies that aren't out yet, and never cutting off someone who is watching.
+
 ## Notifications
 
 [Notifications](docs/NOTIFICATIONS.md) tell a phone the moment a movie or season is ready, even with Request closed.

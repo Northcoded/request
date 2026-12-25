@@ -255,7 +255,7 @@ with tempfile.TemporaryDirectory() as tmp:
     base = "http://" + address
     host = "http://127.0.0.1:%d" % services.server_port
     env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
-    env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=str(data), REQUEST_ENABLE_LAN_QUEUE="true",
+    env.update(REQUEST_TORBOX_DOWNLOADS="false", REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=str(data), REQUEST_ENABLE_LAN_QUEUE="true",
                REQUEST_TORBOX_API_URL=host + "/", REQUEST_TORBOX_API_KEY="torbox-key",
                REQUEST_STREAM_MOVIES_DIR=str(root), REQUEST_JELLYFIN_MOVIES_PATH=str(root),
                REQUEST_STREAM_BASE_URL=base, REQUEST_JELLYFIN_URL=host, REQUEST_JELLYFIN_API_KEY="jelly",
@@ -295,7 +295,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(copies) == 1 and copies[0].name.startswith("request-schema18-") and copies[0].stat().st_mode & 0o77 == 0
         old, new = sqlite3.connect(copies[0]), sqlite3.connect(data / "request.db")
         assert old.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "18"
-        assert new.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "26"
+        assert new.execute("SELECT value FROM app_metadata WHERE key='schema_generation'").fetchone()[0] == "27"
         assert all(c.execute("SELECT count(*) FROM debrid_transfers WHERE title='Kept'").fetchone()[0] == 1 for c in (old, new))
         # A request that was under way before Downloads learned about them keeps its place.
         steps = sorted(Path("migrations").glob("*.sql"))
