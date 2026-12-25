@@ -85,10 +85,30 @@ async fn books() -> Value {
     row("Book details", if ok { "ok" } else { "bad" }, message)
 }
 
+async fn prowlarr() -> Value {
+    let (state, message) = crate::prowlarr::api::check().await;
+    row("Prowlarr", state, message)
+}
+/// What nothing works without. Alerts look at these.
+pub(crate) async fn vital() -> Vec<Value> {
+    let (torbox, jellyfin, prowlarr, tmdb) =
+        tokio::join!(torbox(), crate::stream::checks(), prowlarr(), tmdb());
+    let mut rows = vec![torbox];
+    let jellyfin = jellyfin
+        .into_iter()
+        .map(|(name, state, message)| row(name, state, message));
+    // Its folders can't be judged while Jellyfin itself is silent.
+    let silent = jellyfin.clone().next().is_some_and(|r| r["state"] == "bad");
+    rows.extend(jellyfin.take(if silent { 1 } else { usize::MAX }));
+    rows.extend([prowlarr, tmdb]);
+    rows
+}
+
 pub(crate) async fn all() -> Json<Vec<Value>> {
-    let (torbox, jellyfin, tmdb, omdb, awards, reviews, books) = tokio::join!(
+    let (torbox, jellyfin, prowlarr, tmdb, omdb, awards, reviews, books) = tokio::join!(
         torbox(),
         crate::stream::checks(),
+        prowlarr(),
         tmdb(),
         omdb(),
         awards(),
@@ -101,6 +121,6 @@ pub(crate) async fn all() -> Json<Vec<Value>> {
             .into_iter()
             .map(|(name, state, message)| row(name, state, message)),
     );
-    rows.extend([tmdb, omdb, awards, reviews, books]);
+    rows.extend([prowlarr, tmdb, omdb, awards, reviews, books]);
     Json(rows)
 }

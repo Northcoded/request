@@ -1,4 +1,5 @@
 mod acquisition;
+mod alarm;
 mod audiobookbay;
 mod auth;
 mod backup;
@@ -20,6 +21,7 @@ mod push;
 mod reviews;
 mod stream;
 mod titles;
+mod watchlist;
 use std::future::IntoFuture;
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
@@ -83,6 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
     tokio::spawn(debrid::movies::follow::run(db.clone()));
     tokio::spawn(debrid::movies::lost::run(db.clone()));
+    tokio::spawn(alarm::run(db.clone()));
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
     let collection = pipeline::collection::Cache::default();
@@ -178,6 +181,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/push/test", axum::routing::post(push::test))
         .route("/api/v1/checks", get(checks::all))
         .route(
+            "/api/v1/my-list",
+            get(watchlist::list).post(watchlist::change),
+        )
+        .route(
             "/api/v1/shows/finale",
             axum::routing::post(debrid::movies::finale::add),
         )
@@ -210,6 +217,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/quality",
             get(debrid::movies::quality::get).post(debrid::movies::quality::set),
+        )
+        .route(
+            "/api/v1/watching/{kind}/{id}/next",
+            axum::routing::post(debrid::movies::done::next),
         )
         .route(
             "/api/v1/watching/{kind}/{id}/done",

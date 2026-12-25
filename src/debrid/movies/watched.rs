@@ -117,7 +117,15 @@ pub(super) async fn check(db: &SqlitePool) {
         .iter()
         .filter(|t| ready.iter().any(|(k, id)| (k.as_str(), *id) == t.id))
         .collect();
-    if let Some(message) = message(&ready).await {
+    // A finished season may have another one after it.
+    let next = match ready.as_slice() {
+        [one] => match super::Title::one(db, one.id.0, one.id.1).await {
+            Ok(title) => done::following(db, &title).await.map(|n| n.season),
+            Err(_) => None,
+        },
+        _ => None,
+    };
+    if let Some(message) = message(&ready, next).await {
         push::post(db, To::Everyone, message);
     }
 }
@@ -194,7 +202,7 @@ async fn note(
     }
     Ok(())
 }
-async fn message(ready: &[&Title]) -> Option<Value> {
+async fn message(ready: &[&Title], next: Option<u32>) -> Option<Value> {
     let url = "/?open=finished";
     match ready {
         [] => None,
@@ -207,7 +215,10 @@ async fn message(ready: &[&Title]) -> Option<Value> {
                 None => (one.name.clone(), Value::Null),
             };
             Some(json!({"title":format!("Finished with {name}?"),
-                "body":"Tap to clear it out, or keep it.",
+                "body":match next {
+                    Some(n) => format!("Tap to go on to season {n}, clear it out or keep it."),
+                    None => "Tap to clear it out, or keep it.".into(),
+                },
                 "tag":format!("watched:{}:{}", one.id.0, one.id.1),"url":url,
                 "icon":card["poster"],"image":card["backdrop"]}))
         }

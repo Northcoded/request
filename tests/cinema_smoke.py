@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.goto(base, wait_until="domcontentloaded")
         link.wait_for()
         click("My list")
-        ui.get_by_text("Saved on this device").wait_for()
+        ui.get_by_text("The same on every phone in the house.").wait_for()
         assert ui.locator("h1").text_content().strip()=="Friday special"
         page.set_viewport_size(dict(width=375,height=800))
         click("Audiobooks")

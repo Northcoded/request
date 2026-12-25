@@ -2,14 +2,16 @@
   // Titles someone has finished in Jellyfin. One tap clears each one out, another keeps it.
   import { Check, Trash2 } from 'lucide-svelte';
   import { appFetch } from './session';
-  type Title = {kind:string;id:number;title:string;year?:number;season?:number;art?:string|null;link:string|null};
+  import { deviceHeader } from './push';
+  type Title = {kind:string;id:number;title:string;year?:number;season?:number;art?:string|null;link:string|null;next?:{season:number;finished:boolean}};
   let {titles,cleared}:{titles:Title[];cleared:(t:Title,removed:boolean,kept:boolean)=>void}=$props();
   let busy=$state(''), message=$state('');
   const key=(t:Title)=>t.kind+t.id;
-  async function answer(t:Title,remove:boolean):Promise<boolean>{
+  /** `onward`: clear it out and get the season after it. */
+  async function answer(t:Title,remove:boolean,onward=false):Promise<boolean>{
     busy=key(t);message='';
     try{
-      const r=await appFetch('/api/v1/watching/'+t.kind+'/'+t.id+(remove?'/done':'/keep'),{method:'POST',signal:AbortSignal.timeout(60000)});
+      const r=await appFetch('/api/v1/watching/'+t.kind+'/'+t.id+(onward?'/next':remove?'/done':'/keep'),{method:'POST',headers:{...deviceHeader()},signal:AbortSignal.timeout(60000)});
       const answered=await r.json().catch(()=>null), said=answered?.message;
       if(r.ok)cleared(t,remove,!!answered?.kept);
       message=r.ok?t.title+': '+(said||(remove?'Removed.':'Kept.'))
@@ -31,7 +33,8 @@
             <span class="pic">{#if t.art}<img src={t.art} alt="" loading="lazy" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}</span>
             <span class="words"><strong>{t.title}</strong><small>{t.season!=null?'Season '+t.season:t.year} · Watched</small>
               <span class="pair">
-                <button class="fnaction" disabled={!!busy} aria-label={'Clear out '+t.title} onclick={()=>answer(t,true)}>{busy===key(t)?'Working…':'Clear it out'}</button>
+                {#if t.next}<button class="fnaction next" disabled={!!busy} aria-label={(t.next.finished?'Get season ':'Wait for season ')+t.next.season+' of '+t.title} onclick={()=>answer(t,true,true)}>{busy===key(t)?'Working…':(t.next.finished?'Get season ':'Wait for season ')+t.next.season}</button>{/if}
+                <button class={t.next?'fnoutline':'fnaction'} disabled={!!busy} aria-label={'Clear out '+t.title} onclick={()=>answer(t,true)}>{busy===key(t)&&!t.next?'Working…':'Clear it out'}</button>
                 <button class="fnoutline" disabled={!!busy} aria-label={'Keep '+t.title} onclick={()=>answer(t,false)}>Keep</button>
               </span></span>
           </li>
@@ -52,7 +55,9 @@
   .words{min-width:0;display:grid;gap:2px}
   .words strong{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .words small{all:unset;font-size:13px;opacity:.7}
-  .pair{display:flex;gap:8px;margin-top:9px}
+  .pair{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+  .finished .pair .next{flex:1 0 100%}
+  .finished .pair .next~.fnoutline{flex:1 1 auto}
   .finished .pair button{padding:9px 16px;font-size:14px;min-height:40px}
   .finished p{display:flex;align-items:center;gap:8px;font-size:15px;margin:8px 0;min-height:1.5em}
 </style>
