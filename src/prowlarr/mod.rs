@@ -135,6 +135,8 @@ pub(crate) struct Release {
     /// Matched through an ID search rather than its title alone.
     pub(crate) by_id: bool,
     pub(crate) private: bool,
+    /// Where TorBox can ask who shares it. Always empty for a private tracker.
+    pub(crate) trackers: Vec<String>,
     links: Vec<Download>,
 }
 impl Release {
@@ -651,6 +653,14 @@ impl Prowlarr {
             hash,
             by_id,
             private: indexer.private,
+            trackers: if indexer.private {
+                vec![]
+            } else {
+                urls.iter()
+                    .map(|u| torrent::trackers(u))
+                    .find(|t| !t.is_empty())
+                    .unwrap_or_default()
+            },
             // The guid is usually an outside web page, so it never becomes a download.
             links: urls[..2]
                 .iter()
@@ -719,14 +729,13 @@ impl Prowlarr {
                 .await
                 .ok()?;
             let found = if reply.status.is_redirection() {
-                reply
-                    .location
-                    .as_deref()
-                    .and_then(torrent::magnet)
-                    .map(|hash| torrent::Torrent {
-                        hash,
+                reply.location.as_deref().and_then(|link| {
+                    Some(torrent::Torrent {
+                        hash: torrent::magnet(link)?,
                         files: vec![],
+                        trackers: torrent::trackers(link),
                     })
+                })
             } else if reply.status.is_success() {
                 torrent::parse(&reply.body)
             } else {

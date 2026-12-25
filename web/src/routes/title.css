@@ -43,6 +43,9 @@
 .fn .fnaction:disabled{background:none;color:var(--ink);opacity:1;cursor:progress}
 .fn .fnaction:disabled:before{content:"";position:absolute;inset:0;z-index:-1;background:var(--hot);opacity:.45;transform-origin:0 0;animation:fetching 1.7s cubic-bezier(.4,0,.2,1) infinite}
 @keyframes fetching{0%{transform:scaleX(0)}60%{transform:none;opacity:.45}100%{opacity:0}}
+/* A real download fills the button as far as it got. */
+.fn .fnaction.filling{min-width:min(210px,56vw)}
+.fn .fnaction.filling:disabled:before{animation:none;transform:scaleX(var(--done,0));opacity:.45;transition:transform .8s ease-out}
 .fn .fnwork{display:none}
 
 @media(max-height:760px){.fn.lit .fnletters{width:min(100%,var(--k)*sqrt(var(--r)),23svh*var(--r))}}

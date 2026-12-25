@@ -116,6 +116,8 @@ class Fake(BaseHTTPRequestHandler):
         if path == "/Library/VirtualFolders":
             return self.reply([dict(Name="Films", CollectionType="movies", Locations=["/media/movies"]),
                                dict(Name="TV", CollectionType="tvshows", Locations=["/media/old"] + (["/media/shows"] if added else []))])
+        if path == "/Sessions":
+            return self.reply([])
         if path == "/Items" and q.get("IncludeItemTypes") == "Movie,Series":
             rows = [dict(Id="d" * 32, Type="Series", Name="Other Show", ProviderIds=dict(Tmdb="88"))]
             if "SearchTerm" in q:

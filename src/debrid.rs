@@ -102,6 +102,23 @@ impl Kind {
         }
     }
 }
+/// Every download slot of the plan is taken. TorBox may still take it later.
+const CROWDED: StatusCode = StatusCode::INSUFFICIENT_STORAGE;
+/// Whether that is what TorBox's answer means. It can also line the download up by itself.
+fn crowded(status: StatusCode, answer: &Value) -> bool {
+    let said = |code: &str| answer["error"] == code;
+    (status == StatusCode::TOO_MANY_REQUESTS && said("ACTIVE_LIMIT"))
+        || (status == StatusCode::BAD_REQUEST
+            && said("DIFF_ISSUE")
+            && answer["detail"]
+                .as_str()
+                .is_some_and(|d| d.to_lowercase().contains("queued")))
+        || (status.is_success()
+            && answer["data"]["queued_id"].is_i64()
+            && !answer["data"]["torrent_id"].is_i64())
+}
+
+#[derive(Clone)]
 pub(crate) struct TorBox {
     http: Client,
     base: Url,
@@ -131,10 +148,14 @@ impl TorBox {
     async fn decode(response: reqwest::Response) -> Result<Value, StatusCode> {
         Self::decode_up_to(response, 1_000_000).await
     }
-    async fn decode_up_to(
+    async fn decode_up_to(response: reqwest::Response, max: usize) -> Result<Value, StatusCode> {
+        let (status, bytes) = Self::read(response, max).await?;
+        Self::judge(status, &bytes)
+    }
+    async fn read(
         mut response: reqwest::Response,
         max: usize,
-    ) -> Result<Value, StatusCode> {
+    ) -> Result<(StatusCode, Vec<u8>), StatusCode> {
         let status = response.status();
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| UPSTREAM)? {
@@ -143,6 +164,9 @@ impl TorBox {
             }
             bytes.extend_from_slice(&chunk);
         }
+        Ok((status, bytes))
+    }
+    fn judge(status: StatusCode, bytes: &[u8]) -> Result<Value, StatusCode> {
         // Never reflect provider detail: error text can echo user-controlled URLs.
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
@@ -162,15 +186,26 @@ impl TorBox {
         if !status.is_success() {
             return Err(UPSTREAM);
         }
-        let value: Value = serde_json::from_slice(&bytes).map_err(|_| UPSTREAM)?;
+        let value: Value = serde_json::from_slice(bytes).map_err(|_| UPSTREAM)?;
         if value["success"] != true {
             return Err(UPSTREAM);
         }
         Ok(value["data"].clone())
     }
-    async fn submit(&self, hash: &str, cached_only: bool) -> Result<i64, StatusCode> {
+    /// The trackers only help TorBox find people who share it. A cached copy needs none.
+    async fn submit(
+        &self,
+        hash: &str,
+        trackers: &[&str],
+        cached_only: bool,
+    ) -> Result<i64, StatusCode> {
+        let magnet = Url::parse_with_params(
+            &format!("magnet:?xt=urn:btih:{hash}"),
+            trackers.iter().map(|t| ("tr", *t)),
+        )
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
         let form = reqwest::multipart::Form::new()
-            .text("magnet", format!("magnet:?xt=urn:btih:{hash}"))
+            .text("magnet", magnet.as_str().trim_end_matches('&').to_owned())
             .text("seed", "3")
             .text("add_only_if_cached", cached_only.to_string())
             .text("details", "true");
@@ -182,9 +217,13 @@ impl TorBox {
             .send()
             .await
             .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
+        let (status, bytes) = Self::read(response, 1_000_000).await?;
+        if crowded(status, &serde_json::from_slice(&bytes).unwrap_or_default()) {
+            return Err(CROWDED);
+        }
         // A clear refusal, such as "not cached", means nothing was added.
-        let refused = matches!(response.status().as_u16(), 400 | 409 | 422);
-        let data = Self::decode(response).await.map_err(|e| {
+        let refused = matches!(status.as_u16(), 400 | 409 | 422);
+        let data = Self::judge(status, &bytes).map_err(|e| {
             if refused {
                 StatusCode::UNPROCESSABLE_ENTITY
             } else {
@@ -285,7 +324,7 @@ fn held(item: &Value) -> Held {
     let state = item["download_state"].as_str().unwrap_or("").to_lowercase();
     if item["download_present"] == true && files {
         Held::Here
-    } else if state.starts_with("failed") {
+    } else if state.starts_with("failed") || state.starts_with("error") {
         Held::Failed
     } else if state.contains("expired") || state.contains("missing") {
         Held::Gone
@@ -350,7 +389,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
 }
 /// Submits an already claimed row once and records what happened.
 async fn send(db: &SqlitePool, client: &TorBox, id: i64, hash: &str) -> Result<(), StatusCode> {
-    settle(db, id, client.submit(hash, true).await).await
+    settle(db, id, client.submit(hash, &[], true).await).await
 }
 async fn settle(
     db: &SqlitePool,
@@ -452,11 +491,32 @@ pub(crate) async fn inspect(
         Held::Coming if row["state"] == "ready" => return Err(StatusCode::NOT_FOUND),
         _ => "transferring",
     };
-    sqlx::query("UPDATE debrid_transfers SET state=?,updated_at=unixepoch() WHERE id=? AND state!='deleted'")
-        .bind(state).bind(id).execute(&db).await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let progress = item["progress"]
+        .as_f64()
+        .filter(|p| (0.0..=1.0).contains(p));
+    // How long it has stood still. Standing in line at TorBox doesn't count.
+    let phase = audio::phase(&item);
+    let still: Option<i64> = sqlx::query_scalar(
+        "UPDATE debrid_transfers SET state=?1,updated_at=unixepoch(),
+         moved_at=CASE WHEN moved_at IS NULL OR ?2 OR ?3>coalesce(progress,0) THEN unixepoch() ELSE moved_at END,
+         progress=max(coalesce(progress,0),coalesce(?3,0))
+         WHERE id=?4 AND state!='deleted' RETURNING unixepoch()-moved_at",
+    )
+    .bind(state)
+    .bind(phase == "queued")
+    .bind(progress)
+    .bind(id)
+    .fetch_optional(&db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let eta = item["eta"]
+        .as_f64()
+        .filter(|n| (1.0..86_400.0).contains(n))
+        .filter(|_| item["download_speed"].as_f64().unwrap_or(0.) > 0.)
+        .map(|n| n as i64);
     Ok(Json(json!({"transfer":transfer(&db,id).await?,
-        "provider_state":item["download_state"],"progress":item["progress"],"files":files})))
+        "provider_state":item["download_state"],"progress":item["progress"],"files":files,
+        "phase":phase,"still":still.unwrap_or(0),"eta":eta})))
 }
 /// Streams the file to a signed-in person. TorBox's own link would reveal the account key.
 pub(crate) async fn resolve(
@@ -583,6 +643,22 @@ mod tests {
             held(&json!({"download_present":true,"files":file})),
             Held::Here
         );
+    }
+    #[test]
+    fn tells_a_full_queue_from_a_refusal() {
+        let limit = json!({"success":false,"error":"ACTIVE_LIMIT"});
+        assert!(crowded(StatusCode::TOO_MANY_REQUESTS, &limit));
+        let rate = json!({"success":false,"error":"RATE_LIMIT_EXCEEDED"});
+        assert!(!crowded(StatusCode::TOO_MANY_REQUESTS, &rate));
+        let line = json!({"success":true,"data":{"queued_id":4,"hash":"x"}});
+        assert!(crowded(StatusCode::OK, &line));
+        assert!(!crowded(
+            StatusCode::OK,
+            &json!({"success":true,"data":{"torrent_id":4}})
+        ));
+        let twice =
+            json!({"success":false,"error":"DIFF_ISSUE","detail":"Download already queued."});
+        assert!(crowded(StatusCode::BAD_REQUEST, &twice));
     }
     #[test]
     fn metadata_is_bounded() {

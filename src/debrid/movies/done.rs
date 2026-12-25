@@ -8,6 +8,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
     }
     let titles = Title::all(&db).await?;
     let finales = finale::list(&db).await?;
+    let premieres = premiere::list(&db).await?;
     let offered = watched::offered(&db).await?;
     Ok(Json(
         titles
@@ -37,6 +38,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
                 row
             })
             .chain(finales)
+            .chain(premieres)
             .collect(),
     ))
 }
@@ -51,10 +53,20 @@ pub(crate) async fn finish(
     if kind == "finale" {
         return finale::cancel(&db, id).await;
     }
+    if kind == "premiere" {
+        return premiere::cancel(&db, id).await;
+    }
     // A request in progress could be publishing from the same transfer.
     let _lock = turn().await?;
     let title = Title::one(&db, &kind, id).await?;
-    halt(&db, &title).await?;
+    if on_screen(&db, &kind, title.shown()).await {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "Someone is watching it right now. Clear it out when they're done.",
+        ));
+    }
+    // A copy on its way to replace this one isn't wanted any more either.
+    call_off(&db, &title.subject, title.media()).await?;
     let removed = if kind == "movie" {
         stream::remove(State(db.clone()), Path(id))
             .await
@@ -89,29 +101,4 @@ pub(crate) async fn finish(
         }
     };
     Ok(Json(json!({"message":message})))
-}
-/// A copy on its way to replace this one isn't wanted any more either.
-async fn halt(db: &SqlitePool, title: &Title) -> Result<(), StatusCode> {
-    sqlx::query("DELETE FROM follows WHERE subject=?")
-        .bind(&title.subject)
-        .execute(db)
-        .await
-        .map_err(|_| DB)?;
-    let shelf = title.shelf(db);
-    if !shelf.moving(title.media(), Some(title.shown())).await? {
-        return Ok(());
-    }
-    if let Some(used) = shelf.first("used").await? {
-        let other = owner(db, title.media(), &used.hash).await?;
-        shelf.mark(&used.hash, "ready").await?;
-        let used: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM titles WHERE transfer=?)")
-            .bind(other)
-            .fetch_one(db)
-            .await
-            .map_err(|_| DB)?;
-        if let Some(other) = other.filter(|_| !used) {
-            let _ = crate::debrid::delete(State(db.clone()), Path(other)).await;
-        }
-    }
-    Ok(())
 }

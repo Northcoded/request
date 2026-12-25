@@ -224,6 +224,10 @@ fn shape(data: &Value, kind: &str) -> Value {
         "seasons":data["number_of_seasons"].as_u64().filter(|n|*n>0),
         "season_list":season_list(data, &today()),
         "genres":list(&data["genres"]).filter_map(|g|text(&g["name"],40)).take(3).collect::<Vec<_>>(),
+        "home":if kind=="movie" {
+            let h=home_of(data,&today());
+            json!({"on":h.on,"days":h.days,"out":h.out,"ripe":h.ripe})
+        } else {Value::Null},
         "certificate":certificate(data),
         "makers":makers,
         "cast":cast,
@@ -254,6 +258,107 @@ fn date(days: i64) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02}")
+}
+/// A calendar date as days since 1970.
+fn days(date: &str) -> Option<i64> {
+    let mut parts = date
+        .get(..10)?
+        .splitn(3, '-')
+        .map(|n| n.parse::<i64>().ok());
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    Some(era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468)
+}
+/// "February 10", with the year when it isn't this one.
+pub(crate) fn spoken(date: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let part =
+        |range: std::ops::Range<usize>| date.get(range).and_then(|n| n.parse::<usize>().ok());
+    let (Some(month), Some(day)) = (part(5..7), part(8..10)) else {
+        return date.into();
+    };
+    let Some(name) = month.checked_sub(1).and_then(|m| MONTHS.get(m)) else {
+        return date.into();
+    };
+    if date.get(..4) == today().get(..4) {
+        format!("{name} {day}")
+    } else {
+        format!("{name} {day}, {}", date.get(..4).unwrap_or_default())
+    }
+}
+/// When a movie can be watched at home.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Home {
+    /// The day, when TMDB knows it.
+    pub(crate) on: Option<String>,
+    /// Days until then. Negative once it has passed.
+    pub(crate) days: Option<i64>,
+    /// It is out at home, as far as anyone can tell.
+    pub(crate) out: bool,
+    /// Worth looking for. Earlier copies come from a cinema or are fakes.
+    pub(crate) ripe: bool,
+}
+/// TMDB lists the day of the first digital, disc or TV release in many countries. A good copy is
+/// around once the first of them has passed.
+fn home_of(data: &Value, today: &str) -> Home {
+    let on = |kinds: &'static [u64]| {
+        list(&data["release_dates"]["results"])
+            .flat_map(|r| list(&r["release_dates"]))
+            .filter(move |d| d["type"].as_u64().is_some_and(|t| kinds.contains(&t)))
+            .filter_map(|d| text(&d["release_date"], 10))
+            .filter(|d| days(d).is_some())
+    };
+    let cinema = on(&[2, 3])
+        .min()
+        .or_else(|| text(&data["release_date"], 10).filter(|d| days(d).is_some()));
+    // A day before the cinemas is a mistake or a festival.
+    let home = on(&[4, 5, 6])
+        .filter(|d| cinema.as_ref().is_none_or(|c| d >= c))
+        .min();
+    let now = days(today).unwrap_or(0);
+    let until = home.as_deref().and_then(days).map(|d| d - now);
+    let since = cinema.as_deref().and_then(days).map(|d| now - d);
+    let old = |enough: i64| match (until, since) {
+        (Some(left), _) => left <= 0,
+        (None, Some(since)) => since >= enough,
+        (None, None) => data["status"] == "Released",
+    };
+    Home {
+        out: old(120),
+        ripe: old(30),
+        on: home,
+        days: until,
+    }
+}
+/// None when TMDB can't be asked.
+pub(crate) async fn home(id: u64) -> Option<Home> {
+    let Json(v) = title(Path(("movie".into(), id))).await.ok()?;
+    let v = &v["home"];
+    Some(Home {
+        on: text(&v["on"], 10),
+        days: v["days"].as_i64(),
+        out: v["out"] == true,
+        ripe: v["ripe"] == true,
+    })
 }
 /// Where a series stands: what is out, what comes next, or how it ended.
 fn airing(data: &Value) -> Value {
@@ -1089,6 +1194,51 @@ mod tests {
             AIRING
         );
         assert!(season_of(&show, &Value::Null, 2, "2026-12-22").is_err());
+    }
+    #[test]
+    fn knows_when_a_film_can_be_watched_at_home() {
+        for d in ["1970-01-01", "2000-02-29", "2026-12-25", "2027-03-01"] {
+            assert_eq!(date(days(d).unwrap()), d);
+        }
+        assert_eq!(
+            (days("2026-13-01"), days("soon"), days("")),
+            (None, None, None)
+        );
+        assert_eq!(spoken("2031-02-10"), "February 10, 2031");
+        let film = |kinds: &[(u64, &str)], first: &str| {
+            let rows: Vec<_> = kinds
+                .iter()
+                .map(|(t, d)| json!({"type":t,"release_date":format!("{d}T00:00:00.000Z")}))
+                .collect();
+            json!({"release_date":first,"release_dates":{"results":[{"iso_3166_1":"CA","release_dates":rows}]}})
+        };
+        let today = "2026-12-25";
+        // In theatres, with a day for home.
+        let h = home_of(
+            &film(
+                &[(3, "2026-12-18"), (4, "2027-02-02"), (5, "2027-03-09")],
+                "2026-12-18",
+            ),
+            today,
+        );
+        assert_eq!((h.on.as_deref(), h.days), (Some("2027-02-02"), Some(39)));
+        assert!(!h.out && !h.ripe);
+        // Out on the day itself.
+        assert!(home_of(&film(&[(3, "2026-11-01"), (4, today)], "2026-11-01"), today).out);
+        // No day known: worth a look after a month, and surely out after four.
+        let h = home_of(&film(&[(3, "2026-11-20")], "2026-11-20"), today);
+        assert!(!h.out && h.ripe && h.on.is_none());
+        assert!(home_of(&film(&[], "1942-11-26"), today).out);
+        // A digital date before the cinemas is a mistake, and a festival isn't a release.
+        let h = home_of(
+            &film(
+                &[(1, "2026-05-01"), (4, "2026-01-01"), (3, "2026-12-20")],
+                "2026-12-20",
+            ),
+            today,
+        );
+        assert!(!h.out && !h.ripe && h.on.is_none());
+        assert!(!home_of(&json!({"status":"Post Production"}), today).ripe);
     }
     #[test]
     fn a_film_is_from_its_own_country() {

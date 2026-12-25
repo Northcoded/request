@@ -7,7 +7,7 @@
   ] as const;
   /** What people call it, or nothing when the copy never said. */
   export const called=(label?:string|null)=>qualities.find(q=>q.label===label)?.name;
-  export type Option={quality:string;size:number;via?:string};
+  export type Option={quality:string;size:number;via?:string;wait?:boolean};
 </script>
 <script lang="ts">
   // The right end of the main button: which picture quality to get. Opens a small sheet above it.
@@ -15,7 +15,8 @@
   let {value,options=[],note='',disabled=false,pick}:{value?:string|null;options?:Option[];note?:string;disabled?:boolean;pick:(label:string)=>void}=$props();
   let open=$state(false), box=$state<HTMLElement>(), knob=$state<HTMLButtonElement>();
   const id=$props.id();
-  const size=(label:string)=>{const n=options.find(o=>o.quality===label)?.size??0;return n>0?(n/1e9).toFixed(1)+' GB':''};
+  const known=(label:string)=>options.find(o=>o.quality===label);
+  const size=(label:string)=>{const n=known(label)?.size??0;return n>0?(n/1e9).toFixed(1)+' GB':''};
   function choose(label:string){pick(label)}
   function keys(e:KeyboardEvent){
     if(e.key==='Escape'){e.stopPropagation();open=false;knob?.focus()}
@@ -39,7 +40,7 @@
       {#each qualities as q (q.label)}
         <label class:on={q.label===value}>
           <input type="radio" name={id+'q'} value={q.label} checked={q.label===value} onchange={()=>choose(q.label)} onclick={e=>{if(e.detail>0)setTimeout(()=>open=false,160)}}/>
-          <b>{q.name}</b><span>{q.about}</span>{#if size(q.label)}<em>{size(q.label)}</em>{/if}
+          <b>{q.name}</b><span>{known(q.label)?.wait&&q.label!==value?'TorBox has to download this one first.':q.about}</span>{#if size(q.label)}<em>{size(q.label)}</em>{/if}
         </label>
       {/each}
       {#if note}<p>{note}</p>{/if}

@@ -5,6 +5,7 @@ pub(crate) mod finale;
 pub(crate) mod follow;
 pub(crate) mod keep;
 pub(crate) mod lost;
+pub(crate) mod premiere;
 pub(crate) mod quality;
 pub(crate) mod shows;
 pub(crate) mod watched;
@@ -82,6 +83,13 @@ pub(crate) struct Movie {
     /// changes.
     #[serde(default)]
     switch: bool,
+    /// Request asks by itself and nobody waits for it, so TorBox shouldn't download anything new.
+    #[serde(skip)]
+    instant: bool,
+}
+/// Whether TorBox may download what it doesn't have yet. On unless it is turned off.
+fn downloads() -> bool {
+    env::var("REQUEST_TORBOX_DOWNLOADS").as_deref() != Ok("false")
 }
 
 /// What a release must turn out to be.
@@ -122,6 +130,12 @@ impl Goal {
         }
         .into()
     }
+    fn wants(&self) -> Option<Quality> {
+        match self {
+            Self::Movie(w) => w.quality,
+            Self::Season(s) => s.quality,
+        }
+    }
     /// Judges a file list. Some(false) is usable, but with an episode missing.
     fn holds(&self, files: &[(String, u64)]) -> Option<bool> {
         match self {
@@ -131,6 +145,7 @@ impl Goal {
     }
 }
 /// One request, whichever kind it is.
+#[derive(Clone)]
 struct Ask {
     goal: Goal,
     title: String,
@@ -144,12 +159,17 @@ struct Ask {
     want: Option<Quality>,
     /// Nothing but this quality will do, because the copy in Jellyfin works.
     only: Option<Quality>,
+    /// TorBox may download a copy it doesn't have yet.
+    patient: bool,
 }
 impl Ask {
     /// Whether Request already has a copy on the way.
     async fn working(&self, db: &SqlitePool, shelf: &Shelf<'_>) -> Result<bool, StatusCode> {
         Ok(match shelf.first("used").await? {
-            Some(used) => owner(db, self.media, &used.hash).await?.is_some(),
+            Some(used) => {
+                owner(db, self.media, &used.hash).await?.is_some()
+                    || in_line(db, &used).await?.is_some()
+            }
             None => false,
         })
     }
@@ -169,6 +189,8 @@ pub(crate) struct Refusal {
     over: bool,
     /// Nothing was wrong and nothing changed.
     unchanged: bool,
+    /// There may be a copy later, so Request can keep looking.
+    later: bool,
 }
 impl From<StatusCode> for Refusal {
     fn from(status: StatusCode) -> Self {
@@ -184,7 +206,10 @@ impl IntoResponse for Refusal {
             None => self.status.into_response(),
             Some(message) => (
                 self.status,
-                Json(json!({"message":message,"next":self.next,"replaceable":self.replaceable})),
+                Json(
+                    json!({"message":message,"next":self.next,"replaceable":self.replaceable,
+                    "later":self.later}),
+                ),
             )
                 .into_response(),
         }
@@ -216,12 +241,16 @@ struct Choice {
     checked: bool,
     remote_id: Option<i64>,
     via: String,
+    /// TorBox has to download it first.
+    wait: bool,
+    /// Public ones, one per line.
+    trackers: String,
 }
 impl Choice {
     fn show(&self) -> Value {
         json!({"name":self.name,"source":self.source,"quality":self.quality,"size":self.size,
-            "seeders":self.seeders,"matched":self.matched,"cached":self.kind()==Kind::Torrent,
-            "checked":self.checked,"via":self.via})
+            "seeders":self.seeders,"matched":self.matched,"cached":self.kind()==Kind::Torrent&&!self.wait,
+            "checked":self.checked,"via":self.via,"wait":self.wait})
     }
     fn kind(&self) -> Kind {
         if self.via == "usenet" {
@@ -239,19 +268,26 @@ struct Shelf<'a> {
     year: i64,
     /// Offered before the others.
     want: Option<Quality>,
+    /// The only one to offer.
+    only: Option<Quality>,
+    /// Whether to offer what TorBox has to download first.
+    patient: bool,
 }
-const COLUMNS: &str = "hash,name,source,quality,size,seeders,matched,checked,remote_id,via";
+const COLUMNS: &str =
+    "hash,name,source,quality,size,seeders,matched,checked,remote_id,via,wait,trackers";
 impl Shelf<'_> {
     async fn first(&self, state: &str) -> Result<Option<Choice>, StatusCode> {
         sqlx::query_as(&format!(
-            "SELECT {COLUMNS} FROM movie_choices WHERE title_key=? AND release_year=? AND state=?
-             AND (state!='ready' OR updated_at>unixepoch()-86400)
-             ORDER BY quality!=?,position,id LIMIT 1"
+            "SELECT {COLUMNS} FROM movie_choices WHERE title_key=?1 AND release_year=?2 AND state=?3
+             AND (state!='ready' OR (updated_at>unixepoch()-86400 AND ?5 IN ('',quality) AND (wait=0 OR ?6)))
+             ORDER BY wait,quality!=?4,position,id LIMIT 1"
         ))
         .bind(&self.key)
         .bind(self.year)
         .bind(state)
         .bind(self.want.map_or("", Quality::label))
+        .bind(self.only.map_or("", Quality::label))
+        .bind(self.patient)
         .fetch_optional(self.db)
         .await
         .map_err(|_| DB)
@@ -291,7 +327,7 @@ impl Shelf<'_> {
             return Ok(false);
         };
         let id = owner(self.db, media, &used.hash).await?;
-        Ok(id.is_some_and(|id| id != shown.transfer))
+        Ok(id.is_some_and(|id| id != shown.transfer) || in_line(self.db, &used).await?.is_some())
     }
     /// The new copy came to nothing. True when the one still in Jellyfin works and counts again.
     async fn stay(&self, shown: Option<Shown>) -> Result<bool, StatusCode> {
@@ -313,10 +349,10 @@ impl Shelf<'_> {
     }
     /// The best known copy in each quality, so a person can see what there is to choose from.
     async fn options(&self) -> Vec<Value> {
-        let rows: Vec<(String, i64, String)> = sqlx::query_as(
-            "SELECT quality,size,via FROM movie_choices WHERE title_key=? AND release_year=?
+        let rows: Vec<(String, i64, String, bool)> = sqlx::query_as(
+            "SELECT quality,size,via,wait FROM movie_choices WHERE title_key=? AND release_year=?
              AND (state='used' OR (state='ready' AND updated_at>unixepoch()-86400))
-             ORDER BY state!='used',position,id",
+             ORDER BY state!='used',wait,position,id",
         )
         .bind(&self.key)
         .bind(self.year)
@@ -326,7 +362,9 @@ impl Shelf<'_> {
         Quality::CHOICES
             .iter()
             .filter_map(|q| rows.iter().find(|r| r.0 == q.label()))
-            .map(|(quality, size, via)| json!({"quality":quality,"size":size,"via":via}))
+            .map(|(quality, size, via, wait)| {
+                json!({"quality":quality,"size":size,"via":via,"wait":wait})
+            })
             .collect()
     }
     /// Bad copies stay out. A release TorBox could not add gets another chance after a day.
@@ -356,9 +394,11 @@ impl Shelf<'_> {
         for (n, c) in choices.iter().enumerate() {
             sqlx::query(
                 "INSERT INTO movie_choices(title_key,release_year,position,hash,name,source,quality,
-                 size,seeders,matched,checked,remote_id,via,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'ready')
+                 size,seeders,matched,checked,remote_id,via,wait,trackers,state)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ready')
                  ON CONFLICT(title_key,release_year,hash) DO UPDATE SET position=excluded.position,
-                 state='ready',remote_id=excluded.remote_id,updated_at=unixepoch()",
+                 state='ready',remote_id=excluded.remote_id,wait=excluded.wait,trackers=excluded.trackers,
+                 seeders=excluded.seeders,checked=excluded.checked,updated_at=unixepoch()",
             )
             .bind(&self.key)
             .bind(self.year)
@@ -373,6 +413,8 @@ impl Shelf<'_> {
             .bind(c.checked)
             .bind(c.remote_id)
             .bind(&c.via)
+            .bind(c.wait)
+            .bind(&c.trackers)
             .execute(&mut *tx)
             .await
             .map_err(|_| DB)?;
@@ -419,6 +461,7 @@ impl Movie {
             next: self.next,
             want,
             only: want.filter(|_| self.switch),
+            patient: downloads() && !self.instant,
         }
     }
 }
@@ -506,6 +549,7 @@ struct Candidate {
     rank: Rank,
     hash: String,
     files: Vec<(String, u64)>,
+    trackers: Vec<String>,
     release: Release,
 }
 
@@ -563,6 +607,8 @@ impl TorBox {
                             checked: true,
                             remote_id: Some(id),
                             via: "torrent".into(),
+                            wait: false,
+                            trackers: String::new(),
                         },
                     ));
                 }
@@ -614,6 +660,7 @@ impl TorBox {
         db: &SqlitePool,
         goal: &Goal,
         avoid: &HashSet<String>,
+        patient: bool,
     ) -> Result<(Vec<Choice>, Vec<String>), Refusal> {
         let ids = goal.indexers()?;
         if ids.is_empty() {
@@ -657,6 +704,7 @@ impl TorBox {
                     rank,
                     hash,
                     files: vec![],
+                    trackers: r.trackers.clone(),
                     release: r,
                 }),
                 None if r.private => private += 1,
@@ -668,7 +716,8 @@ impl TorBox {
         ready.truncate(200);
         let hashes: Vec<_> = ready.iter().map(|c| c.hash.clone()).collect();
         let hit = self.cached(&hashes, false).await?;
-        ready.retain(|c| hit.contains_key(&c.hash));
+        let (mut ready, mut slow): (Vec<_>, Vec<_>) =
+            ready.into_iter().partition(|c| hit.contains_key(&c.hash));
 
         // Each .torrent can count toward an indexer's daily limit, so fetch only a few, and only
         // those that would beat what is already cached.
@@ -694,6 +743,7 @@ impl TorBox {
                     rank,
                     hash: torrent.hash,
                     files: torrent.files,
+                    trackers: torrent.trackers,
                     release,
                 });
             }
@@ -701,8 +751,13 @@ impl TorBox {
         tasks.abort_all();
         let hashes: Vec<_> = opened.iter().map(|c| c.hash.clone()).collect();
         let hit = self.cached(&hashes, false).await?;
-        opened.retain(|c| hit.contains_key(&c.hash));
-        ready.extend(opened);
+        for c in opened {
+            if hit.contains_key(&c.hash) {
+                ready.push(c);
+            } else {
+                slow.push(c);
+            }
+        }
         ready.sort_by(|a, b| b.rank.cmp(&a.rank));
         ready.truncate(10);
 
@@ -742,6 +797,8 @@ impl TorBox {
                     checked: !c.files.is_empty(),
                     remote_id: None,
                     via: "torrent".into(),
+                    wait: false,
+                    trackers: String::new(),
                 },
             ));
         }
@@ -770,19 +827,33 @@ impl TorBox {
                     checked: false,
                     remote_id: None,
                     via: "usenet".into(),
+                    wait: false,
+                    trackers: String::new(),
                     name: r.title,
                     source: r.indexer,
                 },
             ));
         }
+        // A copy that plays right away beats a better one that has to be downloaded first. So look
+        // for those only when the wanted quality isn't there.
+        let there = choices
+            .iter()
+            .any(|(_, c)| goal.wants().is_none_or(|q| c.quality == q.label()));
+        let slow = if patient && !there {
+            self.shared(goal, slow).await
+        } else {
+            vec![]
+        };
         // Say which of these it was. "Nothing found" alone leaves nothing to act on.
-        if choices.is_empty() {
+        if choices.is_empty() && slow.is_empty() {
             notes.insert(
                 0,
                 match suitable {
                     0 => "Your indexers have no matching release.".into(),
+                    1 if private == 0 && patient => "One release matched, but TorBox doesn't have it and nobody seems to share it.".into(),
                     1 if private == 0 => "One release matched, but TorBox doesn't have it cached.".into(),
                     n if n == private => format!("{n} releases matched, but only on private trackers, which TorBox rarely has cached. Add a public or Usenet indexer."),
+                    n if patient => format!("{n} releases matched, but TorBox has none of them and too few people share them."),
                     n => format!("{n} releases matched, but TorBox has no usable cached copy."),
                 },
             );
@@ -797,8 +868,86 @@ impl TorBox {
                 .then((x.kind() == Kind::Usenet).cmp(&(y.kind() == Kind::Usenet)))
                 .then(b.cmp(a))
         });
-        Ok((choices.into_iter().map(|(_, c)| c).collect(), notes))
+        Ok((
+            choices.into_iter().map(|(_, c)| c).chain(slow).collect(),
+            notes,
+        ))
     }
+
+    /// Copies TorBox doesn't have yet, best first. TorBox is asked who shares each one and what is
+    /// inside, because a download nobody shares never ends.
+    async fn shared(&self, goal: &Goal, mut found: Vec<Candidate>) -> Vec<Choice> {
+        found.retain(|c| c.release.seeders >= 2);
+        found.sort_by(|a, b| b.rank.cmp(&a.rank));
+        found.sort_by_key(|c| std::cmp::Reverse((c.rank.level().0, brisk(c.release.seeders))));
+        found.truncate(6);
+        let mut tasks = tokio::task::JoinSet::new();
+        for c in found {
+            let client = self.clone();
+            tasks.spawn(async move {
+                let seen = client.swarm(&c.hash).await;
+                (c, seen)
+            });
+        }
+        let mut kept = Vec::new();
+        while let Some(done) = tasks.join_next().await {
+            let Ok((mut c, (files, people))) = done else {
+                continue;
+            };
+            if c.files.is_empty() {
+                c.files = files;
+            }
+            if let Some(whole) = goal.holds(&c.files) {
+                c.rank.whole = whole;
+            } else if !c.files.is_empty() || matches!(goal, Goal::Season(_)) || people == Some(0) {
+                // The wrong contents, or no way to tell and nobody to get them from.
+                continue;
+            }
+            let people = people.filter(|n| *n > 0).unwrap_or(c.release.seeders);
+            let rank = c.rank.clone().shared_by(people);
+            let (language, whole, ..) = rank.level();
+            let order = (language, whole, !c.files.is_empty(), brisk(people), rank);
+            kept.push((
+                order,
+                Choice {
+                    hash: c.hash,
+                    name: c.release.title,
+                    source: c.release.indexer,
+                    quality: c.rank.quality.label().into(),
+                    size: if c.release.size > 0 {
+                        c.release.size
+                    } else {
+                        c.files.iter().map(|f| f.1).sum()
+                    } as i64,
+                    seeders: Some(people as i64),
+                    matched: goal.matched(c.release.by_id),
+                    checked: !c.files.is_empty(),
+                    remote_id: None,
+                    via: "torrent".into(),
+                    wait: true,
+                    trackers: c.trackers.join("\n"),
+                },
+            ));
+        }
+        kept.sort_by(|a, b| b.0.cmp(&a.0));
+        kept.into_iter().map(|(_, c)| c).take(5).collect()
+    }
+    /// What is inside a torrent, and how many people share all of it. Either can stay unknown.
+    async fn swarm(&self, hash: &str) -> (Vec<(String, u64)>, Option<u64>) {
+        let asked = [
+            ("hash", hash.to_owned()),
+            ("timeout", "10".into()),
+            ("use_cache_lookup", "true".into()),
+        ];
+        match self.query("v1/api/torrents/torrentinfo", &asked).await {
+            Ok(info) => (listed(&info), info["seeds"].as_u64()),
+            Err(_) => (vec![], None),
+        }
+    }
+}
+/// Enough people share it for a download that ends today.
+fn brisk(people: u64) -> bool {
+    people >= 5
 }
 
 /// Records a choice as a transfer, reusing the row of an earlier failed or deleted attempt.
@@ -849,8 +998,8 @@ async fn start(
     };
     let id = if let Some(id) = spent {
         let row = sqlx::query(
-            "UPDATE debrid_transfers SET title=?,rights=?,state=?,remote_id=?,error=NULL,
-             updated_at=unixepoch() WHERE id=? AND state IN ('failed','deleted')",
+            "UPDATE debrid_transfers SET title=?,rights=?,state=?,remote_id=?,error=NULL,progress=NULL,
+             moved_at=NULL,updated_at=unixepoch() WHERE id=? AND state IN ('failed','deleted')",
         )
         .bind(&ask.title)
         .bind(rights)
@@ -886,10 +1035,35 @@ async fn start(
     };
     if let Some(nzb) = nzb {
         super::settle(db, id, client.add_nzb(&nzb).await).await?;
+    } else if choice.wait {
+        super::settle(db, id, slowly(client, choice, spent.is_some()).await).await?;
     } else if choice.remote_id.is_none() {
         super::send(db, client, id, &choice.hash).await?;
     }
     Ok(id)
+}
+/// Has TorBox download it. After an earlier try it may have started by itself in the meantime.
+async fn slowly(client: &TorBox, choice: &Choice, tried: bool) -> Result<i64, StatusCode> {
+    if tried && let Some(id) = client.find(&choice.hash).await? {
+        return Ok(id);
+    }
+    let trackers: Vec<&str> = choice.trackers.lines().collect();
+    client.submit(&choice.hash, &trackers, false).await
+}
+/// How long ago TorBox had no room for this copy, when that is what it is waiting for.
+async fn in_line(db: &SqlitePool, choice: &Choice) -> Result<Option<i64>, StatusCode> {
+    if !choice.wait {
+        return Ok(None);
+    }
+    sqlx::query_scalar(
+        "SELECT unixepoch()-updated_at FROM debrid_transfers
+         WHERE fingerprint='bt:'||? AND state='failed' AND error=?",
+    )
+    .bind(&choice.hash)
+    .bind(CROWDED.as_str())
+    .fetch_optional(db)
+    .await
+    .map_err(|_| DB)
 }
 
 async fn owner(db: &SqlitePool, media: &str, hash: &str) -> Result<Option<i64>, StatusCode> {
@@ -921,7 +1095,7 @@ async fn stock(
         if let (Goal::Movie(wanted), Some(id)) = (&mut goal, ask.tmdb) {
             (wanted.imdb, wanted.minutes) = crate::cinema::movie_facts(id).await;
         }
-        let found = match client.indexed(shelf.db, &goal, &avoid).await {
+        let found = match client.indexed(shelf.db, &goal, &avoid, ask.patient).await {
             // What is already in the account will do when the search can't be made.
             Err(refusal) if !choices.is_empty() => {
                 notes.extend(refusal.message);
@@ -933,7 +1107,8 @@ async fn stock(
                 found
             }
         };
-        let (mut first, rest): (Vec<_>, Vec<_>) = found.into_iter().partition(wanted);
+        let (mut first, rest): (Vec<_>, Vec<_>) =
+            found.into_iter().partition(|c| !c.wait && wanted(c));
         first.append(&mut choices);
         first.extend(rest);
         choices = first;
@@ -950,7 +1125,7 @@ fn nothing(ask: &Ask, notes: &[String]) -> Refusal {
         refusal.unchanged = true;
         return refusal;
     }
-    noted(
+    let mut refusal = noted(
         if ask.next {
             "No other suitable copy is ready."
         } else {
@@ -958,7 +1133,9 @@ fn nothing(ask: &Ask, notes: &[String]) -> Refusal {
         }
         .into(),
         notes,
-    )
+    );
+    refusal.later = !ask.next;
+    refusal
 }
 fn noted(mut message: String, notes: &[String]) -> Refusal {
     for note in notes {
@@ -968,6 +1145,12 @@ fn noted(mut message: String, notes: &[String]) -> Refusal {
     refuse(StatusCode::NOT_FOUND, message)
 }
 
+enum Claim {
+    /// The transfer to follow.
+    Owned(i64, Vec<String>),
+    /// Every download slot at TorBox is taken, so this one waits for its turn.
+    InLine(Vec<String>),
+}
 /// Returns the transfer to follow, starting one only for a new request or an explicit next.
 async fn claim(
     db: &SqlitePool,
@@ -975,13 +1158,20 @@ async fn claim(
     client: &TorBox,
     shelf: &Shelf<'_>,
     shown: Option<Shown>,
-) -> Result<(i64, Vec<String>), Refusal> {
+) -> Result<Claim, Refusal> {
     // A pending submission owns its source across polls, restarts and retries.
     if !ask.next {
-        if let Some(used) = shelf.first("used").await?
-            && let Some(id) = owner(db, ask.media, &used.hash).await?
-        {
-            return Ok((id, vec![]));
+        if let Some(used) = shelf.first("used").await? {
+            if let Some(id) = owner(db, ask.media, &used.hash).await? {
+                return Ok(Claim::Owned(id, vec![]));
+            }
+            if let Some(ago) = in_line(db, &used).await? {
+                return if ago < stuck().min(60) {
+                    Ok(Claim::InLine(vec![]))
+                } else {
+                    launch(db, ask, client, shelf, shown, &used, vec![]).await
+                };
+            }
         }
         // Transfers started before choices were recorded. A recorded one belongs to its own title,
         // which may be another show with the same name.
@@ -998,7 +1188,7 @@ async fn claim(
         .await
         .map_err(|_| DB)?;
         if let Some(id) = pending {
-            return Ok((id, vec![]));
+            return Ok(Claim::Owned(id, vec![]));
         }
     }
     if ask.poll {
@@ -1015,21 +1205,42 @@ async fn claim(
     if let Some(want) = ask.want
         && choice.quality != want.label()
     {
-        notes.push(match Quality::parse(&choice.quality) {
-            Some(got) => format!(
-                "No {} copy is ready, so this one is {}.",
-                want.name(),
-                got.name()
-            ),
-            None => format!(
-                "No {} copy is ready. This is the best other one.",
-                want.name()
-            ),
-        });
+        let better: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM movie_choices WHERE title_key=? AND release_year=?
+             AND state='ready' AND wait=1 AND quality=?)",
+        )
+        .bind(&shelf.key)
+        .bind(shelf.year)
+        .bind(want.label())
+        .fetch_one(db)
+        .await
+        .map_err(|_| DB)?;
+        let (want, got) = (want.name(), Quality::parse(&choice.quality));
+        let mut note = match got {
+            Some(got) => format!("No {want} copy is ready, so this one is {}.", got.name()),
+            None => format!("No {want} copy is ready. This is the best other one."),
+        };
+        if better && !choice.wait {
+            note += &format!(" TorBox can download one in {want}. Pick {want} next to the button.");
+        }
+        notes.push(note);
     }
     shelf.take(&choice.hash).await?;
-    match start(db, ask, client, &choice).await {
-        Ok(id) => Ok((id, notes)),
+    launch(db, ask, client, shelf, shown, &choice, notes).await
+}
+/// Hands the copy that was just picked to TorBox.
+async fn launch(
+    db: &SqlitePool,
+    ask: &Ask,
+    client: &TorBox,
+    shelf: &Shelf<'_>,
+    shown: Option<Shown>,
+    choice: &Choice,
+    notes: Vec<String>,
+) -> Result<Claim, Refusal> {
+    match start(db, ask, client, choice).await {
+        Ok(id) => Ok(Claim::Owned(id, notes)),
+        Err(CROWDED) if choice.wait => Ok(Claim::InLine(notes)),
         // Nothing was learned about this release, so keep it for the next attempt.
         Err(StatusCode::TOO_MANY_REQUESTS) => {
             shelf.mark(&choice.hash, "ready").await?;
@@ -1062,7 +1273,7 @@ async fn claim(
                 .offer(ended(
                     stays,
                     status,
-                    if status == NZB_GONE {
+                    if status == NZB_GONE && choice.kind() == Kind::Usenet {
                         "The Usenet indexer couldn't supply this copy."
                     } else if status == StatusCode::FAILED_DEPENDENCY
                         && choice.kind() == Kind::Usenet
@@ -1253,6 +1464,9 @@ async fn explain(shelf: &Shelf<'_>, answer: Json<Value>, notes: &[String]) -> Js
         value["replaceable"] = json!(true);
         value["options"] = json!(shelf.options().await);
     }
+    if value["state"] != "available" {
+        value["message"] = json!(asks::standing(&value).0);
+    }
     if !notes.is_empty() {
         value["notes"] = json!(notes);
     }
@@ -1263,6 +1477,14 @@ enum Step {
     Waiting(Json<Value>),
     Ready(i64, Value, Vec<String>),
 }
+/// How long a download may stand still before the next copy gets a turn, in seconds. Tests set it low.
+fn stuck() -> i64 {
+    env::var("REQUEST_STUCK_SECONDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2700)
+        .max(1)
+}
 /// Finds a copy, or follows the one already chosen, until TorBox holds its files.
 async fn obtain(
     db: &SqlitePool,
@@ -1271,55 +1493,82 @@ async fn obtain(
     shown: Option<Shown>,
 ) -> Result<Step, Refusal> {
     let client = TorBox::new()?;
+    let mut ask = ask.clone();
     let mut notes = Vec::new();
     if ask.next {
-        notes = replace(db, ask, &client, shelf, shown).await?;
+        notes = replace(db, &ask, &client, shelf, shown).await?;
     }
-    let (id, more) = claim(db, ask, &client, shelf, shown).await?;
-    notes.extend(more);
-    let info = match super::inspect(State(db.clone()), Path(id)).await {
-        Ok(Json(info)) => info,
-        Err(StatusCode::NOT_FOUND) => {
-            forget(db, id).await?;
-            // The same release may be added again, unless it was to take over from a good one.
-            let stays = shown.is_some() && drop_used(shelf, "failed", shown).await?;
-            let why = if stays {
-                "TorBox no longer has the new copy."
-            } else {
-                "This copy is no longer in TorBox. Check again to add one."
-            };
-            return Err(shelf.offer(ended(stays, StatusCode::NOT_FOUND, why)).await);
+    // A download that gets nowhere makes room for the next copy, twice at most.
+    let mut chances = 2;
+    loop {
+        let id = match claim(db, &ask, &client, shelf, shown).await? {
+            Claim::Owned(id, more) => {
+                notes.extend(more);
+                id
+            }
+            Claim::InLine(more) => {
+                notes.extend(more);
+                let answer = Json(json!({"state":"waiting","phase":"line"}));
+                return Ok(Step::Waiting(explain(shelf, answer, &notes).await));
+            }
+        };
+        let info = match super::inspect(State(db.clone()), Path(id)).await {
+            Ok(Json(info)) => info,
+            Err(StatusCode::NOT_FOUND) => {
+                forget(db, id).await?;
+                // The same release may be added again, unless it was to take over from a good one.
+                let stays = shown.is_some() && drop_used(shelf, "failed", shown).await?;
+                let why = if stays {
+                    "TorBox no longer has the new copy."
+                } else {
+                    "This copy is no longer in TorBox. Check again to add one."
+                };
+                return Err(shelf.offer(ended(stays, StatusCode::NOT_FOUND, why)).await);
+            }
+            Err(status) => {
+                return Err(shelf
+                    .offer(refuse(status, "TorBox can't show this copy right now."))
+                    .await);
+            }
+        };
+        let used = shelf.first("used").await?;
+        let slow = used.as_ref().is_some_and(|c| c.wait);
+        let stood = slow && info["still"].as_i64().unwrap_or(0) >= stuck();
+        match info["transfer"]["state"].as_str() {
+            Some("ready") => return Ok(Step::Ready(id, info, notes)),
+            Some("transferring") if !stood => {
+                let answer = Json(
+                    json!({"state":"waiting","progress":info["progress"].as_f64(),
+                    "phase":info["phase"],"eta":info["eta"]}),
+                );
+                return Ok(Step::Waiting(explain(shelf, answer, &notes).await));
+            }
+            _ => (),
         }
-        Err(status) => {
-            return Err(shelf
-                .offer(refuse(status, "TorBox can't show this copy right now."))
-                .await);
+        if slow {
+            // Only what Request added goes, so TorBox has room for the next one.
+            let _ = super::delete(State(db.clone()), Path(id)).await;
+            if chances > 0
+                && let Some(used) = used
+            {
+                shelf.mark(&used.hash, "failed").await?;
+                if shelf.first("ready").await?.is_some() {
+                    chances -= 1;
+                    (ask.next, ask.poll) = (true, false);
+                    continue;
+                }
+            }
         }
-    };
-    match info["transfer"]["state"].as_str() {
-        Some("transferring") => {
-            return Ok(Step::Waiting(
-                explain(
-                    shelf,
-                    Json(json!({"state":"waiting","progress":info["progress"].as_f64()})),
-                    &notes,
-                )
-                .await,
-            ));
-        }
-        Some("ready") => (),
-        _ => {
-            let stays = drop_used(shelf, "failed", shown).await?;
-            return Err(shelf
-                .offer(ended(
-                    stays,
-                    StatusCode::CONFLICT,
-                    "TorBox couldn't prepare this copy.",
-                ))
-                .await);
-        }
+        let stays = drop_used(shelf, "failed", shown).await?;
+        let why = if stood {
+            "TorBox got stuck downloading this copy, and there's no other one right now."
+        } else if slow {
+            "TorBox couldn't download this copy."
+        } else {
+            "TorBox couldn't prepare this copy."
+        };
+        return Err(shelf.offer(ended(stays, StatusCode::CONFLICT, why)).await);
     }
-    Ok(Step::Ready(id, info, notes))
 }
 
 pub(crate) async fn request(
@@ -1360,6 +1609,8 @@ async fn attempt(db: &SqlitePool, movie: &Movie) -> Result<Json<Value>, Refusal>
         key: key.clone(),
         year: movie.year,
         want: chosen,
+        only: chosen.filter(|_| movie.switch),
+        patient: downloads() && !movie.instant,
     };
     let lock = turn().await?;
     let shown: Option<Shown> = sqlx::query_as(
@@ -1457,6 +1708,9 @@ async fn attempt(db: &SqlitePool, movie: &Movie) -> Result<Json<Value>, Refusal>
     if let Some(shown) = shown {
         // The new file must be there before the old one goes.
         super::video_file_name(db, id, file).await?;
+        if on_screen(db, "movie", shown).await {
+            return Ok(after_the_show(&shelf, &notes).await);
+        }
         stream::remove(State(db.clone()), Path(shown.id))
             .await
             .map_err(changed)?;
@@ -1490,6 +1744,21 @@ fn changed(status: StatusCode) -> Refusal {
         status,
         "The old copy couldn't be taken out. Its file in the streams folder isn't the one Request wrote.",
     )
+}
+/// Whether someone has it on right now. A copy TorBox let go of can't be interrupted.
+async fn on_screen(db: &SqlitePool, kind: &str, shown: Shown) -> bool {
+    match Title::one(db, kind, shown.id).await {
+        Ok(title) if !title.lost => match &title.item {
+            Some(item) => stream::on_screen(item).await,
+            None => false,
+        },
+        _ => false,
+    }
+}
+/// The new copy waits until nobody watches the old one. Whoever follows it keeps asking.
+async fn after_the_show(shelf: &Shelf<'_>, notes: &[String]) -> Json<Value> {
+    let answer = Json(json!({"state":"waiting","phase":"watching"}));
+    explain(shelf, answer, notes).await
 }
 /// One title Request has in Jellyfin.
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -1552,6 +1821,8 @@ impl Title {
             key: self.shelf.clone(),
             year: self.shelf_year,
             want: None,
+            only: None,
+            patient: downloads(),
         }
     }
     /// What to ask for to get it once more, in the quality it had.
@@ -1624,6 +1895,55 @@ async fn adopt(
     watched::forget(db, kind, old.id).await;
     Ok(keep::moved(db, kind, old.transfer, new).await)
 }
+/// Drops the copy that is on its way, here and at TorBox. The one in Jellyfin counts again.
+async fn call_off(db: &SqlitePool, subject: &str, media: &str) -> Result<(), StatusCode> {
+    sqlx::query("DELETE FROM follows WHERE subject=?")
+        .bind(subject)
+        .execute(db)
+        .await
+        .map_err(|_| DB)?;
+    let title: Option<Title> = sqlx::query_as("SELECT * FROM titles WHERE subject=?")
+        .bind(subject)
+        .fetch_optional(db)
+        .await
+        .map_err(|_| DB)?;
+    let shown = title.as_ref().map(Title::shown);
+    // "movie:heat:1995" or "tv:1396:2". A season is its own shelf.
+    let (key, year) = match subject
+        .strip_prefix("movie:")
+        .and_then(|s| s.rsplit_once(':'))
+    {
+        Some((key, year)) => (key.to_owned(), year.parse().unwrap_or(0)),
+        None => (subject.to_owned(), 0),
+    };
+    let shelf = Shelf {
+        db,
+        key,
+        year,
+        want: None,
+        only: None,
+        patient: true,
+    };
+    if shown.is_some() && !shelf.moving(media, shown).await? {
+        return Ok(());
+    }
+    let Some(used) = shelf.first("used").await? else {
+        return Ok(());
+    };
+    let other = owner(db, media, &used.hash).await?;
+    shelf.mark(&used.hash, "ready").await?;
+    let elsewhere: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM titles WHERE transfer=?)")
+            .bind(other)
+            .fetch_one(db)
+            .await
+            .map_err(|_| DB)?;
+    if let Some(other) = other.filter(|_| !elsewhere) {
+        let _ = super::delete(State(db.clone()), Path(other)).await;
+    }
+    shelf.stay(shown).await?;
+    Ok(())
+}
 /// Gives up on a copy that never became ready. The one in Jellyfin counts again.
 async fn abandon(db: &SqlitePool, subject: &str) {
     let title: Option<Title> = sqlx::query_as("SELECT * FROM titles WHERE subject=?")
@@ -1653,6 +1973,7 @@ mod tests {
             next: false,
             quality: None,
             switch: false,
+            instant: false,
         }
     }
     #[test]

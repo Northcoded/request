@@ -44,6 +44,8 @@ class Fake(BaseHTTPRequestHandler):
             return
         url=urlsplit(self.path)
         q=parse_qs(url.query)
+        if url.path=="/Sessions":
+            return self.reply([])
         if url.path=="/Items":
             assert self.headers["Authorization"] == 'MediaBrowser Token="jelly"'
             assert "X-Emby-Token" not in self.headers

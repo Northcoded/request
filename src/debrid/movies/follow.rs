@@ -23,8 +23,7 @@ pub(crate) async fn movie(
     let subject = Subject {
         kind: "movie",
         key: format!("movie:{}:{}", stream::movie_key(&movie.title), movie.year),
-        body: json!({"title":movie.title,"year":movie.year,"tmdb":movie.tmdb,
-            "quality":movie.quality,"switch":movie.switch}),
+        body: movie_body(&movie),
         name: movie.title.clone(),
     };
     asks::begin(
@@ -64,6 +63,11 @@ pub(crate) async fn show(
     let answer = shows::request(State(db.clone()), Json(show)).await;
     note(&db, subject, push::device(&headers), &answer).await;
     answer
+}
+
+pub(super) fn movie_body(movie: &Movie) -> Value {
+    json!({"title":movie.title,"year":movie.year,"tmdb":movie.tmdb,
+        "quality":movie.quality,"switch":movie.switch})
 }
 
 /// The outcome says nothing about the copy, only that this was a bad moment to ask.
@@ -194,13 +198,24 @@ pub(super) async fn hand_over(
     device: Option<&str>,
 ) {
     let (key, body) = season_body(tmdb, season, quality);
-    asks::begin(db, &key, "tv", &body, name, true).await;
+    hand(db, "tv", &key, &body, name, device).await;
+}
+pub(super) async fn hand(
+    db: &SqlitePool,
+    kind: &str,
+    key: &str,
+    body: &Value,
+    name: &str,
+    device: Option<&str>,
+) {
+    asks::begin(db, key, kind, body, name, true).await;
     let _ = sqlx::query(
-        "INSERT INTO follows(kind,subject,body,name,device,page_at) VALUES('tv',?,?,?,?,0)
+        "INSERT INTO follows(kind,subject,body,name,device,page_at) VALUES(?,?,?,?,?,0)
          ON CONFLICT(subject) DO UPDATE SET device=coalesce(excluded.device,device)",
     )
+    .bind(kind)
     .bind(key)
-    .bind(following(&body).to_string())
+    .bind(following(body).to_string())
     .bind(name)
     .bind(device)
     .execute(db)
@@ -216,6 +231,20 @@ pub(super) async fn season_ready(
     let (key, body) = season_body(tmdb, season, None);
     credit(db, &key, device).await;
     ready_message(&key, &body, name, answer).await
+}
+pub(super) async fn movie_ready(
+    db: &SqlitePool,
+    key: &str,
+    body: &Value,
+    name: &str,
+    device: Option<&str>,
+    answer: &Value,
+) -> Value {
+    credit(db, key, device).await;
+    ready_message(key, body, name, answer).await
+}
+pub(super) async fn movie_trouble(key: &str, body: &Value, name: &str, why: &str) -> Value {
+    trouble(key, body, name, why).await
 }
 pub(super) async fn season_trouble(tmdb: i64, season: u32, name: &str, why: &str) -> Value {
     let (key, body) = season_body(tmdb, season, None);
@@ -295,6 +324,7 @@ pub(crate) async fn run(db: SqlitePool) {
             continue;
         }
         finale::check(&db).await;
+        premiere::check(&db).await;
         watched::check(&db).await;
         // Often at first, then once a minute for a long Usenet download.
         let due: Vec<Follow> = sqlx::query_as(
@@ -332,21 +362,24 @@ async fn check(db: &SqlitePool, follow: Follow) {
             Err(_) => Err(StatusCode::BAD_REQUEST.into()),
         }
     };
+    // A download that is getting somewhere may take its time. So may someone's evening. A bad moment
+    // says nothing about either.
+    let hours = match &answer {
+        Ok(Json(v)) if v["choice"]["wait"] != true && v["phase"] != "watching" => 12,
+        _ => 48,
+    };
+    let late = age > hours * 3600;
     let message = match &answer {
         Ok(Json(v)) if v["state"] == "available" => {
             asks::forget(db, &key).await;
             credit(db, &key, device.as_deref()).await;
             ready_message(&key, &body, &name, v).await
         }
-        _ if age > 12 * 3600 => {
+        _ if late => {
             abandon(db, &key).await;
-            lost::gave_up(
-                db,
-                &key,
-                "Another copy still wasn't ready after twelve hours.",
-            )
-            .await;
-            asks::stop(db, &key, "It still wasn't ready after twelve hours.", true).await;
+            let why = format!("still wasn't ready after {hours} hours.");
+            lost::gave_up(db, &key, &format!("Another copy {why}")).await;
+            asks::stop(db, &key, &format!("It {why}"), true).await;
             trouble(&key, &body, &name, "It still isn't ready. Take a look?").await
         }
         Ok(_) => return asks::settle(db, &key, &answer).await,
@@ -368,7 +401,7 @@ async fn check(db: &SqlitePool, follow: Follow) {
             trouble(&key, &body, &name, why).await
         }
     };
-    if age <= 12 * 3600 {
+    if !late {
         asks::settle(db, &key, &answer).await;
     }
     // Someone may have come back to the page in the meantime. Then it shows there instead.

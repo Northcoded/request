@@ -15,6 +15,21 @@ pub(crate) struct Remote {
     pub(crate) seeds: Option<i64>,
     pub(crate) files: Value,
 }
+/// What TorBox is doing with it, in one word.
+pub(super) fn phase(item: &Value) -> &'static str {
+    let state = item["download_state"].as_str().unwrap_or("").to_lowercase();
+    if state.contains("queued") {
+        "queued"
+    } else if state.contains("meta") || item["size"].as_i64().unwrap_or(0) <= 0 {
+        "metadata"
+    } else if state.contains("stalled") {
+        "stalled"
+    } else if state.contains("checking") {
+        "checking"
+    } else {
+        "cloud"
+    }
+}
 fn remote(item: &Value) -> Remote {
     let size = item["size"].as_i64().unwrap_or(0).max(0);
     let state = item["download_state"].as_str().unwrap_or("").to_lowercase();
@@ -23,17 +38,7 @@ fn remote(item: &Value) -> Remote {
     Remote {
         ready: item["download_present"] == true && files.as_array().is_some_and(|f| !f.is_empty()),
         failed: state.starts_with("failed") || state.starts_with("error"),
-        phase: if state.contains("meta") || size == 0 {
-            "metadata"
-        } else if state.contains("queued") {
-            "queued"
-        } else if state.contains("stalled") {
-            "stalled"
-        } else if state.contains("checking") {
-            "checking"
-        } else {
-            "cloud"
-        },
+        phase: phase(item),
         size,
         done: (size as f64 * progress) as i64,
         speed: item["download_speed"].as_i64().filter(|n| *n >= 0),
@@ -141,7 +146,7 @@ pub(super) async fn open(
 
 impl TorBox {
     pub(crate) async fn add_audio(&self, hash: &str) -> Result<i64, StatusCode> {
-        self.submit(hash, false).await
+        self.submit(hash, &[], false).await
     }
     /// The item for this hash, whoever added it.
     pub(crate) async fn find(&self, hash: &str) -> Result<Option<i64>, StatusCode> {

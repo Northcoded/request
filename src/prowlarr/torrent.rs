@@ -6,6 +6,7 @@ const MAX_FILES: usize = 20_000;
 pub(crate) struct Torrent {
     pub(crate) hash: String,
     pub(crate) files: Vec<(String, u64)>,
+    pub(crate) trackers: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -154,9 +155,57 @@ pub(crate) fn parse(raw: &[u8]) -> Option<Torrent> {
         &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
         raw.get(start..end)?,
     );
+    let mut trackers: Vec<String> = root
+        .get("announce")
+        .and_then(Item::text)
+        .into_iter()
+        .collect();
+    for tier in root
+        .get("announce-list")
+        .and_then(Item::list)
+        .unwrap_or(&[])
+    {
+        trackers.extend(tier.list().unwrap_or(&[]).iter().filter_map(Item::text));
+    }
     Some(Torrent {
         hash: hex(digest.as_ref()),
         files,
+        trackers: public(trackers),
+    })
+}
+
+/// Tracker addresses that are safe to pass on. One with a query or a long path can hold a personal
+/// key, so it stays here.
+fn public(found: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for raw in found {
+        let Ok(url) = reqwest::Url::parse(raw.trim()) else {
+            continue;
+        };
+        let fine = matches!(url.scheme(), "udp" | "http" | "https" | "ws" | "wss")
+            && url.host_str().is_some_and(|h| h.contains('.'))
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.path().len() <= 20
+            && raw.len() <= 120
+            && !raw.contains(['\n', '\r']);
+        if fine && kept.len() < 12 && !kept.contains(&raw) {
+            kept.push(raw);
+        }
+    }
+    kept
+}
+pub(crate) fn trackers(raw: &str) -> Vec<String> {
+    if magnet(raw).is_none() {
+        return vec![];
+    }
+    reqwest::Url::parse(raw).map_or(vec![], |url| {
+        public(
+            url.query_pairs()
+                .filter(|(k, _)| k == "tr" || k.starts_with("tr."))
+                .map(|(_, v)| v.into_owned()),
+        )
     })
 }
 
@@ -209,6 +258,22 @@ mod tests {
         // python3: hashlib.sha1(INFO).hexdigest()
         assert_eq!(found.hash, "f2e15b9f95c9c028f95c3cbda5a590a4240bbc5b");
         assert_eq!(found.files, [("Film.mkv".into(), 700)]);
+    }
+    #[test]
+    fn passes_on_only_public_trackers() {
+        let raw = format!(
+            "d8:announce22:udp://a.example:80/ann13:announce-listll34:https://b.example/announce?key=ab1el26:udp://c.example:1/announceee4:info{INFO}e"
+        );
+        assert_eq!(
+            parse(raw.as_bytes()).unwrap().trackers,
+            ["udp://a.example:80/ann", "udp://c.example:1/announce"]
+        );
+        let hex = "c9e15763f722f23e98a29decdfae341b98d53056";
+        let link = format!(
+            "magnet:?xt=urn:btih:{hex}&tr=udp%3A%2F%2Fa.example%3A80&tr=https%3A%2F%2Ft.example%2F0123456789abcdef0123456789abcdef%2Fannounce&tr=udp%3A%2F%2Fa.example%3A80&tr=file%3A%2F%2F%2Fetc"
+        );
+        assert_eq!(trackers(&link), ["udp://a.example:80"]);
+        assert!(trackers("https://a.example/?tr=udp://b.example").is_empty());
     }
     #[test]
     fn lists_folder_files() {

@@ -61,7 +61,7 @@ REQUEST_JELLYFIN_MOVIES_PATH: /data/media/streams/movies
 
 The new switch defaults off. STREAM_BASE_URL is the root Request URL reachable by Jellyfin. Both movie directories must refer to the same host folder. Mount it writable in Request and add the Jellyfin-side path to the Movies library. Jellyfin can mount it read-only. A Movies library containing only /data/media/movies will miss its sibling /data/media/streams/movies.
 
-The default source is the first 250 TorBox account torrents. Request can reuse completed files without adding a transfer. Existing cloud imports are protected from remote deletion through Request. To also permit cached-only submissions, set the following **optional** environment entries with explicitly authorized indexers. An empty list disables wider search.
+The default source is the first 250 TorBox account torrents. Request can reuse completed files without adding a transfer. Existing cloud imports are protected from remote deletion through Request. To also let Request add new ones, set the following **optional** environment entries with explicitly authorized indexers. An empty list disables wider search.
 
 ```yaml
 REQUEST_MOVIE_INDEXERS: "${MOVIE_INDEXERS:-}"
@@ -69,9 +69,9 @@ REQUEST_PROWLARR_URL: "${PROWLARR_URL:-}"
 REQUEST_PROWLARR_API_KEY: "${PROWLARR_API_KEY:-}"
 ```
 
-MOVIE_INDEXERS is a comma-separated list of up to 20 positive Prowlarr indexer IDs. Settings → Advanced settings → Prowlarr lists the IDs. Use only sources approved for this account. See [Prowlarr search](PROWLARR.md) for how releases are found, checked and ranked. The server submits a single cached-only transfer. No direct download URLs or indexer credentials go to the browser.
+MOVIE_INDEXERS is a comma-separated list of up to 20 positive Prowlarr indexer IDs. Settings → Advanced settings → Prowlarr lists the IDs. Use only sources approved for this account. See [Prowlarr search](PROWLARR.md) for how releases are found, checked and ranked. The server submits a single transfer, for a copy TorBox already has or else one it [downloads first](PATIENCE.md). No direct download URLs or indexer credentials go to the browser.
 
-POST /api/v1/movies/request accepts title, year, optional numeric tmdb, optional poll, optional next and an optional [quality](KEEPING.md#picture-quality). Follow-ups with poll=true cannot start a new transfer. next=true rejects the current copy and moves to the next one. Answers include the chosen release, and refusals carry a message and the next option. The server checks existing imports and Jellyfin first, ranks 1080p, 2160p and 720p in that order unless another quality was chosen, requires one matching video and skips samples. It expects the filename to start with the title and year. Short titles with fewer than three ASCII letters or digits require review. A conflicting or ambiguous match stops automation.
+POST /api/v1/movies/request accepts title, year, optional numeric tmdb, optional poll, optional next and an optional [quality](KEEPING.md#picture-quality). Follow-ups with poll=true start a new transfer only when a [download got stuck](PATIENCE.md). next=true rejects the current copy and moves to the next one. Answers include the chosen release, and refusals carry a message and the next option. The server checks existing imports and Jellyfin first, ranks 1080p, 2160p and 720p in that order unless another quality was chosen, requires one matching video and skips samples. It expects the filename to start with the title and year. Short titles with fewer than three ASCII letters or digits require review. A conflicting or ambiguous match stops automation.
 
 Request writes a scoped STRM, refreshes Jellyfin and checks the exact indexed path. The page follows progress for up to eight additional checks. Return to the movie and check again if scanning takes longer. The server asks TorBox for a fresh link and requests a short range through Jellyfin. Only a successful nonempty media response gets verified=true. Redirects are never followed with the server key. A player may still work when this check is inconclusive. This check does not test a specific TV or codec.
 
@@ -115,10 +115,10 @@ The rules live in `web/src/routes/title.css`, with `room.css` applying them to t
 
 The arrow in the top bar opens one page for movies, seasons and audiobooks, grouped by what is happening to them.
 
-- **On the way:** what Request is working on, with a share of the whole when TorBox, Jellyfin or a download client reports one.
+- **On the way:** what Request is working on, with a share of the whole when TorBox, Jellyfin or a download client reports one. **Stop** ends it.
 - **Didn't make it:** the reason in plain words. **Try another copy** appears when the copy was the problem, and **Try again** otherwise. Trying carries on when the page closes. Titles [TorBox let go of](KEEPING.md#why-titles-vanish) are marked **Gone**, with **Get it again** and **Clear it out**.
 - **Ready:** a wall of posters. Tapping one opens Jellyfin or Audiobookshelf. **Keep** holds on to a movie or season [for good](KEEPING.md#keep). **Manage** under a book has its checks, timeline and history.
-- **Waiting on a season:** seasons set to **Get it when it's finished**, with the date of the last episode when TMDB lists it.
+- **Waiting for:** movies set to **Get it when it's out** and seasons set to **Get it when it's finished**, with the day when TMDB lists it. See [Patience](PATIENCE.md).
 
 Movies and seasons are kept in the `asks` table (schema 25) from the first tap until they are ready or removed from the list. `GET /api/v1/asks` lists them from that table only, so an open page never costs a request to TorBox or an indexer. `POST /api/v1/asks/{id}/again` tries a stopped one once more, and `POST /api/v1/asks/{id}/dismiss` takes it off the list. A request that was cut off, by a restart for example, shows as interrupted after four minutes.
 
