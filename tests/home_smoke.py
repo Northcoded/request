@@ -1,6 +1,5 @@
 """The way in: five titles to slide through, shelves that look different, and a menu where the thumb is.
 Titles, downloads and lists are made up in the browser. Nothing outside this computer is asked."""
-import json
 import os
 import socket
 import subprocess
