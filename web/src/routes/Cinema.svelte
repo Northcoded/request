@@ -23,19 +23,23 @@
   import { BellRing } from 'lucide-svelte';
   import TitleRun from './TitleRun.svelte';
   import TitleAir from './TitleAir.svelte';
-  import BookSide from './BookSide.svelte';
-  import { Known } from './book.svelte';
+  import TitleName from './TitleName.svelte';
   import Couch from './Couch.svelte';
+  import Deck from './Deck.svelte';
+  import Slide from './Slide.svelte';
+  import Shelf, { type Row } from './Shelf.svelte';
   import Disc from './Disc.svelte';
+  import { Cast } from './billing.svelte';
+  import { Reels } from './downloads.svelte';
   import { ages } from './ages.svelte';
-  import { gallery, galleryAt, pieceOf, ready, type Pictures } from './gallery.svelte';
+  import { gallery, pieceOf, ready } from './gallery.svelte';
   import { fade, fly } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
-  import { awardsAt, canDetail, discoverAt, fittingAt, follow, infoAt, libraryAt, loadInfo, loadLogo, loadScores, reviewAt, runtime, scoresAt, shelfAt, type Filled, type Review, type Honour, type Info, type Scores } from './titles';
+  import { awardsAt, canDetail, discoverAt, fittingAt, follow, infoAt, libraryAt, loadInfo, loadLogo, loadScores, reviewAt, scoresAt, shelfAt, type Filled, type Review, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
-  import { ArrowLeft, ChevronLeft, ChevronRight, Search, Settings, Heart, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin } from 'lucide-svelte';
+  import { ArrowLeft, Clapperboard, Search, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin } from 'lucide-svelte';
   import { appFetch } from './session';
-  import { ahead as preload, along, arrive, picture, scene, sharpen } from './motion';
+  import { along, arrive, picture, scene, sharpen } from './motion';
   import { colourOf, plain, type Colour } from './colour';
   import { readAddress, tabAddress, titleAddress, type Place } from './address';
   import './cinema.css';
@@ -43,9 +47,8 @@
   import './motion.css';
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
-  type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number};
+  type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;going?:boolean;share?:number;season?:number};
   type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
-  type Shelf = {name:string;items:Item[];note?:string;wide?:boolean};
   let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,couch=false,problem,returning=false,heading=$bindable('')}:{
     heading?:string;
     returning?:boolean;
@@ -179,7 +182,8 @@
   const suits=(i:Item,n:number)=>(ages.of(i)??99)<=n;
   const fitting=$derived(fit?library.filter(i=>i.kind===aisle&&suits(i,fit.age)):[]);
   const pool=$derived(fit?[...fit.rows.flatMap(r=>r.items).map(enrich),...fitting]:reading?bookPool:tab==='TV Shows'?shows:tab==='My list'?watchlist:movies);
-  // A banner picks its film once the main list is in, and then keeps it. Whatever arrives later joins the shelves.
+  // A tab opens with five titles. They are picked once the main list is in, and stay for the visit.
+  // Whatever arrives later joins the shelves.
   let arriving=$state(false), scrolled=$state(false);
   onMount(()=>{
     const look=()=>{scrolled=window.scrollY>24};
@@ -187,60 +191,97 @@
     window.addEventListener('scroll',look,{passive:true});
     return ()=>window.removeEventListener('scroll',look);
   });
-  let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,Item>>({});
-  const list=$derived(reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
+  let filled=$state.raw<Record<string,Filled>>({});
+  let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,Item[]>>({}), turned=$state<Record<string,number>>({});
+  const list=$derived(tab==='Home'?'home':reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
   const choosing=$derived(arriving||(!focused&&!store&&!!list&&!listed[list]));
   // The same film has one ID from TMDB and another once it is found in Jellyfin.
   const who=(i:Item)=>canDetail(i)?i.kind+'/'+i.tmdb:i.id;
   const slot=$derived(tab+(fit?.age??''));
-  const spotlight=$derived.by(()=>{
-    if(focused)return enrich(focused);
-    if(choosing)return;
-    const mine=pinned[slot];
+  const pictured=(i:Item)=>i.kind==='book'?!!i.poster:!!i.backdrop;
+  const five=(from:Item[])=>{const good=from.filter(pictured);return (good.length?good:from).slice(0,5)};
+  /** Home shows one of everything: what is ready, what is new, a show and something to listen to. */
+  function varied():Item[]{
+    const news=filled['at-home']?.items.map(enrich)??[], heard=listening[0]??fresh[0], took=new Set<string>();
+    const first=(why:string,from:Item[])=>{
+      const i=from.find(x=>pictured(x)&&!took.has(who(x)));
+      if(!i)return [];
+      took.add(who(i));
+      return [{...i,why}];
+    };
+    const seen=unique([...first('Ready to watch',playable),...first('New at home',news),...first('New in Jellyfin',library),
+      ...first('Everyone’s watching',[...shows.filter(i=>!i.link),...shows]),...[...news,...movies,...library].filter(pictured),...movies],5);
+    return [...seen.slice(0,heard?4:5),...(heard?[{...heard,why:listening[0]?'Keep listening':'Trending audiobook'}]:[])];
+  }
+  const deck=$derived.by(()=>{
+    if(focused||store||choosing||tab==='Settings')return [];
+    const picks=pinned[slot]??(tab==='Home'?varied():five(pool));
     // It stays when a newer list no longer has it.
-    return mine?pool.find(i=>who(i)===who(mine))??enrich(mine):pool[0];
+    return picks.map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
   });
   $effect(()=>{
-    const i=spotlight;
-    if(!focused&&!store&&i&&!untrack(()=>pinned[slot]))pinned={...untrack(()=>pinned),[slot]:i};
+    const now=deck, place=slot;
+    if(now.length&&!untrack(()=>pinned[place]))pinned={...untrack(()=>pinned),[place]:now};
   });
+  const spotlight=$derived(focused?enrich(focused):deck[turned[slot]??0]);
   const inList=(name:string)=>{if(!listed[name])listed={...listed,[name]:true}};
   const short=(i:Item)=>!!i.minutes&&i.minutes<90;
-  let filled=$state.raw<Record<string,Filled>>({});
-  const extra=(name:string):Shelf[]=>filled[name]?[{name:filled[name].name,note:filled[name].note,items:filled[name].items.map(enrich)}]:[];
+  type Line=Row<Item>&{/** Someone's own, rather than something to discover. */own?:boolean};
+  const extra=(name:string,look?:Line['look']):Line[]=>filled[name]?[{name:filled[name].name,note:filled[name].note,items:filled[name].items.map(enrich),look}]:[];
+  // Ten are a top ten. With fewer, they simply join the rest.
+  const best=(shelf:string,kind:string)=>{const all=(online[shelf]||[]).filter(i=>i.kind===kind);return all.length<10?[]:all.slice(0,10).map(enrich)};
+  const tenMovies=$derived(best('movies','movie')), tenShows=$derived(best('series','tv'));
+  const besides=(items:Item[],ten:Item[])=>{const has=new Set(ten.map(who));return items.filter(i=>!has.has(who(i)))};
   const shelves=$derived.by(()=>{
-    let rows:Shelf[]=[];
-    if(query.trim())rows=[{name:'Search results',items:searchItems}];
+    let rows:Line[]=[];
+    if(query.trim())rows=[{name:'Search results',items:searchItems,look:'grid'}];
     else if(focused){
       const related=focused.kind==='tv'?shows:focused.kind==='book'?bookPool:tapes;
       const ids=keys(focused);
       const similar=related.filter(i=>!keys(i).some(k=>ids.includes(k)));
       const common=similar.filter(i=>i.genreIds?.some(g=>focused?.genreIds?.includes(g))||i.genres?.some(g=>focused?.genres?.includes(g)));
       rows=[{name:'From page to screen',items:inventory.filter(i=>i.kind!==focused?.kind && words(i.title)===words(focused?.title||''))},
-        ...(info?.related.length?[{name:'More like '+focused.title,items:info.related.map(enrich),wide:true}]
-          :detailing?[]:[{name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,wide:focused.kind!=='book'}])];
+        ...(info?.related.length?[{name:'More like '+focused.title,items:info.related.map(enrich),look:'wide' as const}]
+          :detailing?[]:[{name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,look:focused.kind==='book'?undefined:'wide' as const}])];
     } else if(store)rows=[
       {name:'Staff Picks',items:tapes.filter((_,n)=>n%3===0).slice(0,12)},
       {name:'Comedy aisle',items:comedies},{name:'From the vault',items:vintage},{name:'The back wall',items:tapes}];
-    else if(reading)rows=[{name:'Continue listening',items:listening},...bookRows,{name:'Perfect for a long drive',items:audio.filter(i=>(i.minutes||0)>300)},
-      {name:'Your shelves',items:audio},{name:'Classics worth revisiting',items:classics.slice(0,4)}];
-    else if(aged&&(fit||unfit))rows=[{name:aisle==='tv'?'Series in Jellyfin':'In Jellyfin',items:fitting,wide:true},
-      ...(fit?.rows??[]).map(r=>({name:r.name,note:r.note,items:r.items.map(enrich)}))];
-    else if(tab==='TV Shows')rows=[{name:'Waiting for the finale',note:'Request gets these once they’re finished.',items:finales,wide:true},{name:'Series in Jellyfin',items:library.filter(i=>i.kind==='tv'),wide:true},
-      {name:'Series to explore',items:shows},{name:'A little mystery',items:shows.filter(i=>i.genreIds?.includes(9648)||i.genres?.includes('Mystery'))}];
+    else if(reading)rows=[{name:'Continue listening',items:listening,look:'square'},...bookRows.map((r,n)=>n||r.items.length<10?r:{...r,items:r.items.slice(0,10),look:'ten' as const}),
+      {name:'Perfect for a long drive',items:audio.filter(i=>(i.minutes||0)>300),look:'square'},
+      {name:'Your shelves',items:audio,look:'square'},{name:'Classics worth revisiting',items:classics.slice(0,4)}];
+    else if(aged&&(fit||unfit))rows=[{name:aisle==='tv'?'Series in Jellyfin':'In Jellyfin',items:fitting,look:'wide'},
+      ...(fit?.rows??[]).map((r,n)=>({name:r.name,note:r.note,items:r.items.map(enrich),look:n===1?'grand' as const:undefined}))];
+    else if(tab==='TV Shows')rows=[{name:'Waiting for the finale',note:'Request gets these once they’re finished.',items:finales,look:'wide'},
+      {name:'Top 10 shows this week',items:tenShows,look:'ten'},
+      {name:'Series in Jellyfin',items:library.filter(i=>i.kind==='tv'),look:'wide'},
+      {name:'A little mystery',items:shows.filter(i=>i.genreIds?.includes(9648)||i.genres?.includes('Mystery')),look:'grand'},
+      {name:'Series to explore',items:besides(shows,tenShows)}];
     else if(tab==='Settings')rows=[];
-    else if(tab==='My list') rows=[{name:'On the list',note:'The same on every phone in the house.',items:watchlist}];
+    else if(tab==='My list') rows=[{name:'On the list',note:'The same on every phone in the house.',items:watchlist,look:'grid'}];
+    // Home starts with what is going on in this house. The other tabs are there to look around.
+    else if(tab==='Home')rows=[
+      {name:'On the way',items:coming,look:'grand',own:true},
+      {name:'Ready to watch',items:playable,look:'wide',own:true},
+      {name:'Continue listening',items:listening,look:'square'},
+      {name:'My list',items:watchlist.slice(0,30)},
+      {name:'New in Jellyfin',items:library.slice(0,30),look:'wide'},
+      ...extra('at-home','grand'),
+      {name:'Shows everyone’s watching',items:shows.slice(0,30),look:'wide'},
+      {name:'Trending audiobooks',items:fresh},
+      // Without Jellyfin or a list there would be little to see.
+      ...(library.length||watchlist.length?[]:[{name:'Movies to explore',items:movies}])];
     else rows=[
-      ...(tab==='Movies'?[{name:'Waiting until they’re out',note:'Request gets these as soon as there’s a good copy.',items:premieres,wide:true}]:[]),
-      {name:'In Jellyfin',items:library.filter(i=>tab==='Home'||i.kind==='movie'),wide:true},
+      {name:'Waiting until they’re out',note:'Request gets these as soon as there’s a good copy.',items:premieres,look:'wide'},
+      {name:'Top 10 this week',items:tenMovies,look:'ten'},
+      {name:'In Jellyfin',items:library.filter(i=>i.kind==='movie'),look:'wide'},
       ...extra('at-home'),
+      ...extra('letterboxd','grand'),
       {name:'Late Night Comedies',note:'One more before bed.',items:comedies},
-      ...extra('letterboxd'),
-      {name:'Classic cinema',note:'Before 1961. Bring your own intermission.',items:vintage,wide:true},
-      {name:'Movies to explore',items:movies},
+      {name:'Classic cinema',note:'Before 1961. Bring your own intermission.',items:vintage,look:'wide'},
       {name:'Under 90 minutes',items:movies.filter(short)},
-      ...(tab==='Home'?[{name:'Continue listening',items:listening},{name:'TV Shows',items:shows,wide:true},...bookRows,{name:'On your bookshelf',items:audio}]:[])];
-    return arriving?[]:rows.filter(r=>r.items.length);
+      {name:'Movies to explore',items:besides(movies,tenMovies)}];
+    const names=new Set<string>();
+    return arriving?[]:rows.filter(r=>r.items.length&&!names.has(r.name)&&names.add(r.name));
   });
   // Every poster on the page says how old one should be, where Common Sense Media does.
   $effect(()=>{
@@ -301,9 +342,15 @@
       }
     }
     async function discover(){
-      try{await shelf('movies');hasTmdb=true;
-        for(const name of ['at-home','letterboxd'])void listen(shelfAt(name),row=>{filled={...filled,[name]:row}}).catch(()=>{/* The other shelves are enough. */});
-        const checks=await Promise.allSettled(['series','classics','comedy'].map(shelf));
+      const extras=['at-home','letterboxd'].map(name=>listen(shelfAt(name),row=>{filled={...filled,[name]:row}}).catch(()=>{/* The other shelves are enough. */}));
+      try{
+        const main=shelf('movies').then(()=>{hasTmdb=true}), rest=['series','classics','comedy'].map(shelf);
+        // Home takes one of everything, so it gives the slower ones a moment too.
+        const soon=()=>{setTimeout(()=>inList('home'),900)};
+        void Promise.allSettled([main,firstPage,rest[0],extras[0],heard,loadWatching()]).then(()=>inList('home'));
+        void main.then(soon,()=>{});void firstPage.then(()=>{if(library.length)soon()});
+        const checks=await Promise.allSettled(rest);
+        await main;
         if(checks.some(c=>c.status==='rejected'))warning='Some TMDB shelves could not load.';
       }catch(e){
         if(String(e)!=='Error: 503')warning='TMDB is unavailable. Check your read token or connection.';
@@ -351,7 +398,7 @@
       }catch{/* Said below. */}
       const img=found&&await picture(found.backdrop||found.poster,true);
       if(ticket!==opening||!mounted)return;
-      if(found){if(img)tint(img,found);else colour=plain;focused=found}
+      if(found){if(img)tint(img,found);else untinted(found);focused=found}
       else warning='That title couldn’t be opened. ';
       arriving=false;
     }
@@ -359,7 +406,7 @@
   }
   const banner=()=>screen?.querySelector<HTMLElement>('.fnhero.full .fnstage');
   /** The banner of a tab, when it shows this very film. */
-  const sameBanner=(i:Item)=>!focused&&spotlight&&who(spotlight)===who(i)?screen?.querySelector<HTMLElement>('.fnhero .fnstage'):undefined;
+  const sameBanner=(i:Item)=>!focused&&spotlight&&who(spotlight)===who(i)?screen?.querySelector<HTMLElement>('.slide.live .fnstage'):undefined;
   const top=()=>window.scrollTo({top:0,behavior:'instant'});
   function switchTo(name:string){
     if(name===tab&&!focused&&!query&&!showSearch){window.scrollTo({top:0,behavior:'smooth'});return}
@@ -427,7 +474,7 @@
     const path=focused&&focused.id!==i.id?[...trail,focused].slice(-20):trail;
     step();
     await scene('in',()=>{
-      if(img)tint(img,full);else colour=plain;
+      if(img)tint(img,full);else untinted(full);
       trail=path;focused=i;showSearch=false;query='';top();
     },()=>tile?.isConnected?tile:sameBanner(i),banner);
     document.getElementById('friday-title')?.focus({preventScroll:true});
@@ -499,100 +546,50 @@
     const timeout=setTimeout(()=>{if(searching){ctrl.abort();searching=false;trouble=true}},18000);
     return ()=>{clearTimeout(timer);clearTimeout(timeout);ctrl.abort()};
   });
+  let heard:Promise<unknown>|undefined;
   onMount(()=>{
+    heard=fetchBooks('trending').then(rows=>popular=rows).catch(()=>{}).finally(()=>inList('books'));
     void load();
-    void fetchBooks('trending').then(rows=>popular=rows).catch(()=>{}).finally(()=>inList('books'));
     // A slow source doesn't hold the banner up for long.
-    const enough=setTimeout(()=>{for(const name of ['movies','series','books'])inList(name)},3500);
+    const enough=setTimeout(()=>{for(const name of ['home','movies','series','books'])inList(name)},3500);
     void fetchBooks('new').then(rows=>releases=rows).catch(()=>{});
     return ()=>{clearTimeout(enough);availabilityRequest?.abort()};
   });
-  // The film's own lettering takes the place of ours, in the same space. The title stays blank until it is known
-  // which of the two it will be, so one never turns into the other.
-  const bannerKey=$derived(canDetail(spotlight)&&!(store&&!focused)?spotlight!.kind+'/'+spotlight!.tmdb:'');
-  type Lettering={key:string;as:'wait'|'text'|'art';logo?:Info['logo'];ink?:boolean;full?:boolean};
-  let lettering=$state.raw<Lettering>({key:'',as:'wait'});
-  const title=$derived<Lettering>(!bannerKey?{key:'',as:'text'}:lettering.key===bannerKey?lettering:{key:bannerKey,as:'wait'});
-  let bannerFacts=$state.raw<{key:string;info:Info}>();
-  const bannerInfo=$derived(bannerFacts?.key===bannerKey?bannerFacts?.info:undefined);
-  $effect(()=>{
-    const key=bannerKey;
-    if(!key)return;
-    const [kind,tmdb]=key.split('/');
-    const words=()=>{if(untrack(()=>title).as==='wait')lettering={key,as:'text'}};
-    let current=true, begun=false;
-    const stop=follow(infoAt({kind,tmdb}),async v=>{
-      bannerFacts={key,info:v};
-      if(begun)return;
-      begun=true;
-      const logo=await loadLogo({kind,tmdb},v).catch(()=>null);
-      if(!current||untrack(()=>title).as!=='wait')return;
-      if(logo)lettering={key,as:'wait',logo};else words();
-    },words);
-    const enough=setTimeout(words,3000);
-    return ()=>{current=false;stop();clearTimeout(enough)};
+  // Every picture has its own colour, and the app takes the one in front. The last one stays until the next is known.
+  type Tone={shade:string;colour:Colour};
+  const quiet:Tone={shade:'22, 19, 24',colour:plain};
+  let tones=$state.raw<Record<string,Tone>>({}), tone=$state.raw<Tone>(quiet);
+  $effect.pre(()=>{
+    const found=spotlight&&tones[who(spotlight)];
+    if(found)tone=found;
   });
-  // The banner says how good a title is too, not only what it is about.
-  let bannerRated=$state.raw<{key:string;scores?:Scores}>();
-  const bannerScores=$derived(bannerRated?.key===bannerKey?bannerRated.scores:undefined);
-  $effect(()=>{
-    const key=bannerKey,imdb=bannerInfo?.imdb;
-    if(!key||!bannerInfo||focused)return;
-    const done=(scores?:Scores)=>{bannerRated={key,scores}};
-    if(imdb)return follow(scoresAt(imdb),done,()=>done());
-    done();
-  });
-  const novel=new Known(()=>spotlight?.kind==='book'&&!query.trim()?{title:spotlight.title,author:spotlight.book?.author||spotlight.author||'',work:spotlight.id}:undefined);
-  /** The small copy shows as soon as it is in. The full one fades in over it. */
-  async function letter(img:HTMLImageElement,key:string,full:boolean){
-    await img.decode().catch(()=>{});
-    const now=lettering;
-    if(now.key!==key||now.as==='text')return;
-    lettering={...now,as:'art',ink:now.as==='art'?now.ink:isInk(img),full:now.full||full};
+  // Only a slide fades from one colour to the next. A new screen has its own from the start.
+  let sliding=$state(false), slid:ReturnType<typeof setTimeout>|undefined;
+  function turn(n:number){
+    turned[slot]=n;sliding=true;
+    clearTimeout(slid);slid=setTimeout(()=>sliding=false,600);
   }
-  function noLetter(key:string){if(lettering.key===key&&lettering.as==='wait')lettering={key,as:'text'}}
-  /** Lettering too dark to read is turned white: black, or one dull middling colour. Vivid and many-coloured logos keep theirs. */
-  function isInk(img:HTMLImageElement){
-    try{
-      const c=document.createElement('canvas');c.width=48;c.height=24;
-      const x=c.getContext('2d');x?.drawImage(img,0,0,48,24);
-      const d=x?.getImageData(0,0,48,24).data??new Uint8ClampedArray();
-      let light=0,squares=0,vivid=0,seen=0;
-      for(let n=0;n<d.length;n+=4)if(d[n+3]>128){
-        const l=(d[n]*3+d[n+1]*6+d[n+2])/10;
-        seen++;light+=l;squares+=l*l;vivid+=Math.max(d[n],d[n+1],d[n+2])-Math.min(d[n],d[n+1],d[n+2]);
-      }
-      if(!seen)return false;
-      light/=seen;
-      const spread=Math.sqrt(Math.max(0,squares/seen-light*light));
-      return light<70||light<125&&vivid/seen<80&&spread<28;
-    }catch{return false/* Shown as it is. */}
-  }
-  // The picture's average for the tabs, and its strongest colour for a title's own page.
-  let shade=$state('22, 19, 24'), colour=$state.raw<Colour>(plain);
   // Screens without a picture of their own use Request's orange.
   const house:Colour={l:.76,s:.15,h:42};
-  const mood=$derived(store&&!focused?{l:.83,s:.14,h:68}:spotlight&&!query.trim()&&(tab!=='Settings'||focused)?colour:house);
-  const colours=new Map<string,{shade:string;colour:Colour}>();
+  const mood=$derived(store&&!focused?{l:.83,s:.14,h:68}:spotlight&&!query.trim()&&(tab!=='Settings'||focused)?tone.colour:house);
   function tint(img:HTMLImageElement,i:Item){
     const key=who(i);
-    let found=colours.get(key);
-    if(!found){
-      found={shade:'22, 19, 24',colour:plain};
-      try{
-        const canvas=document.createElement('canvas');canvas.width=48;canvas.height=27;
-        const ctx=canvas.getContext('2d');
-        if(ctx){
-          ctx.drawImage(img,0,0,48,27);
-          const px=ctx.getImageData(0,0,48,27).data, sum=[0,0,0];
-          for(let n=0;n<px.length;n+=4)for(const c of [0,1,2])sum[c]+=px[n+c];
-          found={shade:sum.map(x=>Math.round(x/(px.length/4)*.39)).join(','),colour:colourOf(px)};
-        }
-      }catch{/* A picture that can't be read gets the plain colours. */}
-      colours.set(key,found);
-    }
-    ({shade,colour}=found);
+    if(tones[key]&&tones[key]!==quiet)return;
+    let found=quiet;
+    try{
+      const canvas=document.createElement('canvas');canvas.width=48;canvas.height=27;
+      const ctx=canvas.getContext('2d');
+      if(ctx){
+        ctx.drawImage(img,0,0,48,27);
+        const px=ctx.getImageData(0,0,48,27).data, sum=[0,0,0];
+        for(let n=0;n<px.length;n+=4)for(const c of [0,1,2])sum[c]+=px[n+c];
+        found={shade:sum.map(x=>Math.round(x/(px.length/4)*.39)).join(','),colour:colourOf(px)};
+      }
+    }catch{/* A picture that can't be read gets the plain colours. */}
+    tones={...tones,[key]:found};
   }
+  /** Until its picture is in, a title that just opened has no colour rather than the last one's. */
+  const untinted=(i:Item)=>{if(!tones[who(i)])tones={...tones,[who(i)]:quiet}};
   type Progress = {cleared?:boolean; busy:boolean; message:string; link?:string; choice?:Choice; next?:Choice; notes?:string[]; replaceable?:boolean; options?:Option[]; share?:number; later?:boolean};
   let requests=$state<Record<string,Progress>>({});
   const messages:Record<number,string>={
@@ -606,16 +603,12 @@
     503:'Check your movie sources, Jellyfin and streaming paths.'
   };
   // What Request itself put in Jellyfin, so it can also clear it out again.
-  type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale'|'premiere';id:number;title:string;last?:string|null;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null;next?:{season:number;finished:boolean};quality?:string|null;kept?:boolean;lost?:{why:string|null}|null};
+  type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale'|'premiere';id:number;title:string;last?:string|null;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null;next?:{season:number;finished:boolean};quality?:string|null;kept?:boolean;lost?:{why:string|null}|null;at?:number};
   let watching=$state.raw<Watching[]>([]), season=$state(1);
   // A show's own pictures: one for each season, and a character who steps in front of them.
-  let pictures=$state.raw<Pictures>(), artwork=$state(''), figure=$state('');
-  const showId=$derived(gallery.on&&bannerKey.startsWith('tv/')?bannerKey.slice(3):'');
-  $effect(()=>{
-    pictures=undefined;
-    return showId?follow(galleryAt('tv',showId),p=>pictures=p):undefined;
-  });
-  const seasonPicture=$derived(showId&&subject&&pictures?.seasons.includes(season)?pieceOf('tv',showId,'season-'+season):'');
+  const series=$derived(subject.startsWith('tv/')?subject.slice(3):''), stills=new Cast(()=>series);
+  let artwork=$state('');
+  const seasonPicture=$derived(series&&stills.pictures?.seasons.includes(season)?pieceOf('tv',series,'season-'+season):'');
   $effect(()=>{
     const src=seasonPicture;
     if(!src){artwork='';return}
@@ -624,24 +617,14 @@
     void ready(src).then(()=>{if(live)artwork=src},()=>{if(live)artwork=''});
     return ()=>{live=false};
   });
-  const cast=$derived(showId&&pictures?.figure?pieceOf('tv',showId,'figure'):'');
-  $effect(()=>{
-    const src=cast;
-    figure='';
-    if(!src)return;
-    let live=true;
-    void ready(src).then(()=>{if(live)figure=src},()=>{});
-    return ()=>{live=false};
-  });
   const slow=$derived(prefersReducedMotion.current?0:700);
   // Whoever lent something to this screen is named at its foot.
-  const lent=$derived((artwork||figure||title.as==='art'&&title.logo?.src.startsWith('/api/')?'Lettering and pictures from fanart.tv. ':'')
-    +(couch||(focused?scores:bannerScores)?.letterboxd!=null?'Scores and ages from MDBList.':''));
+  const lent=$derived((gallery.on?' Lettering and pictures from fanart.tv.':'')+(couch||scores?.letterboxd!=null?' Scores and ages from MDBList.':''));
   const movieKey=(t:string)=>t.replace(/[^a-z0-9]/gi,'').toLowerCase();
   async function loadWatching(){
     try{const r=await appFetch('/api/v1/watching',{signal:AbortSignal.timeout(12000)});if(r.ok)watching=await r.json()}catch{/* The buttons return with the next request. */}
   }
-  $effect(()=>{if(movieRequests){void loadWatching();void loadUsual()}});
+  $effect(()=>{if(movieRequests)void loadUsual()});
   // The picture quality to ask for: chosen here for one title, or else what the household usually wants.
   let wish=$state<Record<string,string>>({}), usual=$state('1080p');
   async function loadUsual(){
@@ -652,16 +635,17 @@
   const finale=(i:Item)=>watching.find(w=>w.kind==='finale'&&w.tmdb===i.tmdb&&w.season===season);
   const premiere=(i:Item)=>i.kind==='movie'?watching.find(w=>w.kind==='premiere'&&w.tmdb===i.tmdb):undefined;
   const today=()=>new Date().toISOString().slice(0,10);
-  const coming=(i:Item)=>i.kind==='movie'?(focused?scores:bannerScores)?.home:undefined;
+  type Facts={info?:Info;scores?:Scores};
+  const arrival=(i:Item,b:Facts={info,scores})=>i.kind==='movie'?b.scores?.home:undefined;
   /** The first day at home anyone knows of, and whether it has come. */
-  function homeOf(i:Item):Info['home']{
+  function homeOf(i:Item,b:Facts={info,scores}):Info['home']{
     if(i.kind!=='movie')return;
-    const h=(focused?info:bannerInfo)?.home, more=coming(i);
+    const h=b.info?.home, more=arrival(i,b);
     const on=[h?.on,more?.on,more?.disc?.on].filter((d):d is string=>!!d&&(!h?.cinema||d>=h.cinema)).sort()[0];
     return on?{on,out:on<=today()}:h;
   }
   function onDisc(i:Item){
-    const d=coming(i)?.disc;
+    const d=arrival(i)?.disc;
     return !d?.uhd?'':d.on>today()?'The 4K disc comes out on '+onDay(d.on)+'. The best copies follow then.'
       :'It’s out on 4K disc'+(d.vision?' with Dolby Vision':'')+', so there are great copies around.';
   }
@@ -669,13 +653,30 @@
   /** What to expect of a movie that isn't out at home yet, or that Request is waiting for. */
   function outlook(i:Item,waits:boolean){
     const h=homeOf(i), seen=info?.facts?.released;
-    const disc=coming(i)?.disc, later=disc?.uhd&&h?.on&&disc.on>h.on?' The 4K disc follows on '+onDay(disc.on)+'.':'';
+    const disc=arrival(i)?.disc, later=disc?.uhd&&h?.on&&disc.on>h.on?' The 4K disc follows on '+onDay(disc.on)+'.':'';
     if(h?.on&&!h.out)return 'It’s out at home on '+onDay(h.on)+'.'+(waits?' Request looks for it from then on.':'')+later;
     if(waits)return h?.out?'Request looks every day until there’s a good copy.':'Request looks for it as soon as it’s out at home.';
     return seen&&seen<=today()?'It’s only in theatres so far. Early copies are often fakes.':'It isn’t out yet.';
   }
   const mine=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='season'&&w.tmdb===i.tmdb&&w.season===season)
     :i.kind==='movie'?watching.find(w=>w.kind==='movie'&&(w.tmdb&&i.tmdb?w.tmdb===i.tmdb:w.year===i.year&&w.key===movieKey(i.title))):undefined;
+  // What someone in this house asked for: on its way, and there but not watched yet.
+  const reels=new Reels(()=>movieRequests&&tab==='Home'&&!focused&&!query.trim());
+  const coming=$derived(reels.going.map((t):Item=>enrichArt({id:t.tmdb?'tmdb:'+t.kind+':'+t.tmdb:t.key,kind:t.kind,title:t.title,year:t.year,tmdb:t.tmdb,poster:t.poster,going:true,share:t.progress,season:t.season,
+    tag:[t.season!=null?'Season '+t.season:'',t.progress?Math.floor(t.progress*100)+'%':t.message].filter(Boolean).join(' · ')})));
+  const playable=$derived(watching.filter(w=>(w.kind==='movie'||w.kind==='season')&&!w.watched&&plays(w)).sort((a,b)=>(b.at??0)-(a.at??0)).slice(0,30).map((w):Item=>{
+    const kind=w.kind==='movie'?'movie':'tv';
+    return enrichArt({id:w.tmdb?'tmdb:'+kind+':'+w.tmdb:w.kind+w.id,kind,title:w.title,year:w.year,tmdb:w.tmdb??undefined,poster:w.art??undefined,link:w.link??undefined,season:w.season,
+      tag:[w.season!=null?'Season '+w.season:w.year,w.quality?called(w.quality):''].filter(Boolean).join(' · ')});
+  }));
+  /** Request's own notes have a poster at most. The shelves often know the wide picture. */
+  function enrichArt(i:Item):Item{
+    const known=i.tmdb?inventory.find(x=>x.kind===i.kind&&x.tmdb===i.tmdb&&x.backdrop):undefined;
+    return {...i,backdrop:known?.backdrop,poster:i.poster??known?.poster,overview:known?.overview};
+  }
+  // Something that was on its way has arrived.
+  const arrived=$derived(reels.ready.length);
+  $effect(()=>{if(arrived)untrack(()=>void loadWatching())});
   const plays=(w?:Watching)=>!!w&&w.state==='available'&&!w.lost;
   const finished=$derived(watching.filter(w=>w.watched));
   const finales=$derived(watching.filter(w=>w.kind==='finale').map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
@@ -860,15 +861,14 @@
     }
   }
   function goSearch(){showSearch=true;void tick().then(()=>input?.focus())}
-  function move(el:HTMLElement,n:number){const rail=el.parentElement?.nextElementSibling;rail?.scrollBy({left:n*rail.clientWidth*.83})}
+  /** Asked for from a banner: its own page opens first, because that is where one sees how it goes. */
+  async function ask(i:Item,how:(i:Item)=>Promise<void>){
+    await detail(i);
+    if(focused&&who(focused)===who(i))void how(focused);
+  }
+  const web=(link?:string|null)=>/^https?:\/\//i.test(link??'')?link!:'';
 </script>
 {#snippet goBack()}<button class="fnback" onclick={back}><ArrowLeft size={16}/> {trail.at(-1)?.title??tab}</button>{/snippet}
-{#snippet lettered(i:Item)}
-  <h1 id="friday-title" tabindex="-1" class:waiting={title.as==='wait'} class:lettered={title.as==='art'} class:long={i.title.length>22}><span>{i.title}</span>
-    {#if title.logo}{@const logo=title.logo}{@const key=title.key}{#key logo.src}<i class="fnletters" class:ink={title.ink} class:full={title.full} aria-hidden="true" style="--r:{logo.ratio||3}">
-      {#if logo.small}<img src={logo.small} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" onload={e=>letter(e.currentTarget as HTMLImageElement,key,false)}/>{/if}
-      <img class="sharp" src={logo.src} alt="" crossorigin="anonymous" referrerpolicy="no-referrer" onload={e=>letter(e.currentTarget as HTMLImageElement,key,true)} onerror={()=>noLetter(key)}/></i>{/key}{/if}</h1>
-{/snippet}
 {#snippet chooser(i:Item,w:Watching|undefined,note='')}
   {@const key=requestKey(i)}
   <Picture value={wish[key]??(w?w.quality:usual)} options={requests[key]?.options} note={[note,onDisc(i)].filter(Boolean).join(' ')} disabled={requests[key]?.busy||clearing} pick={q=>{if(w&&q===w.quality)delete wish[key];else wish[key]=q}}/>
@@ -882,7 +882,7 @@
   {@const key=requestKey(i)}
   {@const asked=requests[key]}
   {@const show=seasonal(i)}
-  {@const ours=!!w&&plays(w)&&/^https?:\/\//i.test(w.link??'')}
+  {@const ours=!!w&&plays(w)&&!!web(w.link)}
   {@const other=ours&&!!wish[key]&&wish[key]!==w?.quality}
   {@const stays='The copy you have stays until the new one is ready.'}
   <div class="fnactions">
@@ -890,13 +890,13 @@
       <div class="fnpair">
         {#if other}<button class="fnaction" class:filling={!!asked?.share} style:--done={asked?.share} disabled={asked?.busy} onclick={()=>requestMovie(i,true,true)}>{asked?.busy?far(asked,'Looking…'):'Get it in '+called(wish[key])}</button>
         {:else}<a class="fnaction" href={w.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> {show?'Open season '+season:'Open in Jellyfin'}</a>{/if}
-        {#if focused}{@render chooser(i,w,stays)}{/if}
+        {@render chooser(i,w,stays)}
       </div>
       {#if other}<a class="fnoutline" href={w.link} target="_blank" rel="noreferrer"><Play size={16}/> Open</a>{/if}
     {:else if show}
-      {@const link=w?undefined:asked?.link}
+      {@const link=w?'':web(asked?.link)}
       {@const open=info?.season_list?.find(s=>s.season===season)?.finished===false}
-      {#if link&&/^https?:\/\//i.test(link)}
+      {#if link}
         <a class="fnaction" href={link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open season {season}</a>
       {:else}
         {#if open&&!w}
@@ -907,10 +907,10 @@
         {:else}<div class="fnpair"><button class="fnaction" class:filling={!!asked?.share} style:--done={asked?.share} disabled={asked?.busy} onclick={()=>requestMovie(i)}>
           {asked?.busy?far(asked):w?.lost?'Get it again':(asked&&!asked.cleared)||w?'Check again':'Request season '+season}
         </button>{@render chooser(i,w)}</div>{/if}
-        {#if i.link&&/^https?:\/\//i.test(i.link)}<a class="fnoutline" href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin</a>{/if}
+        {#if web(i.link)}<a class="fnoutline" href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin</a>{/if}
       {/if}
-    {:else if i.link&&!w?.lost&&/^https?:\/\//i.test(i.link)}
-      <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open in {i.book?'Audiobookshelf':'Jellyfin'}</a>
+    {:else if web(i.link)&&!w?.lost}
+      <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> {i.book?'Listen':'Open in Jellyfin'}</a>
     {:else if i.kind==='book'}
       <button class="fnaction" onclick={()=>detail(i)}>Open the book</button>
     {:else if movieRequests&&i.kind==='movie'&&i.year}
@@ -921,33 +921,32 @@
       {:else if p&&!asked?.busy}
         <button class="fnoutline" disabled={clearing} onclick={()=>done(i,p)}><Hourglass size={16}/> Waiting for it · Stop</button>
       {:else if h&&!h.out&&!w&&!asked?.busy}
-        <div class="fnpair"><button class="fnaction" disabled={clearing} onclick={()=>waitFor(i)}><Hourglass size={16}/> Get it when it’s out</button>{#if focused}{@render chooser(i,undefined)}{/if}</div>
-        {#if focused&&!h.on&&info?.facts?.released}<button class="fnoutline" onclick={()=>requestMovie(i)}>Look now</button>{/if}
-      {:else if asked?.later&&!asked.busy&&!w&&focused}{@render onward(i)}
+        <div class="fnpair"><button class="fnaction" disabled={clearing} onclick={()=>waitFor(i)}><Hourglass size={16}/> Get it when it’s out</button>{@render chooser(i,undefined)}</div>
+        {#if !h.on&&info?.facts?.released}<button class="fnoutline" onclick={()=>requestMovie(i)}>Look now</button>{/if}
+      {:else if asked?.later&&!asked.busy&&!w}{@render onward(i)}
       {:else}
         <div class="fnpair"><button class="fnaction" class:filling={!!asked?.share} style:--done={asked?.share} disabled={asked?.busy} onclick={()=>requestMovie(i)}>
           {asked?.busy?far(asked):w?.lost?'Get it again':asked&&!asked.cleared?'Check again':'Request movie'}
-        </button>{#if focused}{@render chooser(i,w)}{/if}</div>
+        </button>{@render chooser(i,w)}</div>
       {/if}
-      {#if !focused}<button class="fnoutline" onclick={()=>detail(i)}>View details</button>{/if}
-    {:else if !focused&&i.kind!=='book'}
-      <button class="fnaction" onclick={()=>detail(i)}>View details</button>
     {:else if streaming&&i.kind==='movie'}
       <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
     {/if}
-    {#if w&&!asked?.busy&&!other&&focused}
-      {#if plays(w)}<button class="fnoutline" aria-pressed={!!w.kept} disabled={clearing} onclick={()=>hold(i,w)}><Pin size={16} fill={w.kept?'currentColor':'none'}/> {w.kept?'Kept':'Keep'}</button>{/if}
-      <button class="fnoutline" disabled={clearing} onclick={()=>done(i,w)}><Trash2 size={16}/> {clearing?'Working…':w.lost?'Clear it out':'Done watching'}</button>
-    {/if}
-    {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled>Trailer</button>{/if}
-    {#if i.kind==='book'}<button class="fnoutline" onclick={()=>leave('Home')}>Browse audiobooks →</button>{:else}
-      {@const kept=keys(i).some(k=>saved[k])}
-      <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check size={17}/> Saved{:else}<Plus size={17}/> My list{/if}</button>
-    {/if}
+    <div class="fnsmall">
+      {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled><Clapperboard/> Trailer</button>{/if}
+      {#if i.kind!=='book'}
+        {@const kept=keys(i).some(k=>saved[k])}
+        <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check/> Saved{:else}<Plus/> My list{/if}</button>
+      {/if}
+      {#if w&&!asked?.busy&&!other}
+        {#if plays(w)}<button class="fnoutline" aria-pressed={!!w.kept} disabled={clearing} onclick={()=>hold(i,w)}><Pin fill={w.kept?'currentColor':'none'}/> {w.kept?'Kept':'Keep'}</button>{/if}
+        <button class="fnoutline" disabled={clearing} onclick={()=>done(i,w)}><Trash2/> {clearing?'Working…':w.lost?'Clear it out':'Done watching'}</button>
+      {/if}
+    </div>
   </div>
-  {#if w?.lost&&!asked&&focused}
+  {#if w?.lost&&!asked}
     <p role="status">TorBox let this copy go. {w.lost.why??'Request is finding another one.'}</p>
-  {:else if movieRequests&&focused&&!asked&&!w&&(premiere(i)||homeOf(i)?.out===false)}
+  {:else if movieRequests&&!asked&&!w&&(premiere(i)||homeOf(i)?.out===false)}
     <p role="status">{outlook(i,!!premiere(i))}</p>
   {/if}
   {#if asked}
@@ -959,7 +958,30 @@
       replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
   {/if}
 {/snippet}
-<div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!query.trim()} class:scrolled style="--tone:{shade};--l:{mood.l};--s:{mood.s};--hue:{mood.h}">
+<!-- A banner has one button that matters, one for the whole story, and one for later. -->
+{#snippet dealing(i:Item,b:Facts)}
+  {@const w=mine(i)}
+  {@const asked=requests[i.id]}
+  {@const link=w?.lost?'':web(w&&plays(w)?w.link:i.link||asked?.link)}
+  {@const asks=movieRequests&&i.kind==='movie'&&!!i.year}
+  {@const more=!!link||asks}
+  <div class="fnactions">
+    {#if link}<a class="fnaction" href={link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> {i.kind==='book'?'Listen':'Open in Jellyfin'}</a>
+    {:else if i.kind==='book'}<button class="fnaction" onclick={()=>detail(i)}>Open the book</button>
+    {:else if !asks}<button class="fnaction" onclick={()=>detail(i)}>View details</button>
+    {:else if asked?.busy}<button class="fnaction" onclick={()=>detail(i)}>{far(asked,'On its way')}</button>
+    {:else if premiere(i)}<button class="fnaction" onclick={()=>detail(i)}><Hourglass size={16}/> Waiting for it</button>
+    {:else if homeOf(i,b)?.out===false&&!w}<button class="fnaction" onclick={()=>ask(i,waitFor)}><Hourglass size={16}/> Get it when it’s out</button>
+    {:else}<button class="fnaction" onclick={()=>ask(i,requestMovie)}>{w?.lost?'Get it again':'Request movie'}</button>{/if}
+    {#if more}<button class="fnoutline" aria-label="View details" onclick={()=>detail(i)}>Details</button>{/if}
+    {#if i.kind==='book'&&reading}<button class="fnoutline" aria-label="Browse audiobooks →" onclick={()=>leave('Home')}>Browse</button>{/if}
+    {#if i.kind!=='book'}
+      {@const kept=keys(i).some(k=>saved[k])}
+      <button class="fnoutline fnplus" aria-pressed={kept} aria-label={kept?'Saved':'My list'} title={kept?'On your list':'Add to My list'} onclick={()=>toggle(i)}>{#if kept}<Check/>{:else}<Plus/>{/if}</button>
+    {/if}
+  </div>
+{/snippet}
+<div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!query.trim()} class:scrolled class:sliding style="--tone:{tone.shade};--l:{mood.l};--s:{mood.s};--hue:{mood.h}">
   <TopBar current={tab} go={switchTo} search={goSearch} {leave}/>
   {#if showSearch}
     <div class="fnsearch"><Search/><input bind:this={input} bind:value={query} maxlength="120" aria-label="Find a title" placeholder="Movies, series and books" onkeydown={e=>{if(e.key==='Escape'){showSearch=false;query=''}}}/>
@@ -973,70 +995,73 @@
     </div>
   {:else if tab==='Settings'&&!focused}
     <CinemaSettings more={()=>leave('Settings')} art={posters} requests={movieRequests}/>
-  {:else}
+  {:else if focused&&spotlight}
     {@const i=spotlight}
-    {@const shop=store&&!focused}
-    <div class="fnhero" class:shop class:paper={i?.kind==='book'} class:full={!!subject} class:titled={!!bannerKey}>
+    {@const busy=requests[requestKey(i)]?.busy}
+    <div class="fnhero" class:paper={i.kind==='book'} class:full={!!subject} class:titled={!!subject}>
       <div class="fnstage">
-      {#if shop||(!i&&!choosing)}
-        <img class="fnscene" src="/friday-night.webp" alt=""/>
-      {:else if i&&(i.backdrop||i.poster)}
-        {#key who(i)}
-          {#if !i.backdrop}<img class="fnscene haze" src={i.poster} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/if}
-          <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>tint(e.currentTarget as HTMLImageElement,i)} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
-        {/key}
-        {#key artwork}{#if artwork}<img class="fnscene ofseason" src={artwork} alt="" transition:fade={{duration:slow}}/>{/if}{/key}
-      {/if}
+        {#if i.backdrop||i.poster}
+          {#key who(i)}
+            {#if !i.backdrop}<img class="fnscene haze" src={i.poster} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/if}
+            <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>tint(e.currentTarget as HTMLImageElement,i)} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
+          {/key}
+          {#key artwork}{#if artwork}<img class="fnscene ofseason" src={artwork} alt="" transition:fade={{duration:slow}}/>{/if}{/key}
+        {/if}
       </div>
-      {#if figure&&i&&!requests[requestKey(i)]?.busy}{#key figure}<img class="fnfigure" src={figure} alt="" in:fly={{x:slow?70:0,duration:slow}} out:fade={{duration:slow/2}}/>{/key}{/if}
-      {#if i&&subject&&requests[requestKey(i)]?.busy}<div class="fntray"><Disc kind={i.kind} tmdb={i.tmdb} poster={i.poster} share={requests[requestKey(i)]?.share}/></div>{/if}
+      {#if stills.figure&&!busy}<img class="fnfigure" src={stills.figure} alt="" in:fly={{x:slow?70:0,duration:slow}} out:fade={{duration:slow/2}}/>{/if}
+      {#if subject&&busy}<div class="fntray"><Disc kind={i.kind} tmdb={i.tmdb} poster={i.poster} share={requests[requestKey(i)]?.share}/></div>{/if}
       <div class="fncopy">
-        {#if focused&&!subject}{@render goBack()}{/if}
-        {#if i&&subject}
-          {@render lettered(i)}
-          <TitleBill kind={i.kind} year={i.year} minutes={i.minutes} {info}/>
-          <div class="fnunder">
-            <div class="fnact">
-              {#if info?.tagline||!info&&detailing}<p class="fnline">{info?.tagline??''}</p>{/if}
-              {#if i.overview}<Blurb text={i.overview} full/>{/if}
-              <TitleGenres {info} age={scores?.age} title={i.title} waiting={couch&&detailing&&!!info}/>
-              {#if review}<TitleReview {review}/>{/if}
-              {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
-              {@render acting(i)}
-            </div>
-            <div class="fnside"><TitleScores {info} {scores} loading={detailing}/>{#if i.kind==='tv'&&i.tmdb&&info?.season_list?.length}<TitleRun tmdb={i.tmdb} {season}/>{/if}<TitleHonours {scores} {honours}/>{#if i.kind==='tv'}<TitleAir {info}/>{:else}<TitleMoney {info} {scores}/>{/if}</div>
+        {#if !subject}{@render goBack()}{/if}
+        <TitleName id="friday-title" title={i.title} kind={i.kind} tmdb={i.tmdb}/>
+        <TitleBill kind={i.kind} year={i.year} minutes={i.minutes} {info}/>
+        <div class="fnunder">
+          <div class="fnact">
+            {#if info?.tagline||!info&&detailing}<p class="fnline">{info?.tagline??''}</p>{/if}
+            {#if i.overview}<Blurb text={i.overview} full/>{/if}
+            <TitleGenres {info} age={scores?.age} title={i.title} waiting={couch&&detailing&&!!info}/>
+            {#if review}<TitleReview {review}/>{/if}
+            {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
+            {@render acting(i)}
           </div>
-        {:else if shop}
-          <h1>Video Store</h1>
-          <p>Open late. No rewind fees.</p>
-          {#if tapes.length}<button class="fnaction" onclick={()=>detail(tapes[Math.floor(Math.random()*tapes.length)])}><Shuffle size={18}/> Random rental</button>
-          {:else}<p>{loading?'Stocking the shelves…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
-        {:else if i}
-          {@render lettered(i)}
-          <TitleBill kind={i.kind} year={i.year} minutes={i.minutes} info={bannerInfo}
-            facts={i.kind==='book'?novel.facts(i.book?.author||i.author||'',i.year,i.book?.reader,i.minutes):undefined}/>
-          <div class="fnunder">
-            <div class="fnact">
-              {#if bannerInfo?.tagline}<p class="fnline">{bannerInfo.tagline}</p>
-              {:else if i.kind==='book'&&novel.sound?.series}<p class="fnline">{novel.sound.series}{novel.sound.place?' · Book '+novel.sound.place:''}</p>{/if}
-              {#if i.overview||novel.sound?.about}<Blurb text={i.overview||novel.sound?.about||''} full={false}/>{/if}
-              <TitleGenres info={bannerInfo} age={bannerScores?.age} title={i.title} waiting={couch&&!!bannerInfo?.imdb&&bannerRated?.key!==bannerKey}/>
-              {#if i.kind==='book'&&novel.review}<TitleReview review={novel.review}/>{/if}
-              {@render acting(i)}
-            </div>
-            {#if i.kind==='book'}<BookSide known={novel} open={c=>void detail(c)}/>
-            {:else}<div class="fnside"><TitleScores info={bannerInfo} scores={bannerScores} loading={!!bannerKey&&bannerRated?.key!==bannerKey}/>{#if i.kind==='tv'}<TitleAir info={bannerInfo}/>{:else}<TitleMoney info={bannerInfo} scores={bannerScores}/>{/if}</div>{/if}
-          </div>
-        {:else if choosing}
+          <div class="fnside"><TitleScores {info} {scores} loading={detailing}/>{#if i.kind==='tv'&&i.tmdb&&info?.season_list?.length}<TitleRun tmdb={i.tmdb} {season}/>{/if}<TitleHonours {scores} {honours}/>{#if i.kind==='tv'}<TitleAir {info}/>{:else}<TitleMoney {info} {scores}/>{/if}</div>
+        </div>
+      </div>
+      {#if subject}{@render goBack()}{/if}
+    </div>
+  {:else if store}
+    <div class="fnhero shop">
+      <div class="fnstage"><img class="fnscene" src="/friday-night.webp" alt=""/></div>
+      <div class="fncopy">
+        <h1>Video Store</h1>
+        <p>Open late. No rewind fees.</p>
+        {#if tapes.length}<button class="fnaction" onclick={()=>detail(tapes[Math.floor(Math.random()*tapes.length)])}><Shuffle size={18}/> Random rental</button>
+        {:else}<p>{loading?'Stocking the shelves…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
+      </div>
+    </div>
+  {:else if deck.length}
+    {#key slot}
+      <Deck items={deck} bind:at={()=>turned[slot]??0,turn}>
+        {#snippet slide(i,n)}
+          {@const now=turned[slot]??0}
+          <Slide item={i} live={n===now} near={Math.abs(n-now)<2} {couch} colour={(tones[i.key]??quiet).colour} read={img=>tint(img,i)} open={c=>void detail(c)}>
+            {#snippet buttons(b)}{@render dealing(i,b)}{/snippet}
+          </Slide>
+        {/snippet}
+      </Deck>
+    {/key}
+  {:else}
+    <div class="fnhero slide live">
+      <div class="fnstage">{#if !choosing}<img class="fnscene" src="/friday-night.webp" alt=""/>{/if}</div>
+      <div class="fncopy">
+        {#if choosing}
           <h1 class="fnunseen">{tab}</h1>
           <div class="fnsoon" role="status" aria-label="Loading"><i></i><i></i><i></i></div>
         {:else}
-          <h1>{tab==='My list'?'My list':tab==='Home'?'Open late.':tab}</h1>
+          <h1><span>{tab==='My list'?'My list':tab==='Home'?'Open late.':tab}</span></h1>
           <p>{tab==='My list'?'Save movies and shows for later. Everyone at home sees the same list.':loading?'Finding tonight’s picks…':'Connect TMDB or Jellyfin for movie and series discovery.'}</p>
           <button class="fnaction" onclick={goSearch}><Search size={18}/> Search titles</button>
         {/if}
       </div>
-      {#if focused&&subject}{@render goBack()}{/if}
     </div>
   {/if}
   {#if couch&&!focused&&!query.trim()&&(tab==='Movies'||tab==='TV Shows')}
@@ -1044,7 +1069,6 @@
     {#if unfit}<div class="fninfo" role="status">Ages come from Common Sense Media through MDBList, and MDBList isn’t answering. <button onclick={()=>retry++}>Try again</button></div>
     {:else if fit&&!turning&&!fit.rows.length&&!fitting.length}<div class="fninfo" role="status">Common Sense Media has nothing here for someone that young.</div>{/if}
   {/if}
-  {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed,held)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false,kept:held}:w)}}/>{/if}
   {#if listTrouble||warning||availabilityWarning||problem}
     <div class="fninfo" role="status">
       {#if listTrouble}{listTrouble}{/if}
@@ -1055,35 +1079,16 @@
     </div>
   {/if}
   {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {review} {couch} open={detail}/>{/if}
-  {#each shelves as row}
-    <div class="fnrow" class:turning={turning&&!focused&&!query.trim()}>
-      <div class="fnheading">
-        <h2>{row.name}</h2>{#if row.note}<span>{row.note}</span>{/if}
-        <button aria-label={'Previous '+row.name} onclick={e=>move(e.currentTarget,-1)}><ChevronLeft/></button>
-        <button aria-label={'Next '+row.name} onclick={e=>move(e.currentTarget,1)}><ChevronRight/></button>
-      </div>
-      <div use:preload class="fnrail" data-row={row.name} class:land={row.wide} class:gridresults={!!query.trim()}>
-        {#each row.items as card}
-          {@const src=row.wide?card.backdrop||card.poster:card.poster}
-          <button class="fntile" data-id={card.id} onclick={()=>detail(card)} onpointerenter={()=>prepare(card)} onpointerleave={()=>clearTimeout(ahead)} onfocus={()=>prepare(card)}>
-            <span class="fnart">{card.title}
-              {#if src}{#key src}<img use:arrive src={src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/key}{/if}
-              {#if couch&&ages.of(card)}<b class="fnage" title="Common Sense Media: age {ages.of(card)} and up">{ages.of(card)}+</b>{/if}
-              {#if card.book?.progress&&!card.book.finished}<span class="fnprogress" style="width:{card.book.progress*100}%"></span>{/if}
-            </span>
-            <strong>{card.title}</strong>
-            <span>{card.tag||card.book?.author||card.author||[card.kind==='tv'?'Series':card.kind==='book'?'Book':'Movie',card.year,card.link?'Jellyfin':''].filter(Boolean).join(' · ')}</span>
-          </button>
-        {/each}
-      </div>
-    </div>
-  {/each}
+  {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
+  {@render stacked(shelves.filter(r=>r.own))}
+  {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed,held)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false,kept:held}:w)}}/>{/if}
+  {@render stacked(shelves.filter(r=>!r.own))}
   {#if loading&&!shelves.length&&!focused&&!query.trim()&&!['Settings','My list'].includes(tab)}
     {#each [0,1] as n (n)}<div class="fnrow fnblank" aria-hidden="true">
       <div class="fnheading"><i></i></div>
       <div class="fnrail">{#each {length:9} as _,k (k)}<span class="fntile"><span class="fnart" style="animation-delay:{k*90}ms"></span></span>{/each}</div>
     </div>{/each}
   {/if}
-  {#if more&&tab!=='Settings'&&!reading&&!focused&&!query.trim()}<div class="fninfo"><button disabled={paging} onclick={nextPage}>Load more from Jellyfin</button></div>{/if}
-  {#if hasTmdb}<div class="fncredit"><img width="86" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" referrerpolicy="no-referrer"/> <span>This product uses the TMDB API but is not endorsed or certified by TMDB.{#if lent} {lent}{/if}</span></div>{/if}
+  {#if more&&(tab==='Movies'||tab==='TV Shows')&&!focused&&!query.trim()}<div class="fninfo"><button disabled={paging} onclick={nextPage}>Load more from Jellyfin</button></div>{/if}
+  {#if hasTmdb}<div class="fncredit"><img width="86" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" referrerpolicy="no-referrer"/> <span>This product uses the TMDB API but is not endorsed or certified by TMDB.{lent}</span></div>{/if}
 </div>

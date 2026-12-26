@@ -57,5 +57,12 @@
     .marks:has(li:nth-child(4)) i{width:clamp(18px,5.6vw,22px)}
     .marks:has(li:nth-child(4)) .src{font-size:clamp(11px,3.3vw,13px)}
     .blank{width:74px}
+    /* In a phone's banner they share one slim row, and the marks say whose they are. */
+    :global(.slide) .marks,:global(.slide) .marks:has(li:nth-child(4)){min-height:26px;gap:0 clamp(9px,3.4vw,17px);justify-content:flex-start;align-items:center}
+    :global(.slide) .marks li,:global(.slide) .marks:has(li:nth-child(4)) li{display:flex;gap:6px}
+    :global(.slide) .marks strong,:global(.slide) .marks:has(li:nth-child(4)) strong{font-size:25px}
+    :global(.slide) .marks i,:global(.slide) .marks:has(li:nth-child(4)) i{width:19px}
+    :global(.slide) .marks .src{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    :global(.slide) .marks .blank{width:52px}
   }
 </style>

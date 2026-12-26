@@ -5,8 +5,10 @@
   import { follow } from './titles';
   let {kind,tmdb,poster,share}:{kind:string;tmdb?:string;poster?:string;share?:number}=$props();
   let print=$state<string>(), real=$state(false), shown=$state(false);
+  // Compared by value: fresh numbers about the same title arrive every few seconds, and the disc turns on.
+  const which=$derived(gallery.on&&kind==='movie'?tmdb:undefined), plain=$derived(poster);
   $effect(()=>{
-    const ask=gallery.on&&kind==='movie'?tmdb:undefined, own=poster;
+    const ask=which, own=plain;
     let live=true, done=false;
     print=undefined;shown=real=false;
     const put=async(src?:string,theirs=false)=>{

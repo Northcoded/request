@@ -1,8 +1,9 @@
 /* Request's look, for every screen. Bold capitals, square corners, facts between two lines, and colour from the picture.
    A title's own page is one block on one screen: lettering, facts, story, buttons and ratings share two edges,
    and everything takes its colour from the film's picture. */
-.fn{--hot:oklch(var(--l,.76) var(--s,.15) var(--hue,42));--dim:.145 min(calc(var(--s,.15)*.26),.028) var(--hue,42);--bg:oklch(var(--dim));--ink:#f6f3ec;--face:Archivo,'Helvetica Neue',Arial,sans-serif;--bar:77px;background:var(--bg);color:var(--ink);font-family:var(--face)}
-.fn .fnbar{transition:background-color .2s}
+.fn,.fn .slide{--hot:oklch(var(--l,.76) var(--s,.15) var(--hue,42));--dim:.145 min(calc(var(--s,.15)*.26),.028) var(--hue,42);--bg:oklch(var(--dim))}
+.fn{--ink:#f6f3ec;--face:Archivo,'Helvetica Neue',Arial,sans-serif;--bar:calc(77px + env(safe-area-inset-top));background:var(--bg);color:var(--ink);font-family:var(--face)}
+.fn .fnbar{transition:background-color .2s;height:var(--bar);box-sizing:border-box;padding-top:calc(10px + env(safe-area-inset-top))}
 .fn.lit .fnbar{box-shadow:none}
 /* Clear over the picture, solid once the page runs underneath. */
 .fn.lit.scrolled .fnbar:not(:has(+.fnsearch)){background-color:var(--bg)}
@@ -49,8 +50,7 @@
 .fn .fnwork{display:none}
 
 @media(max-height:760px){.fn.lit .fnletters{width:min(100%,var(--k)*sqrt(var(--r)),23svh*var(--r))}}
-@media(max-width:990px){.fn{--bar:111px}
-.fn.lit .fnbar:not(:has(+.fnsearch)){background-image:linear-gradient(0deg,oklch(var(--dim)/.55),oklch(var(--dim)/.92))}
+@media(max-width:990px){
 .fn.lit .fnback{background:oklch(var(--dim)/.6);padding:0 14px 0 10px;top:calc(var(--bar) + 10px)}
 }
 @media(max-width:860px){
@@ -69,7 +69,6 @@
 }
 @media(max-width:619px){
 .fn .fnoutline svg{display:inline}
-.fn{--bar:101px}
 .fnbill{gap:3px 14px;padding:9px 0 8px}
 .fnunder{grid-template-columns:minmax(0,1fr);gap:12px;padding-top:12px}
 .fnside{order:-1}
@@ -101,7 +100,7 @@
 .fn.lit .fnhero:not(.full){min-height:min(80svh,860px);padding-top:calc(var(--bar) + 26px)}
 .fn.lit .fnscene.portrait{left:auto;right:clamp(24px,8vw,170px);top:calc(var(--bar) + 4%);width:30%;height:calc(92% - var(--bar));object-fit:contain;object-position:50% 40%;filter:drop-shadow(0 22px 34px #000a)}
 /* On a wide screen the cover stands clear of the box. */
-@media(min-width:861px) and (max-width:1180px){.fn.lit .paper .fncopy{width:62%}.fn.lit .fnscene.portrait{right:var(--pad);width:27%}.bookpage .preview-art{right:var(--pad);width:27%}}
+@media(min-width:861px) and (max-width:1180px){.fn.lit .fncopy{width:66%}.fn.lit .paper .fncopy{width:62%}.fn.lit .fnscene.portrait{right:var(--pad);width:27%}.bookpage .preview-art{right:var(--pad);width:27%}}
 .fnscene.haze{inset:-60px;width:calc(100% + 120px);height:calc(100% + 120px);filter:blur(46px) saturate(1.2) brightness(.6)}
 .fnstage:has(.portrait) .portrait{z-index:1}
 .fn.store{--dim:.15 .045 330}
@@ -159,3 +158,53 @@
 /* A character from the show steps in front of its picture. */
 .fnfigure{position:absolute;z-index:0;right:clamp(30px,8vw,190px);bottom:0;height:min(70%,600px);max-width:36vw;object-fit:contain;object-position:50% 100%;pointer-events:none;filter:drop-shadow(0 10px 34px #000b);-webkit-mask:linear-gradient(#000 74%,#0000 99%);mask:linear-gradient(#000 74%,#0000 99%)}
 @media(max-width:860px){.fnfigure{right:4px;bottom:auto;top:calc(var(--bar) + 6px);height:min(38svh,330px);max-width:62vw}.full .fnfigure{display:none}}
+
+.fn .fntools [aria-current]{color:var(--hot)}
+/* A phone or a small tablet has its menu at the bottom, where the thumb is. */
+@media(max-width:860px){
+.fn{--bar:calc(58px + env(safe-area-inset-top));--foot:calc(60px + env(safe-area-inset-bottom));padding-bottom:calc(var(--foot) + 24px)}
+.fn .fnbar{padding:calc(5px + env(safe-area-inset-top)) var(--pad) 5px;gap:0;z-index:20}
+.fn .fnlogo{font-size:23px}.fnlogo svg{width:25px}
+.fntools{margin-right:-9px}
+.fn .fntools button{width:40px;height:46px;padding:0}
+.fntools svg{width:22px;height:22px}
+.fn.lit .fnhero.full{min-height:calc(100svh - var(--foot))}
+.fntabs{position:fixed;z-index:20;inset:auto 0 0;height:var(--foot);padding:0 max(4px,env(safe-area-inset-left)) env(safe-area-inset-bottom);background:var(--bg);box-shadow:0 -1px #ffffff1c;view-transition-name:menu}
+.fn .fntabs button{flex:1 1 0;min-width:0;height:60px;flex-direction:column;gap:5px;padding:3px 0 0;border:0;font-size:11.5px;font-weight:650;line-height:1;letter-spacing:-.005em;opacity:.72;transition:opacity .2s}
+.fn .fntabs svg{display:block;width:23px;height:23px;stroke-width:1.9}
+.fn .fntabs [aria-current]{opacity:1}
+.fn .fntabs [aria-current] svg{color:var(--hot)}
+.fn .fntabmark{left:50%;right:auto;translate:-50% 0;bottom:auto;top:-1px;width:44px;height:3px}
+}
+
+/* A tab opens with five titles. On a phone each is a picture, its lettering, what it scored and one row of buttons,
+   always the same height, so nothing below it moves. */
+.fnwhy,.fnsuits{display:none}
+.fn .fnwhy{display:inline-block;width:fit-content;margin:0 0 14px;padding:5px 8px 6px;background:var(--ink);color:var(--bg);font-size:15px;font-weight:900;font-stretch:80%;line-height:1;text-transform:uppercase;opacity:1}
+.fn .fnplus{width:46px;padding:0!important}
+.fn .fnplus svg{display:block!important;width:22px;height:22px}
+@media(min-width:861px){.fn.lit .fnhero.slide{padding-bottom:clamp(40px,7vh,74px)}}
+@media(max-width:860px){.fn.lit .fnhero.slide{padding-bottom:44px}}
+@media(max-width:619px){
+.fn.lit .fnhero.slide{min-height:clamp(500px,72svh,650px);padding:calc(var(--bar) + 60px) var(--pad) 40px}
+.fn.lit .slide .fnscene:not(.portrait){height:100%}
+.fn.lit .slide .fnstage:after{background:linear-gradient(0deg,var(--bg) 3%,oklch(var(--dim)/.86) 26%,oklch(var(--dim)/.42) 47%,oklch(var(--dim)/0) 66%),linear-gradient(180deg,oklch(var(--dim)/.62),oklch(var(--dim)/0) 17%)}
+.fn.lit .slide .fncopy:before{content:none}
+.slide .fnact>:not(.fnactions),.slide .fnside>:not(.marks,.fnsuits){display:none!important}
+.slide .fnside{flex-direction:row;align-items:center;gap:14px;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.fn .slide .fnside>.marks{flex:1;padding:0}
+.slide .fnsuits{display:block;flex:none;padding:4px 7px 5px;box-shadow:inset 0 0 0 2px var(--ink);font-weight:900;font-stretch:78%;font-size:18px;line-height:1}
+.fn .slide .fnactions{flex-wrap:nowrap;padding-top:4px}
+.fn .slide .fnaction{flex:1 1 auto;min-width:0}
+.fn .slide .fnoutline{flex:none;min-height:50px;padding:0 17px}
+.fn .fnplus{width:50px}
+.fn.lit .slide .fnscene.portrait{top:calc(var(--bar) + 4px);height:min(25svh,210px)}
+}
+
+/* One button matters. The rest are small, in one row. */
+.fnsmall{display:flex;min-width:0}
+.fnsmall:empty{display:none}
+.fn .fnsmall .fnoutline{flex-direction:column;gap:5px;min-width:70px;min-height:46px;padding:0 9px;border:0;background:none;font-size:12.5px;font-weight:650;line-height:1;letter-spacing:-.005em}
+.fn .fnsmall .fnoutline svg{display:block!important;width:21px;height:21px}
+.fn .fnsmall .fnoutline:hover:not(:disabled){background:#ffffff17}
+@media(max-width:619px){.fnsmall{flex:1 0 100%;margin:2px -6px -6px}.fn .fnactions .fnsmall .fnoutline{flex:1 1 0;min-width:0;min-height:56px;padding:0}}

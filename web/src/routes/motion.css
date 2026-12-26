@@ -13,7 +13,7 @@
 ::view-transition-group(feature){overflow:clip}
 ::view-transition-new(words){animation:words-on .4s .14s cubic-bezier(.22,.8,.2,1) both}
 ::view-transition-old(words){animation:scene-off .13s ease-out both}
-::view-transition-group(topbar),::view-transition-group(tabmark){z-index:2}
+::view-transition-group(topbar),::view-transition-group(menu),::view-transition-group(tabmark){z-index:2}
 html{--off:0 0;--on:0 14px}
 html[data-move=next]{--off:-34px 0;--on:44px 0}
 html[data-move=prev]{--off:34px 0;--on:-44px 0}
@@ -43,7 +43,11 @@ dialog.bookpage[open]::backdrop{opacity:1}
   .fnbar{position:sticky;top:0;z-index:6}
   .roombar{position:sticky;top:0;z-index:6}
 }
+/* The app takes the colour of the title in front, and turns to the next one's as it slides in. */
+@property --hot{syntax:'<color>';inherits:true;initial-value:#ff9466}
+@property --bg{syntax:'<color>';inherits:true;initial-value:#0d0a08}
 @media(prefers-reduced-motion:no-preference){
+  .fn.sliding{transition:--hot .45s ease,--bg .45s ease}
   .fn button,.fn a,.fnart{transition:scale .16s ease,translate .2s ease,background-color .2s,color .2s}
   .fn button:not(.fntile):active,.fn a:active{scale:.96}
   .fntile:active .fnart{scale:.965}
@@ -60,5 +64,14 @@ dialog.bookpage[open]::backdrop{opacity:1}
   @supports(animation-timeline:view()){
     .fnrow{animation:into-view linear both;animation-timeline:view();animation-range:entry 0% entry 45%}
     @keyframes into-view{from{opacity:.2;translate:0 34px}}
+  }
+  /* Sliding from one title to the next, the picture follows a little behind the words. */
+  @supports(animation-timeline:view()){
+    .slides>.fnhero{view-timeline:--slide inline}
+    .slides .fnscene{animation:drift linear both;animation-timeline:--slide}
+    .slides :is(.fnfigure,.portrait){animation-name:pass}
+    .slides .fnfigure{animation:pass linear both;animation-timeline:--slide}
+    @keyframes drift{from{transform:translateX(-34%)}to{transform:translateX(34%)}}
+    @keyframes pass{from{transform:translateX(24%)}to{transform:translateX(-24%)}}
   }
 }

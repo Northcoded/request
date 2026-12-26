@@ -131,7 +131,7 @@ export function sharpen(img: HTMLImageElement, src: string | undefined) {
     if (mine === current && img.isConnected) img.src = full.src;
   };
   void improve(src);
-  return { update: (next: string | undefined) => void improve(next), destroy: () => void current++ };
+  return { update: (next: string | undefined) => { if (next !== src) void improve(src = next); }, destroy: () => void current++ };
 }
 
 /**
@@ -146,7 +146,11 @@ export function ahead(row: HTMLElement) {
       for (const img of target.querySelectorAll('img')) img.loading = 'eager';
     }
   }, { root: row, rootMargin: '0px 200%' });
-  const watchTiles = () => { for (const tile of row.children) near.observe(tile); };
+  // A row that shows everything it has needs no arrows.
+  const fit = () => row.parentElement?.classList.toggle('still', row.scrollWidth <= row.clientWidth + 4);
+  const sized = new ResizeObserver(fit);
+  sized.observe(row);
+  const watchTiles = () => { fit(); for (const tile of row.children) near.observe(tile); };
   const added = new MutationObserver(watchTiles);
   // Nothing is fetched for a row until it is close to the screen itself.
   const page = new IntersectionObserver(([seen]) => {
@@ -156,5 +160,5 @@ export function ahead(row: HTMLElement) {
     added.observe(row, { childList: true });
   }, { rootMargin: '400px 0px' });
   page.observe(row);
-  return { destroy: () => { page.disconnect(); near.disconnect(); added.disconnect(); } };
+  return { destroy: () => { page.disconnect(); near.disconnect(); added.disconnect(); sized.disconnect(); } };
 }

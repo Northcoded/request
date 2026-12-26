@@ -1,4 +1,4 @@
-.fn{--pad:clamp(18px,4vw,64px);min-height:100vh;padding-bottom:60px;font:15px/1.5 var(--face);overflow:clip}
+.fn{--pad:max(clamp(18px,4vw,64px),env(safe-area-inset-left),env(safe-area-inset-right));min-height:100vh;padding-bottom:60px;font:15px/1.5 var(--face);overflow:clip}
 .fn button,.fn a{font:inherit;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:none;border:0;cursor:pointer;padding:9px;text-decoration:none;}
 .fn button:hover,.fn a:hover{color:var(--hot)}
 .fn :focus-visible{outline:2px solid var(--hot);outline-offset:2px}
@@ -7,9 +7,12 @@
 .fn .fnlogo{font:800 25px var(--face);font-stretch:112%;padding-left:0;letter-spacing:-.03em}
 .fnlogo svg{color:var(--hot);width:31px;height:31px}
 .fntools,.fnheading button:first-of-type{margin-left:auto}
+/* A thumb slides the shelf itself. With nothing more to see, there is nowhere to go. */
+@media(hover:none){.fnheading button{display:none!important}}
+.fnrow.still .fnheading button{display:none}
 .fntools svg{width:19px}
 .fntabs button{white-space:nowrap;font-weight:600;border-bottom:2px solid transparent}
-.fntabs [aria-current]{border-color:var(--hot)}
+.fntabs svg{display:none}
 .fnsearch{padding:12px var(--pad);gap:12px}
 .fnsearch input{color:inherit;background:#93877c20;padding:12px;border:0;flex:1;min-width:0;font:inherit}
 .fnhero{isolation:isolate;position:relative;min-height:clamp(420px,37vw,680px);display:flex;align-items:center;background:var(--bg)}
@@ -53,7 +56,18 @@
 .fn h2{font-size:clamp(24px,2.1vw,42px);margin:8px 0;letter-spacing:-.025em}
 .fnrail{display:grid;grid-auto-flow:column;grid-auto-columns:clamp(142px,13vw,266px);gap:17px;overflow-x:auto;padding:15px var(--pad);scroll-padding:var(--pad);scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:#9995 transparent}
 .fnrail.land{grid-auto-columns:clamp(235px,22vw,440px)}
-.fnrail.gridresults{grid-auto-flow:row;grid-template-columns:repeat(auto-fill,minmax(min(42%,155px),1fr))}
+.fnrail.gridresults{grid-auto-flow:row;grid-template-columns:repeat(auto-fill,minmax(min(30%,155px),1fr));row-gap:22px}
+.fnrail.square .fnart{aspect-ratio:1}
+/* A top ten: each number stands behind its poster, as tall as the poster is. */
+.fnrail.ten{--post:clamp(122px,12vw,236px);grid-auto-columns:max-content;gap:clamp(2px,.5vw,10px)}
+.fn .ten .fntile{display:grid;gap:0;grid-template-columns:auto var(--post);align-items:end}
+.fnrank{font:900 calc(var(--post)*1.98)/.71 var(--face);font-stretch:62%;letter-spacing:-.075em;font-variant-numeric:lining-nums;color:var(--hot);margin:0 calc(var(--post)*-.13) 10px 0;padding-right:.04em;user-select:none}
+.ten .fnart{box-shadow:-14px 0 22px -6px oklch(var(--dim)/.75)}
+.ten .fntile>strong,.ten .fntile>span:last-child{grid-column:2}
+/* Wide cards: one shelf of them on a page, and wherever there are only one or two titles. */
+.fnrail.grands{--tall:clamp(188px,20vw,360px);grid-auto-columns:clamp(300px,42vw,760px)}
+.fnrail.few{--tall:clamp(188px,17vw,300px);grid-auto-columns:minmax(0,1fr)}
+@media(max-width:619px){.fnrail.few:has(>:nth-child(2)){grid-auto-columns:84vw}}
 .fn .fntile{display:block;scroll-snap-align:start;text-align:left;min-width:0;padding:0;align-self:start}
 .fntile strong,.fntile>span:last-child{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .fntile>span:last-child{opacity:.67;font-size:13px}
@@ -68,14 +82,10 @@
 .fninfo,.fncredit{padding:14px var(--pad);overflow-wrap:anywhere}
 .fncredit{gap:16px;font-size:12px;opacity:.8}
 @media(max-width:990px){
-.fnbar{flex-wrap:wrap;gap:0;padding-bottom:0}
-.fntabs{order:3;overflow:auto;width:100%;scrollbar-width:none}
+.fnbar{gap:8px}
 .fnheading span{display:none}
 }
 @media(max-width:680px){
-.fnlogo svg{width:21px}
-.fntools button,.fnheading button{padding:6px}
-.fntabs button{font-size:13px}
 .fncopy{width:100%;padding:190px var(--pad) 35px}
 .fnscene{width:100%;height:290px}
 .fnscene.portrait{height:160px;right:30%;width:40%;top:13px}
@@ -86,5 +96,7 @@
 }
 @media(max-width:680px){
 .fnhero.titled h1,.fnhero.full.titled h1{min-height:78px}
+.fnrail{padding-block:11px 6px}
+.fn .fnrow{margin-bottom:28px}
 }
 @media(prefers-reduced-motion:no-preference){.fnrail{scroll-behavior:smooth}}
