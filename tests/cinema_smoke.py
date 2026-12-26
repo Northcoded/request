@@ -247,6 +247,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         # The tab's banner carries the film's own lettering too.
         ui.locator(".fnhero.titled h1.lettered img[src$='/lettering.png']").first.wait_for(state="attached")
         ui.locator(".fntile").filter(has_text="Friday special").first.click()
+        # The tab's banners have scores too, so this waits for the title's own page.
+        ui.locator(".fnhero.full").wait_for()
         scores = ui.get_by_label("Ratings")
         scores.get_by_text("Rotten Tomatoes").wait_for()
         text = scores.inner_text()
