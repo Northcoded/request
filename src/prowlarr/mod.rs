@@ -211,6 +211,10 @@ impl Search {
             }
             Self::Season(s) => {
                 let mut plan = Vec::new();
+                let text = score::words(s.titles.first().map_or("", |t| t)).join(" ");
+                if let Some(n) = s.single {
+                    return vec![("search", format!("{text} S{:02}E{n:02}", s.season), false)];
+                }
                 if let Some(id) = s
                     .tvdb
                     .filter(|_| indexer.tv.contains("tvdbid") && indexer.tv.contains("season"))
@@ -221,7 +225,6 @@ impl Search {
                         true,
                     ));
                 }
-                let text = score::words(s.titles.first().map_or("", |t| t)).join(" ");
                 plan.push(("search", format!("{text} S{:02}", s.season), false));
                 plan.push(("search", format!("{text} complete"), false));
                 plan

@@ -251,7 +251,8 @@
       {name:'Your shelves',items:audio,look:'square'},{name:'Classics worth revisiting',items:classics.slice(0,4)}];
     else if(aged&&(fit||unfit))rows=[{name:aisle==='tv'?'Series in Jellyfin':'In Jellyfin',items:fitting,look:'wide'},
       ...(fit?.rows??[]).map((r,n)=>({name:r.name,note:r.note,items:r.items.map(enrich),look:n===1?'grand' as const:undefined}))];
-    else if(tab==='TV Shows')rows=[{name:'Waiting for the finale',note:'Request gets these once they’re finished.',items:finales,look:'wide'},
+    else if(tab==='TV Shows')rows=[{name:'Subscriptions',note:'New episodes as they air.',items:subscriptions,look:'wide'},
+      {name:'Waiting for the finale',note:'Request gets these once they’re finished.',items:finales,look:'wide'},
       {name:'Top 10 shows this week',items:tenShows,look:'ten'},
       {name:'Series in Jellyfin',items:library.filter(i=>i.kind==='tv'),look:'wide'},
       {name:'A little mystery',items:shows.filter(i=>i.genreIds?.includes(9648)||i.genres?.includes('Mystery')),look:'grand'},
@@ -464,6 +465,7 @@
       openBook(i.id,i.title,i.book?.author||i.author||'',i.year,cover?Number(cover):undefined);
       return;
     }
+    if(i.kind==='tv'&&i.season)wantSeason=i.season;
     const tile=pressed?.querySelector<HTMLElement>('.fnart');
     pressed=undefined;
     const full=enrich(i), mine=++opening;
@@ -603,7 +605,7 @@
     503:'Check your movie sources, Jellyfin and streaming paths.'
   };
   // What Request itself put in Jellyfin, so it can also clear it out again.
-  type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale'|'premiere';id:number;title:string;last?:string|null;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null;next?:{season:number;finished:boolean};quality?:string|null;kept?:boolean;lost?:{why:string|null}|null;at?:number};
+  type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale'|'premiere'|'subscription';episode?:number;first_season?:number;pending?:number;id:number;title:string;last?:string|null;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null;next?:{season:number;finished:boolean};quality?:string|null;kept?:boolean;lost?:{why:string|null}|null;at?:number};
   let watching=$state.raw<Watching[]>([]), season=$state(1);
   // A show's own pictures: one for each season, and a character who steps in front of them.
   const series=$derived(subject.startsWith('tv/')?subject.slice(3):''), stills=new Cast(()=>series);
@@ -632,6 +634,8 @@
   }
   const seasonal=(i:Item)=>showRequests&&i.kind==='tv'&&!!subject&&!!info?.season_list?.length;
   const requestKey=(i:Item)=>seasonal(i)?i.id+':'+season:i.id;
+  const subscription=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='subscription'&&w.tmdb===i.tmdb):undefined;
+  const singles=(i:Item)=>watching.filter(w=>w.kind==='season'&&w.episode&&w.tmdb===i.tmdb&&w.season===season).sort((a,b)=>a.episode!-b.episode!);
   const finale=(i:Item)=>watching.find(w=>w.kind==='finale'&&w.tmdb===i.tmdb&&w.season===season);
   const premiere=(i:Item)=>i.kind==='movie'?watching.find(w=>w.kind==='premiere'&&w.tmdb===i.tmdb):undefined;
   const today=()=>new Date().toISOString().slice(0,10);
@@ -658,16 +662,16 @@
     if(waits)return h?.out?'Request looks every day until there’s a good copy.':'Request looks for it as soon as it’s out at home.';
     return seen&&seen<=today()?'It’s only in theatres so far. Early copies are often fakes.':'It isn’t out yet.';
   }
-  const mine=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='season'&&w.tmdb===i.tmdb&&w.season===season)
+  const mine=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='season'&&!w.episode&&w.tmdb===i.tmdb&&w.season===season)
     :i.kind==='movie'?watching.find(w=>w.kind==='movie'&&(w.tmdb&&i.tmdb?w.tmdb===i.tmdb:w.year===i.year&&w.key===movieKey(i.title))):undefined;
   // What someone in this house asked for: on its way, and there but not watched yet.
   const reels=new Reels(()=>movieRequests&&tab==='Home'&&!focused&&!query.trim());
   const coming=$derived(reels.going.map((t):Item=>enrichArt({id:t.tmdb?'tmdb:'+t.kind+':'+t.tmdb:t.key,kind:t.kind,title:t.title,year:t.year,tmdb:t.tmdb,poster:t.poster,going:true,share:t.progress,season:t.season,
-    tag:[t.season!=null?'Season '+t.season:'',t.progress?Math.floor(t.progress*100)+'%':t.message].filter(Boolean).join(' · ')})));
+    tag:[t.season!=null?'Season '+t.season:'',t.episode?'Episode '+t.episode:'',t.progress?Math.floor(t.progress*100)+'%':t.message].filter(Boolean).join(' · ')})));
   const playable=$derived(watching.filter(w=>(w.kind==='movie'||w.kind==='season')&&!w.watched&&plays(w)).sort((a,b)=>(b.at??0)-(a.at??0)).slice(0,30).map((w):Item=>{
     const kind=w.kind==='movie'?'movie':'tv';
     return enrichArt({id:w.tmdb?'tmdb:'+kind+':'+w.tmdb:w.kind+w.id,kind,title:w.title,year:w.year,tmdb:w.tmdb??undefined,poster:w.art??undefined,link:w.link??undefined,season:w.season,
-      tag:[w.season!=null?'Season '+w.season:w.year,w.quality?called(w.quality):''].filter(Boolean).join(' · ')});
+      tag:[w.season!=null?'Season '+w.season:w.year,w.episode?'Episode '+w.episode:'',w.quality?called(w.quality):''].filter(Boolean).join(' · ')});
   }));
   /** Request's own notes have a poster at most. The shelves often know the wide picture. */
   function enrichArt(i:Item):Item{
@@ -679,14 +683,16 @@
   $effect(()=>{if(arrived)untrack(()=>void loadWatching())});
   const plays=(w?:Watching)=>!!w&&w.state==='available'&&!w.lost;
   const finished=$derived(watching.filter(w=>w.watched));
+  const subscriptions=$derived(watching.filter(w=>w.kind==='subscription').map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,season:w.season,poster:w.poster??undefined,backdrop:w.backdrop??undefined,
+    tag:w.state==='ended'?'Series ended':w.last?'Next episode · '+onDay(w.last):'Subscribed'})));
   const finales=$derived(watching.filter(w=>w.kind==='finale').map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
   const premieres=$derived(watching.filter(w=>w.kind==='premiere').map((w):Item=>({id:'tmdb:movie:'+w.tmdb,kind:'movie',tmdb:w.tmdb,title:w.title,year:w.year,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
-  const readySeasons=$derived(watching.filter(w=>w.kind==='season'&&w.tmdb===focused?.tmdb&&plays(w)).map(w=>w.season??0));
+  const readySeasons=$derived(watching.filter(w=>w.kind==='season'&&!w.episode&&w.tmdb===focused?.tmdb&&plays(w)).map(w=>w.season??0));
   // Open on the season being watched, or else the first one. What is being watched can take a moment longer.
   // A season someone picked, or asked for in the address, stays.
   let seasonOf='', guess=0, opened=0;
   $effect(()=>{
-    const list=info?.season_list, key=subject, watched=readySeasons[0];
+    const list=info?.season_list, key=subject, watched=(focused&&subscription(focused)?.season)??readySeasons[0]??watching.find(w=>w.episode&&w.tmdb===focused?.tmdb)?.season;
     if(list?.length)untrack(()=>{
       const has=(n:number|undefined)=>list.find(s=>s.season===n)?.season, asked=has(wantSeason), better=has(watched);
       if(asked||seasonOf!==key||!has(season)||better&&season===guess&&Date.now()-opened<5000){
@@ -737,14 +743,20 @@
     return ()=>navigator.serviceWorker?.removeEventListener('message',heard);
   });
   let clearing=$state(false);
-  async function waitFor(i:Item){
+  // Keep the open show current while the server looks for episodes in the background.
+  $effect(()=>{
+    if(!focused||!subscription(focused))return;
+    const timer=setInterval(()=>{if(document.visibilityState==='visible'&&!clearing)void loadWatching()},20000);
+    return ()=>clearInterval(timer);
+  });
+  async function waitFor(i:Item,subscribe=false){
     if(clearing)return;
     clearing=true;
     const key=requestKey(i);
     let message='The connection was interrupted. Try again.';
     try{
-      const r=await appFetch(seasonal(i)?'/api/v1/shows/finale':'/api/v1/movies/wait',{method:'POST',headers:{'Content-Type':'application/json',...deviceHeader()},
-        body:JSON.stringify({tmdb:Number(i.tmdb),...(seasonal(i)?{season}:{title:i.title,year:i.year}),...(wish[key]?{quality:wish[key]}:{})}),signal:AbortSignal.timeout(20000)});
+      const r=await appFetch(subscribe?'/api/v1/shows/subscribe':seasonal(i)?'/api/v1/shows/finale':'/api/v1/movies/wait',{method:'POST',headers:{'Content-Type':'application/json',...deviceHeader()},
+        body:JSON.stringify({tmdb:Number(i.tmdb),...(subscribe?{quality:wish[key]??usual}:seasonal(i)?{season}:{title:i.title,year:i.year}),...(!subscribe&&wish[key]?{quality:wish[key]}:{})}),signal:AbortSignal.timeout(20000)});
       message=(await r.json().catch(()=>null))?.message||'That didn’t work. Try again shortly.';
       if(r.ok)await loadWatching();
     }catch{/* The message already says so. */}
@@ -805,8 +817,8 @@
   async function resume(i:Item,key:string){
     try{
       const r=await appFetch('/api/v1/asks',{signal:AbortSignal.timeout(12000)});
-      const rows:{state:string;kind:string;tmdb:string|null;season:number|null}[]=r.ok?await r.json():[];
-      const on=rows.some(a=>a.state==='working'&&a.kind===i.kind&&a.tmdb===i.tmdb&&(i.kind!=='tv'||a.season===season));
+      const rows:{state:string;kind:string;tmdb:string|null;season:number|null;episode?:number|null}[]=r.ok?await r.json():[];
+      const on=rows.some(a=>!a.episode&&a.state==='working'&&a.kind===i.kind&&a.tmdb===i.tmdb&&(i.kind!=='tv'||a.season===season));
       if(on&&!requests[key]&&focused&&requestKey(focused)===key)void requestMovie(i,false,false,true);
     }catch{/* The Downloads page shows it too. */}
   }
@@ -882,6 +894,11 @@
   {@const key=requestKey(i)}
   {@const asked=requests[key]}
   {@const show=seasonal(i)}
+  {@const sub=subscription(i)}
+  {@const from=showRequests&&i.kind==='tv'?info?.subscribe_from:null}
+  {@const subscribedHere=sub&&season>=(sub.first_season??1)}
+  {@const episodes=show?singles(i):[]}
+  {@const canSubscribe=from&&!sub&&!watching.some(x=>x.kind==='finale'&&x.tmdb===i.tmdb&&(x.season??0)>=from)}
   {@const ours=!!w&&plays(w)&&!!web(w.link)}
   {@const other=ours&&!!wish[key]&&wish[key]!==w?.quality}
   {@const stays='The copy you have stays until the new one is ready.'}
@@ -899,9 +916,25 @@
       {#if link}
         <a class="fnaction" href={link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open season {season}</a>
       {:else}
-        {#if open&&!w}
+        {#if subscribedHere||episodes.length}
+          {#if episodes.length}
+            <details class="fnepisodes">
+              <summary>{episodes.filter(plays).length} {episodes.filter(plays).length===1?'episode':'episodes'} ready in Jellyfin</summary>
+              {#each episodes as e (e.id)}
+                <div>
+                  {#if plays(e)&&web(e.link)}<a href={e.link} target="_blank" rel="noreferrer"><Play size={15}/> Episode {e.episode}</a>
+                  {:else}<span>Episode {e.episode} · {e.lost?'Unavailable':'Checking'}</span>{/if}
+                  <button disabled={clearing} aria-label={'Clear episode '+e.episode} onclick={()=>done(i,e)}>Done watching</button>
+                </div>
+              {/each}
+            </details>
+          {/if}
+        {:else if open&&!w}
           {@const f=finale(i)}
           {#if f}<button class="fnoutline" disabled={clearing} onclick={()=>done(i,f)}><Hourglass size={16}/> Waiting for the finale · Stop</button>
+          {:else if canSubscribe}
+            <div class="fnpair"><button class="fnaction" disabled={clearing} onclick={()=>waitFor(i,true)}><BellRing size={16}/> Subscribe</button>{@render chooser(i,undefined)}</div>
+            <button class="fnoutline" disabled={clearing} onclick={()=>waitFor(i)}><Hourglass size={16}/> Get it when it’s finished</button>
           {:else}<div class="fnpair"><button class="fnaction" disabled={clearing} onclick={()=>waitFor(i)}><Hourglass size={16}/> Get it when it’s finished</button>{@render chooser(i,undefined)}</div>{/if}
         {:else if asked?.later&&!asked.busy&&!w}{@render onward(i)}
         {:else}<div class="fnpair"><button class="fnaction" class:filling={!!asked?.share} style:--done={asked?.share} disabled={asked?.busy} onclick={()=>requestMovie(i)}>
@@ -932,6 +965,11 @@
     {:else if streaming&&i.kind==='movie'}
       <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
     {/if}
+    {#if sub}
+      <button class="fnoutline" disabled={clearing} onclick={()=>done(i,sub)}><Check size={16}/> Unsubscribe</button>
+    {:else if canSubscribe&&(from!==season||episodes.length||!show||!!w)}
+      <button class="fnoutline" disabled={clearing} onclick={()=>waitFor(i,true)}><BellRing size={16}/> Subscribe from season {from}</button>
+    {/if}
     <div class="fnsmall">
       {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled><Clapperboard/> Trailer</button>{/if}
       {#if i.kind!=='book'}
@@ -944,6 +982,11 @@
       {/if}
     </div>
   </div>
+  {#if sub}
+    <p class="fnsubnote">Subscribed · {sub.state==='ended'?'Series ended':sub.last?'Next episode on '+onDay(sub.last):'New episodes as they air'}{sub.pending?' · Looking for '+sub.pending+(sub.pending===1?' episode':' episodes'):''}</p>
+  {:else if canSubscribe&&from===season}
+    <p class="fnsubnote">Subscribe to catch up on this season and get new episodes as they air, including future seasons.</p>
+  {/if}
   {#if w?.lost&&!asked}
     <p role="status">TorBox let this copy go. {w.lost.why??'Request is finding another one.'}</p>
   {:else if movieRequests&&!asked&&!w&&(premiere(i)||homeOf(i)?.out===false)}
@@ -953,7 +996,7 @@
     <p role="status">{asked.message}</p>
     {#if asked.busy}<span class="fnwork" aria-hidden="true"></span>{/if}
     {#if asked.busy&&asked.choice&&$push==='on'}<p class="fnbell"><BellRing size={16}/> You can close Request. You’ll get a notification.</p>
-    {:else if ((asked.busy&&asked.choice)||(asked.cleared&&seasonal(i)&&finale(i)))&&$push==='off'}<button class="fnoutline" onclick={()=>turnOn()}><BellRing size={16}/> Notify me when it’s ready</button>{/if}
+    {:else if ((asked.busy&&asked.choice)||(asked.cleared&&seasonal(i)&&(finale(i)||sub)))&&$push==='off'}<button class="fnoutline" onclick={()=>turnOn()}><BellRing size={16}/> Notify me when it’s ready</button>{/if}
     <ReleaseChoice choice={asked.choice} next={asked.next} notes={asked.notes}
       replaceable={asked.replaceable} busy={asked.busy} ontry={()=>requestMovie(i,true)}/>
   {/if}

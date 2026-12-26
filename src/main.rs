@@ -90,6 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (pipeline, worker) = pipeline::start(db.clone(), stopping.clone()).await;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
     tokio::spawn(debrid::movies::follow::run(db.clone()));
+    tokio::spawn(debrid::movies::subscriptions::run(db.clone()));
     tokio::spawn(debrid::movies::lost::run(db.clone()));
     tokio::spawn(alarm::run(db.clone()));
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
@@ -204,6 +205,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/my-list",
             get(watchlist::list).post(watchlist::change),
+        )
+        .route(
+            "/api/v1/shows/subscribe",
+            axum::routing::post(debrid::movies::subscriptions::add),
         )
         .route(
             "/api/v1/shows/finale",

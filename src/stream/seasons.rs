@@ -21,6 +21,7 @@ pub(crate) struct Publish {
     pub(crate) transfer_id: i64,
     pub(crate) tmdb: i64,
     pub(crate) season: u32,
+    pub(crate) episode: Option<u32>,
     pub(crate) title: String,
     pub(crate) year: Option<i64>,
     /// First episode, last episode and the TorBox file that holds them.
@@ -54,11 +55,12 @@ pub(crate) async fn create(db: &SqlitePool, input: &Publish) -> Result<i64, Stat
     let show = shows.join(format!("{name}{year} [tmdbid-{}]", input.tmdb));
     let season = show.join(format!("Season {:02}", input.season));
     let id = match sqlx::query(
-        "INSERT INTO stream_seasons(transfer_id,tmdb,season,title,folder,state) VALUES(?,?,?,?,?,'preparing')",
+        "INSERT INTO stream_seasons(transfer_id,tmdb,season,episode,title,folder,state) VALUES(?,?,?,?,?,?,'preparing')",
     )
     .bind(input.transfer_id)
     .bind(input.tmdb)
     .bind(input.season)
+    .bind(input.episode.unwrap_or(0))
     .bind(&input.title)
     .bind(season.to_string_lossy().to_string())
     .execute(db)
@@ -169,8 +171,8 @@ pub(crate) struct Seen {
 }
 
 pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Seen, Option<Problem>), StatusCode> {
-    let (transfer, season_dir): (i64, String) = sqlx::query_as(
-        "SELECT transfer_id,folder FROM stream_seasons WHERE id=? AND state NOT IN ('removed','failed')",
+    let (transfer, season_dir, single): (i64, String, bool) = sqlx::query_as(
+        "SELECT transfer_id,folder,episode>0 FROM stream_seasons WHERE id=? AND state NOT IN ('removed','failed')",
     )
     .bind(id)
     .fetch_optional(db)
@@ -202,10 +204,14 @@ pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Seen, Option<Probl
                 if found.len() == rows.len() {
                     seen.episode = found.get(&paths[0]).map(|f| f.0.clone());
                     // Older servers may leave the season out. The episode's page works too.
-                    seen.item = found
-                        .get(&paths[0])
-                        .and_then(|f| f.1.clone())
-                        .or_else(|| seen.episode.clone());
+                    seen.item = if single {
+                        seen.episode.clone()
+                    } else {
+                        found
+                            .get(&paths[0])
+                            .and_then(|f| f.1.clone())
+                            .or_else(|| seen.episode.clone())
+                    };
                     None
                 } else {
                     waiting(&client, (true, id)).await
@@ -277,6 +283,7 @@ pub(crate) async fn elsewhere(
     series: &str,
     season: u32,
     wanted: usize,
+    episode: Option<u32>,
 ) -> Result<Option<String>, StatusCode> {
     if series.len() != 32 || !series.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(BAD_UPSTREAM);
@@ -310,6 +317,20 @@ pub(crate) async fn elsewhere(
         .iter()
         .filter(|i| i["LocationType"] != "Virtual")
         .collect();
+    if let Some(n) = episode {
+        return Ok(real.iter().find_map(|i| {
+            let first = i["IndexNumber"].as_u64()?;
+            let last = i["IndexNumberEnd"].as_u64().unwrap_or(first);
+            if i["ParentIndexNumber"]
+                .as_u64()
+                .is_some_and(|s| s != u64::from(season))
+                || !(first..=last).contains(&u64::from(n))
+            {
+                return None;
+            }
+            i["Id"].as_str().map(str::to_owned)
+        }));
+    }
     Ok((real.len() >= wanted.max(1))
         .then(|| real[0]["SeasonId"].as_str().unwrap_or(series).to_owned()))
 }

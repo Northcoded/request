@@ -199,7 +199,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
                 |(id, subject, kind, body, title, poster, state, message, progress, other, at, lost)| {
                     let body: Value = serde_json::from_str(&body).unwrap_or_default();
                     json!({"id":id,"kind":kind,"title":title,"poster":poster.filter(|p| !p.is_empty()),"year":body["year"],
-                    "tmdb":body["tmdb"].as_u64().map(|n| n.to_string()),"season":body["season"],
+                    "tmdb":body["tmdb"].as_u64().map(|n| n.to_string()),"season":body["season"],"episode":body["episode"],
                     "quality":body["quality"],"subject":subject,
                     "state":if lost {"failed"} else {&state},
                     "message":if lost {"This one was interrupted."} else {&message},

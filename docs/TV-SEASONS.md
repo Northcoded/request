@@ -1,6 +1,6 @@
 # TV seasons and Done watching
 
-Request a finished season from a show's page. Request finds one safe copy of the whole season, adds it to TorBox and publishes every episode to Jellyfin.
+Open a show and choose how to watch it. **Subscribe** gets missing episodes of the current season and follows the show into future seasons. **Get it when it’s finished** waits for one season pack. Seasons that are already complete still have **Request season**. Existing finale requests keep their original behaviour.
 
 ## Set up
 
@@ -29,9 +29,19 @@ Movie streaming must already work, and `TMDB_READ_TOKEN` must be set. TV needs i
 
 Episodes need `S01E02` or `1x02` in their names. Anime that only counts episodes from the start of the show won't match.
 
+## Subscribe
+
+On the airing season, choose the picture quality and tap **Subscribe**. From an earlier season, **Subscribe from season …** shows where Request will start. Between seasons, the subscription starts with the next one. The household shares one subscription per show.
+
+- Request checks TMDB about every two hours. It starts with missing episodes of the season on air and only searches for regular episodes whose air date has arrived in UTC. A date doesn't guarantee a release is online yet.
+- Request checks the episode number in Jellyfin first, including multi-episode files. It searches the approved TV sources for an individual release and checks the video file against the episode number before writing a playback link. A season pack never replaces individual episodes automatically.
+- Subscription searches run one at a time, at least a minute apart. If no good copy turns up, Request tries again every six hours for two days, then daily for four weeks. Each episode has its own timer. A missing one doesn't delay next week's episode.
+- **TV Shows → Subscriptions** and **Downloads → Waiting for** show the subscription and the next date when known. Transfers and [notifications](NOTIFICATIONS.md) identify the season and episode. Expand the episode count on a show's page to play or clear an episode. Clearing it leaves the subscription active and won't request it again.
+- **Unsubscribe** stops future searches. Episodes already requested or in Jellyfin stay. To change a finale wait into a subscription, stop waiting on the show's page and subscribe. Request won't start a pack while individual episodes are in its folder or on the way.
+
 ## Get it when it's finished
 
-A season that is still on the air has **Get it when it's finished** instead of a request button. Request asks TMDB twice a day whether the last episode is out. It searches nothing until then. Afterwards it looks for the full season twice a day, adds it and sends a [notification](NOTIFICATIONS.md) to the device that asked. It stops looking 30 days after the finale and says so.
+Choose **Get it when it’s finished** to wait for just the selected season. Request asks TMDB twice a day whether the last episode is out. It searches nothing until then. Afterwards it looks for the full season twice a day, adds it and sends a [notification](NOTIFICATIONS.md) to the device that asked. It stops looking 30 days after the finale and says so.
 
 Everything you're waiting for is at the top of the **TV Shows** tab, and on [Downloads](FRIDAY-NIGHT.md#downloads) with the date of the last episode.
 
@@ -57,6 +67,8 @@ Every ten minutes Request asks Jellyfin what each person has watched. Once a mov
 - `POST /api/v1/watching/{movie|season}/{id}/keep` declines an offer and keeps the title.
 - `POST /api/v1/watching/season/{id}/next` clears a season and gets the one after it. `GET /api/v1/watching` lists it as `next` once the season is finished with.
 - `POST /api/v1/shows/request` with `{"tmdb":1,"season":2}`. Add `"poll":true` to follow it, or `"next":true` for the next best copy.
+- `POST /api/v1/shows/subscribe` with `{"tmdb":1,"quality":"1080p"}` follows a show. Quality is optional. The title response includes `subscribe_from`. `GET /api/v1/watching` returns the subscription with `kind` set to `subscription`, the initial and current seasons, the next date in `last`, and the count of pending episode searches. A published single has `kind` set to `season` and a positive `episode` number.
+- `POST /api/v1/watching/subscription/{id}/done` unsubscribes without removing transfers or files.
 - `POST /api/v1/shows/finale` with `{"tmdb":1,"season":3}` waits for a season to finish. `POST /api/v1/watching/finale/{id}/done` stops waiting.
 - `GET /api/v1/watching` lists what Request published.
 - `GET /api/v1/checks` tests every connection and folder, as shown in Settings.
@@ -64,4 +76,4 @@ Every ten minutes Request asks Jellyfin what each person has watched. Once a mov
 
 ## Verify
 
-After both builds, run `python3 tests/shows_smoke.py`. It uses loopback fakes. Playback through a real TorBox and Jellyfin is still a manual check.
+After both builds, run `python3 tests/shows_smoke.py`. It uses loopback fakes to exercise both buttons, existing episodes, delayed releases, restarts, the next season, playback, cleanup and unsubscribing. Playback through a real TorBox and Jellyfin is still a manual check.

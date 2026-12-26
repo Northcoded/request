@@ -154,7 +154,7 @@ The arrow in the top bar opens one page for movies, seasons and audiobooks, grou
 - **On the way:** what Request is working on, with a share of the whole when TorBox, Jellyfin or a download client reports one. **Stop** ends it.
 - **Didn't make it:** the reason in plain words. **Try another copy** appears when the copy was the problem, and **Try again** otherwise. Trying carries on when the page closes. Titles [TorBox let go of](KEEPING.md#why-titles-vanish) are marked **Gone**, with **Get it again** and **Clear it out**.
 - **Ready:** a wall of posters. Tapping one opens Jellyfin or Audiobookshelf. **Keep** holds on to a movie or season [for good](KEEPING.md#keep). **Manage** under a book has its checks, timeline and history.
-- **Waiting for:** movies set to **Get it when it's out** and seasons set to **Get it when it's finished**, with the day when TMDB lists it. See [Patience](PATIENCE.md).
+- **Waiting for:** movies set to **Get it when it's out**, [TV subscriptions](TV-SEASONS.md#subscribe) and seasons set to **Get it when it's finished**, with the day when TMDB lists it. See [Patience](PATIENCE.md).
 
 Movies and seasons are kept in the `asks` table (schema 25) from the first tap until they are ready or removed from the list. `GET /api/v1/asks` lists them from that table only, so an open page never costs a request to TorBox or an indexer. `POST /api/v1/asks/{id}/again` tries a stopped one once more, and `POST /api/v1/asks/{id}/dismiss` takes it off the list. A request that was cut off, by a restart for example, shows as interrupted after four minutes.
 

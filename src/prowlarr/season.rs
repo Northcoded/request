@@ -14,6 +14,8 @@ pub(crate) struct Season {
     /// "us", "uk" and so on. Some releases carry it: "The Office US S01".
     pub(crate) countries: Vec<String>,
     pub(crate) season: u32,
+    /// A subscription requests exactly this episode. None still requires a season pack.
+    pub(crate) single: Option<u32>,
     pub(crate) tvdb: Option<u64>,
     pub(crate) minutes: Option<u64>,
     /// Episodes that have aired.
@@ -75,8 +77,7 @@ fn numbered(w: &str) -> Option<(u32, u32, u32)> {
     (last >= first && last - first <= 3).then_some((number(season)?, first, last))
 }
 
-/// How a release title relates to the wanted season. None means another show, another season or
-/// a single episode.
+/// How a release title relates to the requested season or individual episode.
 pub(crate) fn fit(wanted: &Season, raw: &str) -> Option<Fit> {
     if score::dangerous(raw) && !raw.to_ascii_lowercase().ends_with(".com") {
         return None;
@@ -117,6 +118,28 @@ fn after_title(wanted: &Season, mut rest: &[String]) -> Option<Fit> {
         rest = &rest[1..];
     }
     let first = rest.first()?;
+    if let Some(n) = wanted.single {
+        // Require an explicit, unambiguous episode number directly after the series identity.
+        let tail = if numbered(first) == Some((wanted.season, n, n))
+            || first
+                .split_once('x')
+                .is_some_and(|(s, e)| number(s) == Some(wanted.season) && number(e) == Some(n))
+        {
+            &rest[1..]
+        } else if season_word(first) == Some(wanted.season)
+            && number(rest.get(1)?.strip_prefix('e')?) == Some(n)
+        {
+            &rest[2..]
+        } else {
+            return None;
+        };
+        return (!tail.iter().any(|w| {
+            numbered(w).is_some()
+                || w.strip_prefix('e').and_then(number).is_some()
+                || matches!(w.as_str(), "pack" | "complete")
+        }))
+        .then_some(Fit::Season);
+    }
     if first == "complete" || (first == "series" && rest.get(1).is_some_and(|w| w == "complete")) {
         // "Complete Season 2" is one season. "Complete Series" is all of them.
         let named = rest
@@ -228,13 +251,28 @@ pub(crate) fn episodes(
         if !score::is_video(name) || *size < smallest {
             continue;
         }
-        let Some((season, first, last)) = episode_of(name) else {
-            continue;
-        };
         let sample = score::words(name)
             .iter()
             .any(|w| matches!(w.as_str(), "sample" | "trailer"));
-        if season != wanted.season || first == 0 || sample {
+        if sample {
+            continue;
+        }
+        let parsed = episode_of(name);
+        if let Some(n) = wanted.single {
+            // Some releases use a bare S01E02 filename. When a show is named it must agree too.
+            let file = score::untagged(name.rsplit(['/', '\\']).next()?);
+            let words = score::words(file);
+            if parsed != Some((wanted.season, n, n))
+                || !found.is_empty()
+                || (fit(wanted, file).is_none() && after_title(wanted, &words).is_none())
+            {
+                return None;
+            }
+        }
+        let Some((season, first, last)) = parsed else {
+            continue;
+        };
+        if season != wanted.season || first == 0 {
             continue;
         }
         let row = (*size, Episode { first, last, at });
@@ -310,6 +348,7 @@ mod tests {
             season_year: Some(2021),
             countries: vec!["us".into()],
             season: 2,
+            single: None,
             tvdb: None,
             minutes: Some(45),
             episodes: (1..=8).collect(),
@@ -355,6 +394,47 @@ mod tests {
         ] {
             assert_eq!(fit(&show(), bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn subscriptions_require_the_exact_episode_in_both_the_release_and_files() {
+        let wanted = Season {
+            single: Some(5),
+            episodes: [5].into(),
+            ..show()
+        };
+        for good in [
+            "Our.Show.S02E05.1080p",
+            "Our Show 2x05",
+            "Our Show US S02 E05",
+        ] {
+            assert!(fit(&wanted, good).is_some(), "{good}");
+        }
+        for bad in [
+            "Our Show S02",
+            "Our Show S02E04",
+            "Our Show UK S02E05",
+            "Our Show 1988 S02E05",
+            "Our Show S02E05E06",
+            "Our Show S02E05-E06",
+            "Our Show S02E05 sample",
+            "Other S02E05",
+        ] {
+            assert_eq!(fit(&wanted, bad), None, "{bad}");
+        }
+        let file = |name: &str| (name.to_owned(), 900_000_000);
+        let one = file("Our.Show.S02E05.mkv");
+        assert!(episodes(&wanted, std::slice::from_ref(&one)).is_some());
+        for bad in [
+            "Wrong.Show.S02E05.mkv",
+            "S02E06.mkv",
+            "S02E05-E06.mkv",
+            "S02E05.sample.mkv",
+            "S02E05.exe",
+        ] {
+            assert!(episodes(&wanted, &[file(bad)]).is_none());
+        }
+        assert!(episodes(&wanted, &[one.clone(), file("codec.exe")]).is_none());
+        assert!(episodes(&wanted, &[one, file("S02E06.mkv")]).is_none());
     }
     #[test]
     fn reads_episode_numbers() {

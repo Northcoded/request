@@ -1,4 +1,4 @@
-//! One click for a finished TV season. Uses the same search, checks and next-best shelf as movies.
+//! A full season or one aired episode. Both use the same search and verification as movies.
 use super::*;
 use crate::stream::seasons;
 
@@ -13,6 +13,11 @@ pub(crate) struct Show {
     pub(super) tmdb: i64,
     pub(super) season: u32,
     #[serde(default)]
+    pub(super) episode: Option<u32>,
+    /// Recheck the subscription under the acquisition lock before starting new work.
+    #[serde(skip)]
+    pub(super) subscription: Option<i64>,
+    #[serde(default)]
     pub(super) poll: bool,
     #[serde(default)]
     pub(super) next: bool,
@@ -22,6 +27,19 @@ pub(crate) struct Show {
     pub(super) switch: bool,
     #[serde(skip)]
     pub(super) instant: bool,
+}
+
+impl Show {
+    pub(super) fn key(&self) -> String {
+        let season = format!("tv:{}:{}", self.tmdb, self.season);
+        match self.episode {
+            Some(n) => format!("{season}:{n}"),
+            None => season,
+        }
+    }
+    pub(super) fn body(&self) -> Value {
+        json!({"tmdb":self.tmdb,"season":self.season,"episode":self.episode,"quality":self.quality,"switch":self.switch})
+    }
 }
 
 fn missing_note(missing: &[u32]) -> Option<String> {
@@ -89,12 +107,36 @@ async fn in_jellyfin(show: &Show, wanted: &Season) -> Result<Option<Json<Value>>
             && i["tmdb"] == id.as_str()
             && let Some(series) = i["id"].as_str().and_then(|s| s.strip_prefix("jf:"))
             && let Some(found) =
-                seasons::elsewhere(series, show.season, wanted.episodes.len()).await?
+                seasons::elsewhere(series, show.season, wanted.episodes.len(), show.episode).await?
         {
-            return Ok(Some(ready(&found, true)?));
+            let Json(mut answer) = ready(&found, true)?;
+            answer["existing"] = json!(true);
+            return Ok(Some(Json(answer)));
         }
     }
     Ok(None)
+}
+
+/// Never mix an incoming season pack with individual transfers in the same folder.
+pub(super) async fn allow_pack(db: &SqlitePool, tmdb: i64, season: u32) -> Result<(), Refusal> {
+    let episodes: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM show_subscriptions WHERE tmdb=?1 AND first_season<=?2)
+         OR EXISTS(SELECT 1 FROM stream_seasons WHERE tmdb=?1 AND season=?2 AND episode>0
+                  AND state NOT IN ('removed','failed'))
+         OR EXISTS(SELECT 1 FROM follows WHERE subject LIKE 'tv:'||?1||':'||?2||':%')",
+    )
+    .bind(tmdb)
+    .bind(season)
+    .fetch_one(db)
+    .await
+    .map_err(|_| DB)?;
+    if episodes {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "This season is set up for individual episodes. A season pack could duplicate them.",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) async fn request(
@@ -114,6 +156,7 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
     }
     if show.tmdb <= 0
         || !(1..=100).contains(&show.season)
+        || show.episode.is_some_and(|e| !(1..=999).contains(&e))
         || (show.poll && show.next)
         || (show.switch && !(show.next && show.quality.is_some()))
     {
@@ -123,19 +166,32 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
     let mut shelf = Shelf {
         db,
         // The colons keep it apart from movie keys, which are only letters and digits.
-        key: format!("tv:{}:{}", show.tmdb, show.season),
+        key: show.key(),
         year: 0,
         want: chosen,
         only: chosen.filter(|_| show.switch),
         patient: downloads() && !show.instant,
     };
     let lock = turn().await?;
+    if let Some(id) = show.subscription
+        && !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM show_subscriptions WHERE id=? AND tmdb=?)",
+        )
+        .bind(id)
+        .bind(show.tmdb)
+        .fetch_one(db)
+        .await
+        .map_err(|_| DB)?
+    {
+        return Err(StatusCode::GONE.into());
+    }
     let shown: Option<Shown> = sqlx::query_as(
-        "SELECT id,transfer_id AS transfer FROM stream_seasons WHERE tmdb=? AND season=?
+        "SELECT id,transfer_id AS transfer FROM stream_seasons WHERE tmdb=? AND season=? AND episode=?
          AND state NOT IN ('removed','failed')",
     )
     .bind(show.tmdb)
     .bind(show.season)
+    .bind(show.episode.unwrap_or(0))
     .fetch_optional(db)
     .await
     .map_err(|_| DB)?;
@@ -150,13 +206,44 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
         return Ok(explain(&shelf, answer, &[]).await);
     }
     seasons::preflight()?;
-    let mut wanted = crate::titles::season(show.tmdb, show.season)
-        .await
-        .map_err(|why| refuse(StatusCode::CONFLICT, why))?;
+    let mut wanted = match show.episode {
+        Some(n) => crate::titles::episode(show.tmdb, show.season, n).await,
+        None => crate::titles::season(show.tmdb, show.season).await,
+    }
+    .map_err(|why| refuse(StatusCode::CONFLICT, why))?;
+    if shown.is_none() && !show.poll {
+        if show.episode.is_some() {
+            let packed: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM titles WHERE subject=?1)
+                 OR EXISTS(SELECT 1 FROM follows WHERE subject=?1)
+                 OR EXISTS(SELECT 1 FROM finales WHERE tmdb=?2 AND season=?3)",
+            )
+            .bind(format!("tv:{}:{}", show.tmdb, show.season))
+            .bind(show.tmdb)
+            .bind(show.season)
+            .fetch_one(db)
+            .await
+            .map_err(|_| DB)?;
+            if packed {
+                return Err(refuse(
+                    StatusCode::CONFLICT,
+                    "This season already has a pack here or on the way.",
+                ));
+            }
+        } else {
+            allow_pack(db, show.tmdb, show.season).await?;
+        }
+    }
     wanted.quality = want;
     let title = stream::safe_name(&wanted.titles[0]).ok_or(REVIEW)?;
     let ask = Ask {
-        rights: format!("Household-approved TV indexers (season {})", show.season),
+        rights: match show.episode {
+            Some(n) => format!(
+                "Household-approved TV indexers ({}) episode {n}",
+                show.key()
+            ),
+            None => format!("Household-approved TV indexers (season {})", show.season),
+        },
         title: title.clone(),
         media: "tv",
         tmdb: None,
@@ -199,7 +286,11 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
         return Err(reject(
             &shelf,
             shown,
-            "This copy was refused. It doesn't hold the full season as safe, separate episodes.",
+            if show.episode.is_some() {
+                "This copy was refused. Its files don't match the requested episode."
+            } else {
+                "This copy was refused. It doesn't hold the full season as safe, separate episodes."
+            },
         )
         .await?);
     };
@@ -216,6 +307,7 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
             transfer_id: id,
             tmdb: show.tmdb,
             season: show.season,
+            episode: show.episode,
             title,
             year: wanted.year,
             episodes,

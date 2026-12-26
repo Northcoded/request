@@ -4,7 +4,7 @@ import { deviceHeader } from './push';
 /** A movie or a season on the Downloads page. */
 export type Title = {
   key: string; id: number; kind: 'movie' | 'tv'; state: 'going' | 'ready' | 'stopped' | 'waiting';
-  title: string; year?: number; season?: number; tmdb?: string; poster?: string; quality?: string;
+  title: string; year?: number; season?: number; episode?: number; subscription?: boolean; pending?: number; ended?: boolean; tmdb?: string; poster?: string; quality?: string;
   link?: string; message: string; progress?: number; other?: boolean; last?: string; at: number;
   /** TorBox holds on to it for good. */
   kept?: boolean;
@@ -15,9 +15,9 @@ export type Title = {
   /** TorBox no longer has the file behind it. */
   lost?: boolean;
 };
-type Ask = { id: number; subject?: string; kind: 'movie' | 'tv'; title: string; poster: string | null; year: number | null; season: number | null;
+type Ask = { id: number; subject?: string; kind: 'movie' | 'tv'; title: string; poster: string | null; year: number | null; season: number | null; episode?: number | null;
   tmdb: string | null; quality?: string | null; state: string; message: string; progress: number | null; other: boolean; at: number };
-type Kept = { id: number; subject?: string; kind: 'movie' | 'season' | 'finale' | 'premiere'; title: string; year?: number; season?: number; tmdb?: string | null;
+type Kept = { id: number; subject?: string; kind: 'movie' | 'season' | 'finale' | 'premiere' | 'subscription'; episode?: number; pending?: number; title: string; year?: number; season?: number; tmdb?: string | null;
   quality?: string | null; kept?: boolean; lost?: { why: string | null } | null;
   state: string; link: string | null; art?: string | null; poster?: string | null; last?: string | null; looking?: boolean; at?: number };
 
@@ -34,7 +34,7 @@ export class Reels {
       const home = a.subject ? homes.get(a.subject) : undefined;
       return {
         key: 'ask' + a.id, id: a.id, kind: a.kind, state: a.state === 'working' ? 'going' : 'stopped', title: a.title,
-        year: a.year ?? undefined, season: a.season ?? undefined, tmdb: a.tmdb ?? undefined, poster: a.poster ?? home?.art ?? undefined,
+        year: a.year ?? undefined, season: a.season ?? undefined, episode: a.episode ?? undefined, tmdb: a.tmdb ?? undefined, poster: a.poster ?? home?.art ?? undefined,
         quality: a.quality ?? undefined, message: a.message, progress: a.progress ?? undefined, other: a.other, at: a.at,
         home: home?.lost ? home.kind + '/' + home.id : undefined, lost: !!home?.lost,
       };
@@ -42,11 +42,11 @@ export class Reels {
     const listed = new Set(this.#asks.map(a => a.subject));
     const kept = this.#kept.flatMap((k): Title[] => {
       const base = {
-        key: k.kind + k.id, id: k.id, kind: k.kind === 'movie' || k.kind === 'premiere' ? 'movie' as const : 'tv' as const, title: k.title, year: k.year, season: k.season,
+        key: k.kind + k.id, id: k.id, kind: k.kind === 'movie' || k.kind === 'premiere' ? 'movie' as const : 'tv' as const, title: k.title, year: k.year, season: k.season, episode: k.episode, subscription: k.kind === 'subscription', pending: k.pending, ended:k.state==='ended',
         tmdb: k.tmdb ?? undefined, poster: k.art ?? k.poster ?? undefined, link: k.link ?? undefined, quality: k.quality ?? undefined,
         kept: !!k.kept, lost: !!k.lost, last: k.last ?? undefined, looking: k.looking, at: k.at ?? 0, message: '',
       };
-      if (k.kind === 'finale' || k.kind === 'premiere') return [{ ...base, state: 'waiting' }];
+      if (k.kind === 'finale' || k.kind === 'premiere' || k.kind === 'subscription') return [{ ...base, state: 'waiting' }];
       const home = k.kind + '/' + k.id;
       if (k.state === 'available' && !k.lost) return [{ ...base, home, state: 'ready' }];
       // The request for it says more.
@@ -114,5 +114,6 @@ export class Reels {
   dismiss = (t: Title) => this.#post(t, 'asks/' + t.id + '/dismiss', t.title + ' is off the list.');
   clear = (t: Title) => this.#post(t, 'watching/' + t.home + '/done');
   hold = (t: Title) => this.#post(t, 'watching/' + t.home + (t.kept ? '/let-go' : '/keep'));
+  unsubscribe = (t: Title) => this.#post(t, 'watching/subscription/' + t.id + '/done');
   stopWaiting = (t: Title) => this.#post(t, 'watching/' + (t.kind === 'tv' ? 'finale/' : 'premiere/') + t.id + '/done', 'Okay, Request won’t wait for ' + t.title + '.');
 }

@@ -520,7 +520,7 @@
       stopped: sort([...films(reels.stopped), ...jobs(j => ["failed", "cancelled"].includes(j.state) && !j.command && (earlier || !previousAttempts.has(j.job_id)))]),
     };
   });
-  const nameOf = (e: Entry) => e.title ? e.title.title + (e.title.season != null ? ", season " + e.title.season : "") : friendlyTitle(e.job!.title);
+  const nameOf = (e: Entry) => e.title ? e.title.title + (e.title.season != null ? ", season " + e.title.season : "") + (e.title.episode ? ", episode " + e.title.episode : "") : friendlyTitle(e.job!.title);
   /** How far along, for the big word in the dark box. */
   function share(e: Entry) {
     const done = e.title?.progress ?? (e.job?.state === "transferring" && e.job.bytes_total && e.job.bytes_done != null ? e.job.bytes_done / e.job.bytes_total : 0);
@@ -529,7 +529,7 @@
   const kinds = $derived.by(() => {
     const all = [...entries.going, ...entries.ready, ...entries.stopped], count = (n: number, one: string) => n ? n + " " + one + (n === 1 ? "" : "s") : "";
     const waiting = (kind: string) => reels.waiting.filter(t => t.kind === kind).length;
-    return [count(all.filter(e => e.title?.kind === "movie").length + waiting("movie"), "movie"), count(all.filter(e => e.title?.kind === "tv").length + waiting("tv"), "season"), count(all.filter(e => e.job).length, "audiobook")];
+    return [count(all.filter(e => e.title?.kind === "movie").length + waiting("movie"), "movie"), count(all.filter(e => e.title?.kind === "tv" && !e.title.episode).length + reels.waiting.filter(t => t.kind === "tv" && !t.subscription).length, "season"), count(all.filter(e => e.title?.episode).length, "episode"), count(reels.waiting.filter(t => t.subscription).length, "subscription"), count(all.filter(e => e.job).length, "audiobook")];
   });
   // A lost title still has its place in Jellyfin, so clearing that one out is a choice of its own.
   const clearable = $derived(Math.min(1000, unsuccessful.length) + reels.stopped.filter(t => !t.home).length);
@@ -2169,7 +2169,7 @@
           {#if title?.quality === "2160p"}<em>4K</em>{/if}
         </svelte:element>
         {#if title?.tmdb}<a class="name" href={titleAddress(title.kind, title.tmdb, title.title, title.season)}>{name}</a>{:else}<strong>{name}</strong>{/if}
-        <small>{job ? job.book_author || "Audiobook" : title?.season != null ? "Season " + title.season : title?.year}</small>
+        <small>{job ? job.book_author || "Audiobook" : title?.season != null ? "Season " + title.season + (title.episode ? " · Episode " + title.episode : "") : title?.year}</small>
         {#if job}<button aria-expanded={managing === job.job_id} aria-label={"Manage " + name} onclick={() => { managing = managing === job.job_id ? -1 : job.job_id; expandedJobs[job.job_id] = true; }}>Manage</button>
         {:else if title?.home}<button aria-pressed={!!title.kept} aria-label={(title.kept ? "Let go of " : "Keep ") + name} disabled={!!reels.busy} onclick={() => reels.hold(title)}><Pin size={14} fill={title.kept ? "currentColor" : "none"} />{reels.busy === title.key ? "Working…" : title.kept ? "Kept" : "Keep"}</button>{/if}
       </li>
@@ -2985,7 +2985,7 @@
         {#if latest}
           <p class="fnline">{going.length ? "Coming in now." : ready.length ? "Fresh off the press." : "Last one didn’t make it."}</p>
           <p>{#if latest.job}<strong>{friendlyTitle(latest.job.title)}</strong>{latest.job.book_author ? " by " + latest.job.book_author : ""} · {phase(latest.job)}
-            {:else if latest.title}<strong>{latest.title.title}</strong>{latest.title.season ? ", season " + latest.title.season : ""} · {latest.title.message || (ready.length ? "Ready to watch" : "Stopped")}{/if}</p>
+            {:else if latest.title}<strong>{latest.title.title}</strong>{latest.title.season ? ", season " + latest.title.season : ""}{latest.title.episode ? ", episode " + latest.title.episode : ""} · {latest.title.message || (ready.length ? "Ready to watch" : "Stopped")}{/if}</p>
           {#if going.length > 1}<p>Then {going.slice(1, 4).map(nameOf).join(", ")}{going.length > 4 ? " and " + (going.length - 4) + " more" : ""}.</p>{/if}
         {:else}<p class="fnline">{loading ? "Looking…" : "Nothing on the way."}</p><p>Movies, shows and books you request turn up here.</p>{/if}
         <div class="fnactions">

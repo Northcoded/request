@@ -30,7 +30,7 @@ Off by default. Request finds a cached copy, adds it to TorBox and publishes it 
 
 ## TV seasons and Done watching
 
-[TV seasons](docs/TV-SEASONS.md) requests a finished season in one go. **Done watching** clears a movie or season from Jellyfin and TorBox.
+[TV shows](docs/TV-SEASONS.md) can be followed episode by episode with **Subscribe**. Choose **Get it when it’s finished** for a single season pack after the finale. **Done watching** clears a movie or season from Jellyfin and TorBox.
 
 ## Picture quality, Keep and missing titles
 
