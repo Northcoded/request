@@ -8,6 +8,7 @@ pub(crate) mod lost;
 pub(crate) mod premiere;
 pub(crate) mod quality;
 pub(crate) mod shows;
+pub(crate) mod subscriptions;
 pub(crate) mod watched;
 use super::*;
 use crate::{
@@ -125,6 +126,7 @@ impl Goal {
         match (self, by_id) {
             (Self::Movie(_), true) => "Movie ID, title and year",
             (Self::Movie(_), false) => "Title and year",
+            (Self::Season(s), _) if s.single.is_some() => "Title, season and episode",
             (Self::Season(_), true) => "Show ID, title and season",
             (Self::Season(_), false) => "Title and season",
         }
@@ -1771,6 +1773,7 @@ struct Title {
     year: i64,
     tmdb: Option<i64>,
     season: Option<i64>,
+    episode: Option<u32>,
     /// Where its choices are kept.
     shelf: String,
     shelf_year: i64,
@@ -1830,7 +1833,9 @@ impl Title {
         let quality = self.quality.as_deref().and_then(Quality::parse);
         let quality = quality.map(Quality::label);
         match self.season {
-            Some(season) => json!({"tmdb":self.tmdb,"season":season,"quality":quality}),
+            Some(season) => {
+                json!({"tmdb":self.tmdb,"season":season,"episode":self.episode,"quality":quality})
+            }
             None => {
                 json!({"title":self.name,"year":self.year,"tmdb":self.tmdb,"quality":quality})
             }

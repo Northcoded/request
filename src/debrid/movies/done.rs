@@ -8,6 +8,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
     }
     let titles = Title::all(&db).await?;
     let finales = finale::list(&db).await?;
+    let subscriptions = subscriptions::list(&db).await?;
     let premieres = premiere::list(&db).await?;
     let offered = watched::offered(&db).await?;
     // Only for what someone just finished, so this stays quick.
@@ -44,12 +45,14 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
                 }
                 if let Some(season) = t.season {
                     row["season"] = json!(season);
+                    row["episode"] = json!(t.episode);
                 } else {
                     row["key"] = json!(t.shelf);
                     row["year"] = json!(t.year);
                 }
                 row
             })
+            .chain(subscriptions)
             .chain(finales)
             .chain(premieres)
             .collect(),
@@ -65,6 +68,9 @@ pub(super) struct Next {
 }
 /// None when there is no next season yet, or when it is already here or on its way.
 pub(super) async fn following(db: &SqlitePool, title: &Title) -> Option<Next> {
+    if title.episode.is_some() {
+        return None;
+    }
     let (tmdb, season) = (title.tmdb?, title.season? + 1);
     let show = crate::titles::facts("tv", u64::try_from(tmdb).ok()?)
         .await
@@ -74,8 +80,10 @@ pub(super) async fn following(db: &SqlitePool, title: &Title) -> Option<Next> {
         .iter()
         .find(|s| s["season"].as_i64() == Some(season))?;
     let taken: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM titles WHERE subject=?1) OR EXISTS(SELECT 1 FROM asks WHERE subject=?1 AND state='working')
-         OR EXISTS(SELECT 1 FROM finales WHERE tmdb=?2 AND season=?3)",
+        "SELECT EXISTS(SELECT 1 FROM asks WHERE (subject=?1 OR subject LIKE ?1||':%') AND state='working')
+         OR EXISTS(SELECT 1 FROM finales WHERE tmdb=?2 AND season=?3)
+         OR EXISTS(SELECT 1 FROM show_subscriptions WHERE tmdb=?2 AND first_season<=?3)
+         OR EXISTS(SELECT 1 FROM titles WHERE tmdb=?2 AND season=?3)",
     )
     .bind(format!("tv:{tmdb}:{season}"))
     .bind(tmdb)
@@ -140,6 +148,9 @@ pub(crate) async fn finish(
 ) -> Result<Json<Value>, Refusal> {
     if !enabled() {
         return Err(StatusCode::FORBIDDEN.into());
+    }
+    if kind == "subscription" {
+        return subscriptions::cancel(&db, id).await;
     }
     if kind == "finale" {
         return finale::cancel(&db, id).await;

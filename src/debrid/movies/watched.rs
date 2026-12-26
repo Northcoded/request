@@ -26,7 +26,7 @@ async fn titles(db: &SqlitePool) -> Result<Vec<Title>, sqlx::Error> {
     .fetch_all(db)
     .await?;
     let seasons: Vec<(i64, String, String, i64, u32)> = sqlx::query_as(
-        "SELECT id,title,jellyfin_item_id,tmdb,season FROM stream_seasons WHERE state='available' AND jellyfin_item_id IS NOT NULL",
+        "SELECT id,title,jellyfin_item_id,tmdb,season FROM stream_seasons WHERE episode=0 AND state='available' AND jellyfin_item_id IS NOT NULL",
     )
     .fetch_all(db)
     .await?;

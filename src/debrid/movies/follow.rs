@@ -44,11 +44,11 @@ pub(crate) async fn show(
     headers: HeaderMap,
     Json(show): Json<shows::Show>,
 ) -> Answer {
-    let (tmdb, season) = (show.tmdb, show.season);
+    let season = show.season;
     let subject = Subject {
         kind: "tv",
-        key: format!("tv:{tmdb}:{season}"),
-        body: json!({"tmdb":tmdb,"season":season,"quality":show.quality,"switch":show.switch}),
+        key: show.key(),
+        body: show.body(),
         name: format!("Season {season}"),
     };
     asks::begin(
@@ -149,7 +149,7 @@ async fn credit(db: &SqlitePool, key: &str, device: Option<&str>) {
     };
     for (table, subject) in [
         ("stream_movies", "'movie:'||title_key||':'||release_year"),
-        ("stream_seasons", "'tv:'||tmdb||':'||season"),
+        ("stream_seasons", "subject"),
     ] {
         let _ = sqlx::query(&format!(
             "UPDATE {table} SET device=? WHERE device IS NULL AND {subject}=?
@@ -232,7 +232,7 @@ pub(super) async fn season_ready(
     credit(db, &key, device).await;
     ready_message(&key, &body, name, answer).await
 }
-pub(super) async fn movie_ready(
+pub(super) async fn media_ready(
     db: &SqlitePool,
     key: &str,
     body: &Value,
@@ -270,6 +270,10 @@ pub(super) async fn dress(key: &str, body: &Value, name: &str) -> (Value, String
         Some(n) if card["title"].is_string() => format!("{title}, season {n}"),
         _ => title,
     };
+    let name = match body["episode"].as_u64() {
+        Some(n) => format!("{name}, episode {n}"),
+        None => name,
+    };
     let year = card["year"].as_i64().or(body["year"].as_i64());
     let message =
         json!({"tag":key,"url":address(body),"icon":card["poster"],"image":card["backdrop"]});
@@ -281,7 +285,10 @@ async fn ready_message(key: &str, body: &Value, name: &str, answer: &Value) -> V
         .as_str()
         .filter(|q| q.ends_with('p'));
     let facts: Vec<String> = [
-        answer["total"].as_u64().map(|n| format!("{n} episodes")),
+        answer["total"]
+            .as_u64()
+            .filter(|_| body["episode"].is_null())
+            .map(|n| format!("{n} episodes")),
         year.filter(|_| body["season"].is_null())
             .map(|y| y.to_string()),
         quality.map(str::to_owned),
@@ -291,6 +298,8 @@ async fn ready_message(key: &str, body: &Value, name: &str, answer: &Value) -> V
     .collect();
     let line = if body["season"].is_null() {
         "Lights down, popcorn up."
+    } else if body["episode"].is_number() {
+        "A new episode is in Jellyfin."
     } else {
         "Your next binge is waiting."
     };

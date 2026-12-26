@@ -46,6 +46,8 @@ pub(crate) async fn add(
             "TMDB can't be reached right now. Try again shortly.",
         ));
     };
+    let _lock = turn().await?;
+    shows::allow_pack(&db, wait.tmdb, wait.season).await?;
     sqlx::query(
         "INSERT INTO finales(tmdb,season,name,poster,backdrop,device,quality) VALUES(?,?,?,?,?,?,?)
          ON CONFLICT(tmdb,season) DO UPDATE SET device=coalesce(excluded.device,device),
