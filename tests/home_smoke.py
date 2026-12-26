@@ -1,0 +1,195 @@
+"""The way in: five titles to slide through, shelves that look different, and a menu where the thumb is.
+Titles, downloads and lists are made up in the browser. Nothing outside this computer is asked."""
+import json
+import os
+import socket
+import subprocess
+import tempfile
+import time
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+from playwright.sync_api import expect, sync_playwright
+
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    address = "127.0.0.1:%d" % s.getsockname()[1]
+
+SVG = "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='90'><rect width='160' height='90' fill='%s'/></svg>"
+INK = {str(n): "hsl(%d 80%% 55%%)" % (n * 37 % 360) for n in range(1, 60)}
+
+
+def card(n, kind="movie", **more):
+    return dict(dict(id="tmdb:%s:%d" % (kind, n), tmdb=str(n), kind=kind, title=("Show" if kind == "tv" else "Film") + " %d" % n, year=2000 + n, overview="A story.",
+                     poster="https://image.tmdb.org/t/p/w500/%d.jpg" % n, backdrop="https://image.tmdb.org/t/p/w1280/%d.jpg" % n, genreIds=[35]), **more)
+
+
+progress = {"share": .25}
+
+
+def home(page, asks=(), kept=(), listed=(), library=(), films=14, shows=12):
+    """Everything Home is made of."""
+    answers = {
+        "cinema/discover/movies": [card(n) for n in range(1, films + 1)],
+        "cinema/discover/series": [card(n, "tv") for n in range(20, 20 + shows)],
+        "cinema/discover/comedy": [card(1)], "cinema/discover/classics": [card(2), card(3)],
+        "cinema/shelf/at-home": dict(name="New at home", note="", items=[card(n, tag="Out on day %d" % n) for n in range(40, 46)]),
+        "cinema/local": [], "my-list": list(listed), "watching": list(kept), "books/browse": [],
+        "debrid/capabilities": dict(movie_requests=True, show_requests=True, stream_poc=True),
+    }
+
+    def answer(route):
+        path = urlsplit(route.request.url).path.removeprefix("/api/v1/")
+        if route.request.method != "GET":
+            return route.fulfill(status=204)
+        if path == "asks":
+            return route.fulfill(json=[dict(a, progress=progress["share"]) for a in asks])
+        if path == "cinema/library":
+            return route.fulfill(json=dict(items=[] if "match_only" in route.request.url else list(library), total=len(library), next_page=None))
+        if path.startswith("cinema/title/"):
+            kind, n = path.split("/")[2:4]
+            return route.fulfill(json=dict(tagline="Line %s." % n, minutes=100, seasons=2 if kind == "tv" else None, genres=["Comedy"], certificate="PG", makers=["Maker %s" % n], cast=[], related=[], crew=[],
+                                           trailer=None, imdb="tt%07d" % int(n), score=7.0, votes=10, logo=None, facts=dict(studio="Studio", country="Canada"), season_list=[], card=card(int(n), kind)))
+        if path.startswith("cinema/ratings/"):
+            return route.fulfill(json=dict(imdb=7.4, imdb_votes=5, critics=91, metacritic=64, letterboxd=3.6, awards=None))
+        for name, value in answers.items():
+            if path == name:
+                return route.fulfill(json=value)
+        route.fulfill(status=404)
+
+    page.route("**/api/v1/**", answer)
+    page.route("https://**", lambda r: r.abort())
+    page.route("https://image.tmdb.org/**", lambda r: r.fulfill(
+        content_type="image/svg+xml", headers={"Access-Control-Allow-Origin": "*"}, body=SVG % INK.get(r.request.url.split("/")[-1].split(".")[0], "#888")))
+
+
+ASK = dict(id=7, subject="movie:30", kind="movie", title="Film 30", poster=None, year=2030, season=None, tmdb="30", quality="1080p",
+           state="working", message="TorBox is downloading it.", other=False, at=5)
+READY = [dict(id=n, kind="movie", subject="movie:%d" % n, title="Film %d" % n, year=2000 + n, key="film%d" % n, tmdb=str(n), state="available", watched=n == 53, quality="2160p",
+              art="https://image.tmdb.org/t/p/w500/%d.jpg" % n, link="http://jellyfin.test/%d" % n, lost=None, kept=False, at=n) for n in (50, 51, 52, 53)]
+
+with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
+    env.update(REQUEST_BIND=address, REQUEST_AUTH="off", REQUEST_DATA_DIR=tmp, REQUEST_ENABLE_CINEMA="true")
+    app = subprocess.Popen(["target/debug/request"], env=env)
+    try:
+        for _ in range(100):
+            try:
+                assert urlopen("http://" + address + "/readyz").status == 200
+                break
+            except OSError:
+                time.sleep(.1)
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+        errors = []
+
+        def screen(width=390, height=844, **more):
+            page = browser.new_context(service_workers="block", viewport=dict(width=width, height=height), base_url="http://" + address, **more).new_page()
+            page.set_default_timeout(8000)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            return page
+
+        def headings(page):
+            return [h.strip() for h in page.locator(".fnrow h2").all_inner_texts()]
+
+        phone = dict(is_mobile=True, has_touch=True)
+        page = screen(**phone)
+        home(page, asks=[ASK], kept=READY, listed=[card(9)], library=[card(n, id="jf:%d" % n, link="http://jellyfin.test/%d" % n) for n in (50, 12, 13, 14)])
+        page.goto("/", wait_until="domcontentloaded")
+        title, slides = page.locator("#friday-title"), page.locator(".slide")
+        # One of everything: something to watch now, something new, something everyone watches.
+        expect(slides).to_have_count(5)
+        expect(title).to_contain_text("Film 50")
+        stamps = [s.upper() for s in page.locator(".fnwhy").all_inner_texts()]
+        assert stamps[:4] == ["READY TO WATCH", "NEW AT HOME", "NEW IN JELLYFIN", "EVERYONE’S WATCHING"], stamps
+        # Home starts with what is going on in this house. A title someone finished isn't waiting to be watched.
+        names = [n.upper() for n in headings(page)]
+        assert names[:4] == ["ON THE WAY", "READY TO WATCH", "MY LIST", "NEW IN JELLYFIN"], names
+        ready = page.locator(".fnrail[data-row='Ready to watch'] .fntile")
+        assert [t.split("\n")[-1] for t in ready.all_inner_texts()] == ["2052 · 4K", "2051 · 4K", "2050 · 4K"], ready.all_inner_texts()
+        # The banner leaves room for the first shelf, and nothing in it changes its height.
+        heights = page.locator(".slide").evaluate_all("s => s.map(e => e.offsetHeight)")
+        assert len(set(heights)) == 1 and heights[0] <= 660, heights
+        # The menu stays at the bottom, over whatever scrolls under it, and every tab is a thumb wide.
+        menu = page.locator(".fntabs")
+        look = menu.evaluate("e => { const c = getComputedStyle(e), b = e.getBoundingClientRect(); return [c.position, c.backgroundColor, Math.round(b.bottom), innerHeight]; }")
+        assert look[0] == "fixed" and look[1] not in ("rgba(0, 0, 0, 0)", "transparent") and look[2] == look[3], look
+        sizes = page.locator(".fntabs button").evaluate_all("b => b.map(e => [e.offsetWidth, e.offsetHeight])")
+        assert len(sizes) == 5 and all(w >= 60 and h >= 44 for w, h in sizes), sizes
+        assert page.locator(".fnheading button:visible").count() == 0, "A thumb needs no arrows"
+
+        # Sliding on turns to the next title, and the app takes its colour. Only the one in front can be pressed.
+        colour = lambda: page.locator(".fn").first.evaluate("e => getComputedStyle(e).getPropertyValue('--hue')")
+        page.wait_for_function("getComputedStyle(document.querySelector('.fn')).getPropertyValue('--hue') !== '80'")
+        before = colour()
+        assert slides.evaluate_all("s => s.map(e => e.inert)") == [False, True, True, True, True]
+        page.locator(".slides").evaluate("e => e.scrollTo({left: e.clientWidth, behavior: 'instant'})")
+        expect(title).to_contain_text("Film 40")
+        page.wait_for_function("was => getComputedStyle(document.querySelector('.fn')).getPropertyValue('--hue') !== was", arg=before)
+        assert slides.evaluate_all("s => s.map(e => e.inert)") == [True, False, True, True, True]
+        # A title's page opens from there, and Back returns to the same one.
+        front = page.locator(".slide.live")
+        front.get_by_role("button", name="View details").click()
+        page.wait_for_url("**/movie/40/film-40")
+        page.go_back()
+        page.wait_for_url("**/")
+        expect(title).to_contain_text("Film 40")
+        assert page.locator(".slides").evaluate("e => Math.round(e.scrollLeft / e.clientWidth)") == 1
+
+        # A single title takes the whole width, with its own lettering, and its disc keeps turning while numbers come in.
+        way = page.locator(".fnrail[data-row='On the way'] .fntile")
+        assert way.count() == 1 and way.evaluate("e => Math.round(e.getBoundingClientRect().width)") == 390 - 36
+        expect(way).to_contain_text("25%")
+        page.locator(".disc").first.evaluate("e => { e.mine = true; }")
+        progress["share"] = .5
+        expect(way).to_contain_text("50%")
+        assert page.locator(".disc").first.evaluate("e => e.mine === true"), "The disc started over"
+        progress["share"] = .25
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Asking for a movie from its banner opens its page, because that shows how it goes.
+        asked = []
+        page.route("**/api/v1/movies/request", lambda r: (asked.append(r.request.post_data_json), r.fulfill(json=dict(state="waiting", message="TorBox is downloading it."))))
+        front.get_by_role("button", name="Request movie").click()
+        page.wait_for_url("**/movie/40/film-40")
+        page.get_by_text("TorBox is downloading it.").first.wait_for()
+        assert asked[0]["tmdb"] == 40 and asked[0]["poll"] is False, asked
+
+        # Movies has a top ten, each with its number. The rest follows further down, without repeating them.
+        page.get_by_role("button", name="Movies", exact=True).click()
+        page.get_by_role("heading", name="Top 10 this week").wait_for()
+        ten = page.locator(".fnrail.ten .fntile")
+        assert ten.locator(".fnrank").all_inner_texts() == [str(n) for n in range(1, 11)]
+        rest = page.locator(".fnrail[data-row='Movies to explore'] .fntile strong").all_inner_texts()
+        assert "Film 11" in rest and "Film 3" not in rest, rest
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # On a computer, arrows turn the titles and slide the shelves. A shelf that shows all it has needs none.
+        page = screen(1366, 768)
+        home(page, listed=[card(n) for n in (8, 9, 10)], library=[card(n, id="jf:%d" % n, link="http://jellyfin.test/%d" % n) for n in range(40, 58)])
+        page.goto("/", wait_until="domcontentloaded")
+        title = page.locator("#friday-title")
+        expect(title).to_contain_text("Film 40")
+        page.get_by_role("button", name="Next spotlight").click()
+        expect(title).not_to_contain_text("Film 40")
+        page.get_by_role("button", name="Previous spotlight").click()
+        expect(title).to_contain_text("Film 40")
+        expect(page.get_by_role("button", name="Next New in Jellyfin")).to_be_visible()
+        expect(page.get_by_role("button", name="Next My list")).to_be_hidden()
+        assert page.locator(".fntabs").evaluate("e => getComputedStyle(e).position") != "fixed"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Without a list for a top ten there is none, and an empty house still has something to explore.
+        page = screen(**phone)
+        home(page, films=4, shows=2)
+        page.goto("/", wait_until="domcontentloaded")
+        page.get_by_role("heading", name="Movies to explore").wait_for()
+        assert "ON THE WAY" not in [n.upper() for n in headings(page)]
+        page.get_by_role("button", name="Movies", exact=True).click()
+        page.get_by_role("heading", name="Movies to explore").wait_for()
+        assert page.locator(".fnrail.ten").count() == 0
+        assert not errors, errors
+        browser.close()
+    finally:
+        app.terminate()
+        app.wait(timeout=10)
+print("Home smoke passed: five titles to slide through, one's own shelves first, and a menu under the thumb.")

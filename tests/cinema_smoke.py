@@ -111,6 +111,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         link = ui.get_by_role("link", name="Open in Jellyfin")
         link.wait_for()
         assert link.get_attribute("href").endswith("id="+"a"*32)
+        click("Movies")
         shelf = ui.locator(".fnrow").filter(has=page.get_by_role(
             "heading", name="Late Night Comedies", exact=True))
         shelf.get_by_role("button", name="Deep cut", exact=False).click()
@@ -414,7 +415,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
             row = dict(id="tmdb:movie:4242", tmdb="4242", kind="movie", title="Late arrival", year=2024, overview="x")
             tab.route("**/api/v1/cinema/discover/**", later(films, json=[row]))
             logo = dict(src="https://image.tmdb.org/t/p/original/lettering.png", small="https://image.tmdb.org/t/p/w300/lettering.png", ratio=4)
-            tab.route("**/api/v1/cinema/title/**", later(.2, json=dict(genres=[], makers=[], cast=[], related=[], crew=[],
+            tab.route("**/api/v1/cinema/title/movie/4242", later(.2, json=dict(genres=[], makers=[], cast=[], related=[], crew=[],
                                                                       season_list=[], facts={}, logo=logo if has_logo else None)))
             tab.add_init_script("(" + SEEN + ")()")
             tab.goto(base, wait_until="commit")

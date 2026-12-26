@@ -1,6 +1,10 @@
 # Friday Night discovery
 
-Request opens on Home. Movies, TV Shows, Audiobooks and Video Store share a search box. Open Audiobooks → Browse audiobooks for the full book workflow, or bookmark `/?view=books`. [Downloads](#downloads) and Settings are in the top bar.
+Request opens on Home. Movies, TV Shows, Audiobooks and Video Store share a search box. On a phone or a small tablet their menu sits at the bottom, and search, My list, [Downloads](#downloads) and Settings are at the top. Open Audiobooks → Browse for the full book workflow, or bookmark `/?view=books`.
+
+Every tab opens with five titles to slide through. The app takes its colour from the one in front, and nothing moves by itself. They are picked once per visit.
+
+**Home** starts with what is going on in the house: what is on its way, what Request got that nobody has watched yet, the audiobook someone is in the middle of, and My list. Its five titles are one of everything: something ready to watch, something new at home, something new in Jellyfin, a show and an audiobook. The other tabs are there to look around. Movies and TV Shows each have a top ten, TMDB's trending list of the week in its own order. It appears once that list has ten titles.
 
 ## Enable online discovery
 
@@ -68,7 +72,7 @@ Skip this section for API-only use. For personal use subject to the [IMDb datase
 
 ## Verification
 
-Run `python3 tests/catalog_smoke.py`. Build the server and web application, install Playwright and Chromium, then run `python3 tests/cinema_smoke.py` and `python3 tests/ui_smoke.py`. The cinema smoke uses a temporary data directory, a loopback Jellyfin server and browser fixtures for TMDB.
+Run `python3 tests/catalog_smoke.py`. Build the server and web application, install Playwright and Chromium, then run `python3 tests/cinema_smoke.py`, `python3 tests/home_smoke.py` and `python3 tests/ui_smoke.py`. The cinema smoke uses a temporary data directory, a loopback Jellyfin server and browser fixtures for TMDB.
 
 ## Book discovery
 

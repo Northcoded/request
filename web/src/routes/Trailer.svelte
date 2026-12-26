@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { Play } from 'lucide-svelte';
+  import { Clapperboard } from 'lucide-svelte';
   let {trailer,title}:{trailer:{key:string;name:string|null};title:string}=$props();
   let box=$state<HTMLDialogElement>(), playing=$state(false);
   function show(){playing=true;box?.showModal()}
 </script>
-<button class="fnoutline" onclick={show}><Play size={16}/> Trailer</button>
+<button class="fnoutline" onclick={show}><Clapperboard/> Trailer</button>
 <dialog bind:this={box} aria-label={'Trailer for '+title} onclose={()=>playing=false} onclick={e=>{if(e.target===box)box?.close()}}>
   {#if playing}
     <iframe title={trailer.name??'Trailer for '+title} src={'https://www.youtube-nocookie.com/embed/'+trailer.key+'?autoplay=1&rel=0'}
