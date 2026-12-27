@@ -33,6 +33,7 @@
   import Shelf, { type Row } from './Shelf.svelte';
   import Disc from './Disc.svelte';
   import { Cast } from './billing.svelte';
+  import {bySeries,contents} from './series';
   import { Reels } from './downloads.svelte';
   import { ages } from './ages.svelte';
   import { gallery, pieceOf, ready } from './gallery.svelte';
@@ -703,9 +704,11 @@
     :i.kind==='movie'?watching.find(w=>w.kind==='movie'&&(w.tmdb&&i.tmdb?w.tmdb===i.tmdb:w.year===i.year&&w.key===movieKey(i.title))):undefined;
   // What someone in this house asked for: on its way, and there but not watched yet.
   const reels=new Reels(()=>movieRequests&&tab==='Home'&&!focused&&!query.trim());
-  const coming=$derived(reels.going.map((t):Item=>enrichArt({id:t.tmdb?'tmdb:'+t.kind+':'+t.tmdb:t.key,kind:t.kind,title:t.title,year:t.year,tmdb:t.tmdb,poster:t.poster,going:true,share:t.progress,season:t.season,
-    tag:[t.season!=null?'Season '+t.season:'',t.episode?'Episode '+t.episode:'',t.progress?Math.floor(t.progress*100)+'%':t.message].filter(Boolean).join(' · ')})));
-  const playable=$derived(watching.filter(w=>(w.kind==='movie'||w.kind==='season')&&!w.watched&&plays(w)).sort((a,b)=>(b.at??0)-(a.at??0)).slice(0,30).map((w):Item=>{
+  const coming=$derived(bySeries(reels.going).map((group):Item=>{const t=group[0];return enrichArt({id:t.tmdb?'tmdb:'+t.kind+':'+t.tmdb:t.key,kind:t.kind,title:t.title,year:t.year,tmdb:t.tmdb,poster:t.poster,going:true,share:group.length>1?undefined:t.progress,season:group.length>1?undefined:t.season,
+    tag:group.length>1?group.length+' in progress':[t.season!=null?'Season '+t.season:'',t.episode?'Episode '+t.episode:'',t.progress?Math.floor(t.progress*100)+'%':t.message].filter(Boolean).join(' · ')})}));
+  const playable=$derived(bySeries(watching.filter(w=>(w.kind==='movie'||w.kind==='season')&&!w.watched&&plays(w)).sort((a,b)=>(b.at??0)-(a.at??0))).slice(0,30).map((group):Item=>{
+    const w=group[0];
+    if(group.length>1)return enrichArt({id:"tmdb:tv:"+w.tmdb,kind:"tv",title:w.title,tmdb:w.tmdb,poster:watching.find(t=>t.kind==="subscription"&&t.tmdb===w.tmdb)?.poster??undefined,tag:contents(group)});
     const kind=w.kind==='movie'?'movie':'tv';
     return enrichArt({id:w.tmdb?'tmdb:'+kind+':'+w.tmdb:w.kind+w.id,kind,title:w.title,year:w.year,tmdb:w.tmdb??undefined,poster:w.art??undefined,link:w.link??undefined,season:w.season,
       tag:[w.season!=null?'Season '+w.season:w.year,w.episode?'Episode '+w.episode:'',w.quality?called(w.quality):''].filter(Boolean).join(' · ')});

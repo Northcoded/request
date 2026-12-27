@@ -18,6 +18,8 @@
     Pin,
   } from "lucide-svelte";
   import Cinema from "./Cinema.svelte";
+  import SeriesCard from "./SeriesCard.svelte";
+  import {bySeries} from "./series";
   import Reel from "./Reel.svelte";
   import { Reels, type Title } from "./downloads.svelte";
   import { along, scene } from "./motion";
@@ -507,12 +509,16 @@
     } finally {busy=false;}
   }
   // Movies, shows and audiobooks share one page, sorted by what is happening to them.
-  type Entry = {at:number; key:string; job?:Job; title?:Title};
+  type Entry = {at:number; key:string; job?:Job; title?:Title; group?:Title[]};
   const reels = new Reels(() => !cinema && selected === "Downloads");
   let earlier = $state(false), allReady = $state(false), managing = $state(-1);
+  const films = (rows: Title[]) => bySeries([...rows].sort((a,b)=>b.at-a.at)).map((group): Entry => {
+    const t=group[0];
+    return {at:t.at,key:t.kind==='tv'&&t.tmdb?'tv:'+t.tmdb:t.key,title:t,group:group.length>1?group:undefined};
+  });
+  const waitingRows=$derived(films(reels.waiting));
   const entries = $derived.by(() => {
     const jobs = (want: (j: Job) => boolean) => activity.filter(want).map((j): Entry => ({at: j.updated_at, key: "book" + j.job_id, job: j}));
-    const films = (rows: Title[]) => rows.map((t): Entry => ({at: t.at, key: t.key, title: t}));
     const sort = (rows: Entry[]) => rows.sort((a, b) => b.at - a.at);
     return {
       going: sort([...films(reels.going), ...jobs(j => !terminal.includes(j.state) || !!j.command)]),
@@ -527,7 +533,7 @@
     return done > 0 ? Math.floor(done * 100) + "%" : "On the way";
   }
   const kinds = $derived.by(() => {
-    const all = [...entries.going, ...entries.ready, ...entries.stopped], count = (n: number, one: string) => n ? n + " " + one + (n === 1 ? "" : "s") : "";
+    const all = [...entries.going, ...entries.ready, ...entries.stopped].flatMap(e=>e.group?.map(title=>({...e,title}))??[e]), count = (n: number, one: string) => n ? n + " " + one + (n === 1 ? "" : "s") : "";
     const waiting = (kind: string) => reels.waiting.filter(t => t.kind === kind).length;
     return [count(all.filter(e => e.title?.kind === "movie").length + waiting("movie"), "movie"), count(all.filter(e => e.title?.kind === "tv" && !e.title.episode).length + reels.waiting.filter(t => t.kind === "tv" && !t.subscription).length, "season"), count(all.filter(e => e.title?.episode).length, "episode"), count(reels.waiting.filter(t => t.subscription).length, "subscription"), count(all.filter(e => e.job).length, "audiobook")];
   });
@@ -2151,17 +2157,22 @@
 {#snippet lot(rows: Entry[])}
   <div class="jobs">
     {#each rows as entry (entry.key)}
-      {#if entry.job}{@render bookJob(entry.job)}{:else if entry.title}<Reel title={entry.title} {reels}/>{/if}
+      {#if entry.job}{@render bookJob(entry.job)}{:else if entry.group}
+        <details><summary>{entry.title?.title} · {entry.group.length} items</summary>
+          {#each entry.group as part (part.key)}<Reel title={part} {reels}/>{/each}
+        </details>
+      {:else if entry.title}<Reel title={entry.title} {reels}/>{/if}
     {/each}
   </div>
 {/snippet}
 {#snippet readyWall(rows: Entry[])}
   <ul class="readywall">
-    {#each rows as {key, job, title} (key)}
+    {#each rows as {key, job, title, group} (key)}
       {@const src = job ? jobCover(job) : title?.poster}
       {@const name = job ? friendlyTitle(job.title) : title?.title ?? ""}
       {@const to = job ? (job.item_id ? "/api/v1/activity/" + job.job_id + "/open" : "") : title?.link}
       <li>
+        {#if group}<SeriesCard rows={group} {reels}/>{:else}
         <svelte:element this={to ? "a" : "span"} class="poster" href={to || undefined} target={to ? "_blank" : undefined} rel={to ? "noreferrer" : undefined}
           aria-label={to ? (job ? "Listen to " : "Watch ") + name : undefined}>
           {#if job}{@render jobJacket(job)}{:else}<b class="plain" aria-hidden="true">{name}</b>{#if src}<img {src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e => e.currentTarget.setAttribute("hidden", "")}/>{/if}{/if}
@@ -2172,6 +2183,7 @@
         <small>{job ? job.book_author || "Audiobook" : title?.season != null ? "Season " + title.season + (title.episode ? " · Episode " + title.episode : "") : title?.year}</small>
         {#if job}<button aria-expanded={managing === job.job_id} aria-label={"Manage " + name} onclick={() => { managing = managing === job.job_id ? -1 : job.job_id; expandedJobs[job.job_id] = true; }}>Manage</button>
         {:else if title?.home}<button aria-pressed={!!title.kept} aria-label={(title.kept ? "Let go of " : "Keep ") + name} disabled={!!reels.busy} onclick={() => reels.hold(title)}><Pin size={14} fill={title.kept ? "currentColor" : "none"} />{reels.busy === title.key ? "Working…" : title.kept ? "Kept" : "Keep"}</button>{/if}
+        {/if}
       </li>
     {/each}
   </ul>
@@ -2980,7 +2992,7 @@
     <div class="fn lit desktop" style={mood(cover)}>
       <Banner name="Downloads" {cover} art={shelfArt}
         facts={empty ? ["Movies", "Shows", "Audiobooks"] : kinds}
-        marks={empty ? [] : [{value: String(ready.length), name: "Ready"}, ...(going.length ? [{value: String(going.length), name: "On the way"}] : []), ...(stopped.length ? [{value: String(stopped.length), name: "Didn’t make it"}] : []), ...(reels.waiting.length ? [{value: String(reels.waiting.length), name: "Waiting"}] : [])]}>
+        marks={empty ? [] : [{value: String(ready.length), name: "Ready"}, ...(going.length ? [{value: String(going.length), name: "On the way"}] : []), ...(stopped.length ? [{value: String(stopped.length), name: "Didn’t make it"}] : []), ...(reels.waiting.length ? [{value: String(waitingRows.length), name: "Waiting"}] : [])]}>
         {#snippet stamp()}<Stamp name="Downloads" label={going[0]?.title?.title ?? (going[0]?.job ? friendlyTitle(going[0].job.title) : "Right now")} word={going.length ? share(going[0]) : latest ? "All done" : loading ? "One moment" : "All quiet"} mood={going.length ? "open" : latest ? "up" : "plain"}/>{/snippet}
         {#if latest}
           <p class="fnline">{going.length ? "Coming in now." : ready.length ? "Fresh off the press." : "Last one didn’t make it."}</p>
@@ -2989,7 +3001,8 @@
           {#if going.length > 1}<p>Then {going.slice(1, 4).map(nameOf).join(", ")}{going.length > 4 ? " and " + (going.length - 4) + " more" : ""}.</p>{/if}
         {:else}<p class="fnline">{loading ? "Looking…" : "Nothing on the way."}</p><p>Movies, shows and books you request turn up here.</p>{/if}
         <div class="fnactions">
-          {#if latest?.title?.link && !going.length}<a class="fnaction" href={latest.title.link} target="_blank" rel="noreferrer">Start watching ↗</a>
+          {#if latest?.group && latest.title?.tmdb && !going.length}<a class="fnaction" href={titleAddress("tv",latest.title.tmdb,latest.title.title)}>View episodes</a>
+          {:else if latest?.title?.link && !going.length}<a class="fnaction" href={latest.title.link} target="_blank" rel="noreferrer">Start watching ↗</a>
           {:else if latest?.job?.item_id && !going.length}<a class="fnaction" href={"/api/v1/activity/" + latest.job.job_id + "/open"} target="_blank" rel="noreferrer">Start listening ↗</a>
           {:else}<button class="fnaction" onclick={() => visit("Home")}>Find something</button>{/if}
           <button class="fnoutline refresh" onclick={() => { void refresh(); void reels.load(); }} class:healthy={live && !queueError && activityReady}>
@@ -3026,7 +3039,7 @@
     </section>{/if}
     {#if reels.waiting.length}<section class="lot" aria-labelledby="lot-waiting">
       <h2 id="lot-waiting">Waiting for</h2>
-      {@render lot(reels.waiting.map((t): Entry => ({at: 0, key: t.key, title: t})))}
+      {@render lot(waitingRows)}
     </section>{/if}
     {#if empty && !loading}<div class="empty">
         <Activity size={28} />
