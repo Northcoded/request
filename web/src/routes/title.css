@@ -249,3 +249,4 @@
 @media(min-width:861px) and (max-width:1030px){.fn .fnbar{gap:6px;padding-inline:12px}.fn .fntabs button{padding-inline:6px}.fn .fnlogo{font-size:20px}.fn .fntools button{min-width:39px;padding-inline:5px}}
 @media(max-width:460px){.fn .fnlogo span{display:none}.fn .fnlogo{min-width:36px;padding-right:4px}.fn .fnlogo svg{width:30px}}
 @media(max-width:345px){.fn .fntools button{width:40px;min-width:40px}}
+.fnsmall{flex-wrap:wrap}.fn .fnactions .fnsmall .fnoutline{white-space:normal;line-height:1.2;min-width:68px}

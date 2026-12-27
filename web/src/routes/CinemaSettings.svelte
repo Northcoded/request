@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HiddenTitles from './HiddenTitles.svelte';
   import { onMount } from 'svelte';
   import { RefreshCw } from 'lucide-svelte';
   import { appFetch, whoami, type Person } from './session';
@@ -53,6 +54,7 @@
   </ul>
   {#if requests}<Usual/>{/if}
   <Prowlarr/>
+  <HiddenTitles/>
   <Notifications/>
   {#if person}
     <h2>Account</h2>
