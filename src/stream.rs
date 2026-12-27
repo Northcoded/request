@@ -220,6 +220,15 @@ async fn sessions() -> Result<Value, StatusCode> {
 }
 /// What Jellyfin says about these items. An error if any answer is missing.
 pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Known>, StatusCode> {
+    history(items, false).await
+}
+pub(crate) async fn history(
+    items: &[&str],
+    episodes: bool,
+) -> Result<HashMap<String, Known>, StatusCode> {
+    if items.is_empty() {
+        return Ok(HashMap::new());
+    }
     let jelly = Jellyfin::movies()?;
     let get = async |path: &str, query: &[(&str, &str)]| -> Result<Value, StatusCode> {
         let url = jelly.base.join(path).map_err(|_| BAD_UPSTREAM)?;
@@ -253,8 +262,12 @@ pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Known>, St
             .await?;
             for item in answer["Items"].as_array().ok_or(BAD_UPSTREAM)? {
                 // A season that Jellyfin listed only by its first episode can't be judged.
-                if let (Some(id), Some("Movie" | "Season")) =
-                    (item["Id"].as_str(), item["Type"].as_str())
+                if let (Some(id), Some(kind)) = (item["Id"].as_str(), item["Type"].as_str())
+                    && (if episodes {
+                        kind == "Episode"
+                    } else {
+                        matches!(kind, "Movie" | "Season")
+                    })
                 {
                     let known = found.entry(id.replace('-', "")).or_default();
                     known.people.push(item["UserData"].clone());

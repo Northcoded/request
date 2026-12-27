@@ -118,7 +118,7 @@ pub(super) async fn list(db: &SqlitePool) -> Result<Vec<Value>, StatusCode> {
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT id,tmdb,title,year,poster,backdrop,quality,
-         CASE WHEN home_on>date('now') THEN home_on END,looked>0,created_at FROM premieres ORDER BY title",
+         CASE WHEN home_on>=date('now','-1 day') THEN home_on END,looked>0,created_at FROM premieres ORDER BY title",
     )
     .fetch_all(db)
     .await

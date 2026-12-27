@@ -1,6 +1,6 @@
 # TV seasons and Done watching
 
-Open a show and choose how to watch it. **Subscribe** gets missing episodes of the current season and follows the show into future seasons. **Get it when it’s finished** waits for one season pack. Seasons that are already complete still have **Request season**. Existing finale requests keep their original behaviour.
+Open a show and choose how to watch it. **Subscribe** includes earlier seasons by default, catches up with the airing season and follows the show into future seasons. **Get it when it’s finished** waits for one season pack. Seasons that are already complete still have **Request season**. Existing finale requests keep their original behaviour.
 
 ## Set up
 
@@ -29,9 +29,26 @@ Movie streaming must already work, and `TMDB_READ_TOKEN` must be set. TV needs i
 
 Episodes need `S01E02` or `1x02` in their names. Anime that only counts episodes from the start of the show won't match.
 
+## Choose how much to get
+
+- **Request season** gets one finished season. Use the numbered season picker to switch seasons.
+- **Get all seasons** is a one-time order for regular seasons that have started. Request waits for an airing season to finish. It leaves future seasons alone.
+- **Subscribe** includes earlier seasons unless you uncheck **Include earlier seasons when subscribing**. Existing subscriptions stay as they were. Choose **Get all seasons** to add the back catalogue to an existing subscription.
+- **Get it when it’s finished** waits for just one season.
+
+Earlier seasons are queued separately, a minute apart. Request skips active season packs and checks Jellyfin before searching. For a partially owned season it queues individual gaps, including when one Jellyfin file covers two episodes. Check **Downloads → Waiting for** to stop an individual season. Unsubscribing leaves those separate orders in place. The limit is 100 queued seasons across the household. A request that would exceed it adds nothing.
+
+## Watch progress and release calendar
+
+**Home → Up next** shows one episode per tracked show, preferring a partially watched episode. It uses the available seasons added through Request and the season currently followed by each subscription. **Resume** opens that episode’s page in Jellyfin. Jellyfin uses the progress of the profile signed in there. Request shows aggregate household progress. If one viewer is partway through, that takes precedence over another viewer having finished. Otherwise a play by any viewer marks it watched. No profile names or user IDs go to the browser.
+
+Open a show and select a season to see episode images, dates, expandable descriptions and status. Open a listed episode, request a missing one, or retry a stopped search. **Try another copy** uses the existing release checks when a failed request has an alternative. Unavailable watch history is distinct from an unwatched episode. These actions never clear a whole season automatically.
+
+**TV Shows → Release calendar** groups confirmed episode dates, finales and home movie releases by local day. This week covers the next six days after tonight. Later premieres appear under Returning soon. Dates come from the configured providers and do not guarantee a copy is available.
+
 ## Subscribe
 
-On the airing season, choose the picture quality and tap **Subscribe**. From an earlier season, **Subscribe from season …** shows where Request will start. Between seasons, the subscription starts with the next one. The household shares one subscription per show.
+On the airing season, choose the picture quality and tap **Subscribe**. Between seasons the live episode checks start with the next season. The household shares one subscription per show.
 
 - Request checks TMDB about every two hours. It starts with missing episodes of the season on air and only searches for regular episodes whose air date has arrived in UTC. A date doesn't guarantee a release is online yet.
 - Request checks the episode number in Jellyfin first, including multi-episode files. It searches the approved TV sources for an individual release and checks the video file against the episode number before writing a playback link. A season pack never replaces individual episodes automatically.
@@ -67,7 +84,9 @@ Every ten minutes Request asks Jellyfin what each person has watched. Once a mov
 - `POST /api/v1/watching/{movie|season}/{id}/keep` declines an offer and keeps the title.
 - `POST /api/v1/watching/season/{id}/next` clears a season and gets the one after it. `GET /api/v1/watching` lists it as `next` once the season is finished with.
 - `POST /api/v1/shows/request` with `{"tmdb":1,"season":2}`. Add `"poll":true` to follow it, or `"next":true` for the next best copy.
-- `POST /api/v1/shows/subscribe` with `{"tmdb":1,"quality":"1080p"}` follows a show. Quality is optional. The title response includes `subscribe_from`. `GET /api/v1/watching` returns the subscription with `kind` set to `subscription`, the initial and current seasons, the next date in `last`, and the count of pending episode searches. A published single has `kind` set to `season` and a positive `episode` number.
+- `POST /api/v1/shows/all` accepts a numeric `tmdb` and optional `quality`. Pass a `season` to fill just that season. It returns the number of newly queued seasons.
+- `GET /api/v1/shows/guide/{tmdb}/{season}` returns episode status by number and an `incomplete` flag for missing Jellyfin data. Use the regular shows request endpoint with an additional numeric `episode` for an individual episode.
+- `POST /api/v1/shows/subscribe` with `{"tmdb":1,"quality":"1080p"}` follows a show. Quality is optional. Send `include_previous: false` to skip earlier seasons on a new subscription. Repeating a subscription leaves the earlier orders unchanged. The title response includes `subscribe_from`. `GET /api/v1/watching` returns the subscription with `kind` set to `subscription`, the initial and current seasons, the next date in `last`, and the count of pending episode searches. A published single has `kind` set to `season` and a positive `episode` number.
 - `POST /api/v1/watching/subscription/{id}/done` unsubscribes without removing transfers or files.
 - `POST /api/v1/shows/finale` with `{"tmdb":1,"season":3}` waits for a season to finish. `POST /api/v1/watching/finale/{id}/done` stops waiting.
 - `GET /api/v1/watching` lists what Request published.

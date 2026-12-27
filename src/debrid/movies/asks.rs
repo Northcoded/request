@@ -3,7 +3,7 @@ use super::*;
 use axum::http::HeaderMap;
 
 /// A request that nothing follows any more was cut off, by a restart for example.
-const LOST: i64 = 240;
+pub(super) const LOST: i64 = 240;
 
 /// Written before the search begins, so it shows up right away. `fresh` is a new wish, and not only
 /// a look at how the last one is doing.

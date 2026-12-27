@@ -16,6 +16,10 @@ pub(crate) struct Show {
     pub(super) episode: Option<u32>,
     /// Recheck the subscription under the acquisition lock before starting new work.
     #[serde(skip)]
+    pub(super) order: Option<i64>,
+    #[serde(skip)]
+    pub(super) gap: Option<i64>,
+    #[serde(skip)]
     pub(super) subscription: Option<i64>,
     #[serde(default)]
     pub(super) poll: bool,
@@ -185,6 +189,24 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
     {
         return Err(StatusCode::GONE.into());
     }
+    if let Some(id) = show.order
+        && !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM finales WHERE id=? AND tmdb=? AND season=?)",
+        )
+        .bind(id)
+        .bind(show.tmdb)
+        .bind(show.season)
+        .fetch_one(db)
+        .await
+        .map_err(|_| DB)?
+    {
+        return Err(StatusCode::GONE.into());
+    }
+    if let Some(id)=show.gap
+        && !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM season_gaps g JOIN finales f ON f.id=g.request WHERE f.id=? AND f.tmdb=? AND f.season=? AND g.episode=?)")
+        .bind(id).bind(show.tmdb).bind(show.season).bind(show.episode).fetch_one(db).await.map_err(|_|DB)?{
+        return Err(StatusCode::GONE.into())
+    }
     let shown: Option<Shown> = sqlx::query_as(
         "SELECT id,transfer_id AS transfer FROM stream_seasons WHERE tmdb=? AND season=? AND episode=?
          AND state NOT IN ('removed','failed')",
@@ -216,11 +238,12 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
             let packed: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM titles WHERE subject=?1)
                  OR EXISTS(SELECT 1 FROM follows WHERE subject=?1)
-                 OR EXISTS(SELECT 1 FROM finales WHERE tmdb=?2 AND season=?3)",
+                 OR EXISTS(SELECT 1 FROM finales WHERE tmdb=?2 AND season=?3 AND id IS NOT ?4)",
             )
             .bind(format!("tv:{}:{}", show.tmdb, show.season))
             .bind(show.tmdb)
             .bind(show.season)
+            .bind(show.gap)
             .fetch_one(db)
             .await
             .map_err(|_| DB)?;

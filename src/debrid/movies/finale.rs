@@ -76,23 +76,25 @@ pub(super) async fn list(db: &SqlitePool) -> Result<Vec<Value>, StatusCode> {
         Option<String>,
         Option<String>,
         bool,
+        bool,
         Option<String>,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id,tmdb,season,name,poster,backdrop,ended_at IS NOT NULL,last_on FROM finales ORDER BY name,season",
+        "SELECT id,tmdb,season,name,poster,backdrop,ended_at IS NOT NULL,batch AND (last_on IS NULL OR ended_at IS NOT NULL),last_on FROM finales ORDER BY name,season",
     )
     .fetch_all(db)
     .await
     .map_err(|_| DB)?;
     Ok(rows
         .into_iter()
-        .map(|(id, tmdb, season, title, poster, backdrop, ended, last)| {
+        .map(|(id, tmdb, season, title, poster, backdrop, ended, batch, last)| {
             json!({"kind":"finale","id":id,"tmdb":tmdb.to_string(),"season":season,"title":title,
-                "poster":poster,"backdrop":backdrop,"state":if ended {"ended"} else {"airing"},"link":null,"last":last})
+                "poster":poster,"backdrop":backdrop,"batch":batch,"state":if ended {"ended"} else {"airing"},"link":null,"last":last})
         })
         .collect())
 }
 pub(super) async fn cancel(db: &SqlitePool, id: i64) -> Result<Json<Value>, Refusal> {
+    let _lock = turn().await?;
     let gone = sqlx::query("DELETE FROM finales WHERE id=?")
         .bind(id)
         .execute(db)
@@ -121,7 +123,7 @@ pub(super) async fn check(db: &SqlitePool) {
         return;
     }
     let due: Option<Due> = sqlx::query_as(
-        "SELECT id,tmdb,season,name,device,unixepoch()-ended_at,quality FROM finales WHERE next_at<=unixepoch()
+        "SELECT id,tmdb,season,name,device,unixepoch()-ended_at,quality FROM finales WHERE next_at<=unixepoch() AND NOT EXISTS(SELECT 1 FROM season_gaps WHERE request=finales.id)
          ORDER BY next_at LIMIT 1",
     )
     .fetch_optional(db)
@@ -134,7 +136,7 @@ pub(super) async fn check(db: &SqlitePool) {
     // Written first, so a crash or a slow search can never turn into a tight loop.
     later(db, id, AGAIN).await;
     crate::titles::forget_season(tmdb, season);
-    match crate::titles::season(tmdb, season).await {
+    let wanted = match crate::titles::season(tmdb, season).await {
         Err(crate::titles::AIRING) => {
             let _ = sqlx::query("UPDATE finales SET last_on=? WHERE id=?")
                 .bind(crate::titles::last_night(tmdb, season))
@@ -144,7 +146,43 @@ pub(super) async fn check(db: &SqlitePool) {
             return;
         }
         Err(_) => return later(db, id, 3600).await,
-        Ok(_) => (),
+        Ok(wanted) => wanted,
+    };
+    // For bulk requests, fill holes individually when a pack would duplicate library files.
+    let Ok(Some(batch)) = sqlx::query_scalar::<_, bool>("SELECT batch FROM finales WHERE id=?")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+    else {
+        return;
+    };
+    if batch {
+        let Ok(items) = guide::library(tmdb, season, &name).await else {
+            return later(db, id, 1800).await;
+        };
+        let Ok(owned)=sqlx::query_scalar::<_,u32>("SELECT episode FROM titles WHERE kind='season' AND tmdb=? AND season=? AND episode IS NOT NULL").bind(tmdb).bind(season).fetch_all(db).await else {return};
+        if !items.is_empty() || !owned.is_empty() {
+            let mut missing = wanted.episodes;
+            for ep in items
+                .iter()
+                .filter_map(guide::numbers)
+                .flatten()
+                .chain(owned)
+            {
+                missing.remove(&ep);
+            }
+            if missing.is_empty() {
+                close(db, id).await;
+                return;
+            }
+            let Ok(mut tx) = db.begin().await else { return };
+            for n in missing {
+                if sqlx::query("INSERT OR IGNORE INTO season_gaps(request,episode) SELECT id,? FROM finales WHERE id=?")
+                    .bind(n).bind(id).execute(&mut *tx).await.is_err(){return}
+            }
+            let _ = tx.commit().await;
+            return;
+        }
     }
     if ended.is_none() {
         let _ = sqlx::query("UPDATE finales SET ended_at=unixepoch() WHERE id=?")
@@ -158,6 +196,7 @@ pub(super) async fn check(db: &SqlitePool) {
             tmdb,
             season,
             quality: quality.clone(),
+            order: Some(id),
             ..Default::default()
         }),
     )
@@ -165,7 +204,9 @@ pub(super) async fn check(db: &SqlitePool) {
     match &answer {
         Ok(Json(v)) => {
             let ready = v["state"] == "available";
-            let message = if ready {
+            let message = if v["existing"] == true {
+                None
+            } else if ready {
                 Some(follow::season_ready(db, (tmdb, season), &name, device.as_deref(), v).await)
             } else {
                 // From here on it is an ordinary request that finishes by itself.

@@ -12,6 +12,8 @@
   import TitleHonours from './TitleHonours.svelte';
   import TitleReview from './TitleReview.svelte';
   import TitleBill from './TitleBill.svelte';
+  import Television from './Television.svelte';
+  import type {Tracked} from './guide';
   import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
@@ -605,7 +607,7 @@
     503:'Check your movie sources, Jellyfin and streaming paths.'
   };
   // What Request itself put in Jellyfin, so it can also clear it out again.
-  type Watching = {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale'|'premiere'|'subscription';episode?:number;first_season?:number;pending?:number;id:number;title:string;last?:string|null;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null;next?:{season:number;finished:boolean};quality?:string|null;kept?:boolean;lost?:{why:string|null}|null;at?:number};
+  type Watching = Tracked & {watched?:boolean;art?:string|null;poster?:string|null;backdrop?:string|null;kind:'movie'|'season'|'finale'|'premiere'|'subscription';episode?:number;first_season?:number;pending?:number;id:number;title:string;last?:string|null;key?:string;year?:number;tmdb?:string;season?:number;state:string;link:string|null;next?:{season:number;finished:boolean};quality?:string|null;kept?:boolean;lost?:{why:string|null}|null;at?:number};
   let watching=$state.raw<Watching[]>([]), season=$state(1);
   // A show's own pictures: one for each season, and a character who steps in front of them.
   const series=$derived(subject.startsWith('tv/')?subject.slice(3):''), stills=new Cast(()=>series);
@@ -685,7 +687,7 @@
   const finished=$derived(watching.filter(w=>w.watched));
   const subscriptions=$derived(watching.filter(w=>w.kind==='subscription').map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,season:w.season,poster:w.poster??undefined,backdrop:w.backdrop??undefined,
     tag:w.state==='ended'?'Series ended':w.last?'Next episode · '+onDay(w.last):'Subscribed'})));
-  const finales=$derived(watching.filter(w=>w.kind==='finale').map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
+  const finales=$derived(watching.filter(w=>w.kind==='finale'&&!w.batch).map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
   const premieres=$derived(watching.filter(w=>w.kind==='premiere').map((w):Item=>({id:'tmdb:movie:'+w.tmdb,kind:'movie',tmdb:w.tmdb,title:w.title,year:w.year,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
   const readySeasons=$derived(watching.filter(w=>w.kind==='season'&&!w.episode&&w.tmdb===focused?.tmdb&&plays(w)).map(w=>w.season??0));
   // Open on the season being watched, or else the first one. What is being watched can take a moment longer.
@@ -745,18 +747,19 @@
   let clearing=$state(false);
   // Keep the open show current while the server looks for episodes in the background.
   $effect(()=>{
-    if(!focused||!subscription(focused))return;
+    if(!movieRequests||(focused&&!subscription(focused)&&!finale(focused))||(!focused&&!['Home','TV Shows'].includes(tab)))return;
     const timer=setInterval(()=>{if(document.visibilityState==='visible'&&!clearing)void loadWatching()},20000);
     return ()=>clearInterval(timer);
   });
-  async function waitFor(i:Item,subscribe=false){
+  let skipOlder=$state<Record<string,boolean>>({});
+  async function waitFor(i:Item,subscribe=false,all=false,one=false){
     if(clearing)return;
     clearing=true;
     const key=requestKey(i);
     let message='The connection was interrupted. Try again.';
     try{
-      const r=await appFetch(subscribe?'/api/v1/shows/subscribe':seasonal(i)?'/api/v1/shows/finale':'/api/v1/movies/wait',{method:'POST',headers:{'Content-Type':'application/json',...deviceHeader()},
-        body:JSON.stringify({tmdb:Number(i.tmdb),...(subscribe?{quality:wish[key]??usual}:seasonal(i)?{season}:{title:i.title,year:i.year}),...(!subscribe&&wish[key]?{quality:wish[key]}:{})}),signal:AbortSignal.timeout(20000)});
+      const r=await appFetch(all?'/api/v1/shows/all':subscribe?'/api/v1/shows/subscribe':seasonal(i)?'/api/v1/shows/finale':'/api/v1/movies/wait',{method:'POST',headers:{'Content-Type':'application/json',...deviceHeader()},
+        body:JSON.stringify({tmdb:Number(i.tmdb),...(one?{season}:{}),...(subscribe||all?{quality:wish[key]??usual,include_previous:!skipOlder[i.id]}:seasonal(i)?{season}:{title:i.title,year:i.year}),...(!subscribe&&wish[key]?{quality:wish[key]}:{})}),signal:AbortSignal.timeout(20000)});
       message=(await r.json().catch(()=>null))?.message||'That didn’t work. Try again shortly.';
       if(r.ok)await loadWatching();
     }catch{/* The message already says so. */}
@@ -903,6 +906,9 @@
   {@const other=ours&&!!wish[key]&&wish[key]!==w?.quality}
   {@const stays='The copy you have stays until the new one is ready.'}
   <div class="fnactions">
+    {#if canSubscribe&&from&&from>1}
+      <label class="fnprevious"><input type="checkbox" checked={!skipOlder[i.id]} onchange={e=>skipOlder[i.id]=!e.currentTarget.checked}/> Include earlier seasons when subscribing</label>
+    {/if}
     {#if ours&&w&&(show||movieRequests&&i.kind==='movie')}
       <div class="fnpair">
         {#if other}<button class="fnaction" class:filling={!!asked?.share} style:--done={asked?.share} disabled={asked?.busy} onclick={()=>requestMovie(i,true,true)}>{asked?.busy?far(asked,'Looking…'):'Get it in '+called(wish[key])}</button>
@@ -916,7 +922,9 @@
       {#if link}
         <a class="fnaction" href={link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> Open season {season}</a>
       {:else}
-        {#if subscribedHere||episodes.length}
+        {#if finale(i)?.batch&&!w}
+          <button class="fnoutline" disabled={clearing} onclick={()=>done(i,finale(i)!)}>Season {season} queued · Stop</button>
+        {:else if subscribedHere||episodes.length}
           {#if episodes.length}
             <details class="fnepisodes">
               <summary>{episodes.filter(plays).length} {episodes.filter(plays).length===1?'episode':'episodes'} ready in Jellyfin</summary>
@@ -928,6 +936,9 @@
                 </div>
               {/each}
             </details>
+          {/if}
+          {#if !subscribedHere&&!open&&!w}
+            <button class="fnoutline" disabled={clearing} onclick={()=>waitFor(i,false,true,true)}>Get rest of season {season}</button>
           {/if}
         {:else if open&&!w}
           {@const f=finale(i)}
@@ -965,10 +976,13 @@
     {:else if streaming&&i.kind==='movie'}
       <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
     {/if}
+    {#if show&&(info?.season_list?.length??0)>1}
+      <button class="fnoutline" disabled={clearing} onclick={()=>waitFor(i,false,true)}>Get all seasons</button>
+    {/if}
     {#if sub}
       <button class="fnoutline" disabled={clearing} onclick={()=>done(i,sub)}><Check size={16}/> Unsubscribe</button>
     {:else if canSubscribe&&(from!==season||episodes.length||!show||!!w)}
-      <button class="fnoutline" disabled={clearing} onclick={()=>waitFor(i,true)}><BellRing size={16}/> Subscribe from season {from}</button>
+      <button class="fnoutline" disabled={clearing} onclick={()=>waitFor(i,true)}><BellRing size={16}/> Subscribe{skipOlder[i.id]?' from season '+from:''}</button>
     {/if}
     <div class="fnsmall">
       {#if subject&&info?.trailer}{#key info.trailer.key}<Trailer trailer={info.trailer} title={i.title}/>{/key}{:else if subject&&detailing&&!info}<button class="fnoutline" disabled><Clapperboard/> Trailer</button>{/if}
@@ -984,8 +998,8 @@
   </div>
   {#if sub}
     <p class="fnsubnote">Subscribed · {sub.state==='ended'?'Series ended':sub.last?'Next episode on '+onDay(sub.last):'New episodes as they air'}{sub.pending?' · Looking for '+sub.pending+(sub.pending===1?' episode':' episodes'):''}</p>
-  {:else if canSubscribe&&from===season}
-    <p class="fnsubnote">Subscribe to catch up on this season and get new episodes as they air, including future seasons.</p>
+  {:else if canSubscribe&&from}
+    <p class="fnsubnote">Subscribe for new episodes and future seasons.{#if (info?.season_list?.length??0)>1} Get all seasons waits for the finale and skips future seasons.{/if}</p>
   {/if}
   {#if w?.lost&&!asked}
     <p role="status">TorBox let this copy go. {w.lost.why??'Request is finding another one.'}</p>
@@ -1121,8 +1135,11 @@
       {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
-  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {review} {couch} open={detail}/>{/if}
+  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {showRequests} waiting={!!finale(focused)||!!mine(focused)} {review} {couch} open={detail}/>{/if}
   {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
+  {#if movieRequests&&!focused&&!query.trim()&&!aged&&(tab==='Home'||tab==='TV Shows')}
+    <Television rows={watching} home={tab==='Home'}/>
+  {/if}
   {@render stacked(shelves.filter(r=>r.own))}
   {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed,held)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false,kept:held}:w)}}/>{/if}
   {@render stacked(shelves.filter(r=>!r.own))}

@@ -39,6 +39,10 @@ class Fake(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         if fake_cdn.serve(self):
             return
+        if url.path.startswith(("/3/trending/", "/3/discover/")):
+            return self.reply(dict(results=[]))
+        if url.path.startswith("/Items/") and "/Images/" in url.path:
+            return self.reply({}, 404)
         if url.path.startswith("/3/movie/"):
             n = url.path.split("/")[-1]
             return self.reply(dict(title={"1": "Garden Film", "2": "River Film", "3": "Harbour Film"}[n], release_date="2024-05-01",
@@ -185,6 +189,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         page.route("https://**", lambda r: r.abort())
         page.goto("/", wait_until="domcontentloaded")
         ui = page.locator(".fn:not(.desktop, dialog .fn)")
+        # Browser startup and service-worker activation race on heavily loaded runners.
+        page.wait_for_function("async () => !!(await navigator.serviceWorker.getRegistration())?.active", timeout=30000)
         ui.get_by_role("button", name="Settings", exact=True).click()
         bell = ui.locator(".bell")
         bell.get_by_role("button", name="Turn on notifications").click()

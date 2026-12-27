@@ -4,7 +4,7 @@ import { deviceHeader } from './push';
 /** A movie or a season on the Downloads page. */
 export type Title = {
   key: string; id: number; kind: 'movie' | 'tv'; state: 'going' | 'ready' | 'stopped' | 'waiting';
-  title: string; year?: number; season?: number; episode?: number; subscription?: boolean; pending?: number; ended?: boolean; tmdb?: string; poster?: string; quality?: string;
+  title: string; year?: number; season?: number; episode?: number; subscription?: boolean; batch?:boolean; pending?: number; ended?: boolean; tmdb?: string; poster?: string; quality?: string;
   link?: string; message: string; progress?: number; other?: boolean; last?: string; at: number;
   /** TorBox holds on to it for good. */
   kept?: boolean;
@@ -17,7 +17,7 @@ export type Title = {
 };
 type Ask = { id: number; subject?: string; kind: 'movie' | 'tv'; title: string; poster: string | null; year: number | null; season: number | null; episode?: number | null;
   tmdb: string | null; quality?: string | null; state: string; message: string; progress: number | null; other: boolean; at: number };
-type Kept = { id: number; subject?: string; kind: 'movie' | 'season' | 'finale' | 'premiere' | 'subscription'; episode?: number; pending?: number; title: string; year?: number; season?: number; tmdb?: string | null;
+type Kept = { id: number; subject?: string; batch?:boolean; kind: 'movie' | 'season' | 'finale' | 'premiere' | 'subscription'; episode?: number; pending?: number; title: string; year?: number; season?: number; tmdb?: string | null;
   quality?: string | null; kept?: boolean; lost?: { why: string | null } | null;
   state: string; link: string | null; art?: string | null; poster?: string | null; last?: string | null; looking?: boolean; at?: number };
 
@@ -42,7 +42,7 @@ export class Reels {
     const listed = new Set(this.#asks.map(a => a.subject));
     const kept = this.#kept.flatMap((k): Title[] => {
       const base = {
-        key: k.kind + k.id, id: k.id, kind: k.kind === 'movie' || k.kind === 'premiere' ? 'movie' as const : 'tv' as const, title: k.title, year: k.year, season: k.season, episode: k.episode, subscription: k.kind === 'subscription', pending: k.pending, ended:k.state==='ended',
+        key: k.kind + k.id, id: k.id, kind: k.kind === 'movie' || k.kind === 'premiere' ? 'movie' as const : 'tv' as const, title: k.title, year: k.year, season: k.season, episode: k.episode, batch:k.batch, subscription: k.kind === 'subscription', pending: k.pending, ended:k.state==='ended',
         tmdb: k.tmdb ?? undefined, poster: k.art ?? k.poster ?? undefined, link: k.link ?? undefined, quality: k.quality ?? undefined,
         kept: !!k.kept, lost: !!k.lost, last: k.last ?? undefined, looking: k.looking, at: k.at ?? 0, message: '',
       };

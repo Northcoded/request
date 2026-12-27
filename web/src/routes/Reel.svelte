@@ -7,7 +7,7 @@
   import type { Reels, Title } from './downloads.svelte';
   let {title:t,reels}:{title:Title;reels:Reels}=$props();
   let broken=$state(false);
-  const word=$derived(t.state==='going'?(t.progress?Math.floor(t.progress*100)+'%':'On the way'):t.state==='ready'?'Ready':t.state==='stopped'?(t.lost?'Gone':'Failed'):t.subscription?'Subscribed':t.last?day(t.last):'No date yet');
+  const word=$derived(t.state==='going'?(t.progress?Math.floor(t.progress*100)+'%':'On the way'):t.state==='ready'?'Ready':t.state==='stopped'?(t.lost?'Gone':'Failed'):t.subscription?'Subscribed':t.batch?'Queued':t.last?day(t.last):'No date yet');
   const page=$derived(t.tmdb?titleAddress(t.kind,t.tmdb,t.title,t.season):undefined);
   function day(d:string){return new Date(d+'T12:00').toLocaleDateString([],{day:'numeric',month:'short',...(d.slice(0,4)===String(new Date().getFullYear())?{}:{year:'numeric'})})}
 </script>
@@ -27,6 +27,7 @@
         <small>{t.message}</small>
       </div>
     {:else if t.subscription}<small>{t.ended?'This series has ended.':t.last?'Next episode on '+day(t.last)+'.':'Request gets new episodes as they air.'}{t.pending?' Looking for '+t.pending+(t.pending===1?' episode.':' episodes.'):''}</small>
+    {:else if t.batch}<small>Checking this season for missing episodes.</small>
     {:else if t.state==='waiting'}<small>{t.kind==='movie'?(t.last?'It’s out at home '+day(t.last)+'. Request looks for it from then on.':t.looking?'Request looks every day until there’s a good copy.':'Request looks for it as soon as it’s out at home.')
       :t.last?'The last episode is out '+day(t.last)+'. Request gets the whole season after that.':'Request gets the whole season once the last episode is out.'}</small>
     {:else if t.message}<small>{t.message}</small>{/if}

@@ -197,6 +197,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/shows/request",
             axum::routing::post(debrid::movies::follow::show),
         )
+        .route(
+            "/api/v1/shows/all",
+            axum::routing::post(debrid::movies::subscriptions::all),
+        )
+        .route(
+            "/api/v1/shows/guide/{tmdb}/{season}",
+            get(debrid::movies::guide::read),
+        )
         .route("/api/v1/push", get(push::public_key).post(push::subscribe))
         .route("/api/v1/push/off", axum::routing::post(push::unsubscribe))
         .route("/api/v1/push/seen", axum::routing::post(push::seen))
