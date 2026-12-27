@@ -6,12 +6,12 @@
   // The same menu on every screen, so audiobooks never feel like another app. On a phone it sits under the thumb.
   import { AudioLines, CassetteTape, Clapperboard, Download, Headphones, Heart, House, Library, Search, Settings, Tv } from 'lucide-svelte';
   let {current,go,search,leave}:{current:string;go:(tab:string)=>void;search:()=>void;leave:(to:string)=>void}=$props();
-  const tabs=[{name:'Home',icon:House},{name:'Movies',icon:Clapperboard},{name:'TV Shows',icon:Tv},{name:'Audiobooks',icon:Headphones},{name:'Video Store',icon:CassetteTape}];
+  const tabs=[{name:'Home',icon:House},{name:'Movies',icon:Clapperboard},{name:'TV Shows',short:'TV',icon:Tv},{name:'Audiobooks',short:'Books',icon:Headphones},{name:'Video Store',short:'Store',icon:CassetteTape}];
 </script>
 <div class="fnbar" inert={!interactive} role="navigation" aria-label="Discovery">
   <button class="fnlogo" onclick={()=>go('Home')}><AudioLines/>Request</button>
-  <div class="fntabs">{#each tabs as {name,icon:Icon} (name)}
-    <button aria-current={current===name?'page':undefined} onclick={()=>go(name)}><Icon aria-hidden="true"/>{name}{#if current===name}<i class="fntabmark"></i>{/if}</button>
+  <div class="fntabs">{#each tabs as {name,short,icon:Icon} (name)}
+    <button aria-label={name} aria-current={current===name?'page':undefined} onclick={()=>go(name)}><Icon aria-hidden="true"/><span data-short={short}><span>{name}</span></span>{#if current===name}<i class="fntabmark"></i>{/if}</button>
   {/each}</div>
   <div class="fntools">
     <button aria-label="Search everything" onclick={search}><Search/></button>

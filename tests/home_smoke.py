@@ -113,7 +113,12 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         look = menu.evaluate("e => { const c = getComputedStyle(e), b = e.getBoundingClientRect(); return [c.position, c.backgroundColor, Math.round(b.bottom), innerHeight]; }")
         assert look[0] == "fixed" and look[1] not in ("rgba(0, 0, 0, 0)", "transparent") and look[2] == look[3], look
         sizes = page.locator(".fntabs button").evaluate_all("b => b.map(e => [e.offsetWidth, e.offsetHeight])")
-        assert len(sizes) == 5 and all(w >= 60 and h >= 44 for w, h in sizes), sizes
+        assert len(sizes) == 5 and all(w >= 60 and h >= 76 for w, h in sizes), sizes
+        assert menu.locator("button").evaluate_all("""buttons => buttons.every(b =>
+            parseFloat(getComputedStyle(b).fontSize) >= 13 &&
+            b.querySelector('svg').getBoundingClientRect().width >= 28 &&
+            b.scrollWidth <= b.clientWidth)""")
+        menu.get_by_role("button", name="Audiobooks", exact=True).wait_for()
         assert page.locator(".fnheading button:visible").count() == 0, "A thumb needs no arrows"
 
         # Sliding on turns to the next title, and the app takes its colour. Only the one in front can be pressed.
