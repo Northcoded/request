@@ -1,16 +1,16 @@
 <script lang="ts">
-  import {guide,localDay,type Guide,type Entry} from './guide';
+  import {localDay,type Guide,type Entry} from './guide';
   import {appFetch} from './session';
   import {deviceHeader} from './push';
   import { ahead } from './motion';
-  // Under the banner: the cast, the episodes, the rest of the series.
+  // Under the banner: the episodes, the cast, the rest of the series.
   import TitleReview from './TitleReview.svelte';
   import TitleCast from './TitleCast.svelte';
   import TitleSaga from './TitleSaga.svelte';
   import { episodesAt, follow, runtime, type Card, type Episode, type Info, type Review } from './titles';
   type Subject={title:string;kind:string;tmdb?:string;year?:number;backdrop?:string};
-  let {item,info,loading,season,open,showRequests=false,waiting=false,couch=false,review=null}:
-    {showRequests?:boolean;waiting?:boolean;couch?:boolean;review?:Review|null;item:Subject;info?:Info;loading:boolean;season:number;open:(c:Card)=>void}=$props();
+  let {item,info,loading,season,open,snapshot,unavailable,refresh,waiting=false,couch=false,review=null}:
+    {snapshot?:Guide;unavailable:boolean;refresh:()=>void;waiting?:boolean;couch?:boolean;review?:Review|null;item:Subject;info?:Info;loading:boolean;season:number;open:(c:Card)=>void}=$props();
   let episodes=$state.raw<Episode[]>();
   $effect(()=>{
     const id=item.kind==='tv'&&info?.season_list?.length?item.tmdb:undefined, n=season;episodes=undefined;
@@ -18,27 +18,8 @@
   });
 
   const today=localDay();
-  let snapshot=$state.raw<Guide>(), revision=$state(0), busy=$state(0), notice=$state(''), unavailable=$state(false);
-  $effect(()=>{
-    const id=item.tmdb,n=season,stamp=revision;
-    if(!id||item.kind!=='tv'||!showRequests)return;
-    const controller=new AbortController();
-    let active=false;
-    const update=async()=>{
-      if(active||document.hidden)return;
-      active=true;
-      try{
-        const result=await guide(id,n,controller.signal,true);
-        if(!controller.signal.aborted){snapshot=result;unavailable=false}
-      }catch{if(!controller.signal.aborted)unavailable=true}
-      finally{active=false}
-    };
-    void update();
-    const interval=setInterval(update,60000);
-    document.addEventListener('visibilitychange',update);
-    return ()=>{controller.abort();clearInterval(interval);document.removeEventListener('visibilitychange',update)};
-  });
-  $effect(()=>{if(item.tmdb&&season){snapshot=undefined;notice='';unavailable=false}});
+  let busy=$state(0), notice=$state('');
+  $effect(()=>{if(item.tmdb&&season)notice=''});
   async function get(n:number,row?:Entry){
     if(busy)return;
     busy=n;
@@ -51,7 +32,7 @@
       const data=await r.json().catch(()=>null);
       if(key===item.tmdb&&s===season)notice=data?.message??(r.ok?'Episode '+n+' requested. Check Downloads for progress.':'Couldn’t request this episode.');
     }catch{notice='Check Downloads to see whether the request went through.'}
-    busy=0;revision++;
+    busy=0;refresh();
   }
   const status=(r:Entry)=>({ready:'Ready in Jellyfin',unknown:'In Jellyfin',resume:'Resume',watched:'Watched',working:'In progress',failed:'Stopped',searching:'Searching',lost:'Copy unavailable'})[r.state];
   const day=(d:string|null|undefined)=>d?new Date(d+'T12:00:00').toLocaleDateString('en-CA',{month:'short',day:'numeric',...(d.slice(0,4)===today.slice(0,4)?{}:{year:'numeric'})}):'';
@@ -67,13 +48,10 @@
   });
 </script>
 
-<TitleCast {info} {loading} {open}/>
-{#if review}<div class="below"><TitleReview {review}/></div>{/if}
-
 {#if item.kind==='tv'&&info?.season_list?.length&&episodes?.length!==0}
   <section class="block" aria-label="Episodes" aria-busy={!episodes}>
     <div class="top"><h2>Season {season}</h2>{#if soon}<p>{soon}</p>{/if}</div>
-    {#if unavailable||snapshot?.incomplete}<p class="alert">Some Jellyfin progress is unavailable. <button onclick={()=>revision++}>Refresh</button></p>{/if}
+    {#if unavailable||snapshot?.incomplete}<p class="alert">Some Jellyfin progress is unavailable. <button onclick={()=>refresh()}>Refresh</button></p>{/if}
     {#if notice}<p role="status" class="alert">{notice}</p>{/if}
     {#key item.tmdb+'-'+season}<ol use:ahead class="nights">
       {#each episodes??[] as e (e.number)}
@@ -102,6 +80,9 @@
     </ol>{/key}
   </section>
 {/if}
+
+<TitleCast {info} {loading} {open}/>
+{#if review}<div class="below"><TitleReview {review}/></div>{/if}
 
 <TitleSaga {item} {info} {couch} {open}/>
 

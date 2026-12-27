@@ -204,8 +204,12 @@
 /* One button matters. The rest are small, in one row. */
 .fnsmall{display:flex;min-width:0}
 .fnsubnote{font-size:14px;line-height:1.45;max-width:50ch}
-.fnepisodes{flex:1 0 100%;max-width:34rem}
-.fnepisodes summary{padding:12px 0;cursor:pointer;font-weight:700}
+.fnepisodes{margin:0;min-width:0}
+.fnepisodes[open]{flex:1 0 100%;max-width:34rem}
+.fn .fnepisodes summary{display:flex;align-items:center;justify-content:center;gap:12px;cursor:pointer}
+.fnepisodes summary:after{content:"";width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg) translateY(-2px)}
+.fnepisodes[open] summary:after{transform:rotate(225deg)}
+@media(max-width:619px){.fnepisodes{flex:1 0 100%}}
 .fnepisodes div{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #ffffff42}
 .fnepisodes :is(a,button){display:inline-flex;align-items:center;gap:7px;min-height:44px;text-decoration:underline;text-underline-offset:3px}
 .fnepisodes button{font-size:14px}

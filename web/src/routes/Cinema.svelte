@@ -14,6 +14,7 @@
   import TitleBill from './TitleBill.svelte';
   import Television from './Television.svelte';
   import type {Tracked} from './guide';
+  import {guide,type Guide} from './guide';
   import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
@@ -634,6 +635,40 @@
   async function loadUsual(){
     try{const r=await appFetch('/api/v1/quality',{signal:AbortSignal.timeout(12000)});if(r.ok)usual=(await r.json()).usual}catch{/* 1080p, as always. */}
   }
+  const guideId=$derived(showRequests&&subject&&!query.trim()&&focused?.kind==='tv'?focused.tmdb:undefined);
+  let snapshot=$state.raw<Guide>(), revision=$state(0), unavailable=$state(false);
+  $effect.pre(()=>{
+    // Discard the previous season before displaying any new episode links.
+    if(guideId&&season){snapshot=undefined;unavailable=false}
+  });
+  $effect(()=>{
+    const id=guideId,n=season,stamp=revision;
+    if(!id)return;
+    const controller=new AbortController();
+    let active=false;
+    const update=async()=>{
+      if(active||document.hidden)return;
+      active=true;
+      try{
+        const result=await guide(id,n,controller.signal,true);
+        if(!controller.signal.aborted){snapshot=result;unavailable=false}
+      }catch{if(!controller.signal.aborted)unavailable=true}
+      finally{active=false}
+    };
+    void update();
+    const interval=setInterval(update,60000);
+    document.addEventListener('visibilitychange',update);
+    return ()=>{controller.abort();clearInterval(interval);document.removeEventListener('visibilitychange',update)};
+  });
+  function nextEpisode(rows:Watching[]){
+    const entries=Object.entries(snapshot?.episodes??{});
+    for(const state of ['resume','ready','unknown']){
+      const match=entries.find(([,row])=>row.state===state&&web(row.link));
+      if(match)return {number:Number(match[0]),link:web(match[1].link),resume:state==='resume'};
+    }
+    const copy=rows.find(e=>plays(e)&&web(e.link)&&!snapshot?.episodes[e.episode!]);
+    if(copy)return {number:copy.episode!,link:web(copy.link),resume:false};
+  }
   const seasonal=(i:Item)=>showRequests&&i.kind==='tv'&&!!subject&&!!info?.season_list?.length;
   const requestKey=(i:Item)=>seasonal(i)?i.id+':'+season:i.id;
   const subscription=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='subscription'&&w.tmdb===i.tmdb):undefined;
@@ -901,18 +936,23 @@
   {@const from=showRequests&&i.kind==='tv'?info?.subscribe_from:null}
   {@const subscribedHere=sub&&season>=(sub.first_season??1)}
   {@const episodes=show?singles(i):[]}
+  {@const next=show?nextEpisode(episodes):undefined}
+  {@const manage=!!sub||episodes.length>0}
   {@const canSubscribe=from&&!sub&&!watching.some(x=>x.kind==='finale'&&x.tmdb===i.tmdb&&(x.season??0)>=from)}
   {@const ours=!!w&&plays(w)&&!!web(w.link)}
   {@const other=ours&&!!wish[key]&&wish[key]!==w?.quality}
   {@const stays='The copy you have stays until the new one is ready.'}
   <div class="fnactions">
+    {#if next}
+      <a class="fnaction" href={next.link} target="_blank" rel="noreferrer" title="Open in Jellyfin"><Play size={16} fill="currentColor"/> {next.resume?'Resume':'Watch'} Episode {next.number}</a>
+    {/if}
     {#if canSubscribe&&from&&from>1}
       <label class="fnprevious"><input type="checkbox" checked={!skipOlder[i.id]} onchange={e=>skipOlder[i.id]=!e.currentTarget.checked}/> Include earlier seasons when subscribing</label>
     {/if}
     {#if ours&&w&&(show||movieRequests&&i.kind==='movie')}
       <div class="fnpair">
         {#if other}<button class="fnaction" class:filling={!!asked?.share} style:--done={asked?.share} disabled={asked?.busy} onclick={()=>requestMovie(i,true,true)}>{asked?.busy?far(asked,'Looking…'):'Get it in '+called(wish[key])}</button>
-        {:else}<a class="fnaction" href={w.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> {show?'Open season '+season:'Open in Jellyfin'}</a>{/if}
+        {:else}<a class={next?"fnoutline":"fnaction"} href={w.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> {show?'Open season '+season:'Open in Jellyfin'}</a>{/if}
         {@render chooser(i,w,stays)}
       </div>
       {#if other}<a class="fnoutline" href={w.link} target="_blank" rel="noreferrer"><Play size={16}/> Open</a>{/if}
@@ -925,18 +965,6 @@
         {#if finale(i)?.batch&&!w}
           <button class="fnoutline" disabled={clearing} onclick={()=>done(i,finale(i)!)}>Season {season} queued · Stop</button>
         {:else if subscribedHere||episodes.length}
-          {#if episodes.length}
-            <details class="fnepisodes">
-              <summary>{episodes.filter(plays).length} {episodes.filter(plays).length===1?'episode':'episodes'} ready in Jellyfin</summary>
-              {#each episodes as e (e.id)}
-                <div>
-                  {#if plays(e)&&web(e.link)}<a href={e.link} target="_blank" rel="noreferrer"><Play size={15}/> Episode {e.episode}</a>
-                  {:else}<span>Episode {e.episode} · {e.lost?'Unavailable':'Checking'}</span>{/if}
-                  <button disabled={clearing} aria-label={'Clear episode '+e.episode} onclick={()=>done(i,e)}>Done watching</button>
-                </div>
-              {/each}
-            </details>
-          {/if}
           {#if !subscribedHere&&!open&&!w}
             <button class="fnoutline" disabled={clearing} onclick={()=>waitFor(i,false,true,true)}>Get rest of season {season}</button>
           {/if}
@@ -951,7 +979,7 @@
         {:else}<div class="fnpair"><button class="fnaction" class:filling={!!asked?.share} style:--done={asked?.share} disabled={asked?.busy} onclick={()=>requestMovie(i)}>
           {asked?.busy?far(asked):w?.lost?'Get it again':(asked&&!asked.cleared)||w?'Check again':'Request season '+season}
         </button>{@render chooser(i,w)}</div>{/if}
-        {#if web(i.link)}<a class="fnoutline" href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin</a>{/if}
+        {#if !manage&&web(i.link)}<a class="fnoutline" href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin</a>{/if}
       {/if}
     {:else if web(i.link)&&!w?.lost}
       <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> {i.book?'Listen':'Open in Jellyfin'}</a>
@@ -976,12 +1004,29 @@
     {:else if streaming&&i.kind==='movie'}
       <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
     {/if}
-    {#if show&&(info?.season_list?.length??0)>1}
+    {#if !sub&&show&&(info?.season_list?.length??0)>1}
       <button class="fnoutline" disabled={clearing} onclick={()=>waitFor(i,false,true)}>Get all seasons</button>
     {/if}
-    {#if sub}
-      <button class="fnoutline" disabled={clearing} onclick={()=>done(i,sub)}><Check size={16}/> Unsubscribe</button>
-    {:else if canSubscribe&&(from!==season||episodes.length||!show||!!w)}
+    {#if manage}
+      {#key i.tmdb+'-'+season}
+        <details class="fnepisodes">
+          <summary class="fnoutline">Manage {sub?'subscription':'episodes'}</summary>
+          {#if web(i.link)}<div><a href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin ↗</a></div>{/if}
+          {#if sub&&show&&(info?.season_list?.length??0)>1}
+            <div><button disabled={clearing} onclick={()=>waitFor(i,false,true)}>Get all seasons</button></div>
+          {/if}
+          {#each episodes as e (e.id)}
+            <div>
+              {#if plays(e)&&web(e.link)}<a href={e.link} target="_blank" rel="noreferrer"><Play size={15}/> Episode {e.episode}</a>
+              {:else}<span>Episode {e.episode} · {e.lost?'Unavailable':'Checking'}</span>{/if}
+              <button disabled={clearing} aria-label={'Clear episode '+e.episode} onclick={()=>done(i,e)}>Done watching</button>
+            </div>
+          {/each}
+          {#if sub}<div><button disabled={clearing} onclick={()=>done(i,sub)}>Unsubscribe</button></div>{/if}
+        </details>
+      {/key}
+    {/if}
+    {#if canSubscribe&&(from!==season||episodes.length||!show||!!w)}
       <button class="fnoutline" disabled={clearing} onclick={()=>waitFor(i,true)}><BellRing size={16}/> Subscribe{skipOlder[i.id]?' from season '+from:''}</button>
     {/if}
     <div class="fnsmall">
@@ -1135,7 +1180,7 @@
       {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
-  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {showRequests} waiting={!!finale(focused)||!!mine(focused)} {review} {couch} open={detail}/>{/if}
+  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {snapshot} {unavailable} refresh={()=>revision++} waiting={!!finale(focused)||!!mine(focused)} {review} {couch} open={detail}/>{/if}
   {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
   {#if movieRequests&&!focused&&!query.trim()&&!aged&&(tab==='Home'||tab==='TV Shows')}
     <Television rows={watching} home={tab==='Home'}/>
