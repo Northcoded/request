@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {hidden} from './hidden.svelte';
   // The rest of the family: the film series, the worlds it belongs to, and what it came from or led to.
   // One shelf, and its names are the tabs.
   import { untrack } from 'svelte';
@@ -28,7 +29,7 @@
     }
     const known=new Set(out[0]?.titles.map(t=>t.id)), kin=(saga?.kin??[]).filter(t=>!known.has(t.id)&&!same(t));
     if(kin.length)out.push({name:'Family tree',titles:kin});
-    return out;
+    return out.map(g=>({...g,titles:g.titles.filter(hidden.visible)})).filter(g=>g.titles.length);
   });
   const group=$derived(groups[at]??groups[0]);
   // A big world comes in full once someone looks at it.

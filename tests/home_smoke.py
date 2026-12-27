@@ -39,6 +39,8 @@ def home(page, asks=(), kept=(), listed=(), library=(), films=14, shows=12):
 
     def answer(route):
         path = urlsplit(route.request.url).path.removeprefix("/api/v1/")
+        if path == "hidden":
+            return route.continue_()  # exercise the temporary household database
         if route.request.method != "GET":
             return route.fulfill(status=204)
         if path == "asks":
@@ -225,6 +227,45 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_text("✓ Watched",exact=True).first.wait_for()
         assert page.get_by_role("progressbar",name="Playback progress").first.get_attribute("value")=="0.4"
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        mixes=[]
+        def match(route):
+            mixes.append(route.request.url)
+            route.fulfill(json=[card(12,year=1985,genreIds=[35,27])])
+        page.route("**/api/v1/cinema/explore/**",match)
+        filters.get_by_role("button",name="Build a mix").click()
+        for genre in ("Horror","Comedy"):
+            filters.get_by_role("button",name=genre,exact=True).click()
+        filters.get_by_label("Released").select_option(label="1980s")
+        filters.get_by_label("Time available").select_option(label="Under 100 min")
+        filters.get_by_role("button",name="Find matches").click()
+        page.locator('.fnrail[data-row="Your mix"] .fntile').first.click()
+        assert len(mixes)==1 and "year=1980" in mixes[0] and "minutes=99" in mixes[0] and "27%2C35" in mixes[0]
+        page.get_by_role("button",name="2010s Comedy").click()
+        page.get_by_text("No other titles found.").wait_for()
+        page.get_by_role("button",name="Don’t show again").click()
+        page.get_by_role("button",name="Undo hide").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.goto("/explore",wait_until="domcontentloaded")
+        filters.locator("summary").click()
+        filters.get_by_role("combobox",name="MDBList collection").select_option(label="Comedy")
+        expect(page.locator('.fnrail[data-row="Comedy"] .fntile')).to_have_count(2)
+        page.goto("/settings",wait_until="domcontentloaded")
+        page.get_by_text("Hidden titles (1)").click()
+        page.get_by_role("button",name="Restore Film 12").click()
+        page.get_by_text("Hidden titles (0)").wait_for()
+        page.goto("/explore",wait_until="domcontentloaded")
+        mood.select_option(label="Space is a terrible workplace")
+        page.get_by_text("Project Hail Mary",exact=True).first.click()
+        page.get_by_role("button",name="Don’t show again").click()
+        page.get_by_role("button",name="Undo hide").wait_for()
+        page.get_by_role("button",name="Close preview").click()
+        expect(page.locator(".fnrail .fntile")).to_have_count(4)
+        page.locator('.fntile[data-id="tmdb:tv:63639"]').first.click()
+        page.get_by_role("button",name="Don’t show again").click()
+        page.get_by_role("button",name="Undo hide").wait_for()
+        page.goto("/explore",wait_until="domcontentloaded")
+        mood.select_option(label="Space is a terrible workplace")
+        expect(page.locator(".fnrail .fntile")).to_have_count(3)
         page.get_by_role("button",name="Video Store",exact=True).click()
         page.locator(".staff-note").first.wait_for()
         assert not errors, errors

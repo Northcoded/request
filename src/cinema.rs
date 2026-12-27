@@ -374,7 +374,7 @@ pub(crate) fn tmdb_titles(data: &Value) -> Result<Json<Value>, StatusCode> {
             "title":row[title],"overview":row["overview"],
             "year":row[date].as_str().and_then(|s|s.get(..4)) .and_then(|y|y.parse::<u32>().ok()),
             "poster":art(&row["poster_path"],"w500"),"backdrop":art(&row["backdrop_path"],"w1280"),
-            "genreIds":row["genre_ids"],"language":row["original_language"],"countries":row["origin_country"]
+            "rating":row["vote_average"],"votes":row["vote_count"],"genreIds":row["genre_ids"],"language":row["original_language"],"countries":row["origin_country"]
         }));
     }
     Ok(Json(json!(items)))

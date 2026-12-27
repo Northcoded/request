@@ -1,4 +1,6 @@
 <script lang="ts">
+  import {hidden} from './hidden.svelte';
+  import HideTitle from './HideTitle.svelte';
   import { appFetch } from "./session";
   import {
     ArrowLeft,
@@ -50,6 +52,12 @@
   function discover(){
     cinema=true;selected="Home";seedTitle="";window.scrollTo(0,0);
   }
+  onMount(()=>{
+    const sync=()=>{if(!document.hidden)void hidden.load()};
+    sync();
+    document.addEventListener('visibilitychange',sync);
+    return ()=>document.removeEventListener('visibilitychange',sync);
+  });
   onMount(()=>{
     const back=(e:PopStateEvent)=>{
       const wasBook=bookOnTop;bookOnTop=false;
@@ -928,7 +936,7 @@
     )?.book_author,
   );
   let bio=$state(""), attribution=$state(""), missing=$state(false), page=$state(1), moreWorks=$state(false);
-  const visibleWorks=$derived(shelfBooks.filter(b=>!missing || !localEdition(b)));
+  const visibleWorks=$derived(shelfBooks.filter(b=>(!missing || !localEdition(b))&&hidden.visible({kind:"book",title:b.title,author:b.author_name.join(", ")})));
   const narrators=$derived.by(()=>{
     const counts=new Map<string,number>();
     for(const i of library) if(i.reader) counts.set(i.reader,(counts.get(i.reader)??0)+1);
@@ -3363,6 +3371,7 @@
                   {#if !book.recording}<button class="fnoutline" onclick={() => find(book.title, "audio")}>Find recordings</button>{/if}
                 {/if}
               {/if}
+              <HideTitle item={{kind:"book",title:book.title,author:book.author_name.join(", ")}}/>
               <button class="fnoutline save-book" aria-pressed={isSaved(book)} disabled={saving || !queue} onclick={() => toggleBookmark(book)}>
                 <Bookmark size={16}/>{isSaved(book) ? "Saved for later" : "Save for later"}
               </button>

@@ -1,8 +1,10 @@
 <script lang="ts">
+  import Refine from './Refine.svelte';
+  import {emptyFilters,type Filters} from './filters';
   import type {Category} from './categories';
   import {Shuffle} from 'lucide-svelte';
   import type {Discovery} from './explore';
-  let {categories,lists,listStatus,fetchStatus,retry,rows,formats=$bindable(),topic=$bindable(),visible}:{categories:Category[];lists:Category[];listStatus:string;fetchStatus:string;retry:()=>void;rows:{name:string;note:string;items:Discovery[]}[];formats:string[];topic:string;visible:number}=$props();
+  let {applied=$bindable(),mixStatus,categories,lists,listStatus,fetchStatus,retry,rows,formats=$bindable(),topic=$bindable(),visible}:{applied:Filters;mixStatus:string;categories:Category[];lists:Category[];listStatus:string;fetchStatus:string;retry:()=>void;rows:{name:string;note:string;items:Discovery[]}[];formats:string[];topic:string;visible:number}=$props();
   let search=$state('');
   let expanded=$state(false);
   let group=$state('Standard Genres'),limit=$state(60);
@@ -17,9 +19,11 @@
     const common=current.items.find(i=>(!formats.length||formats.includes(i.kind))&&r.items.some(j=>i.id===j.id));
     return common?[{name:r.name,via:common.title}]:[];
   }));
-  function choose(id:string){topic=id;expanded=false;search=''}
+  let close=$state(false);
+  function choose(id:string){applied=emptyFilters();topic=id;expanded=false;search=''}
   function shuffle(){
-    const next=matches.filter(r=>r.name!==topic);
+    const next=matches.filter(r=>r.name!==topic&&(!close||!related.length||related.some(link=>link.name===r.name)));
+    applied=emptyFilters();
     topic=next[Math.floor(Math.random()*next.length)]?.name??'';
   }
 </script>
@@ -36,6 +40,8 @@
       {#each rows as r}<option value={r.name}>{r.name}</option>{/each}
     </select>
   </div>
+  {#if related.length}<label><input style="width:auto" type="checkbox" bind:checked={close}/> Keep surprises connected to this mood</label>{/if}
+  <Refine {applied} apply={f=>{applied=f;topic='';expanded=false}}/>
   <details bind:open={expanded}>
     <summary>Browse {categories.length.toLocaleString('en-CA')} categories &amp; MDBList</summary>
   <div class="source">
@@ -55,7 +61,8 @@
       {#if results.length>limit}<button onclick={()=>limit+=60}>Show more ({results.length-limit})</button>{/if}
     </div>
   </details>
-  {#if selected}
+  {#if mixStatus}<p role="status">{mixStatus}</p>
+  {:else if selected}
     <p>{selected.name} · {selected.path?'MDBList':selected.code} <button onclick={()=>choose('')}>Clear category</button></p>
     {#if fetchStatus}<p role="status">{fetchStatus} {#if !fetchStatus.startsWith('Loading')}<button onclick={retry}>Retry</button>{/if}</p>
     {:else if !visible}<p>No matches in the loaded catalogue for these filters. {#if formats.length}<button onclick={()=>formats=[]}>Show all media</button>{/if}</p>{/if}

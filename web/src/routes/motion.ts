@@ -89,13 +89,23 @@ export async function scene(move: Move, change: () => void, from?: Target, to?: 
 }
 
 /** Waits a moment for a picture, so it is there when the screen changes. */
+const decoded = new Map<string, Promise<HTMLImageElement | undefined>>();
 export async function picture(src: string | undefined, anonymous: boolean, wait = 180) {
   if (!src) return undefined;
-  const img = new Image();
-  if (anonymous) img.crossOrigin = 'anonymous';
-  img.referrerPolicy = 'no-referrer';
-  img.src = src;
-  const loaded = img.decode().then(() => img, () => undefined);
+  const key = anonymous + ':' + src;
+  let loaded = decoded.get(key);
+  if (!loaded) {
+    const img = new Image();
+    if (anonymous) img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    img.src = src;
+    loaded = img.decode().then(() => img, () => {
+      if (decoded.get(key) === loaded) decoded.delete(key);
+      return undefined;
+    });
+    if (decoded.size >= 5) decoded.delete(decoded.keys().next().value!);
+    decoded.set(key, loaded);
+  }
   return Promise.race([loaded, new Promise<undefined>((r) => setTimeout(() => r(undefined), wait))]);
 }
 

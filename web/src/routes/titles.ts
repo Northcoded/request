@@ -10,6 +10,7 @@ export type Info = {
   logo?:{src:string;small?:string|null;ratio:number}|null;facts?:Facts;
   /** TMDB has no lettering for it, but there may be some elsewhere. */
   lettering?:boolean;
+  keywords?:{id:number;name:string}[];
   crew?:{id:number;name:string;jobs:string;photo?:string|null}[];collection?:{id:number;name:string}|null;
   /** When a movie can be watched at home, and whether that day has come. */
   home?:{on:string|null;out:boolean;cinema?:string|null}|null;

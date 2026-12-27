@@ -12,7 +12,9 @@ mod covers;
 mod debrid;
 mod discovery;
 mod engines;
+mod explore;
 mod gallery;
+mod hidden;
 mod integrations;
 mod jellyfin;
 mod known;
@@ -103,6 +105,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/cinema/curated/{owner}/{slug}",
             get(mdblist::curated),
         )
+        .route("/api/v1/cinema/explore/{kind}", get(explore::browse))
+        .route(
+            "/api/v1/cinema/connections/{role}/{id}",
+            get(explore::credits),
+        )
+        .route("/api/v1/cinema/playable/{id}", get(explore::check))
         .route("/api/v1/cinema/library", get(cinema::library))
         .route("/api/v1/cinema/art/{id}/{kind}", get(cinema::image))
         .route("/api/v1/cinema/discover/{shelf}", get(cinema::discover))
@@ -215,6 +223,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/push/seen", axum::routing::post(push::seen))
         .route("/api/v1/push/test", axum::routing::post(push::test))
         .route("/api/v1/checks", get(checks::all))
+        .route("/api/v1/hidden", get(hidden::list).post(hidden::change))
         .route(
             "/api/v1/my-list",
             get(watchlist::list).post(watchlist::change),

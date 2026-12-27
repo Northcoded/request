@@ -16,6 +16,12 @@
   import type {Tracked} from './guide';
   import {guide,type Guide} from './guide';
   import Explore from './Explore.svelte';
+  import {hidden} from './hidden.svelte';
+  import HideTitle from './HideTitle.svelte';
+  import {once} from './titles';
+  import {matches,emptyFilters,active,describe,queryFor} from './filters';
+  import Connections from './Connections.svelte';
+  import PlayLink from './PlayLink.svelte';
   import {mixes} from './explore';
   import {credits,inCategory,type Category} from './categories';
   import TitlePage from './TitlePage.svelte';
@@ -96,7 +102,7 @@
     poster:'/api/v1/library/books/'+encodeURIComponent(b.id)+'/cover',minutes:Math.round(b.seconds/60),link:b.url})));
   const selection=(p:readonly unknown[]):Item=>({
     id:'pick:'+p[0],title:String(p[0]),author:String(p[1]),year:Number(p[3]),
-    kind:'book',poster:String(p[5]),overview:String(p[2])
+    kind:'book',genres:[String(p[4])],poster:String(p[5]),overview:String(p[2])
   });
   const classics=$derived(picks.map(selection));
   const modernBooks=$derived(modern.map(selection));
@@ -136,7 +142,7 @@
   const shows=$derived(unique([...(online.series||[]).map(enrich),...library.filter(i=>i.kind==='tv'),...local.filter(i=>i.kind==='tv').slice(0,70).map(enrich)]));
   const comedies=$derived(unique([...(online.comedy||[]).map(enrich),...movies.filter(i=>i.genreIds?.includes(35)||i.genres?.includes('Comedy'))]));
   const vintage=$derived(unique([...(online.classics||[]).map(enrich),...movies.filter(i=>i.year&&i.year<=1960)]));
-  const tapes=$derived(unique([...movies,...comedies,...vintage]));
+  const tapes=$derived(unique([...movies,...comedies,...vintage]).filter(hidden.visible));
   const watchlist=$derived(Object.values(saved).map(enrich).reverse());
   const inventory=$derived([...library,...bookPool,...movies,...shows,...tapes,...local]);
   const searchItems=$derived(query.trim()?unique([
@@ -170,10 +176,10 @@
     if(i.kind!=='book')void picture(enrich(i).backdrop||enrich(i).poster,true,0);
   }
   // The wall behind Settings is made of whatever is on the shelves.
-  const posters=$derived([...library,...movies,...shows,...tapes].map(i=>i.poster).filter((p):p is string=>!!p).slice(0,28));
+  const posters=$derived([...library,...movies,...shows,...tapes].filter(hidden.visible).map(i=>i.poster).filter((p):p is string=>!!p).slice(0,28));
   let formats=$state<string[]>([]),topic=$state('');
   const exploring=$derived(tab==='Explore');
-  const moods=$derived(exploring||tab==='Video Store'?mixes(unique(inventory,2000),enrich):[]);
+  const moods=$derived(exploring||tab==='Video Store'?mixes(unique(inventory,2000),enrich).map(r=>({...r,items:r.items.filter(hidden.visible)})).filter(r=>r.items.length):[]);
   let categories=$state.raw<Category[]>([]),lists=$state.raw<Category[]>([]),selectionRows=$state.raw<Item[]>([]);
   let listStatus=$state(''),fetchStatus=$state(''),attempt=$state(0);
   const directory=$derived([...lists,...categories]);
@@ -203,14 +209,35 @@
   });
   const candidates=$derived(unique([...inventory,...moods.flatMap(m=>m.items)],2000));
   $effect(()=>{if(exploring&&couch&&category?.name.includes('for Ages'))ages.want(candidates)});
+  let applied=$state.raw(emptyFilters()),remote=$state.raw<Item[]>([]),mixStatus=$state('');
+  $effect(()=>{
+    const f=applied;
+    remote=[];mixStatus='';
+    if(!exploring||focused||!active(f))return;
+    const paths=['movie','tv'].filter(k=>!formats.length||formats.includes(k)).map(k=>queryFor(k,f)).filter(Boolean);
+    if(!paths.length)return;
+    let live=true;
+    mixStatus='Finding matches…';
+    void Promise.allSettled(paths.map(p=>once<Item[]>(p))).then(results=>{
+      if(!live)return;
+      remote=results.flatMap(r=>r.status==='fulfilled'?r.value:[]);
+      mixStatus=results.some(r=>r.status==='rejected')?'Some online results are unavailable.':'';
+    });
+    return ()=>{live=false};
+  });
   const exploreRows=$derived.by(()=>{
     if(!exploring)return [];
+    if(active(applied)){
+      const items=unique([...remote.map(enrich),...inventory.filter(i=>matches(i,applied))]
+        .filter(i=>hidden.visible(i)&&(!formats.length||formats.includes(i.kind))));
+      return items.length?[{name:'Your mix',note:describe(applied),items}]:[];
+    }
     const person=category&&credits(category.name);
     const items=category?.path?unique(selectionRows.map(enrich)):person?
       unique(selectionRows.filter(i=>inCategory(i,person.genre)).map(enrich)):
       category?candidates.filter(i=>inCategory(i,category.name)):[];
     const rows=category?[{name:category.name,note:category.path?'MDBList · '+category.path.split('/')[0]:person?'TMDB credits':'Matches in your catalogue',items}]:moods;
-    return rows.filter(r=>!!category||!topic||r.name===topic).map(r=>({...r,items:r.items.filter(i=>!formats.length||formats.includes(i.kind))})).filter(r=>r.items.length);
+    return rows.filter(r=>!!category||!topic||r.name===topic).map(r=>({...r,items:r.items.filter(i=>hidden.visible(i)&&(!formats.length||formats.includes(i.kind)))})).filter(r=>r.items.length);
   });
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   // The youngest on the couch decides what these two tabs show. Until the shelves for that age are in, the old ones stay.
@@ -246,12 +273,12 @@
   const who=(i:Item)=>canDetail(i)?i.kind+'/'+i.tmdb:i.id;
   const slot=$derived(tab+(fit?.age??''));
   const pictured=(i:Item)=>i.kind==='book'?!!i.poster:!!i.backdrop;
-  const five=(from:Item[])=>{const good=from.filter(pictured);return (good.length?good:from).slice(0,5)};
+  const five=(from:Item[])=>{from=from.filter(hidden.visible);const good=from.filter(pictured);return (good.length?good:from).slice(0,5)};
   /** Home shows one of everything: what is ready, what is new, a show and something to listen to. */
   function varied():Item[]{
     const news=filled['at-home']?.items.map(enrich)??[], heard=listening[0]??fresh[0], took=new Set<string>();
     const first=(why:string,from:Item[])=>{
-      const i=from.find(x=>pictured(x)&&!took.has(who(x)));
+      const i=from.find(x=>hidden.visible(x)&&pictured(x)&&!took.has(who(x)));
       if(!i)return [];
       took.add(who(i));
       return [{...i,why}];
@@ -264,10 +291,11 @@
     if(focused||store||exploring||choosing||tab==='Settings')return [];
     const picks=pinned[slot]??(tab==='Home'?varied():five(pool));
     // It stays when a newer list no longer has it.
-    return picks.map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
+    return picks.filter(hidden.visible).map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
   });
   $effect(()=>{
     const now=deck, place=slot;
+    if(now.length&&untrack(()=>turned[place])>=now.length)turned[place]=0;
     if(now.length&&!untrack(()=>pinned[place]))pinned={...untrack(()=>pinned),[place]:now};
   });
   const spotlight=$derived(focused?enrich(focused):deck[turned[slot]??0]);
@@ -331,6 +359,7 @@
       {name:'Under 90 minutes',items:movies.filter(short)},
       {name:'Movies to explore',items:besides(movies,tenMovies)}];
     const names=new Set<string>();
+    if(!query.trim()&&(focused||tab!=='My list'))rows=rows.map(r=>({...r,items:r.items.filter(hidden.visible)}));
     return arriving?[]:rows.filter(r=>r.items.length&&!names.has(r.name)&&names.add(r.name));
   });
   // Every poster on the page says how old one should be, where Common Sense Media does.
@@ -519,7 +548,7 @@
     pressed=undefined;
     const full=enrich(i), mine=++opening;
     // The details usually arrive with the picture, so the page can open complete.
-    const known=canDetail(full)?Promise.race([loadInfo(full).then(v=>v.imdb?loadScores(v.imdb):undefined).catch(()=>{}),new Promise(go=>setTimeout(go,450))]):undefined;
+    const known=canDetail(full)?Promise.race([loadInfo(full).then(v=>v.imdb?loadScores(v.imdb):undefined).catch(()=>{}),new Promise(go=>setTimeout(go,180))]):undefined;
     const [img]=await Promise.all([picture(full.backdrop||full.poster,true),known]);
     if(mine!==opening||!mounted)return;
     const path=focused&&focused.id!==i.id?[...trail,focused].slice(-20):trail;
@@ -672,8 +701,10 @@
   // Whoever lent something to this screen is named at its foot.
   const lent=$derived((gallery.on?' Lettering and pictures from fanart.tv.':'')+(couch||scores?.letterboxd!=null?' Scores and ages from MDBList.':''));
   const movieKey=(t:string)=>t.replace(/[^a-z0-9]/gi,'').toLowerCase();
+  let watchingRevision=0;
   async function loadWatching(){
-    try{const r=await appFetch('/api/v1/watching',{signal:AbortSignal.timeout(12000)});if(r.ok)watching=await r.json()}catch{/* The buttons return with the next request. */}
+    const revision=++watchingRevision;
+    try{const r=await appFetch('/api/v1/watching',{signal:AbortSignal.timeout(12000)});if(r.ok){const rows=await r.json();if(revision===watchingRevision)watching=rows}}catch{/* The buttons return with the next request. */}
   }
   $effect(()=>{if(movieRequests)void loadUsual()});
   // The picture quality to ask for: chosen here for one title, or else what the household usually wants.
@@ -765,7 +796,8 @@
   const arrived=$derived(reels.ready.length);
   $effect(()=>{if(arrived)untrack(()=>void loadWatching())});
   const plays=(w?:Watching)=>!!w&&w.state==='available'&&!w.lost;
-  const finished=$derived(watching.filter(w=>w.watched));
+  const visibleWatching=$derived(watching.filter(w=>hidden.visible({kind:['movie','premiere'].includes(w.kind)?'movie':'tv',title:w.title,tmdb:w.tmdb??undefined})));
+  const finished=$derived(visibleWatching.filter(w=>w.watched));
   const subscriptions=$derived(watching.filter(w=>w.kind==='subscription').map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,season:w.season,poster:w.poster??undefined,backdrop:w.backdrop??undefined,
     tag:w.state==='ended'?'Series ended':w.last?'Next episode · '+onDay(w.last):'Subscribed'})));
   const finales=$derived(watching.filter(w=>w.kind==='finale'&&!w.batch).map((w):Item=>({id:'tmdb:tv:'+w.tmdb,kind:'tv',tmdb:w.tmdb,title:w.title,poster:w.poster??undefined,backdrop:w.backdrop??undefined})));
@@ -990,7 +1022,7 @@
   {@const stays='The copy you have stays until the new one is ready.'}
   <div class="fnactions">
     {#if next}
-      <a class="fnaction" href={next.link} target="_blank" rel="noreferrer" title="Open in Jellyfin"><Play size={16} fill="currentColor"/> {next.resume?'Resume':'Watch'} Episode {next.number}</a>
+      <PlayLink href={next.link} label={(next.resume?'Resume':'Watch')+' Episode '+next.number}/>
     {/if}
     {#if canSubscribe&&from&&from>1}
       <label class="fnprevious"><input type="checkbox" checked={!skipOlder[i.id]} onchange={e=>skipOlder[i.id]=!e.currentTarget.checked}/> Include earlier seasons when subscribing</label>
@@ -998,6 +1030,7 @@
     {#if ours&&w&&(show||movieRequests&&i.kind==='movie')}
       <div class="fnpair">
         {#if other}<button class="fnaction" class:filling={!!asked?.share} style:--done={asked?.share} disabled={asked?.busy} onclick={()=>requestMovie(i,true,true)}>{asked?.busy?far(asked,'Looking…'):'Get it in '+called(wish[key])}</button>
+        {:else if !show&&w.link}<PlayLink href={w.link} label="Open in Jellyfin"/>
         {:else}<a class={next?"fnoutline":"fnaction"} href={w.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> {show?'Open season '+season:'Open in Jellyfin'}</a>{/if}
         {@render chooser(i,w,stays)}
       </div>
@@ -1028,14 +1061,15 @@
         {#if !manage&&web(i.link)}<a class="fnoutline" href={i.link} target="_blank" rel="noreferrer">Show in Jellyfin</a>{/if}
       {/if}
     {:else if web(i.link)&&!w?.lost}
-      <a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> {i.book?'Listen':'Open in Jellyfin'}</a>
+      {#if i.kind==='movie'}<PlayLink href={web(i.link)} label="Open in Jellyfin"/>
+      {:else}<a class="fnaction" href={i.link} target="_blank" rel="noreferrer"><Play size={16} fill="currentColor"/> {i.book?'Listen':'Open in Jellyfin'}</a>{/if}
     {:else if i.kind==='book'}
       <button class="fnaction" onclick={()=>detail(i)}>Open the book</button>
     {:else if movieRequests&&i.kind==='movie'&&i.year}
       {@const p=premiere(i)}
       {@const h=homeOf(i)}
       {#if asked?.link&&!w?.lost}
-        <a class="fnaction" href={asked.link} target="_blank" rel="noreferrer"><Play size={16}/> Open in Jellyfin</a>
+        <PlayLink href={asked.link} label="Open in Jellyfin"/>
       {:else if p&&!asked?.busy}
         <button class="fnoutline" disabled={clearing} onclick={()=>done(i,p)}><Hourglass size={16}/> Waiting for it · Stop</button>
       {:else if h&&!h.out&&!w&&!asked?.busy}
@@ -1081,6 +1115,7 @@
         {@const kept=keys(i).some(k=>saved[k])}
         <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check/> Saved{:else}<Plus/> My list{/if}</button>
       {/if}
+      <HideTitle item={i}/>
       {#if w&&!asked?.busy&&!other}
         {#if plays(w)}<button class="fnoutline" aria-pressed={!!w.kept} disabled={clearing} onclick={()=>hold(i,w)}><Pin fill={w.kept?'currentColor':'none'}/> {w.kept?'Kept':'Keep'}</button>{/if}
         <button class="fnoutline" disabled={clearing} onclick={()=>done(i,w)}><Trash2/> {clearing?'Working…':w.lost?'Clear it out':'Done watching'}</button>
@@ -1177,7 +1212,7 @@
       {#if subject}{@render goBack()}{/if}
     </div>
   {:else if exploring}
-    <Explore {lists} {listStatus} {fetchStatus} retry={()=>attempt++} {categories} rows={moods} bind:formats bind:topic visible={exploreRows.length}/>
+    <Explore bind:applied {mixStatus} {lists} {listStatus} {fetchStatus} retry={()=>attempt++} {categories} rows={moods} bind:formats bind:topic visible={exploreRows.length}/>
   {:else if store}
     <div class="fnhero shop">
       <div class="fnstage"><img class="fnscene" src="/friday-night.webp" alt=""/></div>
@@ -1229,9 +1264,10 @@
     </div>
   {/if}
   {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {snapshot} {unavailable} refresh={()=>revision++} waiting={!!finale(focused)||!!mine(focused)} {review} {couch} open={detail}/>{/if}
+  {#if subject&&focused&&info&&!query.trim()}{#key subject}<Connections {info} item={focused} open={detail} {couch}/>{/key}{/if}
   {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
   {#if movieRequests&&!focused&&!query.trim()&&!aged&&(tab==='Home'||tab==='TV Shows')}
-    <Television rows={watching} home={tab==='Home'}/>
+    <Television rows={visibleWatching} home={tab==='Home'}/>
   {/if}
   {@render stacked(shelves.filter(r=>r.own))}
   {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed,held)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false,kept:held}:w)}}/>{/if}
