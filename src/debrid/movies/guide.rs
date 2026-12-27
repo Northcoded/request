@@ -3,33 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-fn position(people: &[Value], duration: Option<u64>) -> (&'static str, Option<f64>) {
-    let mut best = 0f64;
-    let mut paused = false;
-    for p in people {
-        let ticks = p["PlaybackPositionTicks"].as_u64().unwrap_or_default();
-        let percent = p["PlayedPercentage"].as_f64().unwrap_or_default();
-        if ticks > 0 || (p["Played"] != true && percent > 0. && percent < 100.) {
-            paused = true;
-            let fraction = match duration {
-                Some(d) if d > 0 && ticks > 0 => ticks as f64 / d as f64,
-                _ => percent / 100.,
-            };
-            if fraction < 1. {
-                best = best.max(fraction)
-            }
-        }
-    }
-    if paused {
-        ("resume", (best > 0.).then_some(best))
-    } else if people.iter().any(|p| p["Played"] == true) {
-        ("watched", None)
-    } else if people.iter().any(|p| p["Played"] == false) {
-        ("ready", None)
-    } else {
-        ("unknown", None)
-    }
-}
+use crate::stream::position;
 
 pub(super) async fn library(tmdb: i64, season: u32, name: &str) -> Result<Vec<Value>, StatusCode> {
     let matches = crate::cinema::look(crate::cinema::Search {

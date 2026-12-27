@@ -15,6 +15,9 @@
   import Television from './Television.svelte';
   import type {Tracked} from './guide';
   import {guide,type Guide} from './guide';
+  import Explore from './Explore.svelte';
+  import {mixes} from './explore';
+  import {credits,inCategory,type Category} from './categories';
   import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
   import Seasons from './Seasons.svelte';
@@ -50,7 +53,7 @@
   import './motion.css';
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
-  type Item = {id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;going?:boolean;share?:number;season?:number};
+  type Item = {staff?:string;progress?:number;watched?:boolean;language?:string;countries?:string[];id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;going?:boolean;share?:number;season?:number};
   type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
   let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,couch=false,problem,returning=false,heading=$bindable('')}:{
     heading?:string;
@@ -168,6 +171,47 @@
   }
   // The wall behind Settings is made of whatever is on the shelves.
   const posters=$derived([...library,...movies,...shows,...tapes].map(i=>i.poster).filter((p):p is string=>!!p).slice(0,28));
+  let formats=$state<string[]>([]),topic=$state('');
+  const exploring=$derived(tab==='Explore');
+  const moods=$derived(exploring||tab==='Video Store'?mixes(unique(inventory,2000),enrich):[]);
+  let categories=$state.raw<Category[]>([]),lists=$state.raw<Category[]>([]),selectionRows=$state.raw<Item[]>([]);
+  let listStatus=$state(''),fetchStatus=$state(''),attempt=$state(0);
+  const directory=$derived([...lists,...categories]);
+  const category=$derived(directory.find(c=>c.code===topic));
+  $effect(()=>{
+    if(!exploring)return;
+    const controller=new AbortController();
+    void import('./categories.json').then(m=>categories=m.default);
+    void get<{configured:boolean;lists:Category[]}>('curated',controller.signal).then(data=>{
+      lists=data.lists.map(l=>({...l,code:'mdb:'+l.path}));
+      listStatus=data.configured?'':'Connect MDBList in Settings to load these lists.';
+    }).catch(()=>{if(!controller.signal.aborted)listStatus='MDBList directory unavailable.'});
+    return ()=>controller.abort();
+  });
+  $effect(()=>{
+    const pick=category,revision=attempt;
+    selectionRows=[];fetchStatus='';
+    if(!exploring||!pick||focused)return;
+    const path=pick.path?'curated/'+pick.path:credits(pick.name)?.path;
+    if(!path)return;
+    const controller=new AbortController();
+    fetchStatus='Loading titles…';
+    void get<Item[]>(path,AbortSignal.any([controller.signal,AbortSignal.timeout(18000)])).then(data=>{
+      if(!controller.signal.aborted){selectionRows=data;fetchStatus=''}
+    }).catch(e=>{if(!controller.signal.aborted)fetchStatus=String(e)==='Error: 503'?'This source needs a provider key.':'This list is unavailable.'});
+    return ()=>controller.abort();
+  });
+  const candidates=$derived(unique([...inventory,...moods.flatMap(m=>m.items)],2000));
+  $effect(()=>{if(exploring&&couch&&category?.name.includes('for Ages'))ages.want(candidates)});
+  const exploreRows=$derived.by(()=>{
+    if(!exploring)return [];
+    const person=category&&credits(category.name);
+    const items=category?.path?unique(selectionRows.map(enrich)):person?
+      unique(selectionRows.filter(i=>inCategory(i,person.genre)).map(enrich)):
+      category?candidates.filter(i=>inCategory(i,category.name)):[];
+    const rows=category?[{name:category.name,note:category.path?'MDBList · '+category.path.split('/')[0]:person?'TMDB credits':'Matches in your catalogue',items}]:moods;
+    return rows.filter(r=>!!category||!topic||r.name===topic).map(r=>({...r,items:r.items.filter(i=>!formats.length||formats.includes(i.kind))})).filter(r=>r.items.length);
+  });
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   // The youngest on the couch decides what these two tabs show. Until the shelves for that age are in, the old ones stay.
   const aisle=$derived(tab==='TV Shows'?'tv':'movie'), aged=$derived(couch&&(tab==='Movies'||tab==='TV Shows')?age:0);
@@ -217,7 +261,7 @@
     return [...seen.slice(0,heard?4:5),...(heard?[{...heard,why:listening[0]?'Keep listening':'Trending audiobook'}]:[])];
   }
   const deck=$derived.by(()=>{
-    if(focused||store||choosing||tab==='Settings')return [];
+    if(focused||store||exploring||choosing||tab==='Settings')return [];
     const picks=pinned[slot]??(tab==='Home'?varied():five(pool));
     // It stays when a newer list no longer has it.
     return picks.map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
@@ -246,8 +290,10 @@
       rows=[{name:'From page to screen',items:inventory.filter(i=>i.kind!==focused?.kind && words(i.title)===words(focused?.title||''))},
         ...(info?.related.length?[{name:'More like '+focused.title,items:info.related.map(enrich),look:'wide' as const}]
           :detailing?[]:[{name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,look:focused.kind==='book'?undefined:'wide' as const}])];
-    } else if(store)rows=[
-      {name:'Staff Picks',items:tapes.filter((_,n)=>n%3===0).slice(0,12)},
+    } else if(exploring)rows=exploreRows;
+    else if(store)rows=[
+      {name:'Staff Picks',items:unique(moods.flatMap(m=>m.items.filter(i=>i.kind==='movie'&&i.staff).slice(0,1)))},
+      ...moods.filter((_,n)=>[0,1,2,4,8].includes(n)).map(m=>({...m,items:m.items.filter(i=>i.kind==='movie')})),
       {name:'Comedy aisle',items:comedies},{name:'From the vault',items:vintage},{name:'The back wall',items:tapes}];
     else if(reading)rows=[{name:'Continue listening',items:listening,look:'square'},...bookRows.map((r,n)=>n||r.items.length<10?r:{...r,items:r.items.slice(0,10),look:'ten' as const}),
       {name:'Perfect for a long drive',items:audio.filter(i=>(i.minutes||0)>300),look:'square'},
@@ -712,8 +758,8 @@
   }));
   /** Request's own notes have a poster at most. The shelves often know the wide picture. */
   function enrichArt(i:Item):Item{
-    const known=i.tmdb?inventory.find(x=>x.kind===i.kind&&x.tmdb===i.tmdb&&x.backdrop):undefined;
-    return {...i,backdrop:known?.backdrop,poster:i.poster??known?.poster,overview:known?.overview};
+    const known=i.tmdb?inventory.find(x=>x.kind===i.kind&&x.tmdb===i.tmdb&&(x.backdrop||x.progress||x.watched)):undefined;
+    return {...i,watched:known?.watched,progress:known?.progress,backdrop:known?.backdrop,poster:i.poster??known?.poster,overview:known?.overview};
   }
   // Something that was on its way has arrived.
   const arrived=$derived(reels.ready.length);
@@ -1100,7 +1146,7 @@
   {:else if focused&&spotlight}
     {@const i=spotlight}
     {@const busy=requests[requestKey(i)]?.busy}
-    <div class="fnhero" class:paper={i.kind==='book'} class:full={!!subject} class:titled={!!subject}>
+    <div class="fnhero" class:movie={i.kind==='movie'} class:paper={i.kind==='book'} class:full={!!subject} class:titled={!!subject}>
       <div class="fnstage">
         {#if i.backdrop||i.poster}
           {#key who(i)}
@@ -1130,6 +1176,8 @@
       </div>
       {#if subject}{@render goBack()}{/if}
     </div>
+  {:else if exploring}
+    <Explore {lists} {listStatus} {fetchStatus} retry={()=>attempt++} {categories} rows={moods} bind:formats bind:topic visible={exploreRows.length}/>
   {:else if store}
     <div class="fnhero shop">
       <div class="fnstage"><img class="fnscene" src="/friday-night.webp" alt=""/></div>

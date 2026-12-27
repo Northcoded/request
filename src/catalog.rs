@@ -56,6 +56,30 @@ pub struct Book {
     ratings_average: Option<f64>,
     ratings_count: Option<u64>,
 }
+// Open Library sometimes serves an editorial note in place of the work title.
+// Apply the same correction to cached shelves, search results and author pages.
+fn clean_books(mut books: Vec<Book>) -> Vec<Book> {
+    books.retain_mut(|book| {
+        let name = book.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if name
+            .to_lowercase()
+            .starts_with("no, original english-language")
+        {
+            if !book
+                .author_name
+                .iter()
+                .any(|a| a.trim().eq_ignore_ascii_case("Morgan Housel"))
+            {
+                return false;
+            }
+            book.title = "The Psychology of Money".into();
+        } else {
+            book.title = name;
+        }
+        !book.title.is_empty()
+    });
+    books
+}
 pub async fn search(
     Extension(client): Extension<Client>,
     Query(query): Query<Search>,
@@ -102,7 +126,9 @@ pub async fn search(
         StatusCode::BAD_GATEWAY,
         "Open Library is temporarily unavailable",
     ))?;
-    Ok(Json(result.docs.into_iter().take(24).collect()))
+    Ok(Json(
+        clean_books(result.docs).into_iter().take(24).collect(),
+    ))
 }
 
 #[derive(Serialize)]
@@ -351,6 +377,18 @@ pub async fn detail(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn editorial_note_is_not_a_title() {
+        let make = |title: &str| {
+            serde_json::from_value(serde_json::json!({"key":"/works/test","title":title,"author_name":["Morgan Housel"]})).unwrap()
+        };
+        let books = super::clean_books(vec![
+            make("No, original English-language edition"),
+            make("Same as Ever"),
+        ]);
+        assert_eq!(books[0].title, "The Psychology of Money");
+        assert_eq!(books[1].title, "Same as Ever");
+    }
     use super::*;
     #[test]
     fn reads_recording_metadata() {
@@ -451,10 +489,11 @@ pub async fn browse(
                     .remove(&key);
             });
         }
-        return Ok(Json(books));
+        return Ok(Json(clean_books(books)));
     }
     read_shelf(&client, &db, &key, &input.shelf, genre, name)
         .await
+        .map(clean_books)
         .map(Json)
 }
 async fn read_shelf(
@@ -682,7 +721,7 @@ pub async fn author(
     };
     let (biography, source) = profile.unzip();
     Ok(Json(AuthorPage {
-        works,
+        works: clean_books(works),
         biography,
         source,
         more,
