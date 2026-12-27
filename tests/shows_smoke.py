@@ -608,21 +608,31 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
 
         # An explicit subscription covers all earlier seasons once. An all-seasons order
         # also works without leaving a subscription behind.
-        order=api("shows/subscribe",dict(tmdb=77))
-        assert order["queued"]>=2,order
-        assert api("shows/subscribe",dict(tmdb=77))["queued"]==0
-        assert api("shows/all",dict(tmdb=77))["queued"]==0
-        api("watching/subscription/%d/done"%order["id"],post=True)
+        # Earlier tests left whole seasons 1 and 2 in the library. Season 3 has
+        # a double episode in Jellyfin, so only the third one should be acquired.
+        weekly["partial"] = True
+        RELEASES["Our.Show.S03E03.1080p.WEB"] = ("S03E03", GB, 50)
+        CACHE[h("S03E03")] = pack(SHOW, 3, [3])
+        owned = {w["season"] for w in api("watching") if w.get("tmdb") == "77"
+                 and w["kind"] == "season" and not w.get("episode")}
+        order = api("shows/subscribe", dict(tmdb=77))
+        active = api("watching")
+        start_at = next(w["first_season"] for w in active if w["kind"] == "subscription")
+        assert start_at == 5, active
+        expected = set(range(1, start_at)) - owned
+        assert 3 in expected and order["queued"] == len(expected), (active, owned)
+        assert {w["season"] for w in active if w.get("batch")} == expected, active
+        assert api("shows/subscribe", dict(tmdb=77))["queued"] == 0
+        assert api("shows/all", dict(tmdb=77))["queued"] == 0
+        api("watching/subscription/%d/done" % order["id"], post=True)
         for w in api("watching"):
             if w.get("batch"):
-                api("watching/finale/%d/done"%w["id"],post=True)
-        assert api("shows/all",dict(tmdb=77))["queued"]>=2
-        assert not any(w["kind"]=="subscription" for w in api("watching"))
-        assert not any(w.get("season")==0 for w in api("watching"))
-        # Jellyfin already has a double episode. Only the third one should be acquired.
-        weekly["partial"]=True
-        RELEASES["Our.Show.S03E03.1080p.WEB"]=("S03E03",GB,50)
-        CACHE[h("S03E03")]=pack(SHOW,3,[3])
+                api("watching/finale/%d/done" % w["id"], post=True)
+        all_seasons = api("shows/all", dict(tmdb=77))
+        queued = api("watching")
+        assert not any(w["kind"] == "subscription" for w in queued)
+        assert {w["season"] for w in queued if w["kind"] == "finale"} == set(range(1, 6)) - owned, queued
+        assert all_seasons["queued"] == 5 - len(owned)
         with sqlite3.connect(data / "request.db") as db:
             db.execute("UPDATE finales SET next_at=CASE WHEN season=3 THEN 0 ELSE unixepoch()+3600 END")
         mark=len(searches)

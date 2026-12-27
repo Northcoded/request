@@ -25,7 +25,7 @@ pub(crate) async fn add(
         return Err(StatusCode::BAD_REQUEST.into());
     }
     let quality = quality::read(input.quality.as_deref())?.map(Quality::label);
-    let info = crate::titles::facts("tv", input.tmdb as u64).await?;
+    let info = crate::titles::order_seasons(input.tmdb as u64).await?;
     let card = &info["card"];
     let name = card["title"].as_str().ok_or(UPSTREAM)?;
     let first = info["subscribe_from"].as_i64().ok_or_else(|| {
@@ -114,13 +114,13 @@ async fn queue(
         };
         let key = format!("tv:{tmdb}:{n}");
         total+=sqlx::query("INSERT OR IGNORE INTO finales(tmdb,season,name,poster,backdrop,device,quality,next_at,batch)
-            SELECT ?1,?2,?3,?4,?5,?6,?7,unixepoch()+?8,?9
+            SELECT ?1,?2,?3,?4,?5,?6,?7,unixepoch()+?8,1
             WHERE NOT EXISTS(SELECT 1 FROM titles WHERE tmdb=?1 AND season=?2 AND kind='season' AND episode IS NULL)
-            AND NOT EXISTS(SELECT 1 FROM follows WHERE subject=?10 OR subject LIKE ?10||':%')
-            AND NOT EXISTS(SELECT 1 FROM asks WHERE state='working' AND (subject=?10 OR subject LIKE ?10||':%'))
+            AND NOT EXISTS(SELECT 1 FROM follows WHERE subject=?9 OR subject LIKE ?9||':%')
+            AND NOT EXISTS(SELECT 1 FROM asks WHERE state='working' AND (subject=?9 OR subject LIKE ?9||':%'))
             AND NOT EXISTS(SELECT 1 FROM show_subscriptions WHERE tmdb=?1 AND first_season<=?2)")
             .bind(tmdb).bind(n).bind(name).bind(card["poster"].as_str()).bind(card["backdrop"].as_str()).bind(device).bind(quality)
-            .bind(total as i64*60).bind(row["finished"]==true).bind(key).execute(&mut *tx).await.map_err(|_|DB)?.rows_affected();
+            .bind(total as i64*60).bind(key).execute(&mut *tx).await.map_err(|_|DB)?.rows_affected();
     }
     if sqlx::query_scalar::<_, i64>("SELECT count(*) FROM finales")
         .fetch_one(&mut *tx)
@@ -148,7 +148,7 @@ pub(crate) async fn all(
         return Err(StatusCode::BAD_REQUEST.into());
     }
     let quality = quality::read(input.quality.as_deref())?.map(Quality::label);
-    let mut info = crate::titles::facts("tv", input.tmdb as u64).await?;
+    let mut info = crate::titles::order_seasons(input.tmdb as u64).await?;
     if let Some(n) = input.season {
         let list = info["season_list"].as_array_mut().ok_or(UPSTREAM)?;
         list.retain(|row| row["season"] == n);

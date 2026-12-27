@@ -687,6 +687,12 @@ pub(crate) async fn facts(kind: &str, id: u64) -> Result<Value, StatusCode> {
     Ok(about(kind, id, false).await?.value)
 }
 
+/// An explicit full-series order can come just after a season premiere, while
+/// the title page still has yesterday's season list. Keep the offline fallback.
+pub(crate) async fn order_seasons(id: u64) -> Result<Value, StatusCode> {
+    known::doubt(&format!("tv/{id}")).await;
+    Ok(about("tv", id, true).await?.value)
+}
 /// Every film of a series, in the order they came out.
 pub async fn collection(Path(id): Path<u64>, Newest(newest): Newest) -> Result<Answer, StatusCode> {
     let key = format!("collection/{id}");

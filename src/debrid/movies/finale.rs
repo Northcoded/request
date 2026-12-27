@@ -80,7 +80,7 @@ pub(super) async fn list(db: &SqlitePool) -> Result<Vec<Value>, StatusCode> {
         Option<String>,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id,tmdb,season,name,poster,backdrop,ended_at IS NOT NULL,batch,last_on FROM finales ORDER BY name,season",
+        "SELECT id,tmdb,season,name,poster,backdrop,ended_at IS NOT NULL,batch AND (last_on IS NULL OR ended_at IS NOT NULL),last_on FROM finales ORDER BY name,season",
     )
     .fetch_all(db)
     .await
