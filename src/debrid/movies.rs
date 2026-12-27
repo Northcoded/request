@@ -3,6 +3,7 @@ pub(crate) mod asks;
 pub(crate) mod done;
 pub(crate) mod finale;
 pub(crate) mod follow;
+pub(crate) mod guide;
 pub(crate) mod keep;
 pub(crate) mod lost;
 pub(crate) mod premiere;

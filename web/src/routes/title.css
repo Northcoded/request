@@ -214,3 +214,10 @@
 .fn .fnsmall .fnoutline svg{display:block!important;width:21px;height:21px}
 .fn .fnsmall .fnoutline:hover:not(:disabled){background:#ffffff17}
 @media(max-width:619px){.fnsmall{flex:1 0 100%;margin:2px -6px -6px}.fn .fnactions .fnsmall .fnoutline{flex:1 1 0;min-width:0;min-height:56px;padding:0}}
+.fnprevious{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;cursor:pointer}.fnprevious input{width:20px;height:20px;accent-color:var(--hot);flex:none}
+.fn .fnactions .fnprevious{flex-basis:100%;line-height:1.35}
+@media(max-width:619px){
+  .fn .fnactions:has(.fnprevious)>.fnoutline,.fn .fnactions>.fnoutline:has(+.fnoutline){
+    padding:6px 10px;white-space:normal;line-height:1.2;text-align:center
+  }
+}

@@ -285,6 +285,27 @@ pub(crate) async fn elsewhere(
     wanted: usize,
     episode: Option<u32>,
 ) -> Result<Option<String>, StatusCode> {
+    let data = numbered(series, season).await?;
+    let real: Vec<_> = data.iter().collect();
+    if let Some(n) = episode {
+        return Ok(real.iter().find_map(|i| {
+            let first = i["IndexNumber"].as_u64()?;
+            let last = i["IndexNumberEnd"].as_u64().unwrap_or(first);
+            if i["ParentIndexNumber"]
+                .as_u64()
+                .is_some_and(|s| s != u64::from(season))
+                || !(first..=last).contains(&u64::from(n))
+            {
+                return None;
+            }
+            i["Id"].as_str().map(str::to_owned)
+        }));
+    }
+    Ok((real.len() >= wanted.max(1))
+        .then(|| real[0]["SeasonId"].as_str().unwrap_or(series).to_owned()))
+}
+
+pub(crate) async fn numbered(series: &str, season: u32) -> Result<Vec<Value>, StatusCode> {
     if series.len() != 32 || !series.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(BAD_UPSTREAM);
     }
@@ -305,34 +326,30 @@ pub(crate) async fn elsewhere(
         .await
         .map_err(|_| BAD_UPSTREAM)?;
     if response.status() == StatusCode::NOT_FOUND {
-        return Ok(None);
+        return Ok(vec![]);
     }
     if !response.status().is_success() {
         return Err(BAD_UPSTREAM);
     }
     let data: Value = response.json().await.map_err(|_| BAD_UPSTREAM)?;
-    let real: Vec<_> = data["Items"]
-        .as_array()
-        .ok_or(BAD_UPSTREAM)?
-        .iter()
-        .filter(|i| i["LocationType"] != "Virtual")
-        .collect();
-    if let Some(n) = episode {
-        return Ok(real.iter().find_map(|i| {
-            let first = i["IndexNumber"].as_u64()?;
-            let last = i["IndexNumberEnd"].as_u64().unwrap_or(first);
-            if i["ParentIndexNumber"]
-                .as_u64()
-                .is_some_and(|s| s != u64::from(season))
-                || !(first..=last).contains(&u64::from(n))
-            {
-                return None;
-            }
-            i["Id"].as_str().map(str::to_owned)
-        }));
+    let rows = data["Items"].as_array().ok_or(BAD_UPSTREAM)?;
+    if data["TotalRecordCount"]
+        .as_u64()
+        .is_some_and(|n| n > rows.len() as u64)
+    {
+        return Err(BAD_UPSTREAM);
     }
-    Ok((real.len() >= wanted.max(1))
-        .then(|| real[0]["SeasonId"].as_str().unwrap_or(series).to_owned()))
+    Ok(rows
+        .iter()
+        .filter(|i| {
+            i["LocationType"] != "Virtual"
+                && i["IsMissing"] != true
+                && i["ParentIndexNumber"]
+                    .as_u64()
+                    .is_none_or(|n| n == u64::from(season))
+        })
+        .cloned()
+        .collect())
 }
 
 /// Removes only files Request wrote for this season, then the folders if nothing else is left.

@@ -138,7 +138,7 @@ class Fake(BaseHTTPRequestHandler):
         if path == "/Users":
             return self.reply([dict(Id="u1", Name="One"), dict(Id="u2", Name="Two")])
         if path == "/Items" and "ids" in q:
-            return self.reply(dict(Items=[dict(Id=i, Type="Season", UserData=views.get((q["userId"], i), dict(Played=False)))
+            return self.reply(dict(Items=[dict(Id=i, Type="Episode" if i=="2"*32 else "Season", UserData=views.get((q["userId"], i), dict(Played=False)))
                                           for i in q["ids"].split(",")]))
         if path == "/Items":
             assert q["IncludeItemTypes"] == "Episode", q
@@ -151,8 +151,10 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply({}, 404)
         if path.startswith("/Shows/"):
             rows = [dict(Id="1" * 32, LocationType="Virtual", IndexNumber=2)]
+            if weekly.get("partial") and q.get("season")=="3":
+                rows.append(dict(Id="2"*32, ParentIndexNumber=3, IndexNumber=1, IndexNumberEnd=2))
             if weekly["enabled"] and q.get("season") == "4":
-                rows.append(dict(Id="2" * 32, ParentIndexNumber=4, IndexNumber=1))
+                rows.append(dict(Id="2" * 32, ParentIndexNumber=4, IndexNumber=1, RunTimeTicks=1000, Name="First night"))
             return self.reply(dict(Items=rows))
         if path.startswith("/Videos/"):
             return self.reply(b"video", 206, "video/mp4")
@@ -505,6 +507,14 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         page.route("**/api/v1/cinema/discover/**", lambda r: r.fulfill(json=[]))
         page.goto(base + "/tv/77/our-show?season=4", wait_until="domcontentloaded")
         ui = page.locator(".fn:not(.desktop, dialog .fn)")
+        views["u1","2"*32] = dict(Played=True)
+        views["u2","2"*32] = dict(Played=False, PlaybackPositionTicks=250)
+        page.reload(wait_until="domcontentloaded")
+        ui.get_by_role("link",name="Resume · 25%").wait_for()
+        ui.get_by_role("button",name="Get all seasons").wait_for()
+        older = ui.get_by_role("checkbox",name="Include earlier seasons")
+        assert older.is_checked()
+        older.uncheck()
         ui.get_by_role("button", name="Subscribe", exact=True).click()
         ui.get_by_role("button", name="Unsubscribe", exact=True).wait_for()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -512,6 +522,12 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         sub, = [w for w in api("watching") if w["kind"] == "subscription"]
         assert sub["id"] == sid and sub["season"] == sub["first_season"] == 4
         api("shows/finale", dict(tmdb=77, season=4), 409)
+        assert not any(w.get("batch") for w in api("watching"))
+        page.goto(base, wait_until="domcontentloaded")
+        resume=ui.get_by_role("region",name="Up next").get_by_role("link",name="Resume")
+        resume.wait_for()
+        assert resume.get_attribute("href").endswith("2"*32)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         browser.close()
 
         def arrived(n, episode):
@@ -551,6 +567,11 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         else:
             raise AssertionError((searches[start:], api("asks")))
         assert not [a for a in api("asks") if a.get("episode") == 3]
+        check=api("shows/guide/77/4")["episodes"]
+        assert check["3"]["state"]=="searching" and check["3"]["retry"]>0
+        assert check["1"]["progress"]==.25
+        views["u2","2"*32]=dict(Played=False)
+        assert api("shows/guide/77/4")["episodes"]["1"]["state"]=="watched"
         RELEASES["Our.Show.S04E03.1080p.WEB"] = late
         with sqlite3.connect(data / "request.db") as db:
             db.execute("UPDATE subscription_episodes SET next_at=0 WHERE episode=3")
@@ -573,6 +594,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("https://**", lambda r: r.abort())
         page.route("**/api/v1/cinema/discover/**", lambda r: r.fulfill(json=[]))
+        page.goto(base + "/tv-shows", wait_until="domcontentloaded")
+        page.get_by_role("region",name="Release calendar").get_by_text("S5 · E2").first.wait_for()
         page.goto(base + "/?view=downloads", wait_until="domcontentloaded")
         page.get_by_role("button", name="Unsubscribe from Our Show").click()
         page.get_by_text("Unsubscribed.", exact=False).wait_for()
@@ -583,6 +606,29 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         browser.close()
         assert not errors, errors
 
+        # An explicit subscription covers all earlier seasons once. An all-seasons order
+        # also works without leaving a subscription behind.
+        order=api("shows/subscribe",dict(tmdb=77))
+        assert order["queued"]>=2,order
+        assert api("shows/subscribe",dict(tmdb=77))["queued"]==0
+        assert api("shows/all",dict(tmdb=77))["queued"]==0
+        api("watching/subscription/%d/done"%order["id"],post=True)
+        for w in api("watching"):
+            if w.get("batch"):
+                api("watching/finale/%d/done"%w["id"],post=True)
+        assert api("shows/all",dict(tmdb=77))["queued"]>=2
+        assert not any(w["kind"]=="subscription" for w in api("watching"))
+        assert not any(w.get("season")==0 for w in api("watching"))
+        # Jellyfin already has a double episode. Only the third one should be acquired.
+        weekly["partial"]=True
+        RELEASES["Our.Show.S03E03.1080p.WEB"]=("S03E03",GB,50)
+        CACHE[h("S03E03")]=pack(SHOW,3,[3])
+        with sqlite3.connect(data / "request.db") as db:
+            db.execute("UPDATE finales SET next_at=CASE WHEN season=3 THEN 0 ELSE unixepoch()+3600 END")
+        mark=len(searches)
+        restart_for_schedule()
+        arrived(3,3)
+        assert searches[mark:]==["our show S03E03"],searches[mark:]
         log.flush()
         everything = "\n".join(answers) + (data / "log").read_text()
         for secret in ("torbox-key", "tmdb-token", "prowl\""):

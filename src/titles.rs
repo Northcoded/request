@@ -507,6 +507,7 @@ fn aired(part: &Value, today: &str) -> std::collections::BTreeSet<u32> {
 }
 
 pub(crate) struct Schedule {
+    pub calendar: Value,
     pub aired: std::collections::BTreeSet<u32>,
     pub next_on: Option<String>,
     pub following: Option<u32>,
@@ -537,7 +538,23 @@ pub(crate) async fn schedule(id: i64, number: u32) -> Result<Schedule, &'static 
         && !show["next_episode_to_air"].is_object()
         && !aired.is_empty()
         && aired.len() == list(&part["episodes"]).count();
+    // Tonight may still be yesterday in UTC for viewers west of Greenwich.
+    let earliest = date(days(&today).unwrap_or_default() - 1);
+    let mut dates = std::collections::BTreeMap::new();
+    for e in list(&part["episodes"]).chain([&show["next_episode_to_air"]]) {
+        if let Some(day) = air_date(e).filter(|day| *day >= earliest.as_str())
+            && let Some(n) = e["episode_number"]
+                .as_u64()
+                .filter(|n| (1..=999).contains(n))
+        {
+            let s = e["season_number"].as_u64().unwrap_or(number.into());
+            if s > 0 {
+                dates.insert((s, n), json!({"day":day,"season":s,"episode":n}));
+            }
+        }
+    }
     Ok(Schedule {
+        calendar: json!(dates.into_values().take(100).collect::<Vec<_>>()),
         aired,
         next_on,
         following,
@@ -752,7 +769,7 @@ pub async fn episodes(
                         .map(|n|(n*10.).round()/10.)}),
                 )
             })
-            .take(80)
+            .take(999)
             .collect();
         // Pictures and scores follow in the weeks after an episode.
         let now = days(&today()).unwrap_or(0);

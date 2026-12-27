@@ -143,7 +143,7 @@ with household(REQUEST_WATCHED_SECONDS=2, REQUEST_LOST_SECONDS=2, REQUEST_TORBOX
     assert submits[-1] == restless[0]
     old = file_of(6)[0].read_text()
     expire(restless[0], uncache=True)
-    until(lambda: submits[-1] == restless[1] and shelf(6)["state"] == "available")
+    until(lambda: submits[-1] == restless[1] and (shelf(6) or {}).get("state") == "available")
     assert len(file_of(6)) == 1 and file_of(6)[0].read_text() != old and play(file_of(6)[0]) == 206
     assert api("asks") == []
     time.sleep(1)
@@ -154,7 +154,7 @@ with household(REQUEST_WATCHED_SECONDS=2, REQUEST_LOST_SECONDS=2, REQUEST_TORBOX
     assert gone == "Request already brought it back once." and submits[-1] == restless[1]
     # Pressing play is an answer too.
     assert play(file_of(6)[0]) == 503
-    until(lambda: submits[-1] == restless[2] and shelf(6)["state"] == "available" and not shelf(6)["lost"])
+    until(lambda: submits[-1] == restless[2] and (shelf(6) or {}).get("state") == "available" and not shelf(6)["lost"])
     assert play(file_of(6)[0]) == 206
     # Nobody knows who sits in front of the TV, so everyone hears.
     until(lambda: mine.inbox and other.inbox, 5)

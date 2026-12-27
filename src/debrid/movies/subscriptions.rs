@@ -9,6 +9,8 @@ use axum::http::HeaderMap;
 pub(crate) struct Subscribe {
     tmdb: i64,
     quality: Option<String>,
+    include_previous: Option<bool>,
+    season: Option<i64>,
 }
 
 pub(crate) async fn add(
@@ -19,7 +21,7 @@ pub(crate) async fn add(
     if !shows::enabled() {
         return Err(StatusCode::FORBIDDEN.into());
     }
-    if input.tmdb <= 0 {
+    if input.tmdb <= 0 || input.season.is_some() {
         return Err(StatusCode::BAD_REQUEST.into());
     }
     let quality = quality::read(input.quality.as_deref())?.map(Quality::label);
@@ -46,6 +48,13 @@ pub(crate) async fn add(
             "Stop waiting for the finale first to get episodes as they air.",
         ));
     }
+    let mut tx = db.begin().await.map_err(|_| DB)?;
+    let new: bool =
+        sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM show_subscriptions WHERE tmdb=?)")
+            .bind(input.tmdb)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| DB)?;
     let id: Option<i64> = sqlx::query_scalar(
         "INSERT INTO show_subscriptions(tmdb,first_season,season,name,poster,backdrop,device,quality)
          SELECT ?1,?2,?2,?3,?4,?5,?6,?7 WHERE (SELECT count(*) FROM show_subscriptions)<100
@@ -54,15 +63,113 @@ pub(crate) async fn add(
          quality=coalesce(excluded.quality,quality) RETURNING id")
         .bind(input.tmdb).bind(first).bind(name).bind(card["poster"].as_str())
         .bind(card["backdrop"].as_str()).bind(push::device(&headers)).bind(quality)
-        .fetch_optional(&db).await.map_err(|_|DB)?;
+        .fetch_optional(&mut *tx).await.map_err(|_|DB)?;
     let id = id.ok_or_else(|| {
         refuse(
             StatusCode::CONFLICT,
             "You're following 100 shows. Unsubscribe from one first.",
         )
     })?;
+    let count = if new && input.include_previous.unwrap_or(true) {
+        queue(
+            &mut tx,
+            input.tmdb,
+            &info,
+            first,
+            quality,
+            push::device(&headers).as_deref(),
+        )
+        .await?
+    } else {
+        0
+    };
+    tx.commit().await.map_err(|_| DB)?;
+    let message = if count > 0 {
+        format!("Subscribed. Also checking {count} earlier seasons for missing copies.")
+    } else {
+        "Subscribed. Request will get missing episodes as they air and follow future seasons."
+            .into()
+    };
+    Ok(Json(json!({"id":id,"message":message,"queued":count})))
+}
+
+/// One-shot season requests use the existing durable finale queue. Stagger large series.
+async fn queue(
+    tx: &mut sqlx::SqliteConnection,
+    tmdb: i64,
+    info: &Value,
+    before: i64,
+    quality: Option<&str>,
+    device: Option<&str>,
+) -> Result<u64, Refusal> {
+    let card = &info["card"];
+    let name = card["title"].as_str().ok_or(UPSTREAM)?;
+    let mut total = 0u64;
+    for row in crate::titles::list(&info["season_list"]) {
+        let Some(n) = row["season"]
+            .as_i64()
+            .filter(|n| (1..=100).contains(n) && *n < before)
+        else {
+            continue;
+        };
+        let key = format!("tv:{tmdb}:{n}");
+        total+=sqlx::query("INSERT OR IGNORE INTO finales(tmdb,season,name,poster,backdrop,device,quality,next_at,batch)
+            SELECT ?1,?2,?3,?4,?5,?6,?7,unixepoch()+?8,?9
+            WHERE NOT EXISTS(SELECT 1 FROM titles WHERE tmdb=?1 AND season=?2 AND kind='season' AND episode IS NULL)
+            AND NOT EXISTS(SELECT 1 FROM follows WHERE subject=?10 OR subject LIKE ?10||':%')
+            AND NOT EXISTS(SELECT 1 FROM asks WHERE state='working' AND (subject=?10 OR subject LIKE ?10||':%'))
+            AND NOT EXISTS(SELECT 1 FROM show_subscriptions WHERE tmdb=?1 AND first_season<=?2)")
+            .bind(tmdb).bind(n).bind(name).bind(card["poster"].as_str()).bind(card["backdrop"].as_str()).bind(device).bind(quality)
+            .bind(total as i64*60).bind(row["finished"]==true).bind(key).execute(&mut *tx).await.map_err(|_|DB)?.rows_affected();
+    }
+    if sqlx::query_scalar::<_, i64>("SELECT count(*) FROM finales")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| DB)?
+        > 100
+    {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "Too many seasons waiting. Choose individual seasons or skip earlier seasons.",
+        ));
+    }
+    Ok(total)
+}
+
+pub(crate) async fn all(
+    State(db): State<SqlitePool>,
+    headers: HeaderMap,
+    Json(input): Json<Subscribe>,
+) -> Result<Json<Value>, Refusal> {
+    if !shows::enabled() {
+        return Err(StatusCode::FORBIDDEN.into());
+    }
+    if input.tmdb <= 0 || input.season.is_some_and(|s| !(1..=100).contains(&s)) {
+        return Err(StatusCode::BAD_REQUEST.into());
+    }
+    let quality = quality::read(input.quality.as_deref())?.map(Quality::label);
+    let mut info = crate::titles::facts("tv", input.tmdb as u64).await?;
+    if let Some(n) = input.season {
+        let list = info["season_list"].as_array_mut().ok_or(UPSTREAM)?;
+        list.retain(|row| row["season"] == n);
+        if list.is_empty() {
+            return Err(StatusCode::BAD_REQUEST.into());
+        }
+    }
+    let _lock = turn().await?;
+    let mut tx = db.begin().await.map_err(|_| DB)?;
+    let count = queue(
+        &mut tx,
+        input.tmdb,
+        &info,
+        101,
+        quality,
+        push::device(&headers).as_deref(),
+    )
+    .await?;
+    tx.commit().await.map_err(|_| DB)?;
     Ok(Json(
-        json!({"id":id,"message":"Subscribed. Request will get missing episodes as they air and follow future seasons."}),
+        json!({"queued":count,"message":if count==1 {"Checking one season. Follow it in Downloads.".into()} else if count>0 {format!("Checking {count} seasons. Follow each one in Downloads.")} else {"No additional seasons to queue.".into()}}),
     ))
 }
 
@@ -94,6 +201,7 @@ struct Subscription {
     next_on: Option<String>,
     ended: bool,
     pending: i64,
+    calendar: String,
 }
 pub(super) async fn list(db: &SqlitePool) -> Result<Vec<Value>, StatusCode> {
     let rows = sqlx::query_as::<_,Subscription>(
@@ -102,7 +210,7 @@ pub(super) async fn list(db: &SqlitePool) -> Result<Vec<Value>, StatusCode> {
     Ok(rows.into_iter().map(|s|json!({
         "kind":"subscription","id":s.id,"tmdb":s.tmdb.to_string(),"season":s.season,
         "first_season":s.first_season,"title":s.name,"poster":s.poster,"backdrop":s.backdrop,
-        "quality":s.quality,"last":s.next_on,"pending":s.pending,"link":null,
+        "quality":s.quality,"calendar":serde_json::from_str::<Value>(&s.calendar).ok(),"last":s.next_on,"pending":s.pending,"link":null,
         "state":if s.ended {"ended"} else {"subscribed"}
     })).collect())
 }
@@ -121,11 +229,12 @@ async fn discover(db: &SqlitePool) -> Result<(), sqlx::Error> {
     };
     let mut tx = db.begin().await?;
     let updated = sqlx::query(
-        "UPDATE show_subscriptions SET season=?,next_on=?,ended=?,next_at=unixepoch()+?
+        "UPDATE show_subscriptions SET season=?,next_on=?,calendar=?,ended=?,next_at=unixepoch()+?
          WHERE id=? AND season=?",
     )
     .bind(schedule.following.unwrap_or(season))
     .bind(schedule.next_on)
+    .bind(schedule.calendar.to_string())
     .bind(schedule.ended)
     .bind(if schedule.following.is_some() {
         0
@@ -154,7 +263,8 @@ async fn discover(db: &SqlitePool) -> Result<(), sqlx::Error> {
 
 #[derive(sqlx::FromRow)]
 struct Due {
-    subscription: i64,
+    subscription: Option<i64>,
+    request: Option<i64>,
     tmdb: i64,
     season: u32,
     episode: u32,
@@ -167,9 +277,11 @@ struct Due {
 /// was handed over to ordinary download tracking, or needs an explicit retry in Downloads.
 async fn acquire(db: &SqlitePool) -> Result<bool, sqlx::Error> {
     let Some(due) = sqlx::query_as::<_, Due>(
-        "SELECT e.*,s.tmdb,s.name,s.device,s.quality FROM subscription_episodes e
+        "SELECT * FROM (SELECT e.subscription,NULL AS request,e.season,e.episode,e.attempts,s.tmdb,s.name,s.device,s.quality,e.next_at FROM subscription_episodes e
          JOIN show_subscriptions s ON s.id=e.subscription WHERE e.next_at<=unixepoch()
-         ORDER BY e.next_at,e.season,e.episode LIMIT 1",
+         UNION ALL SELECT NULL,g.request,f.season,g.episode,g.attempts,f.tmdb,f.name,f.device,f.quality,g.next_at
+         FROM season_gaps g JOIN finales f ON f.id=g.request WHERE g.next_at<=unixepoch())
+         ORDER BY next_at,season,episode LIMIT 1",
     )
     .fetch_optional(db)
     .await?
@@ -181,7 +293,8 @@ async fn acquire(db: &SqlitePool) -> Result<bool, sqlx::Error> {
         season: due.season,
         episode: Some(due.episode),
         quality: due.quality,
-        subscription: Some(due.subscription),
+        subscription: due.subscription,
+        gap: due.request,
         ..Default::default()
     };
     let key = show.key();
@@ -221,6 +334,22 @@ async fn acquire(db: &SqlitePool) -> Result<bool, sqlx::Error> {
                 asks::settle(db, &key, &answer).await;
             }
         }
+    }
+    if let Some(id) = due.request {
+        let mut tx = db.begin().await?;
+        if let Some(seconds) = delay {
+            sqlx::query("UPDATE season_gaps SET next_at=unixepoch()+?,attempts=attempts+? WHERE request=? AND episode=?")
+            .bind(seconds).bind(count_attempt).bind(id).bind(due.episode).execute(&mut *tx).await?;
+        } else {
+            sqlx::query("DELETE FROM season_gaps WHERE request=? AND episode=?")
+                .bind(id)
+                .bind(due.episode)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM finales WHERE id=? AND NOT EXISTS(SELECT 1 FROM season_gaps WHERE request=?)").bind(id).bind(id).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        return Ok(searched);
     }
     sqlx::query(
         "UPDATE subscription_episodes SET next_at=unixepoch()+?,attempts=attempts+?
