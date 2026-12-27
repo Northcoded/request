@@ -1,5 +1,6 @@
 <script lang="ts">
   // A title as a wide card: its picture, its own lettering and one line. While it is on its way, its disc spins in front.
+  import Playback from './Playback.svelte';
   import Disc from './Disc.svelte';
   import TitleName from './TitleName.svelte';
   import { arrive } from './motion';
@@ -23,7 +24,7 @@
     {#if i.going}<span class="tray"><Disc kind={i.kind} tmdb={i.tmdb} poster={i.poster} share={i.share}/></span>{/if}
     <span class="said"><TitleName small title={i.title} kind={i.kind} tmdb={i.tmdb} ask={ask||!src}/><span class="sub">{line}</span></span>
     {#if age&&!i.going}<b class="fnage" title="Common Sense Media: age {age} and up">{age}+</b>{/if}
-    {#if part||i.going}<span class="fnprogress" class:busy={i.going&&!part} style:width={part?part*100+'%':null}></span>{/if}
+    {#if i.going}<span class="fnprogress" class:busy={i.going&&!part} style:width={part?part*100+'%':null}></span>{:else}<Playback done={i.book?.finished||i.watched} progress={i.book?.progress??i.progress} book={paper}/>{/if}
   </span>
 </button>
 <style>

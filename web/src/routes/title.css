@@ -230,3 +230,22 @@
     padding:6px 10px;white-space:normal;line-height:1.2;text-align:center
   }
 }
+
+/* Keep playback near the movie synopsis regardless of the height of the ratings column. */
+.fn .movie.full .fnact .fnactions{margin-top:6px}
+.fn.reading .fnrank{font-size:calc(var(--post)*1.6);margin-right:calc(var(--post)*-.06)}
+.fn.reading .fnrail.ten{gap:clamp(12px,1.2vw,22px)}
+.fn.store .fntile:not(.grand) .fnart{border:2px solid #403c40;border-left:12px solid #211e24;border-radius:4px 7px 7px 4px;box-shadow:-4px 3px #0b090b,0 8px 12px #0007}
+.fn.store .fntile:not(.grand) .fnart:after{content:"VHS";position:absolute;bottom:8px;right:8px;letter-spacing:.08em;color:#16121a;background:#f5e7c9;font:900 12px/1 var(--face);padding:4px 6px;border:1px solid #231b1b;box-shadow:0 0 0 1px #fff9}
+.fn.store .staff-note{display:block;margin:10px 3px 7px;background:#ffe4a4;color:#291e24;padding:12px;font:italic 700 15px/1.28 Georgia,serif;transform:rotate(-1deg);box-shadow:2px 3px #0006}
+.fn.store .fntile:has(.staff-note)>span:not(.fnart){font-size:13px;opacity:.8}
+.fn .fntools button{min-height:44px;min-width:44px}
+.fn .fntools svg,.fn .fnheading button svg{width:24px;height:24px;stroke-width:2}
+.fn .fntools .explore-link{font-weight:750}
+.fn .fntools button:hover{background:#ffffff14}
+.fn .fnsmall .fnoutline svg{width:24px;height:24px}
+.fn .fnsmall .fnoutline{font-size:14px;min-height:52px}
+@media(max-width:1140px){.explore-link span{display:none}}
+@media(min-width:861px) and (max-width:1030px){.fn .fnbar{gap:6px;padding-inline:12px}.fn .fntabs button{padding-inline:6px}.fn .fnlogo{font-size:20px}.fn .fntools button{min-width:39px;padding-inline:5px}}
+@media(max-width:460px){.fn .fnlogo span{display:none}.fn .fnlogo{min-width:36px;padding-right:4px}.fn .fnlogo svg{width:30px}}
+@media(max-width:345px){.fn .fntools button{width:40px;min-width:40px}}

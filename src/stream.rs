@@ -174,6 +174,35 @@ pub(crate) async fn probe(id: &str) -> bool {
     matches!(response.chunk().await,Ok(Some(bytes)) if !bytes.is_empty())
 }
 
+/// The household can resume a paused title even if another viewer finished it.
+pub(crate) fn position(people: &[Value], duration: Option<u64>) -> (&'static str, Option<f64>) {
+    let mut best = 0f64;
+    let mut paused = false;
+    for p in people {
+        let ticks = p["PlaybackPositionTicks"].as_u64().unwrap_or_default();
+        let percent = p["PlayedPercentage"].as_f64().unwrap_or_default();
+        if ticks > 0 || (p["Played"] != true && percent > 0. && percent < 100.) {
+            paused = true;
+            let fraction = match duration {
+                Some(d) if d > 0 && ticks > 0 => ticks as f64 / d as f64,
+                _ => percent / 100.,
+            };
+            if fraction < 1. {
+                best = best.max(fraction)
+            }
+        }
+    }
+    if paused {
+        ("resume", (best > 0.).then_some(best))
+    } else if people.iter().any(|p| p["Played"] == true) {
+        ("watched", None)
+    } else if people.iter().any(|p| p["Played"] == false) {
+        ("ready", None)
+    } else {
+        ("unknown", None)
+    }
+}
+
 /// One item as Jellyfin knows it.
 #[derive(Default)]
 pub(crate) struct Known {
@@ -226,6 +255,20 @@ pub(crate) async fn history(
     items: &[&str],
     episodes: bool,
 ) -> Result<HashMap<String, Known>, StatusCode> {
+    read_history(
+        items,
+        if episodes {
+            &["Episode"]
+        } else {
+            &["Movie", "Season"]
+        },
+    )
+    .await
+}
+pub(crate) async fn read_history(
+    items: &[&str],
+    kinds: &[&str],
+) -> Result<HashMap<String, Known>, StatusCode> {
     if items.is_empty() {
         return Ok(HashMap::new());
     }
@@ -263,11 +306,7 @@ pub(crate) async fn history(
             for item in answer["Items"].as_array().ok_or(BAD_UPSTREAM)? {
                 // A season that Jellyfin listed only by its first episode can't be judged.
                 if let (Some(id), Some(kind)) = (item["Id"].as_str(), item["Type"].as_str())
-                    && (if episodes {
-                        kind == "Episode"
-                    } else {
-                        matches!(kind, "Movie" | "Season")
-                    })
+                    && kinds.contains(&kind)
                 {
                     let known = found.entry(id.replace('-', "")).or_default();
                     known.people.push(item["UserData"].clone());

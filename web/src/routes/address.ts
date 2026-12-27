@@ -3,7 +3,7 @@ export type Place = { tab?: string; query?: string; kind?: 'movie' | 'tv'; tmdb?
 
 const tabs: Record<string, string> = {
   Home: '/', Movies: '/movies', 'TV Shows': '/tv-shows', Audiobooks: '/audiobooks',
-  'Video Store': '/video-store', 'My list': '/my-list', Settings: '/settings',
+  Explore:'/explore', 'Video Store': '/video-store', 'My list': '/my-list', Settings: '/settings',
 };
 // The audiobook side's own pages.
 const away: Record<string, string> = {

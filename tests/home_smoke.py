@@ -191,6 +191,42 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button", name="Movies", exact=True).click()
         page.get_by_role("heading", name="Movies to explore").wait_for()
         assert page.locator(".fnrail.ten").count() == 0
+        # Explore combines formats, follows connections and fetches only a selected list.
+        page = screen(360, 800, **phone)
+        home(page, library=[card(12, progress=.4), card(13, watched=True)])
+        calls=[]
+        def curated(route):
+            calls.append(route.request.url)
+            if route.request.url.endswith("/curated"):
+                return route.fulfill(json=dict(configured=True, lists=[
+                    dict(group="Standard Genres", name="Comedy", path="test/comedy")]))
+            return route.fulfill(json=[card(12),card(13),card(14)])
+        page.route("**/api/v1/cinema/curated**", curated)
+        page.goto("/explore", wait_until="domcontentloaded")
+        mood=page.get_by_role("combobox",name="Choose a mood")
+        mood.select_option(label="Space is a terrible workplace")
+        filters=page.get_by_role("region",name="Explore filters")
+        filters.get_by_role("button",name="Audiobooks",exact=True).click()
+        expect(page.locator(".fnrail .fntile")).to_have_count(1)
+        page.get_by_text("Project Hail Mary",exact=True).first.wait_for()
+        filters.get_by_role("button",name="Movies",exact=True).click()
+        expect(page.locator(".fnrail .fntile")).to_have_count(4)
+        filters.get_by_role("button",name="All media").click()
+        filters.get_by_role("button",name="Alien →").click()
+        expect(mood).to_have_value("Absolutely do not open that door")
+        filters.locator("summary").click()
+        filters.get_by_role("searchbox").fill("7687")
+        filters.get_by_role("button",name="Film Noir 7687").click()
+        page.locator('.fnrail[data-row="Film Noir"] .fntile').first.wait_for()
+        assert all(url.endswith("/curated") for url in calls)
+        filters.locator("summary").click()
+        filters.get_by_role("combobox",name="MDBList collection").select_option(label="Comedy")
+        expect(page.locator('.fnrail[data-row="Comedy"] .fntile')).to_have_count(3)
+        page.get_by_text("✓ Watched",exact=True).first.wait_for()
+        assert page.get_by_role("progressbar",name="Playback progress").first.get_attribute("value")=="0.4"
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.get_by_role("button",name="Video Store",exact=True).click()
+        page.locator(".staff-note").first.wait_for()
         assert not errors, errors
         browser.close()
     finally:

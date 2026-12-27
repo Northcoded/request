@@ -98,6 +98,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let collection = pipeline::collection::Cache::default();
     collection.warm();
     let app = Router::new()
+        .route("/api/v1/cinema/curated", get(mdblist::directory))
+        .route(
+            "/api/v1/cinema/curated/{owner}/{slug}",
+            get(mdblist::curated),
+        )
         .route("/api/v1/cinema/library", get(cinema::library))
         .route("/api/v1/cinema/art/{id}/{kind}", get(cinema::image))
         .route("/api/v1/cinema/discover/{shelf}", get(cinema::discover))
@@ -352,6 +357,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/audiobooks",
                 "/audiobooks/{page}",
                 "/video-store",
+                "/explore",
                 "/my-list",
                 "/settings",
                 "/library",
