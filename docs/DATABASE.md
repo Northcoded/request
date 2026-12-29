@@ -65,3 +65,21 @@ At startup the video poller revisits existing follows and recovers interrupted
 working requests with an existing title or used choice. Recovery only polls.
 It leaves failed requests and the separate lost-source queue alone and
 does not replay a quality change or request another release.
+
+## Migration 0033
+
+The household database stores up to 10,000 recent discovery keys shared
+across devices. Impressions expire after 90 days and refresh at most once
+an hour. The first known linked 4K date is keyed by media kind and TMDB ID.
+The separate rebuildable catalogue retains the earliest observed home date
+for movie cards. Playback samples store the transfer, file, indexer name,
+result and check time for up to 90 days. No stream links are stored here.
+
+Settings shows linked titles, failed checks, repairs, lost sources and
+outstanding episode gaps from `GET /api/v1/cinema/playback-health`.
+Refresh reads the latest records. The catalogue worker probes up to three
+available files per pass, oldest first, skipping files checked within a
+day. A failed check alone cannot trigger deletion or a new request.
+Ranking groups files by transfer and requires at least two releases per
+source. It uses two successful checks and one failure as a prior. Results
+break ties after language, completeness and quality in automatic selection.

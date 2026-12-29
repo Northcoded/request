@@ -8,6 +8,7 @@
 <script lang="ts" generics="T extends Shown">
   // One shelf. Not all of them look alike, and one or two titles share the full width, so there is never a hole.
   import { ChevronLeft, ChevronRight } from 'lucide-svelte';
+  import {impressions} from './daily';
   import Playback from './Playback.svelte';
   import {SvelteSet} from 'svelte/reactivity';
   import {shelfWindow,cardSources} from './shelfWindow';
@@ -15,9 +16,13 @@
   import Grand from './Grand.svelte';
   import { ages } from './ages.svelte';
   import { ahead as preload, arrive } from './motion';
-  let {row,couch=false,turning=false,open,near,away}:{row:Row<T>;couch?:boolean;turning?:boolean;open:(i:T)=>void;near:(i:T)=>void;away:()=>void}=$props();
+  let {row,track=false,couch=false,turning=false,open,near,away}:{row:Row<T>;track?:boolean;couch?:boolean;turning?:boolean;open:(i:T)=>void;near:(i:T)=>void;away:()=>void}=$props();
   const few=$derived(!row.note&&row.items.length<3&&row.look!=='grid'), grand=$derived(few||row.look==='grand'), wide=$derived(row.look==='wide');
   let rail=$state<HTMLElement>();
+  $effect(()=>{
+    if(!rail||!track)return;
+    return impressions(rail,row.items);
+  });
   const virtual=$derived(!grand&&row.look!=='grid'&&row.items.length>24);
   const active=new SvelteSet<number>();
   function observe(node:HTMLElement,large:boolean){

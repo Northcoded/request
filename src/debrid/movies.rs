@@ -863,11 +863,14 @@ impl TorBox {
         }
         // Better quality wins. At equal quality a cached torrent plays sooner. A torrent whose
         // contents stay unknown is a last resort.
+        let learned = crate::insights::reliability(db).await;
+        let score = |c: &Choice| learned.get(&c.source).copied().unwrap_or(66);
         choices.sort_by(|(a, x), (b, y)| {
             let blind = |c: &Choice| c.kind() == Kind::Torrent && !c.checked;
             blind(x)
                 .cmp(&blind(y))
                 .then_with(|| b.level().cmp(&a.level()))
+                .then_with(|| score(y).cmp(&score(x)))
                 .then((x.kind() == Kind::Usenet).cmp(&(y.kind() == Kind::Usenet)))
                 .then(b.cmp(a))
         });

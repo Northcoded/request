@@ -15,6 +15,7 @@ mod engines;
 mod explore;
 mod gallery;
 mod hidden;
+mod insights;
 mod integrations;
 mod jellyfin;
 mod known;
@@ -213,6 +214,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/push/seen", axum::routing::post(push::seen))
         .route("/api/v1/push/test", axum::routing::post(push::test))
         .route("/api/v1/checks", get(checks::all))
+        .route(
+            "/api/v1/cinema/insights",
+            get(insights::feed).post(insights::seen),
+        )
+        .route("/api/v1/cinema/playback-health", get(insights::health))
         .route("/api/v1/hidden", get(hidden::list).post(hidden::change))
         .route(
             "/api/v1/my-list",

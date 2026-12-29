@@ -85,7 +85,7 @@ async fn key_of(db: &SqlitePool, id: i64, file: i64) -> Result<Key, StatusCode> 
 
 /// Whether TorBox really sends bytes for this file right now.
 pub(crate) async fn reachable(db: &SqlitePool, id: i64, file: i64) -> Result<(), StatusCode> {
-    tokio::time::timeout(Duration::from_secs(15), async {
+    let result = tokio::time::timeout(Duration::from_secs(15), async {
         let mut response = read(key_of(db, id, file).await?, Some("bytes=0-1023".into()))
             .await
             .map_err(|e| if e == StatusCode::GONE { UPSTREAM } else { e })?;
@@ -112,7 +112,9 @@ pub(crate) async fn reachable(db: &SqlitePool, id: i64, file: i64) -> Result<(),
         Ok(())
     })
     .await
-    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
+    crate::insights::sample(db, id, file, result.is_ok());
+    result
 }
 
 fn error_page(response: &reqwest::Response) -> bool {
@@ -160,7 +162,11 @@ pub(crate) async fn serve(
     } else {
         asked
     };
-    let mut upstream = read(key, range).await?;
+    let mut upstream = read(key, range).await.inspect_err(|_| {
+        if title.is_some() {
+            crate::insights::sample(db, id, file, false)
+        }
+    })?;
     let mut reply = Response::builder().header(header::ACCEPT_RANGES, "bytes");
     if let Some(kind) = upstream
         .headers()
@@ -203,12 +209,14 @@ pub(crate) async fn serve(
         return reply.body(Body::empty()).map_err(failed);
     }
     let recovery = title.map(|(kind, title_id)| (db.clone(), kind.to_owned(), title_id));
+    let samples = db.clone();
     let body = async_stream::stream! {
         let (mut at, mut stalls) = (from, 0u32);
         while at <= to {
             match upstream.chunk().await {
                 Ok(Some(mut chunk)) if !chunk.is_empty() => {
                     chunk.truncate(usize::try_from(to - at + 1).unwrap_or(usize::MAX));
+                    if at==from && recovery.is_some(){crate::insights::sample(&samples,id,file,true)}
                     at += chunk.len() as u64;
                     stalls = 0;
                     yield Ok::<_, std::io::Error>(chunk);
@@ -218,7 +226,7 @@ pub(crate) async fn serve(
                 Ok(None) | Err(_) => {
                     loop {
                         stalls += 1;
-                        if stalls > 5 {
+                        if stalls > 5 { if recovery.is_some(){crate::insights::sample(&samples,id,file,false)}
                             yield Err(std::io::Error::other("The file stopped arriving"));
                             return;
                         }
@@ -230,7 +238,7 @@ pub(crate) async fn serve(
                             }
                             Err(StatusCode::GONE) if recovery.is_some() => {
                                 if let Some((db,kind,title_id))=&recovery {
-                                    super::movies::lost::failed_source(db,kind,*title_id,id).await;
+                                    crate::insights::sample(db,id,file,false);super::movies::lost::failed_source(db,kind,*title_id,id).await;
                                 }
                                 yield Err(std::io::Error::other("The source refused the resumed stream"));
                                 return;
