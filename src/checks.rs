@@ -3,6 +3,24 @@
 use axum::{Json, http::StatusCode};
 use serde_json::{Value, json};
 
+use std::{sync::Mutex, time::Instant};
+static LAST: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+fn remember(rows: &[Value]) {
+    let names = rows
+        .iter()
+        .filter(|v| v["state"] == "bad")
+        .filter_map(|v| v["name"].as_str().map(str::to_owned))
+        .collect();
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), names));
+}
+pub(crate) fn last() -> (Option<u64>, Vec<String>) {
+    LAST.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|(at, names)| (Some(at.elapsed().as_secs()), names.clone()))
+        .unwrap_or_default()
+}
+
 fn row(name: &str, state: &str, message: impl Into<String>) -> Value {
     json!({"name":name,"state":state,"message":message.into()})
 }
@@ -127,6 +145,7 @@ pub(crate) async fn vital() -> Vec<Value> {
     let silent = jellyfin.clone().next().is_some_and(|r| r["state"] == "bad");
     rows.extend(jellyfin.take(if silent { 1 } else { usize::MAX }));
     rows.extend([prowlarr, tmdb]);
+    remember(&rows);
     rows
 }
 
@@ -152,5 +171,6 @@ pub(crate) async fn all() -> Json<Vec<Value>> {
     rows.extend([
         prowlarr, tmdb, omdb, scores, lettering, awards, reviews, books,
     ]);
+    remember(&rows);
     Json(rows)
 }

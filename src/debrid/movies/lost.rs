@@ -99,12 +99,32 @@ fn whole(item: &Value, files: &HashSet<i64>) -> bool {
     held(item) == Held::Here && files.is_subset(&super::super::numbers(item))
 }
 
+// Serialize requests for the same transfer (including different episodes).
+// Waiters for that transfer do not take up other transfers' provider slots.
+type Gate = tokio::sync::Mutex<()>;
+fn gate(transfer: i64) -> std::sync::Arc<Gate> {
+    use std::sync::{Arc, LazyLock, Weak};
+    static GATES: LazyLock<Mutex<HashMap<i64, Weak<Gate>>>> = LazyLock::new(Default::default);
+    let mut map = GATES.lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, v| v.strong_count() > 0);
+    if let Some(g) = map.get(&transfer).and_then(Weak::upgrade) {
+        return g;
+    }
+    let g = Arc::new(Gate::new(()));
+    map.insert(transfer, Arc::downgrade(&g));
+    g
+}
+
 /// Puts the very same copy back, when TorBox's shared cache still has it.
 pub(super) async fn revive(db: &SqlitePool, transfer: i64) -> Back {
-    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
     static LAST: Mutex<Vec<(i64, Instant)>> = Mutex::new(Vec::new());
-    // A player opens several connections at once. The others wait here and find it done.
-    let Ok(_turn) = tokio::time::timeout(Duration::from_secs(40), ONE.lock()).await else {
+    let Ok((_turn, Ok(_slot))) = tokio::time::timeout(Duration::from_secs(40), async {
+        let turn = gate(transfer).lock_owned().await;
+        (turn, SLOTS.acquire().await)
+    })
+    .await
+    else {
         return Back::Unsure;
     };
     let (Ok(client), Ok(row), Ok(files)) = (
@@ -339,6 +359,7 @@ async fn wish(db: &SqlitePool, title: &Title, how: i64, device: Option<&str>) {
     .bind(device)
     .execute(db)
     .await;
+    crate::workers::REPAIR.notify_one();
 }
 /// "Get it again" on the Downloads page.
 pub(crate) async fn again(
@@ -393,22 +414,29 @@ fn suspicious(missing: usize, all: usize) -> bool {
     missing >= 5 && missing * 2 > all
 }
 
-/// Runs for as long as Request does.
-pub(crate) async fn run(db: SqlitePool) {
+pub(crate) async fn pass(db: &SqlitePool) -> u64 {
     static NEXT: AtomicI64 = AtomicI64::new(0);
-    loop {
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        if !enabled() {
-            continue;
+    if !enabled() {
+        return 60;
+    }
+    if NEXT.load(Ordering::Relaxed) <= now() {
+        NEXT.store(now() + every(), Ordering::Relaxed);
+        if look(db).await.is_err() {
+            NEXT.store(now() + wait(1200), Ordering::Relaxed);
         }
-        if NEXT.load(Ordering::Relaxed) <= now() {
-            NEXT.store(now() + every(), Ordering::Relaxed);
-            // After a failed look nothing is known, so try again sooner.
-            if look(&db).await.is_err() {
-                NEXT.store(now() + wait(1200), Ordering::Relaxed);
-            }
-        }
-        act(&db).await;
+    }
+    let pending: Option<bool> =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lost WHERE why IS NULL) FROM lost LIMIT 1")
+            .fetch_optional(db)
+            .await
+            .unwrap_or_default();
+    if pending.is_some() {
+        act(db).await;
+    }
+    if pending == Some(true) || every() < 60 {
+        3
+    } else {
+        30
     }
 }
 
@@ -524,14 +552,6 @@ async fn look(db: &SqlitePool) -> Result<(), StatusCode> {
 /// Deals with one lost title. What someone asked for goes first.
 async fn act(db: &SqlitePool) {
     static AFTER: AtomicI64 = AtomicI64::new(0);
-    // Most of the time nothing is missing, and this is all there is to do.
-    let any: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lost)")
-        .fetch_one(db)
-        .await
-        .unwrap_or(false);
-    if !any {
-        return;
-    }
     // Gone from Jellyfin in the meantime, or already on its way.
     let _ = sqlx::query(
         "DELETE FROM lost WHERE NOT EXISTS(SELECT 1 FROM titles t WHERE t.kind=lost.kind AND t.id=lost.title_id)",
@@ -782,4 +802,15 @@ mod tests {
             json!({"download_present":false,"download_state":"expired","files":item["files"]});
         assert!(!whole(&gone, &HashSet::from([0])));
     }
+}
+
+#[tokio::test]
+async fn separate_transfers_can_recover_together() {
+    let held = gate(61).lock_owned().await;
+    assert!(gate(61).try_lock_owned().is_err());
+    let other = gate(62).try_lock_owned().unwrap();
+    drop(held);
+    assert!(gate(61).try_lock_owned().is_ok());
+    assert!(gate(62).try_lock_owned().is_err());
+    drop(other);
 }
