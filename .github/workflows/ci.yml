@@ -109,6 +109,8 @@ jobs:
             echo "Attempt $try did not finish"
           done
           ffmpeg -version | head -1
+      - name: Check browsing performance and scroll restoration
+        run: CHECK_BROWSE=1 timeout 120 python3 tests/browse_bench.py web/build
       - name: Smoke tests
         env:
           CODE: ${{ needs.scope.outputs.code }}

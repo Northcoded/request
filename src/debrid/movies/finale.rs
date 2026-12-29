@@ -180,7 +180,9 @@ pub(super) async fn check(db: &SqlitePool) {
                 if sqlx::query("INSERT OR IGNORE INTO season_gaps(request,episode) SELECT id,? FROM finales WHERE id=?")
                     .bind(n).bind(id).execute(&mut *tx).await.is_err(){return}
             }
-            let _ = tx.commit().await;
+            if tx.commit().await.is_ok() {
+                crate::workers::SCHEDULE.notify_one();
+            }
             return;
         }
     }

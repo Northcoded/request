@@ -29,9 +29,10 @@ mod shelves;
 mod stream;
 mod titles;
 mod watchlist;
+mod workers;
 use std::future::IntoFuture;
 
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use axum::{Json, Router, http::StatusCode, routing::get};
 use serde::Serialize;
 use sqlx::{
     SqlitePool,
@@ -51,17 +52,6 @@ async fn health() -> Json<Health> {
         status: "ok",
         mode: "foundation",
     })
-}
-async fn ready(State(db): State<SqlitePool>) -> StatusCode {
-    if sqlx::query_scalar::<_, i64>("SELECT 1")
-        .fetch_one(&db)
-        .await
-        .is_ok()
-    {
-        StatusCode::OK
-    } else {
-        StatusCode::SERVICE_UNAVAILABLE
-    }
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -91,10 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     catalog::start(&data);
     let (pipeline, worker) = pipeline::start(db.clone(), stopping.clone()).await;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
-    tokio::spawn(debrid::movies::follow::run(db.clone()));
-    tokio::spawn(debrid::movies::subscriptions::run(db.clone()));
-    tokio::spawn(debrid::movies::lost::run(db.clone()));
-    tokio::spawn(alarm::run(db.clone()));
+    let (monitor, mut jobs) = workers::start(&db, stopping.clone());
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
     let collection = pipeline::collection::Cache::default();
@@ -166,8 +153,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/healthz", get(health))
         .route("/api/v1/offline", get(pipeline::offline::status))
         .route("/api/v1/sources", get(pipeline::search))
-        .route("/readyz", get(ready))
-        .route("/api/v1/health", get(health))
+        .route("/readyz", get(workers::ready))
+        .route("/api/v1/health", get(workers::health))
         .route("/api/v1/events", get(acquisition::events))
         .route("/api/v1/queue", get(acquisition::snapshot))
         .route(
@@ -380,6 +367,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .fallback_service(ServeDir::new("web/build"))
         .with_state(db.clone())
         .merge(auth::routes().with_state(auth.clone()))
+        .layer(axum::Extension(monitor))
         .layer(axum::Extension(auth.clone()))
         // Last, so it covers every route, file and unknown path above.
         .layer(axum::middleware::from_fn_with_state(auth, auth::gate))
@@ -407,12 +395,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Podman allows ten seconds. Live progress streams never end by themselves,
     // so give requests a moment and then let the worker finish its pass.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), &mut server).await;
-    if let Some(worker) = worker
-        && tokio::time::timeout(std::time::Duration::from_secs(5), worker)
-            .await
-            .is_err()
+    let drain = async {
+        if let Some(worker) = worker {
+            let _ = worker.await;
+        }
+        while jobs.join_next().await.is_some() {}
+    };
+    if tokio::time::timeout(std::time::Duration::from_secs(5), drain)
+        .await
+        .is_err()
     {
-        eprintln!("Stopped during a file check. It starts over next time.");
+        eprintln!("Background work exceeded the shutdown deadline.");
+        jobs.abort_all();
     }
     let _ = tokio::time::timeout(std::time::Duration::from_secs(1), db.close()).await;
     // Do not wait for a file check on a blocked thread.

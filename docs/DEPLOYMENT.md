@@ -33,7 +33,15 @@ Before a new version changes the database, Request saves a checked copy as `back
 ### Startup and shutdown
 A wrong or missing download setting turns downloads off and leaves browsing, the queue and the library available. The app and the container log name the setting to fix, without its value. Request checks again every 30 seconds, so a folder mounted late needs no restart. A changed environment variable still needs the container recreated. The web port, data folder and database remain required.
 
-On SIGTERM Request finishes its current download pass and exits within about eight seconds. An unfinished file check or conversion starts over from private staging on the next start.
+On SIGTERM Request stops scheduling new passes. It allows up to two seconds for HTTP requests, five seconds for the download pipeline and periodic jobs together, and one second for database shutdown. An unfinished file check or conversion starts over from private staging on the next start.
+
+### Health checks
+
+Use `/healthz` for liveness. `/readyz` returns 503 if SQLite fails to respond within two seconds, a periodic job runs longer than ten minutes or three consecutive passes panic. A successful pass clears the worker failure count. Panicked jobs retry with delays from two to sixty seconds.
+
+`/api/v1/health` reports download setup, worker states, restart counts and the services that failed the most recent integration check. `servicesCheckedSecondsAgo` is null before the first check. Reading this endpoint makes no external calls. A provider outage alone leaves browsing ready.
+
+Up to three independent stream transfers can recover together. Background request checks also run up to three at a time. Idle repair and subscription checks normally sleep for 30 seconds and wake early on new work.
 
 ## Environment variables (draft)
 REQUEST_BASE_URL, REQUEST_BIND, REQUEST_DATA_DIR, REQUEST_CACHE_DIR, REQUEST_STAGING_DIR, REQUEST_DATABASE_URL, REQUEST_OIDC_ISSUER, REQUEST_OIDC_CLIENT_ID, REQUEST_OIDC_CLIENT_SECRET, REQUEST_COOKIE_SECRET, REQUEST_TRUSTED_PROXY_CIDRS, REQUEST_LOG_LEVEL, REQUEST_AI_ENABLED, REQUEST_OLLAMA_URL, REQUEST_OLLAMA_MODEL. Provider credentials should be configured through admin-only encrypted secret storage or secrets files, not checked-in Compose.
