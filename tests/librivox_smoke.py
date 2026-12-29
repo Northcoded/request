@@ -276,8 +276,7 @@ with tempfile.TemporaryDirectory() as directory:
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.route("https://**", lambda r: r.abort())
-            page.goto("/audiobooks/find", wait_until="domcontentloaded")
-            page.get_by_role("button", name="Browse books", exact=True).click()
+            page.goto("/audiobooks/search", wait_until="domcontentloaded")
             page.get_by_label("Search catalog").fill("time machine")
             page.get_by_label("Search catalog").press("Enter")
             page.get_by_text("Time Machine (version 2)", exact=True).first.click()

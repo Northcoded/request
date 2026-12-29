@@ -1,12 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { appFetch } from "./session";
+  import Folded from "./Folded.svelte";
   type Indexer = {id:number;name:string;state:"ready"|"failing"|"off";until:string|null;kind:string;uses:string[];by_id:boolean;approved:boolean;private:boolean;redirects:boolean};
   type Status = {configured:boolean;connected:boolean;message:string;version?:string;movies_ready?:boolean;indexers:Indexer[];health:{level:string;message:string}[]};
   type Result = {ok:boolean;title:string;message:string;indexers:{name:string;found:number;problem:string|null}[]};
   let status=$state<Status>(), error=$state(""), loading=$state(false);
   let kind=$state("movies"), testing=$state(false), result=$state<Result>(), testError=$state("");
-  const states={ready:"Ready",failing:"Failing",off:"Turned off in Prowlarr"};
+  const kindOf=(i:Indexer)=>"ID "+i.id+" · "+i.kind+" · "+(i.uses.join(", ")||"No matching categories")+(i.by_id?" · searches by movie ID":"")+(i.approved?" · approved for movies":"");
+  const notes=(i:Indexer)=>[...(i.private?["Private tracker. TorBox rarely has its releases cached, and Request won’t fetch its torrent files."]:[]),
+    ...(i.redirects?["Redirect is on, so results without a hash can’t be used. Turn off Redirect for this indexer in Prowlarr."]:[])];
+  // One that can't be used as it is needs someone, even when it answers.
+  const failing=$derived(status?.indexers.filter(i=>i.state==="failing"||i.state==="ready"&&i.redirects)??[]);
+  const folded=(state:Indexer["state"])=>(status?.indexers??[]).filter(i=>i.state===state&&!failing.includes(i)).map(i=>({name:i.name,about:[kindOf(i)+".",...notes(i)].join(" ")}));
   async function load() {
     if(loading) return;
     loading=true; error="";
@@ -35,7 +41,7 @@
 <section id="prowlarr" class="prowlarr" aria-busy={loading}>
   <div class="head">
     <h2>Prowlarr</h2>
-    <button onclick={load} disabled={loading}>{loading?"Checking…":"Check again"}</button>
+    <button class="fnoutline" onclick={load} disabled={loading}>{loading?"Checking…":"Check again"}</button>
   </div>
   {#if error}<p role="alert">{error}</p>
   {:else if !status}<p>Checking Prowlarr…</p>
@@ -45,25 +51,26 @@
     {#each status.health as h}<p class="warn">{h.message}</p>{/each}
     {#if status.connected&&!status.movies_ready}<p>Movie search is off until you add approved indexer IDs to <code>MOVIE_INDEXERS</code>.</p>{/if}
     {#if status.indexers.length}
-      <ul class="tiles">
-        {#each status.indexers as i (i.id)}
+      {#if failing.length}<ul class="tiles">
+        {#each failing as i (i.id)}
           <li class="tile">
-            <em class="state {i.state==='ready'?'ok':i.state==='failing'?'bad':''}">{states[i.state]}</em>
+            <em class="state bad">{i.state==="failing"?"Failing":"Check this"}</em>
             <strong>{i.name}</strong>
-            <small>ID {i.id} · {i.kind} · {i.uses.join(", ")||"No matching categories"}{i.by_id?" · searches by movie ID":""}{i.approved?" · approved for movies":""}</small>
+            <small>{kindOf(i)}</small>
             {#if i.state==="failing"}<small>Request skips it for now.{i.until?later(i.until):""}</small>{/if}
-            {#if i.private}<small>Private tracker. TorBox rarely has its releases cached, and Request won’t fetch its torrent files.</small>{/if}
-            {#if i.redirects}<small>Redirect is on, so results without a hash can’t be used. Turn off Redirect for this indexer in Prowlarr.</small>{/if}
+            {#each notes(i) as n}<small>{n}</small>{/each}
           </li>
         {/each}
-      </ul>
+      </ul>{/if}
+      <Folded word={folded("ready").length+" ready"} tone="ok" rows={folded("ready")}/>
+      <Folded word={folded("off").length+" off in Prowlarr"} rows={folded("off")}/>
     {:else if status.connected}<p>No indexers yet. Add one in Prowlarr.</p>{/if}
     {#if status.connected}
       <div class="test">
         <label>Test search <select bind:value={kind} disabled={testing}>
           <option value="movies">Movies</option><option value="tv">TV season</option><option value="audiobooks">Audiobooks</option>
         </select></label>
-        <button onclick={test} disabled={testing}>{testing?"Searching…":"Run test"}</button>
+        <button class="fnoutline" onclick={test} disabled={testing}>{testing?"Searching…":"Run test"}</button>
       </div>
       <div aria-live="polite">
         {#if testError}<p class="warn">{testError}</p>{/if}
@@ -76,10 +83,12 @@
   {/if}
 </section>
 <style>
-  .prowlarr{margin:1rem 0 2rem;min-width:0;overflow-wrap:anywhere}
+  .prowlarr{margin:46px 0 0;min-width:0;overflow-wrap:anywhere}
   .head,.test,li div{display:flex;gap:.8rem;align-items:center;justify-content:space-between;flex-wrap:wrap}
   .test{justify-content:flex-start;margin-top:1rem}
-  h2{margin:0}
+  .head{align-items:flex-end;margin-bottom:12px}
+  .head h2{margin:0!important}
+  .head button{flex:none}
   ul{list-style:none;margin:.8rem 0;padding:0}
   li:not(.tile){padding:.7rem 0;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent);max-width:860px}
   small{display:block;margin-top:.25rem}

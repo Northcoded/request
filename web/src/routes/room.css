@@ -2,23 +2,16 @@
 :root{color-scheme:dark;--accent:oklch(.76 .15 42);--line:#f6f3ec38;--muted:#cfc6bb;--panel:oklch(.19 .014 55);--on:oklch(.14 .012 55);background:oklch(.14 .012 55);color:#f6f3ec}
 body{background:oklch(.14 .012 55)}
 .roombar{min-height:0!important;padding:0!important}
-main,header{width:auto;margin:0;padding-inline:clamp(18px,4vw,64px)}
+main{width:auto;margin:0;padding-inline:clamp(18px,4vw,64px)}
 main{position:relative;isolation:isolate;padding-top:26px}
-header{height:auto;border:0;padding-block:20px 0;gap:22px;flex-wrap:wrap}
-nav{gap:8px}
-nav button{padding:0 18px;min-height:44px;font-weight:700;color:var(--muted)}
-nav [aria-current]{background:#ffffff14;color:#f6f3ec}
 h1,h2,h3{font-family:var(--face);font-weight:800;color:#f6f3ec}
 h1{font-size:clamp(40px,4.6vw,76px);line-height:1.04}
 h2,.line h2{font-size:clamp(26px,2.3vw,40px)}
 b{background:#ffffff14;color:var(--accent)}
 form,.soft,.actions button,article{border-color:var(--line)}
 .primary,.soft,.actions button,.save-book{min-height:46px;padding:0 21px;font-weight:700}
-a.primary,button.primary,.actions [aria-pressed="true"],#browse .choices button[aria-pressed=true]{background:var(--accent);color:var(--on)}
+a.primary,button.primary,.actions [aria-pressed="true"]{background:var(--accent);color:var(--on)}
 a.primary:hover,button.primary:hover{color:var(--on);filter:brightness(1.08)}
-.actions .bookmark{width:46px}
-.settings-button{background:#ffffff14;color:#f6f3ec}
-.settings-button:hover{background:var(--accent);color:var(--on)}
 .suggestions button:hover{background:#ffffff14}
 [role="alert"]{color:#ff9d86}
 .warning{color:#ffdcae;background:#35240f;border-color:#6d4a22}
@@ -27,29 +20,14 @@ a.primary:hover,button.primary:hover{color:var(--on);filter:brightness(1.08)}
 .binding{background:#3a2a20;color:#ffe6c6}
 .binding:not(:has(img:not([hidden]))){background:linear-gradient(90deg,#0004 3%,transparent 5%),linear-gradient(150deg,#6a3b27,#38231b);box-shadow:inset 0 0 0 1px #ffffff14}
 .binding img{object-fit:cover}
-.album .binding img,.job-jacket img{object-fit:contain}
+.job-jacket img{object-fit:contain}
 .job-jacket{background:linear-gradient(150deg,#6a3b27,#38231b);color:#ffe6c6}
 
-/* Books stand on a shelf. */
-.shelf{position:relative;padding:12px 0 30px;gap:clamp(16px,2.2vw,36px)}
-.jacket,.album{overflow:hidden;box-shadow:0 18px 26px -8px #000c,0 2px 5px #0008}
-.jacket:after,.album:after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,#ffffff2e 0,#0000 2.5%,#0004 4%,#0000 7%)}
-.jacket{position:relative}
-.card:hover .jacket,.card:hover .album{transform:translateY(-9px) rotate(-1deg);box-shadow:0 30px 34px -12px #000d,0 0 46px #ff9f5a2e}
-.album{transition:transform .22s,box-shadow .22s}
-.card strong{margin-top:15px;font-size:16px}
-.brief{background:#0d0907f5;color:#f6f3ec;border:1px solid var(--line)}
-.collection-item progress{overflow:hidden}
-
-article,.job,.prefs,.empty,.integration-card{background:var(--panel)}
 .job{border:1px solid var(--line)}
 .job strong{font:800 24px/1.2 var(--face)}
 .job .actions button{background:#ffffff0d}
 .recording h2{font-size:clamp(22px,2.1vw,30px);}
-.recording .spine{box-shadow:0 10px 18px #0008}
-.spine{box-shadow:none}
-.library-filter{padding:13px 20px}
-.tabs button,.settings-links a{font-weight:700}
+.settings-links a{font-weight:700}
 .transfer-note{background:#f6f3ec;color:#2a1a10;box-shadow:0 20px 50px #000b;z-index:60}
 .transfer-note small{color:#6d5442}.transfer-note button{color:#a13d1c}.transfer-note progress{accent-color:#a13d1c}
 main:has(.transfer-note){padding-bottom:100px}
@@ -58,15 +36,11 @@ main:has(.transfer-note){padding-bottom:100px}
 dialog{background:#1d1511;border-color:var(--line)}
 dialog::backdrop{background:#080504d9}
 .preview-art{background:none}
-@media(max-width:1050px){}
-@media(max-width:970px){nav{position:static;order:3;width:100%;justify-content:flex-start;gap:4px;padding:0;border:0;background:none}nav button{flex-direction:row;white-space:nowrap;min-height:44px;min-width:0;padding:0 12px;font-size:15px}nav b{position:static}form{width:auto}}
 @media(max-width:640px){
   main{padding-top:14px}
-  .shelf{padding-bottom:22px}
 }
-.album .binding img{object-fit:cover}
 .fn .fncopy>b{background:none;padding:0;color:inherit;font-size:15px;text-transform:none}
-.collection-item progress,.job progress,.transfer-progress progress{appearance:none;border:0;height:7px;background:#ffffff1f}
+.job progress,.transfer-progress progress{appearance:none;border:0;height:7px;background:#ffffff1f}
 progress::-webkit-progress-bar{background:#ffffff1f;}
 progress::-webkit-progress-value{background:var(--accent);}
 progress::-moz-progress-bar{background:var(--accent)}
@@ -75,23 +49,22 @@ progress::-moz-progress-bar{background:var(--accent)}
 h1,h2{text-transform:uppercase;font-weight:900;font-stretch:108%;letter-spacing:-.035em;line-height:.94}
 h2,.line h2{font-size:clamp(19px,1.72vw,30px);font-weight:800;font-stretch:100%;letter-spacing:-.018em;line-height:1}
 .recording h2,.listing h2{text-transform:none}
-.eyebrow{color:var(--accent);font-weight:700;letter-spacing:0;text-transform:none;font-size:15px}
-nav{gap:0}nav button{padding:0 16px;border:2px solid transparent}
-nav [aria-current]{background:none;color:#f6f3ec;border-color:#f6f3ec}
 .primary,.soft,.actions button,.save-book{border:2px solid #f6f3ec;background:none;color:#f6f3ec;min-height:46px;padding:0 18px}
-a.primary,button.primary,.actions [aria-pressed="true"],#browse .choices button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on)}
+a.primary,button.primary,.actions [aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on)}
 a.primary:hover,button.primary:hover,.soft:hover:not(:disabled),.actions button:hover:not(:disabled){background:#f6f3ec;border-color:#f6f3ec;color:var(--on);filter:none}
 .job .actions button{background:none}
 form{border:2px solid var(--line)}
-.settings-button{background:none;border:2px solid var(--line)}
-.binding,
-.jacket,
-.album {box-shadow:0 14px 30px #0009;transform:none}
+.binding{box-shadow:0 14px 30px #0009;transform:none}
 .binding:not(:has(img:not([hidden]))),.job-jacket{background:oklch(.3 .07 42);box-shadow:none}
-.jacket:after,.album:after{display:none}
-.card:hover .jacket,.card:hover .album{transform:translateY(-5px);box-shadow:0 18px 34px #000b}
-.card strong{font-weight:700}
-article,.job,.prefs,.empty,.integration-card{background:none;border:0;border-top:3px solid var(--accent)}
+article,.job{background:none;border:0}
+.prefs,.empty,.integration-card,.listing,.prefs article{background:#ffffff0b;border:0;padding:18px;margin:0 0 10px;box-sizing:border-box}
+.prefs article{padding:14px 16px;margin:10px 0 0}
+/* Whatever is rarely needed takes one line. */
+main details:not(.manage)>summary{display:flex;align-items:center;gap:10px;min-height:58px;box-sizing:border-box;padding:0 16px;background:#ffffff0b;color:#f6f3ec;font-size:16px;font-weight:700;cursor:pointer}
+main details:not(.manage)>summary:hover{background:#ffffff14}
+.prefs details>summary{min-height:46px!important;padding:0 12px!important;font-size:15px!important}
+.integration-card h2{margin:0 0 6px}
+.integration-card .soft{margin-top:14px}
 .job{border-top:1px solid var(--line)}
 .job strong{font-weight:800;font-size:21px}
 dialog{background:oklch(.17 .014 55)}
@@ -113,9 +86,10 @@ dialog.bookpage{padding:0;border:0;width:100%;max-width:100%;height:100dvh;max-h
 .bookpage .preview-art .binding img{object-fit:contain;filter:drop-shadow(0 22px 34px #000a)}
 .bookpage .preview-art .binding:not(:has(img:not([hidden]))){width:min(100%,340px);height:auto;aspect-ratio:2/3;background:oklch(.3 .07 var(--hue,42))!important}
 .bookpage .fine{font-size:14px!important;opacity:.8!important;margin-top:12px!important;min-height:1.4em}
-.bookmore{padding:0 var(--pad);display:grid;gap:14px;justify-items:start}
+.bookmore{display:grid;gap:14px;justify-items:start}
+.bookmore>:not(.fnheading,.fnrow){margin-inline:var(--pad)}
+.bookmore>.fnrow{width:100%;min-width:0;margin-top:-14px}
 .bookmore:empty{display:none}
-.bookmore .shelf{width:100%}
 @media(max-width:860px){
   .bookpage .fn.lit .fnhero{min-height:0;padding-top:calc(38svh + 62px)}
   .bookpage .preview-art{right:0;left:0;top:58px;width:100%;height:37svh}
@@ -123,8 +97,10 @@ dialog.bookpage{padding:0;border:0;width:100%;max-width:100%;height:100dvh;max-h
 }
 
 /* Library and Downloads open with the same banner. Its picture runs up behind the menus. */
-header,.roombar{position:relative;z-index:3}
-.roombar .fnbar,.roombar{background:none!important}
+.roombar{position:relative;z-index:3}
+.roombar{background:none!important}
+.roombar .fnbar{background:linear-gradient(0deg,transparent,oklch(var(--dim)/.86))!important;box-shadow:none}
+main{--accent:oklch(var(--l,.76) var(--s,.15) var(--hue,42))}
 .desktop.fn{min-height:0;padding:0;margin:-26px calc(-1*clamp(18px,4vw,64px)) 0;overflow:visible;background:none;--bar:0px}
 .desktop.fn.lit .fnhero.desk{padding-top:clamp(30px,5vh,56px);overflow:visible;background:none}
 .desktop.fn.lit{--dim:.14 .012 55}
@@ -138,14 +114,8 @@ main:has(>.desktop){background:none}
 .jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr));gap:10px;align-items:start}
 .jobs .job{margin:0;border:0;background:#ffffff0b;padding:18px}
 .job .actions button{border-color:var(--line);min-height:42px;padding:0 13px}
-.job a:not(.primary),.job summary,.job .clear-entry{color:#f6f3ec;opacity:.85}
-.library-filter{border:2px solid var(--line);background:none;margin:0;width:min(100%,420px)}
-.collection-item .listen{color:#f6f3ec;font-weight:700}
+.job a:not(.primary),.job summary{color:#f6f3ec;opacity:.85}
 .fine{font-size:14px!important;opacity:.8!important;margin-top:12px!important}
-.hero .slider{all:unset;display:flex;align-items:center;gap:4px;margin-left:auto}
-.hero .slider button{min-width:44px;min-height:44px}
-.hero .fnline{font-size:clamp(19px,1.5vw,26px)!important}
-.hero .bookmark{padding:0 13px!important;min-width:0;flex:none!important}
 
 /* Downloads: one list for movies, shows and books, grouped by what is happening to them. */
 .lot{margin:0 0 34px}
@@ -195,3 +165,46 @@ main:has(>.desktop){background:none}
 }
 .said{min-height:1.5em;margin:0 0 6px}
 .lot .soft{margin-top:14px}
+
+/* Books of one genre, by one author, or one's own: the same shelves as everywhere else. */
+.desktop.fn.inroom{margin-top:0}
+.desktop .fnhero.desk:has(.fnback){padding-top:clamp(70px,9vh,96px)!important}
+.desktop.fn.lit .fnback{top:6px}
+.desktop .fnheading{flex-wrap:wrap;gap:8px 16px}
+.fnfilter{position:relative;display:flex;align-items:center;margin-left:auto;width:min(100%,360px)}
+.fnfilter svg{position:absolute;left:13px;opacity:.7;pointer-events:none}
+.fnfilter input{width:100%;min-height:46px;padding:0 14px 0 42px;border:2px solid var(--line);background:none;color:inherit;font:inherit;font-size:16px}
+.fnfilter input:focus{border-color:var(--hot);outline:0}
+.fntick{display:flex;align-items:center;gap:9px;min-height:44px;margin-left:auto;font-size:15px;font-weight:650}
+.fntick input{width:20px;height:20px;accent-color:var(--hot)}
+.fnwords{display:flex;flex-wrap:wrap;gap:8px;padding:12px var(--pad) 8px;margin-bottom:26px}
+.fnrow.missing{margin-bottom:0}
+.fninside{padding:14px var(--pad)}
+.desktop .fninfo .fnoutline{min-height:46px}
+/* Looking for one, in every source. */
+.fnfind{position:relative;display:grid;gap:14px;padding:clamp(66px,8vh,84px) var(--pad) 26px}
+.desktop.fn.lit .fnfind h1{min-height:0;margin:0;overflow-wrap:anywhere}
+.desktop.fn.lit .fnfind h1 span{font-size:clamp(34px,4.4vw,72px)}
+.fnfind p{max-width:80ch;margin:0!important;font-size:15.5px!important}
+.fnfind .lookup{position:relative;display:flex;align-items:center;gap:10px;width:min(100%,760px);max-width:none;min-height:58px;height:auto;margin:0;padding:0 6px 0 18px;border:2px solid var(--ink);background:oklch(var(--dim)/.5)}
+.fnfind .lookup:focus-within{border-color:var(--hot)}
+.fnfind .lookup>svg{display:block;flex:none}
+.fnfind .lookup input{flex:1;min-width:0;height:54px;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:18px;font-weight:600;outline:0}
+.fnfind .lookup>button{width:46px;height:46px;padding:0}
+.fn .fnmode{justify-self:start;min-height:44px;padding:0;font-size:15px;font-weight:700;text-decoration:underline;text-underline-offset:4px}
+.recordings{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,500px),1fr));gap:12px;margin-bottom:16px}
+.recordings .recording{display:grid;grid-template-columns:clamp(104px,26vw,136px) minmax(0,1fr);gap:0;margin:0;padding:0;border:0;background:#ffffff0b;min-height:176px}
+.recording .spine{position:relative;align-self:stretch;width:auto;height:auto;aspect-ratio:auto;margin:0;padding:0;background:none;box-shadow:none;overflow:hidden}
+.recording .spine .binding{position:absolute;inset:0;width:auto;height:auto;aspect-ratio:auto;box-shadow:none;border-radius:0}
+.recording .info{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0;padding:15px 16px 12px}
+.recording .info>*{margin:0;line-height:1.3}
+.recording h2{margin:0;font-size:20px;line-height:1.15;letter-spacing:-.02em}
+.recording .booklink{display:block;min-height:0;padding:0;border:0;background:none;text-align:left;font:inherit;color:inherit;text-decoration:none}
+.recording .writer{font-size:15px;font-weight:600;opacity:.85}
+.recording .booklink:hover{text-decoration:underline}
+.recording small{font-size:14px;opacity:.75;color:inherit}
+.recording .info>.acts{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;margin-top:auto;padding-top:12px}
+.recording .acts>*{margin:0}
+.recording .aside{min-height:44px;padding:0;margin:0;border:0;background:none;font-size:15px;font-weight:700;color:inherit;opacity:.85}
+.found .fntile>span:last-child{white-space:normal}
+.found .fntile>span:last-child{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}

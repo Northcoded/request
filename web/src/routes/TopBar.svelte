@@ -1,6 +1,6 @@
 <script lang="ts">
   // The same menu on every screen, so audiobooks never feel like another app. On a phone it sits under the thumb.
-  import { AudioLines, CassetteTape, Clapperboard, Download, Headphones, Heart, House, Library, Search, Settings, Tv } from 'lucide-svelte';
+  import { AudioLines, CassetteTape, Clapperboard, Download, Headphones, Heart, House, Search, Settings, Tv } from 'lucide-svelte';
   let {current,go,search,leave}:{current:string;go:(tab:string)=>void;search:()=>void;leave:(to:string)=>void}=$props();
   const tabs=[{name:'Home',icon:House},{name:'Movies',icon:Clapperboard},{name:'TV Shows',icon:Tv},{name:'Audiobooks',icon:Headphones},{name:'Video Store',icon:CassetteTape}];
 </script>
@@ -12,7 +12,6 @@
   <div class="fntools">
     <button aria-label="Search everything" onclick={search}><Search/></button>
     <button aria-label="My list" aria-current={current==='My list'?'page':undefined} onclick={()=>go('My list')}><Heart/></button>
-    <button class="shelved" aria-label="Audiobook library" onclick={()=>leave('Library')}><Library/></button>
     <button aria-label="Downloads" aria-current={current==='Downloads'?'page':undefined} onclick={()=>leave('Downloads')}><Download/></button>
     <button aria-label="Settings" aria-current={current==='Settings'?'page':undefined} onclick={()=>go('Settings')}><Settings/></button>
   </div>
