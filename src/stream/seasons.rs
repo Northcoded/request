@@ -230,16 +230,10 @@ pub(crate) async fn inspect(
         None if seen.item.is_some() && !sync => {
             let ids: HashSet<i64> = rows.iter().map(|r| r.1).collect();
             match crate::debrid::holds(db, transfer, &ids).await {
-                Ok(true) => {
-                    let mut failure = None;
-                    for file in ids {
-                        if let Err(e) = crate::debrid::relay::reachable(db, transfer, file).await {
-                            failure = Some(Problem::Bytes(e));
-                            break;
-                        }
-                    }
-                    failure
-                }
+                Ok(true) => probe_files(db, transfer, ids)
+                    .await
+                    .err()
+                    .map(Problem::Bytes),
                 Ok(false) => Some(Problem::TorBox),
                 Err(status) => return Err(status),
             }
@@ -279,7 +273,11 @@ impl Jellyfin {
             wanted.push((format!("/{}", relative.to_string_lossy()), path));
         }
         let mut found = HashMap::new();
-        for page in 0..10usize {
+        let mut last = 100;
+        for page in index::order("Episode", &wanted[0].0, 100) {
+            if page > last {
+                return Ok(found);
+            }
             let items = self.page("Episode", page, 200).await?;
             for item in &items {
                 let Some(path) = item["Path"].as_str().map(|p| p.replace('\\', "/")) else {
@@ -305,12 +303,19 @@ impl Jellyfin {
                     found.insert((*ours).clone(), (id, season));
                 }
             }
-            if found.len() == paths.len() || items.len() < 200 {
+            if items.len() < 200 {
+                last = last.min(page)
+            }
+            if found.len() == paths.len() || (page == 0 && last == 0) {
                 return Ok(found);
             }
         }
         // A bounded scan is inconclusive on a large library.
-        Err(BAD_UPSTREAM)
+        if last < 100 {
+            Ok(found)
+        } else {
+            Err(BAD_UPSTREAM)
+        }
     }
 }
 
@@ -439,4 +444,26 @@ pub(crate) async fn remove(db: &SqlitePool, id: i64) -> Result<(), StatusCode> {
         let _ = client.refresh().await;
     }
     Ok(())
+}
+
+/// Limit concurrency across simultaneous season checks as well as within one pack.
+/// Dropping the set cancels outstanding probes if a file fails or the caller leaves.
+async fn probe_files(db: &SqlitePool, transfer: i64, ids: HashSet<i64>) -> Result<(), StatusCode> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    let mut pending = ids.into_iter();
+    let mut tasks = tokio::task::JoinSet::new();
+    loop {
+        while tasks.len() < 3 {
+            let Some(file) = pending.next() else { break };
+            let db = db.clone();
+            tasks.spawn(async move {
+                let _slot = SLOTS.acquire().await.map_err(|_| DB)?;
+                crate::debrid::relay::reachable(&db, transfer, file).await
+            });
+        }
+        let Some(done) = tasks.join_next().await else {
+            return Ok(());
+        };
+        done.map_err(|_| DB)??;
+    }
 }

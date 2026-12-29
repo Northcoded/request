@@ -86,3 +86,12 @@ Before Request publishes an available state, it checks the local STRM token, the
 On playback, Request tries a fresh signed link before treating a refusal as a source failure. A fresh file URL returning 403, 404, 410 or a successful text error page can trigger the existing replacement queue, including when resuming a dropped connection. Rate limits and general service errors do not request another release. Automatic replacements share the existing limit of six playback requests per hour. When a different release is needed, restart playback after the new copy is ready. Byte positions cannot be transferred between encodes.
 
 The watch-history worker checks up to four older ready links per pass once they are at least an hour old. It can update Jellyfin IDs after a rescan, reject conflicting metadata and flag missing or changed STRM files. These checks do not play the media. An unavailable Jellyfin server or an inconclusive page scan leaves ready links unchanged.
+
+## Verification and lookup
+
+Season preflight checks up to three files concurrently across all seasons.
+A failed check cancels outstanding work for that season. Request remembers
+Jellyfin page locations for up to 50,000 STRM filenames in memory. A page
+hint still requires live validation and a miss falls back to paging. Clients
+can share provider ID pages for 30 seconds. Playback progress and text
+searches bypass that cache.

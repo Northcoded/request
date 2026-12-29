@@ -73,8 +73,18 @@ async fn at_home() -> Result<(Value, Span), StatusCode> {
         date(now - 75),
         date(now)
     );
-    let cards = read(&[(path, 2)], "movie").await?.remove(0);
-    let mut open = cards.into_iter().rev().collect::<Vec<_>>();
+    // Reserve half the candidate budget for recent releases, even if
+    // they have fewer votes than the blockbusters on the popularity page.
+    let recent = path
+        .replace("popularity.desc", "primary_release_date.desc")
+        .replace("vote_count.gte=20", "vote_count.gte=5");
+    let lists = read(&[(path, 1), (recent, 1)], "movie").await?;
+    let mut seen = HashSet::new();
+    let cards = lists
+        .into_iter()
+        .flatten()
+        .filter(|c| seen.insert(number(c)));
+    let mut open = cards.rev().collect::<Vec<_>>();
     let mut asked = JoinSet::new();
     let mut out = Vec::new();
     loop {
@@ -101,7 +111,7 @@ async fn at_home() -> Result<(Value, Span), StatusCode> {
     out.sort_by(|a, b| b.0.cmp(&a.0));
     let items: Vec<_> = out.into_iter().map(|(_, card)| card).take(LONG).collect();
     let found = json!({"name":"New at home","note":"Straight from the cinema. No sticky floors.","items":items});
-    Ok((found, Span::of(12 * HOUR)))
+    Ok((found, Span::of(4 * HOUR)))
 }
 
 /// Which decade it is today, and what people call it.

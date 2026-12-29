@@ -1,6 +1,7 @@
 //! Opt-in single-movie STRM proof of concept.
 //! A path capability authorizes one previously approved Request-owned file.
 //! Browser sessions are not required on the narrowly scoped /stream/:token route.
+mod index;
 pub(crate) mod seasons;
 use axum::{
     Json,
@@ -387,7 +388,10 @@ impl Jellyfin {
         }
         let mut data: Value = response.json().await.map_err(|_| BAD_UPSTREAM)?;
         match data["Items"].take() {
-            Value::Array(items) => Ok(items),
+            Value::Array(items) => {
+                index::remember(kind, page, &items);
+                Ok(items)
+            }
             _ => Err(BAD_UPSTREAM),
         }
     }
@@ -404,7 +408,11 @@ impl Jellyfin {
             .to_string_lossy()
             .to_string();
         let tail = format!("/{}", relative.to_string_lossy());
-        for page in 0..100usize {
+        let mut last = 100;
+        for page in index::order("Movie", &tail, 100) {
+            if page > last {
+                return Ok(None);
+            }
             let items = self.page("Movie", page, 100).await?;
             for item in &items {
                 // The folder name holds Request's own number, so its end is enough even when
@@ -430,10 +438,17 @@ impl Jellyfin {
                 }
             }
             if items.len() < 100 {
+                last = last.min(page);
+            }
+            if page == 0 && last == 0 {
                 return Ok(None);
             }
         }
-        Err(BAD_UPSTREAM)
+        if last < 100 {
+            Ok(None)
+        } else {
+            Err(BAD_UPSTREAM)
+        }
     }
 }
 fn writable(path: &Path) -> bool {

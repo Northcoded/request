@@ -20,6 +20,7 @@ mod jellyfin;
 mod known;
 mod lettering;
 mod library;
+mod local;
 mod mdblist;
 mod pipeline;
 mod prowlarr;
@@ -81,12 +82,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     catalog::start(&data);
     let (pipeline, worker) = pipeline::start(db.clone(), stopping.clone()).await;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
+    debrid::movies::follow::recover(&db).await?;
     let (monitor, mut jobs) = workers::start(&db, stopping.clone());
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
     let collection = pipeline::collection::Cache::default();
     collection.warm();
     let app = Router::new()
+        .route("/api/v1/cinema/search", get(local::search))
         .route("/api/v1/cinema/curated", get(mdblist::directory))
         .route(
             "/api/v1/cinema/curated/{owner}/{slug}",

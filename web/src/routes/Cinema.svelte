@@ -1,4 +1,5 @@
 <script module lang="ts">
+import { rememberShelf, rotate } from './discoveryVisits';
 import { cachedArt } from './shelfWindow';
 
   type Kept = {tab:string;age?:number;focused?:unknown;trail:unknown[];query:string;showSearch:boolean;y:number;rails:Record<string,number>};
@@ -147,8 +148,9 @@ import { cachedArt } from './shelfWindow';
   const tapes=$derived(unique([...movies,...comedies,...vintage]).filter(hidden.visible));
   const watchlist=$derived(Object.values(saved).map(enrich).reverse());
   const inventory=$derived([...library,...bookPool,...movies,...shows,...tapes,...local]);
+  let nearby=$state.raw<Item[]>([]);
   const searchItems=$derived(query.trim()?unique([
-    ...results.map(enrich),...inventory.filter(i=>hits(i,query.trim())).map(enrich)
+    ...results.map(enrich),...nearby.map(enrich),...inventory.filter(i=>hits(i,query.trim())).map(enrich)
   ],120):[]);
   // The page shows at once with what is already known. The rest lands in space kept for it.
   let review=$state.raw<Review|null>(null), honours=$state.raw<Honour[]>([]), info=$state.raw<Info>(), scores=$state.raw<Scores>(), detailing=$state(false), trail=$state.raw<Item[]>((kept?.trail??[]) as Item[]);
@@ -292,17 +294,18 @@ import { cachedArt } from './shelfWindow';
       return [{...i,why}];
     };
     const seen=unique([...first('Ready to watch',playable),...first('New at home',news),...first('New in Jellyfin',library),
-      ...first('Everyone’s watching',[...shows.filter(i=>!i.link),...shows]),...[...news,...movies,...library].filter(pictured),...movies],5);
+      ...first('Everyone’s watching',rotate('banner/Home',shows.filter(i=>!i.link),who).concat(shows)),...[...news,...movies,...library].filter(pictured),...movies],5);
     return [...seen.slice(0,heard?4:5),...(heard?[{...heard,why:listening[0]?'Keep listening':'Trending audiobook'}]:[])];
   }
   const deck=$derived.by(()=>{
     if(focused||store||exploring||choosing||tab==='Settings')return [];
-    const picks=pinned[slot]??(tab==='Home'?varied():five(pool));
+    const picks=pinned[slot]??(tab==='Home'?varied():five(fit||tab==='My list'?pool:rotate('banner/'+slot,pool,who)));
     // It stays when a newer list no longer has it.
     return picks.filter(hidden.visible).map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
   });
   $effect(()=>{
     const now=deck, place=slot;
+    if(now.length&&!fit&&tab!=='My list')rememberShelf('banner/'+place,now.map(who));
     if(now.length&&untrack(()=>turned[place])>=now.length)turned[place]=0;
     if(now.length&&!untrack(()=>pinned[place]))pinned={...untrack(()=>pinned),[place]:now};
   });
@@ -315,6 +318,11 @@ import { cachedArt } from './shelfWindow';
   const best=(shelf:string,kind:string)=>{const all=(online[shelf]||[]).filter(i=>i.kind===kind);return all.length<10?[]:all.slice(0,10).map(enrich)};
   const tenMovies=$derived(best('movies','movie')), tenShows=$derived(best('series','tv'));
   const besides=(items:Item[],ten:Item[])=>{const has=new Set(ten.map(who));return items.filter(i=>!has.has(who(i)))};
+  const discoveryRows=new Set(['Movies to explore','Series to explore','Shows everyone’s watching',
+    'A little mystery','Late Night Comedies','Classic cinema','Under 90 minutes','New this year',
+    'Trending audiobooks','Modern favourites','Comedy aisle','From the vault','The back wall','New at home']);
+  const rotates=(row:Line)=>!focused&&!query.trim()&&!aged&&!row.own&&row.look!=='ten'&&
+    (discoveryRows.has(row.name)||(exploring&&!category&&!active(applied)));
   const shelves=$derived.by(()=>{
     let rows:Line[]=[];
     if(query.trim())rows=[{name:'Search results',items:searchItems,look:'grid'}];
@@ -368,7 +376,14 @@ import { cachedArt } from './shelfWindow';
       {name:'Movies to explore',items:besides(movies,tenMovies)}];
     const names=new Set<string>();
     if(!query.trim()&&(focused||tab!=='My list'))rows=rows.map(r=>({...r,items:r.items.filter(hidden.visible)}));
+    rows=rows.map(row=>rotates(row)?{...row,items:rotate(row.name,row.items,who,row.name==='New at home'?1:0)}:row);
     return arriving?[]:rows.filter(r=>r.items.length&&!names.has(r.name)&&names.add(r.name));
+  });
+  $effect(()=>{
+    for(const row of shelves)if(rotates(row)){
+      const picks=row.items.slice(row.name==='New at home'?1:0);
+      rememberShelf(row.name,picks.slice(0,Math.min(8,Math.ceil(picks.length/2))).map(who));
+    }
   });
   // Every poster on the page says how old one should be, where Common Sense Media does.
   $effect(()=>{
@@ -635,10 +650,16 @@ import { cachedArt } from './shelfWindow';
   let trouble=$state(false);
   $effect(()=>{
     const q=query.trim();
-    results=[];searching=false;trouble=false;
-    if(q.length<2||(!hasJelly&&!hasTmdb))return;
+    results=[];nearby=[];searching=false;trouble=false;
+    if(q.length<2)return;
     const paths=[...(hasTmdb?['discover/search']:[]),...(hasJelly?['library']:[])];
     const ctrl=new AbortController();searching=true;
+    const localTimer=setTimeout(async()=>{
+      try{
+        const local=await get<Item[]>('search?q='+encodeURIComponent(q),ctrl.signal);
+        if(!ctrl.signal.aborted&&Array.isArray(local))nearby=local;
+      }catch{/* Remote search and loaded shelves remain available. */}
+    },65);
     const timer=setTimeout(async()=>{
       const values=await Promise.allSettled(paths.map(p=>get<Item[]|{items:Item[]}>(p+'?q='+encodeURIComponent(q),ctrl.signal)));
       if(ctrl.signal.aborted)return;
@@ -648,7 +669,7 @@ import { cachedArt } from './shelfWindow';
       searching=false;
     },350);
     const timeout=setTimeout(()=>{if(searching){ctrl.abort();searching=false;trouble=true}},18000);
-    return ()=>{clearTimeout(timer);clearTimeout(timeout);ctrl.abort()};
+    return ()=>{clearTimeout(localTimer);clearTimeout(timer);clearTimeout(timeout);ctrl.abort()};
   });
   let heard:Promise<unknown>|undefined;
   onMount(()=>{
