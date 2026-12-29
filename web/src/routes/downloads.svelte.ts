@@ -62,7 +62,9 @@ export class Reels {
   stopped = $derived(this.#only('stopped'));
   waiting = $derived(this.#only('waiting').sort((a, b) => (a.last ?? '9').localeCompare(b.last ?? '9')));
 
-  constructor(open: () => boolean) {
+  private snapshot?: () => Promise<Kept[] | undefined>;
+  constructor(open: () => boolean, snapshot?: () => Promise<Kept[] | undefined>) {
+    this.snapshot = snapshot;
     $effect(() => {
       if (!open()) return;
       let timer: ReturnType<typeof setTimeout>, over = false;
@@ -84,7 +86,7 @@ export class Reels {
         return Array.isArray(rows) ? rows : undefined;
       } catch { return undefined; }
     };
-    const [asks, kept] = await Promise.all([read<Ask>('asks'), read<Kept>('watching')]);
+    const [asks, kept] = await Promise.all([read<Ask>('asks'), this.snapshot ? this.snapshot() : read<Kept>('watching')]);
     if (asks) this.#asks = asks;
     if (kept) this.#kept = kept;
     this.loaded = true;

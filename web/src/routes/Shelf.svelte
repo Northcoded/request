@@ -9,6 +9,8 @@
   // One shelf. Not all of them look alike, and one or two titles share the full width, so there is never a hole.
   import { ChevronLeft, ChevronRight } from 'lucide-svelte';
   import Playback from './Playback.svelte';
+  import {SvelteSet} from 'svelte/reactivity';
+  import {shelfWindow,cardSources} from './shelfWindow';
   import {artwork} from './artwork';
   import Grand from './Grand.svelte';
   import { ages } from './ages.svelte';
@@ -16,6 +18,19 @@
   let {row,couch=false,turning=false,open,near,away}:{row:Row<T>;couch?:boolean;turning?:boolean;open:(i:T)=>void;near:(i:T)=>void;away:()=>void}=$props();
   const few=$derived(!row.note&&row.items.length<3&&row.look!=='grid'), grand=$derived(few||row.look==='grand'), wide=$derived(row.look==='wide');
   let rail=$state<HTMLElement>();
+  const virtual=$derived(!grand&&row.look!=='grid'&&row.items.length>24);
+  const active=new SvelteSet<number>();
+  function observe(node:HTMLElement,large:boolean){
+    let action=large?shelfWindow(node,active):preload(node);
+    return {
+      update(next:boolean){
+        if(next===large)return;
+        action.destroy();large=next;
+        action=large?shelfWindow(node,active):preload(node);
+      },
+      destroy(){action.destroy()}
+    };
+  }
   const move=(n:number)=>rail?.scrollBy({left:n*rail.clientWidth*.83});
   const said=(i:T)=>i.tag||i.book?.author||i.author||[i.kind==='tv'?'Series':i.kind==='book'?'Book':'Movie',i.year].filter(Boolean).join(' · ');
 </script>
@@ -27,7 +42,7 @@
       <button aria-label={'Next '+row.name} onclick={()=>move(1)}><ChevronRight/></button>
     {/if}
   </div>
-  <div use:preload bind:this={rail} class="fnrail" data-row={row.name} class:land={wide&&!grand} class:ten={row.look==='ten'&&!few} class:square={row.look==='square'&&!few} class:grands={grand} class:few class:gridresults={row.look==='grid'}>
+  <div use:observe={virtual} bind:this={rail} class="fnrail" data-row={row.name} class:land={wide&&!grand} class:ten={row.look==='ten'&&!few} class:square={row.look==='square'&&!few} class:grands={grand} class:few class:gridresults={row.look==='grid'}>
     {#each row.items as card,n}
       {#if grand}<Grand item={card} line={said(card)} age={couch?ages.of(card):undefined} onclick={()=>open(card)} near={()=>near(card)} {away}/>
       {:else}
@@ -35,9 +50,11 @@
         <button class="fntile" data-id={card.id} onclick={()=>open(card)} onpointerenter={()=>near(card)} onpointerleave={away} onfocus={()=>near(card)}>
           {#if row.look==='ten'}<i class="fnrank" aria-hidden="true">{n+1}</i>{/if}
           <span class="fnart">{card.title}
-            {#if src}{#key src}<img use:arrive src={src} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{:else if card.staff&&card.tmdb}{#key card.id}<img hidden use:artwork={card} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{/if}
+            {#if !virtual||active.has(n)}
+            {#if src}{#key src}<img use:arrive srcset={cardSources(src)} sizes={wide?'clamp(235px, 22vw, 440px)':row.look==='grid'?'180px':'clamp(142px, 13vw, 266px)'} src={src} alt="" decoding="async" loading={virtual?'eager':'lazy'} referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{:else if card.staff&&card.tmdb}{#key card.id}<img hidden use:artwork={card} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{/if}
             {#if couch&&ages.of(card)}<b class="fnage" title="Common Sense Media: age {ages.of(card)} and up">{ages.of(card)}+</b>{/if}
             <Playback done={card.book?.finished||card.watched} progress={card.book?.progress??card.progress} book={card.kind==='book'}/>
+            {/if}
           </span>
           <strong>{card.title}</strong>
           <span>{said(card)}</span>

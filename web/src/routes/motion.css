@@ -75,3 +75,10 @@ dialog.bookpage[open]::backdrop{opacity:1}
     @keyframes pass{from{transform:translateX(24%)}to{transform:translateX(-24%)}}
   }
 }
+
+/* A phone only needs the incoming frame for a tab switch. Avoid capturing
+   both full pages and their fixed menus on small screens. */
+@media(max-width:680px) {
+  ::view-transition-group(*),::view-transition-new(root){animation-duration:.22s}
+  ::view-transition-new(words){animation-duration:.18s;animation-delay:.05s}
+}

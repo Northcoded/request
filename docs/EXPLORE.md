@@ -30,8 +30,37 @@ Open a title and follow a crew credit, a credited novelist, a decade or a TMDB k
 
 ## Reliability checks
 
-The detail transition waits up to 180 ms for metadata and artwork in parallel. The browser shares five recent image decode jobs. The primary episode action and tracked movie action check recognizable Jellyfin IDs with a small range request. Positive results last 90 seconds. An inconclusive answer leaves a direct handoff and a retry. A successful range check cannot guarantee full playback. Existing stream recovery and scheduled repair handle lost copies. A failed UI check alone never triggers replacement.
+The detail transition waits up to 90 ms for metadata and artwork in parallel. Ratings can arrive after the page opens. The browser shares five recent image decode jobs. The primary episode action and tracked movie action check recognizable Jellyfin IDs with a small range request. Positive results last 90 seconds. An inconclusive answer leaves a direct handoff and a retry. A successful range check cannot guarantee full playback. Existing stream recovery and scheduled repair handle lost copies. A failed UI check alone never triggers replacement.
 
 5. On a phone, combine Horror and Comedy in the 1980s under 100 minutes. Open a match, follow a connection, then hide it. Reload and verify it is absent from discovery. Restore it in Settings.
 6. Repeat for a show and a book, including one with a movie of the same name. Verify that direct search still works and no subscription changes.
 7. Simulate a failed range request and retry after restoring the provider. Verify that the verified episode action returns.
+
+## Browsing performance
+
+Request remembers each tab’s page position and horizontal shelf offsets for the current browsing session. Tap an active tab again to go to the top. Explore uses the shared title cache for its directory and selected lists. Live listeners and pending reads are protected when the cache evicts old entries. Home shares a pending or recently completed watching response for up to one second. Explicit refreshes after changes bypass that window.
+
+Long, fixed-width shelves keep all their keyboard targets, text and snap points. Once a shelf has more than 24 cards, artwork and playback overlays mount within roughly one viewport on either side of the visible cards. Ranked, grid and feature layouts keep their existing geometry. Standard TMDB thumbnails use responsive sources. Hover or focus for 110 ms to prepare the artwork and metadata. Data Saver and reported 2G connections skip this speculative work.
+
+### Reproduce the comparison
+
+Build both revisions separately and run the same benchmark script against each built directory. Use Playwright Python with Chromium installed, or set CHROMIUM to the executable path. The benchmark intercepts network requests, supplies a fixed catalogue and uses SVG image fixtures.
+
+```sh
+python3 tests/browse_bench.py /path/to/baseline/build 3
+CHECK_BROWSE=1 python3 tests/browse_bench.py web/build 3
+```
+
+Each run opens Movies, scrolls for 60 animation frames, moves a shelf sideways, then repeats Movies → Home → Explore → Movies twice. Return time runs from the Movies click to the frame following the shelf’s reappearance in the DOM. It excludes completion of artwork loading and transition animations. The checks also cover the final card, responsive artwork selection, focus prefetch, scroll restoration and a cold Home visit with a ready movie.
+
+Median of three runs in headless Chromium 151 against main at 7a0fbde and the browsing changes, before the final one-second Home read reuse adjustment.
+
+| Measurement | Phone 390 × 820 | Desktop 1440 × 820 |
+| --- | --- | --- |
+| Return time | 168.5 → 90 ms | 185.5 → 116.5 ms |
+| Mounted shelf images at start | 500 → 22 | 500 → 20 |
+| Initial TMDB artwork requests | 21 → 20 | 45 → 23 |
+| Explore directory requests | 2 → 1 | 2 → 1 |
+| 95th percentile frame interval | 16.7 → 16.8 ms | 16.8 → 16.7 ms |
+
+Both scroll positions were restored in all six updated runs. Some frames still exceeded 25 ms. This test measures browser work at two viewport sizes. It does not measure real image bytes, server latency, physical phone frame rates or database execution time.
