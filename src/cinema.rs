@@ -101,7 +101,18 @@ pub async fn library(
     Newest(newest): Newest,
 ) -> Result<Answer, StatusCode> {
     let (base, _) = jelly()?;
-    if search.match_only || !search.q.trim().is_empty() {
+    if search.match_only && search.q.trim().is_empty() {
+        // Share provider-ID pages across clients; never cache a search or playback progress here.
+        let key = format!("{}:ids:{}", shelf_key(&base, 0), search.page);
+        return tell(&key, newest, move || async move {
+            Ok((
+                look(search).await?,
+                Span::within(Duration::from_secs(30), Duration::from_secs(30)),
+            ))
+        })
+        .await;
+    }
+    if !search.q.trim().is_empty() {
         let value = look(search).await?;
         return Ok(Answer { value, old: false });
     }
@@ -317,7 +328,23 @@ pub async fn discover(
         {
             rows.sort_by_key(|r| r["vote_count"].as_u64().unwrap_or(0) < 200);
         }
-        let Json(value) = tmdb_titles(&data)?;
+        // Keep the provider's actual top ten. Pull in a different deeper
+        // page on each refresh so the discovery pool is not just page one.
+        let Json(mut value) = tmdb_titles(&data)?;
+        let pages = data["total_pages"].as_u64().unwrap_or(1).min(8);
+        if pages > 1 {
+            let page = 2 + (crate::known::now() as u64 / fresh.as_secs()) % (pages - 1);
+            if let Ok(more) = listed(path, &[("page", &page.to_string())]).await
+                && let Ok(Json(Value::Array(extra))) = tmdb_titles(&more)
+                && let Some(items) = value.as_array_mut()
+            {
+                for item in extra {
+                    if !items.iter().any(|other| other["id"] == item["id"]) {
+                        items.push(item)
+                    }
+                }
+            }
+        }
         Ok((value, Span::of(fresh)))
     })
     .await
@@ -377,6 +404,7 @@ pub(crate) fn tmdb_titles(data: &Value) -> Result<Json<Value>, StatusCode> {
             "rating":row["vote_average"],"votes":row["vote_count"],"genreIds":row["genre_ids"],"language":row["original_language"],"countries":row["origin_country"]
         }));
     }
+    crate::local::cards(&items);
     Ok(Json(json!(items)))
 }
 

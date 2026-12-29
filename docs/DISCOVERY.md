@@ -129,3 +129,15 @@ Cover images use the synced library where possible, then matching catalog artwor
 Use **Settings → Advanced settings → Server connections → Test Soulseek**. Request checks the configured slskd base URL at `/api/v0/server` using the server-side API key. The check does not start a search or download. It shows the status code when access fails and omits upstream response bodies. A successful API response can still report a disconnected Soulseek account.
 
 For HTTP 401 check that Arcane passes the slskd API key into Request. For HTTP 403 check key permissions and any reverse proxy restrictions. For HTTP 404 verify the base URL excludes the API suffix. If the server responds with HTML, check the proxy and base path. Keep the API key out of browser URLs and shared logs.
+
+## Returning to discovery
+
+When a feed has multiple pages, Request supplements page one with a rotating
+page from pages two through eight. New at home checks both popular and
+recent releases every four hours on demand and verifies home release dates.
+
+The browser remembers up to 24 featured IDs per rotating shelf. A new page
+load favours titles that have had less exposure. The newest home release
+stays first. Navigation within the app keeps the same history snapshot.
+Top tens, personal lists and recent library additions retain their order.
+Clearing browser storage resets this history.

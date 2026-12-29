@@ -78,6 +78,19 @@ fn clean_books(mut books: Vec<Book>) -> Vec<Book> {
         }
         !book.title.is_empty()
     });
+    let cards: Vec<_> = books
+        .iter()
+        .filter(|b| b.key.starts_with("/works/"))
+        .take(100)
+        .map(|b| {
+            serde_json::json!({
+                "id":b.key,"kind":"book","title":b.title,"author":b.author_name.join(", "),
+                "year":b.first_publish_year,"rating":b.ratings_average,"votes":b.ratings_count,
+                "poster":b.cover_i.filter(|n|*n>0).map(|n|format!("/api/v1/books/cover/id/{n}"))
+            })
+        })
+        .collect();
+    crate::local::cards(&cards);
     books
 }
 pub async fn search(

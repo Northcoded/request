@@ -324,6 +324,27 @@ type Follow = (
     i64,
     Option<String>,
 );
+/// Restore requests interrupted between accepting the job and handing it to
+/// the poller. Never replay a new search, quality switch or cancellation.
+pub(crate) async fn recover(db: &SqlitePool) -> Result<(), sqlx::Error> {
+    if !super::enabled() {
+        return Ok(());
+    }
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE follows SET page_at=0,checked_at=0")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT OR IGNORE INTO follows(kind,subject,body,name,page_at,checked_at,created_at)
+        SELECT a.kind,a.subject,json_set(a.body,'$.poll',json('true'),'$.next',json('false'),'$.switch',json('false')),a.title,0,0,a.created_at
+        FROM asks a WHERE a.state='working' AND json_valid(a.body)
+        AND (a.kind='movie' OR ?)
+        AND NOT EXISTS(SELECT 1 FROM lost l WHERE l.subject=a.subject)
+        AND (EXISTS(SELECT 1 FROM titles t WHERE t.subject=a.subject)
+         OR EXISTS(SELECT 1 FROM movie_choices c WHERE c.state='used' AND
+           (CASE WHEN c.release_year=0 THEN c.title_key ELSE 'movie:'||c.title_key||':'||c.release_year END)=a.subject))")
+        .bind(shows::enabled()).execute(&mut *tx).await?;
+    tx.commit().await
+}
 /// One batch, followed by a five-second pause.
 pub(crate) async fn pass(db: &SqlitePool) -> u64 {
     books(db).await;

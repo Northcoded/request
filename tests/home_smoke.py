@@ -269,6 +269,25 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator(".fnrail .fntile")).to_have_count(3)
         page.get_by_role("button",name="Video Store",exact=True).click()
         page.locator(".staff-note").first.wait_for()
+        # A fresh visit brings different recommendations, while the newest
+        # home release stays first. A local match survives online failures.
+        page = screen(1366, 800)
+        home(page, shows=24)
+        page.goto("/", wait_until="domcontentloaded")
+        news = page.locator('.fnrail[data-row="New at home"] .fntile')
+        expect(news).to_have_count(6)
+        expect(news.first).to_have_attribute("data-id", "tmdb:movie:40")
+        previous = news.nth(1).get_attribute("data-id")
+        page.wait_for_function("localStorage.getItem('request.discovery.v1')?.includes('New at home')")
+        page.reload(wait_until="domcontentloaded")
+        expect(news.first).to_have_attribute("data-id", "tmdb:movie:40")
+        expect(news.nth(1)).not_to_have_attribute("data-id", previous)
+        page.route("**/api/v1/cinema/search?*", lambda r: r.fulfill(json=[card(799)]))
+        page.get_by_role("button",name="Search everything").first.click()
+        page.get_by_label("Find a title").fill("cinematographer")
+        expect(page.locator('.fntile[data-id="tmdb:movie:799"]')).to_have_count(1)
+        page.wait_for_timeout(550)
+        expect(page.locator('.fntile[data-id="tmdb:movie:799"]')).to_have_count(1)
         assert not errors, errors
         browser.close()
     finally:
