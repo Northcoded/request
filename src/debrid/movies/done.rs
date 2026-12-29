@@ -45,6 +45,7 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
                 let link = t
                     .item
                     .as_ref()
+                    .filter(|_| t.state == "available")
                     .and_then(|id| ready(id, true).ok())
                     .map(|Json(v)| v["link"].clone());
                 let mut row = json!({"kind":t.kind,"id":t.id,"title":t.name,"state":t.state,

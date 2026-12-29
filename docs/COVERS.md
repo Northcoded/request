@@ -29,3 +29,9 @@ The next choices are a previously selected Open Library cover ID in this browser
 My Library shows one tile per confirmed Audiobookshelf item ID. Downloads keeps the separate attempts. Run `python3 tests/ui_smoke.py` after the web build to check the fallback chain and `python3 tests/pipeline_smoke.py` after a Rust build for the authenticated image route.
 
 ![My Library with sample confirmed imports](library.jpg)
+
+## Persistent TMDB artwork
+
+Responsive shelf images and hero artwork use the Request data directory's shared covers cache. Each size has a separate key. The server accepts only supported TMDB sizes and plain image filenames. It checks image signatures and limits each stored download to 4 MB. After 30 days it refreshes on demand, keeping the previous image available on a failed refresh. When no cached copy is available, the browser can fall back to the original TMDB image.
+
+At startup and every 50 writes, cleanup trims the shared directory to 4,000 files or 512 MiB, whichever limit is reached first. Preserve the existing data volume to keep artwork across upgrades.

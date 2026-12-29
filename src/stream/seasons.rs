@@ -148,10 +148,10 @@ async fn retire(db: &SqlitePool, id: i64, state: &str) -> Result<(), StatusCode>
     Ok(())
 }
 
-type Row = (i64, i64, u32, String);
+type Row = (i64, i64, u32, String, Option<String>);
 async fn files(db: &SqlitePool, id: i64) -> Result<Vec<Row>, StatusCode> {
     sqlx::query_as(
-        "SELECT id,file_id,first,file_path FROM stream_episodes WHERE season_id=? ORDER BY first",
+        "SELECT id,file_id,first,file_path,token_hash FROM stream_episodes WHERE season_id=? ORDER BY first",
     )
     .bind(id)
     .fetch_all(db)
@@ -167,12 +167,18 @@ pub(crate) struct Seen {
     pub(crate) listed: usize,
     pub(crate) total: usize,
     pub(crate) transfer: i64,
-    pub(crate) first_file: i64,
 }
 
 pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Seen, Option<Problem>), StatusCode> {
-    let (transfer, season_dir, single): (i64, String, bool) = sqlx::query_as(
-        "SELECT transfer_id,folder,episode>0 FROM stream_seasons WHERE id=? AND state NOT IN ('removed','failed')",
+    inspect(db, id, false).await
+}
+pub(crate) async fn inspect(
+    db: &SqlitePool,
+    id: i64,
+    sync: bool,
+) -> Result<(Seen, Option<Problem>), StatusCode> {
+    let (transfer, season_dir, single,number): (i64, String, bool,u32) = sqlx::query_as(
+        "SELECT transfer_id,folder,episode>0,season FROM stream_seasons WHERE id=? AND state NOT IN ('removed','failed')",
     )
     .bind(id)
     .fetch_optional(db)
@@ -187,17 +193,18 @@ pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Seen, Option<Probl
         listed: 0,
         total: rows.len(),
         transfer,
-        first_file: rows.first().map_or(-1, |r| r.1),
     };
     let intact = !rows.is_empty()
         && plain_dir(Path::new(&season_dir))
-        && rows.iter().all(|r| plain_file(Path::new(&r.3)));
+        && rows
+            .iter()
+            .all(|r| plain_file(Path::new(&r.3)) && owns(Path::new(&r.3), r.4.as_deref()));
     let problem = if !intact {
         Some(Problem::File)
     } else {
         let client = jellyfin()?;
         let paths: Vec<_> = rows.iter().map(|r| PathBuf::from(&r.3)).collect();
-        match client.find_episodes(&paths, &shows).await {
+        match client.find_episodes(&paths, &shows, number, &rows).await {
             Err(_) => Some(Problem::Jellyfin),
             Ok(found) => {
                 seen.listed = found.len();
@@ -220,25 +227,37 @@ pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Seen, Option<Probl
         }
     };
     let problem = match problem {
-        None if seen.item.is_some() => {
+        None if seen.item.is_some() && !sync => {
             let ids: HashSet<i64> = rows.iter().map(|r| r.1).collect();
             match crate::debrid::holds(db, transfer, &ids).await {
-                Ok(true) => None,
+                Ok(true) => {
+                    let mut failure = None;
+                    for file in ids {
+                        if let Err(e) = crate::debrid::relay::reachable(db, transfer, file).await {
+                            failure = Some(Problem::Bytes(e));
+                            break;
+                        }
+                    }
+                    failure
+                }
                 Ok(false) => Some(Problem::TorBox),
                 Err(status) => return Err(status),
             }
         }
         other => other,
     };
+    if sync && problem == Some(Problem::Jellyfin) {
+        return Err(BAD_UPSTREAM);
+    }
     let state = match (&problem, &seen.item) {
         (Some(_), _) => "repairing",
         (None, Some(_)) => "available",
         (None, None) => "preparing",
     };
-    sqlx::query("UPDATE stream_seasons SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed')")
+    sqlx::query("UPDATE stream_seasons SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed') AND transfer_id=? AND (NOT ? OR state='available')")
         .bind(state)
         .bind(seen.item.as_ref())
-        .bind(id)
+        .bind(id).bind(transfer).bind(sync)
         .execute(db)
         .await
         .map_err(|_| DB)?;
@@ -251,6 +270,8 @@ impl Jellyfin {
         &self,
         paths: &[PathBuf],
         root: &Path,
+        number: u32,
+        rows: &[Row],
     ) -> Result<HashMap<PathBuf, (String, Option<String>)>, StatusCode> {
         let mut wanted: Vec<(String, &PathBuf)> = Vec::new();
         for path in paths {
@@ -264,17 +285,32 @@ impl Jellyfin {
                 let Some(path) = item["Path"].as_str().map(|p| p.replace('\\', "/")) else {
                     continue;
                 };
-                if let Some((_, ours)) = wanted.iter().find(|(tail, _)| path.ends_with(tail)) {
+                if let Some((i, (_, ours))) = wanted
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (tail, _))| path.ends_with(tail))
+                {
+                    if item["ParentIndexNumber"]
+                        .as_u64()
+                        .is_some_and(|n| n != number as u64)
+                        || item["IndexNumber"]
+                            .as_u64()
+                            .is_some_and(|n| n != rows[i].2 as u64)
+                        || item["LocationType"] == "Virtual"
+                    {
+                        continue;
+                    }
                     let id = item["Id"].as_str().ok_or(BAD_UPSTREAM)?.to_owned();
                     let season = item["SeasonId"].as_str().map(str::to_owned);
                     found.insert((*ours).clone(), (id, season));
                 }
             }
             if found.len() == paths.len() || items.len() < 200 {
-                break;
+                return Ok(found);
             }
         }
-        Ok(found)
+        // A bounded scan is inconclusive on a large library.
+        Err(BAD_UPSTREAM)
     }
 }
 

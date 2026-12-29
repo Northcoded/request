@@ -13,7 +13,7 @@ use std::{
 use tokio::sync::Semaphore;
 
 const LARGEST: usize = 4_000_000;
-/// Roughly 200 MB of covers. The oldest go first.
+/// Trim to 4,000 images or 512 MiB, oldest first.
 const MOST: usize = 4000;
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 /// Open Library is a charity's server. Ask it for a few pictures at a time.
@@ -41,12 +41,21 @@ fn tidy() {
     let Some(files) = FOLDER.get().and_then(|f| std::fs::read_dir(f).ok()) else {
         return;
     };
+    let mut used = 0u64;
     let mut files: Vec<_> = files
         .flatten()
-        .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
+        .filter(|f| f.path().extension().is_none())
+        .filter_map(|f| {
+            let m = f.metadata().ok()?;
+            Some((m.modified().ok()?, f.path(), m.len()))
+        })
         .collect();
     files.sort();
-    for (_, path) in files.iter().take(files.len().saturating_sub(MOST)) {
+    for (n, (_, path, len)) in files.iter().rev().enumerate() {
+        used = used.saturating_add(*len);
+        if n < MOST && used <= 512 * 1024 * 1024 {
+            continue;
+        }
         let _ = std::fs::remove_file(path);
     }
 }
@@ -92,7 +101,7 @@ pub async fn keep(name: &str, bytes: &[u8]) {
     {
         let _ = tokio::fs::remove_file(&part).await;
     }
-    if n % 200 == 199 {
+    if n % 50 == 49 {
         tokio::task::spawn_blocking(tidy);
     }
 }
@@ -251,4 +260,95 @@ mod tests {
             assert!(!valid(k, i), "{k}/{i}");
         }
     }
+}
+
+// TMDB image paths are content identifiers. Never accept arbitrary URLs or redirects.
+fn art_key(size: &str, file: &str) -> Option<String> {
+    if !matches!(
+        size,
+        "w185" | "w342" | "w500" | "w300" | "w780" | "w1280" | "original"
+    ) {
+        return None;
+    }
+    let (id, ext) = file.rsplit_once('.')?;
+    if !(1..=80).contains(&id.len())
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        || !matches!(ext, "jpg" | "png" | "webp")
+    {
+        return None;
+    }
+    Some(format!("tmdb-{size}-{id}-{ext}"))
+}
+
+pub async fn art(Path((size, file)): Path<(String, String)>) -> Response {
+    use axum::response::Redirect;
+    static SLOTS: Semaphore = Semaphore::const_new(8);
+    static LOCKS: [tokio::sync::Mutex<()>; 64] = [const { tokio::sync::Mutex::const_new(()) }; 64];
+    let Some(key) = art_key(&size, &file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let url = format!("https://image.tmdb.org/t/p/{size}/{file}");
+    let bucket = key
+        .bytes()
+        .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize))
+        % LOCKS.len();
+    let _lock = LOCKS[bucket].lock().await;
+    let cached = kept(&key).await;
+    const CACHE: &str = "private, max-age=86400";
+    if cached
+        .as_ref()
+        .is_some_and(|(_, age)| age.as_secs() < 30 * 86400)
+    {
+        return picture(cached.unwrap().0, CACHE);
+    }
+    let fetch = async {
+        let _slot = SLOTS.acquire().await.ok()?;
+        let mut reply = HTTP
+            .as_ref()?
+            .get(&url)
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .ok()?;
+        if reply.status() != StatusCode::OK
+            || reply
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|h| h.to_str().ok())
+                .is_some_and(|v| {
+                    v.split(',')
+                        .any(|d| d.trim().eq_ignore_ascii_case("no-store"))
+                })
+            || reply.content_length().is_some_and(|n| n > LARGEST as u64)
+        {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = reply.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > LARGEST {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        kind(&bytes)?;
+        Some(bytes)
+    };
+    if let Some(bytes) = fetch.await {
+        keep(&key, &bytes).await;
+        picture(bytes, CACHE)
+    } else if let Some((bytes, _)) = cached {
+        picture(bytes, "private, max-age=300")
+    } else {
+        Redirect::temporary(&url).into_response()
+    }
+}
+
+#[test]
+fn artwork_paths_are_fixed_and_size_specific() {
+    assert_ne!(art_key("w342", "cover.jpg"), art_key("w500", "cover.jpg"));
+    assert!(art_key("w500", "../cover.jpg").is_none());
+    assert!(art_key("evil", "cover.jpg").is_none());
+    assert!(art_key("w500", "a.svg").is_none());
 }

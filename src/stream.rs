@@ -373,7 +373,7 @@ impl Jellyfin {
             .query(&[
                 ("Recursive", "true".to_owned()),
                 ("IncludeItemTypes", kind.to_owned()),
-                ("Fields", "Path".to_owned()),
+                ("Fields", "Path,ProviderIds".to_owned()),
                 ("SortBy", "DateCreated".to_owned()),
                 ("SortOrder", "Descending".to_owned()),
                 ("StartIndex", (page * size).to_string()),
@@ -391,7 +391,12 @@ impl Jellyfin {
             _ => Err(BAD_UPSTREAM),
         }
     }
-    async fn find(&self, local_path: &Path, root: &Path) -> Result<Option<String>, StatusCode> {
+    async fn find(
+        &self,
+        local_path: &Path,
+        root: &Path,
+        tmdb: Option<i64>,
+    ) -> Result<Option<String>, StatusCode> {
         let relative = local_path.strip_prefix(root).map_err(|_| DB)?;
         let expected = self
             .mapped_root
@@ -408,6 +413,15 @@ impl Jellyfin {
                     .as_str()
                     .is_some_and(|p| p == expected || p.replace('\\', "/").ends_with(&tail))
                 {
+                    if let (Some(expected), Some(actual)) = (
+                        tmdb,
+                        item["ProviderIds"]["Tmdb"]
+                            .as_str()
+                            .and_then(|v| v.parse::<i64>().ok()),
+                    ) && expected != actual
+                    {
+                        return Ok(None);
+                    }
                     return item["Id"]
                         .as_str()
                         .map(ToOwned::to_owned)
@@ -726,6 +740,7 @@ pub(crate) enum Problem {
     TorBox,
     /// TorBox did not answer, which says nothing about the file.
     Quiet,
+    Bytes(StatusCode),
 }
 impl Problem {
     pub(crate) fn message(&self, show: bool) -> String {
@@ -742,6 +757,7 @@ impl Problem {
             Self::Jellyfin => "Jellyfin didn't answer Request. Check that it's running and that its API key still works.".into(),
             Self::File => "Request's file for Jellyfin is missing or can't be read. Check the streams folder.".into(),
             Self::TorBox => "TorBox no longer has this copy.".into(),
+            Self::Bytes(_) => "TorBox did not return a playable byte range.".into(),
             Self::Quiet => "TorBox didn't answer Request. Check again shortly.".into(),
         }
     }
@@ -756,12 +772,19 @@ pub(crate) async fn status(
 /// The current record, and the problem when it is not available or still being scanned.
 pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Value, Option<Problem>), StatusCode> {
     guard()?;
+    inspect(db, id, false).await
+}
+pub(crate) async fn inspect(
+    db: &SqlitePool,
+    id: i64,
+    sync: bool,
+) -> Result<(Value, Option<Problem>), StatusCode> {
     let entry = record(db, id).await?;
     if entry["state"] == "removed" {
         return Err(StatusCode::GONE);
     }
-    let (file_path, file_id): (String, i64) =
-        sqlx::query_as("SELECT file_path,file_id FROM stream_movies WHERE id=?")
+    let (file_path, file_id, tmdb, hash): (String, i64, Option<i64>, Option<String>) =
+        sqlx::query_as("SELECT file_path,file_id,tmdb,token_hash FROM stream_movies WHERE id=?")
             .bind(id)
             .fetch_one(db)
             .await
@@ -779,37 +802,48 @@ pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Value, Option<Prob
             .parent()
             .and_then(|p| p.canonicalize().ok())
             .as_deref()
-            == local.parent();
+            == local.parent()
+        && owns(&local, hash.as_deref());
     let mut item = None;
     let problem = if !intact {
         Some(Problem::File)
     } else {
         let jellyfin = Jellyfin::movies()?;
-        match jellyfin.find(&local, &movies).await {
+        match jellyfin.find(&local, &movies, tmdb).await {
             Ok(Some(found)) => {
                 let transfer = entry["transfer_id"].as_i64().ok_or(DB)?;
                 item = Some(found);
-                match crate::debrid::video_file_name(db, transfer, file_id).await {
-                    Ok(_) => None,
-                    Err(
-                        StatusCode::NOT_FOUND
-                        | StatusCode::CONFLICT
-                        | StatusCode::UNPROCESSABLE_ENTITY,
-                    ) => Some(Problem::TorBox),
-                    Err(_) => Some(Problem::Quiet),
+                if sync {
+                    None
+                } else {
+                    match crate::debrid::video_file_name(db, transfer, file_id).await {
+                        Ok(_) => crate::debrid::relay::reachable(db, transfer, file_id)
+                            .await
+                            .err()
+                            .map(Problem::Bytes),
+                        Err(
+                            StatusCode::NOT_FOUND
+                            | StatusCode::CONFLICT
+                            | StatusCode::UNPROCESSABLE_ENTITY,
+                        ) => Some(Problem::TorBox),
+                        Err(_) => Some(Problem::Quiet),
+                    }
                 }
             }
             Ok(None) => waiting(&jellyfin, (false, id)).await,
             Err(_) => Some(Problem::Jellyfin),
         }
     };
+    if sync && problem == Some(Problem::Jellyfin) {
+        return Err(BAD_UPSTREAM);
+    }
     let next = match (&problem, &item) {
         (Some(_), _) => "repairing",
         (None, Some(_)) => "available",
         (None, None) => "preparing",
     };
-    sqlx::query("UPDATE stream_movies SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed')")
-        .bind(next).bind(item).bind(id)
+    sqlx::query("UPDATE stream_movies SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed') AND transfer_id=? AND (NOT ? OR state='available')")
+        .bind(next).bind(item).bind(id).bind(entry["transfer_id"].as_i64().ok_or(DB)?).bind(sync)
         .execute(db).await.map_err(|_| DB)?;
     Ok((record(db, id).await?, problem))
 }
@@ -842,13 +876,28 @@ pub(crate) async fn playback(
     }
     let hash = token_hash(&token);
     let (kind, id, transfer, file) = playing(&db, &hash).await?.ok_or(StatusCode::NOT_FOUND)?;
-    let mut answer = crate::debrid::relay::serve(&db, (transfer, file), &method, &headers).await;
+    let mut answer =
+        crate::debrid::relay::serve(&db, (transfer, file), &method, &headers, Some((&kind, id)))
+            .await;
     // TorBox may have let the file go since. Often it can be had back while the player waits.
     if matches!(answer, Err(StatusCode::NOT_FOUND | StatusCode::CONFLICT))
         && crate::debrid::movies::lost::played(&db, &kind, id, transfer).await
         && let Some((_, _, transfer, file)) = playing(&db, &hash).await?
     {
-        answer = crate::debrid::relay::serve(&db, (transfer, file), &method, &headers).await;
+        answer = crate::debrid::relay::serve(
+            &db,
+            (transfer, file),
+            &method,
+            &headers,
+            Some((&kind, id)),
+        )
+        .await;
+    }
+    // A new signed link was refused too. A different encode cannot safely
+    // continue the current byte range, so replace it for the next playback.
+    if matches!(answer, Err(StatusCode::GONE)) {
+        crate::debrid::movies::lost::failed_source(&db, &kind, id, transfer).await;
+        return Err(StatusCode::BAD_GATEWAY);
     }
     match answer {
         Ok(answer) => Ok(answer),

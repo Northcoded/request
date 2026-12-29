@@ -526,7 +526,9 @@ pub(crate) async fn resolve(
     method: axum::http::Method,
     headers: axum::http::HeaderMap,
 ) -> Result<axum::response::Response, StatusCode> {
-    relay::serve(&db, file, &method, &headers).await
+    relay::serve(&db, file, &method, &headers, None)
+        .await
+        .map_err(|e| if e == StatusCode::GONE { UPSTREAM } else { e })
 }
 pub(crate) async fn delete(
     State(db): State<SqlitePool>,

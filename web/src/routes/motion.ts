@@ -1,3 +1,5 @@
+
+import { cachedArt } from './shelfWindow';
 import { tick } from 'svelte';
 
 /** How a change of screen should feel: into a title, back out of it, or along the menu. */
@@ -133,7 +135,7 @@ export function sharpen(img: HTMLImageElement, src: string | undefined) {
     const full = new Image();
     if (img.crossOrigin) full.crossOrigin = img.crossOrigin;
     full.referrerPolicy = 'no-referrer';
-    full.src = from.replace('/w1280/', '/original/');
+    full.src = (cachedArt(from)??from).replace('/w1280/', '/original/');
     try {
       await full.decode();
     } catch {

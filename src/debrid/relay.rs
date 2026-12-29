@@ -50,9 +50,17 @@ async fn read(key: Key, range: Option<String>) -> Result<reqwest::Response, Stat
         )
         .await
         {
-            Ok(r) if matches!(r.status().as_u16(), 200 | 206 | 416) => return Ok(r),
+            Ok(r) if matches!(r.status().as_u16(), 200 | 206 | 416) && !error_page(&r) => {
+                return Ok(r);
+            }
             Ok(r) if r.status() == StatusCode::TOO_MANY_REQUESTS => {
                 return Err(StatusCode::TOO_MANY_REQUESTS);
+            }
+            Ok(r)
+                if matches!(r.status().as_u16(), 403 | 404 | 410)
+                    || (r.status().is_success() && error_page(&r)) =>
+            {
+                last = StatusCode::GONE
             }
             Ok(_) => last = UPSTREAM,
             Err(e) => last = e,
@@ -77,11 +85,47 @@ async fn key_of(db: &SqlitePool, id: i64, file: i64) -> Result<Key, StatusCode> 
 
 /// Whether TorBox really sends bytes for this file right now.
 pub(crate) async fn reachable(db: &SqlitePool, id: i64, file: i64) -> Result<(), StatusCode> {
-    let mut response = read(key_of(db, id, file).await?, Some("bytes=0-1023".into())).await?;
-    match response.chunk().await {
-        Ok(Some(bytes)) if !bytes.is_empty() && response.status() != 416 => Ok(()),
-        _ => Err(UPSTREAM),
-    }
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let mut response = read(key_of(db, id, file).await?, Some("bytes=0-1023".into()))
+            .await
+            .map_err(|e| if e == StatusCode::GONE { UPSTREAM } else { e })?;
+        let (start, end, total) = span(&response).ok_or(UPSTREAM)?;
+        if response.status() != 206
+            || start != 0
+            || end != 1023.min(total - 1)
+            || error_page(&response)
+        {
+            return Err(UPSTREAM);
+        }
+        let mut received = 0;
+        while received <= end {
+            let chunk = response
+                .chunk()
+                .await
+                .map_err(|_| UPSTREAM)?
+                .ok_or(UPSTREAM)?;
+            received += chunk.len() as u64;
+        }
+        if received != end + 1 {
+            return Err(UPSTREAM);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+}
+
+fn error_page(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|v| {
+            let v = v.to_ascii_lowercase();
+            v.starts_with("text/")
+                || v.starts_with("application/json")
+                || v.starts_with("application/xml")
+        })
 }
 
 /// One plain byte range, which is all that players send.
@@ -105,6 +149,7 @@ pub(crate) async fn serve(
     (id, file): (i64, i64),
     method: &Method,
     headers: &HeaderMap,
+    title: Option<(&str, i64)>,
 ) -> Result<Response, StatusCode> {
     let key = key_of(db, id, file).await?;
     let asked = one_range(headers);
@@ -157,6 +202,7 @@ pub(crate) async fn serve(
     if method == Method::HEAD {
         return reply.body(Body::empty()).map_err(failed);
     }
+    let recovery = title.map(|(kind, title_id)| (db.clone(), kind.to_owned(), title_id));
     let body = async_stream::stream! {
         let (mut at, mut stalls) = (from, 0u32);
         while at <= to {
@@ -177,11 +223,19 @@ pub(crate) async fn serve(
                             return;
                         }
                         tokio::time::sleep(Duration::from_millis(300 * u64::from(stalls))).await;
-                        if let Ok(next) = read(key, Some(format!("bytes={at}-{to}"))).await
-                            && span(&next).is_some_and(|s| s.0 == at && s.1 == to)
-                        {
-                            upstream = next;
-                            break;
+                        match read(key, Some(format!("bytes={at}-{to}"))).await {
+                            Ok(next) if span(&next).is_some_and(|s| s.0 == at && s.1 == to) => {
+                                upstream = next;
+                                break;
+                            }
+                            Err(StatusCode::GONE) if recovery.is_some() => {
+                                if let Some((db,kind,title_id))=&recovery {
+                                    super::movies::lost::failed_source(db,kind,*title_id,id).await;
+                                }
+                                yield Err(std::io::Error::other("The source refused the resumed stream"));
+                                return;
+                            }
+                            _=>()
                         }
                     }
                 }

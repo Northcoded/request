@@ -37,9 +37,12 @@ export function shelfWindow(row:HTMLElement, active:SvelteSet<number>){
 
 // Only rewrite known TMDB size paths. Jellyfin, books and original artwork
 // keep their own URLs and authorization rules.
+export function cachedArt(url?:string){
+  return url?.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/(?=(?:w500|w1280|original)\/[a-zA-Z0-9_-]{1,80}\.(?:jpg|png|webp)$)/, '/api/v1/art/');
+}
 export function cardSources(url:string){
   const match=/^https:\/\/image\.tmdb\.org\/t\/p\/(w500|w1280)\//.exec(url);
   if(!match)return undefined;
   const widths=match[1]==='w500'?[185,342,500]:[300,780,1280];
-  return widths.map(w=>url.replace('/'+match[1]+'/', '/w'+w+'/')+' '+w+'w').join(', ');
+  return widths.map(w=>(cachedArt(url)??url).replace('/'+match[1]+'/', '/w'+w+'/')+' '+w+'w').join(', ');
 }

@@ -1,4 +1,6 @@
 <script module lang="ts">
+import { cachedArt } from './shelfWindow';
+
   type Kept = {tab:string;age?:number;focused?:unknown;trail:unknown[];query:string;showSearch:boolean;y:number;rails:Record<string,number>};
   // Each place the person has been, by its number in the browser's history. Survives a visit to the audiobook side.
   const views:Kept[]=[];
@@ -1220,7 +1222,7 @@
         {#if i.backdrop||i.poster}
           {#key who(i)}
             {#if !i.backdrop}<img class="fnscene haze" src={i.poster} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute("hidden","")}/>{/if}
-            <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>tint(e.currentTarget as HTMLImageElement,i)} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
+            <img use:arrive use:sharpen={i.backdrop} class="fnscene" class:portrait={!i.backdrop} src={cachedArt(i.backdrop||i.poster)} crossorigin={i.kind==="book"?undefined:"anonymous"} alt="" referrerpolicy="no-referrer" onload={e=>tint(e.currentTarget as HTMLImageElement,i)} onerror={e=>e.currentTarget.setAttribute("hidden","")}/>
           {/key}
           {#key artwork}{#if artwork}<img class="fnscene ofseason" src={artwork} alt="" transition:fade={{duration:slow}}/>{/if}{/key}
         {/if}

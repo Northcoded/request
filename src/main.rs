@@ -328,6 +328,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/v1/books/author", get(catalog::author))
         .route("/api/v1/books/browse", get(catalog::browse))
+        .route("/api/v1/art/{size}/{file}", get(covers::art))
         .route("/api/v1/books/cover/{kind}/{id}", get(covers::cover))
         .route("/api/v1/books/search", get(catalog::search))
         .route("/api/v1/books/about/{part}", get(books::about))
