@@ -1,3 +1,4 @@
+import {cardSources} from './shelfWindow';
 import {loadInfo} from './titles';
 import type {Shown} from './Shelf.svelte';
 
@@ -19,7 +20,7 @@ export function artwork(node:HTMLImageElement,card:Shown){
   const load=async()=>{
     try{
       const {card:found}=await loadInfo(card);
-      if(active&&found?.poster){node.src=found.poster;node.hidden=false}
+      if(active&&found?.poster){node.sizes='clamp(142px, 13vw, 266px)';node.srcset=cardSources(found.poster)??'';node.src=found.poster;node.hidden=false}
     }catch{/* Keep the title fallback. */}
   };
   const observer=new IntersectionObserver(entries=>{

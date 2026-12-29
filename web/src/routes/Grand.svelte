@@ -3,6 +3,7 @@
   import Playback from './Playback.svelte';
   import Disc from './Disc.svelte';
   import TitleName from './TitleName.svelte';
+  import {cardSources} from './shelfWindow';
   import { arrive } from './motion';
   import { canDetail, follow, infoAt } from './titles';
   import type { Shown } from './Shelf.svelte';
@@ -19,7 +20,7 @@
 </script>
 <button class="fntile grand" class:paper data-id={i.id} {onclick} onpointerenter={near} onpointerleave={away} onfocus={near}>
   <span class="fnart">
-    {#if src}{#key src}<img use:arrive class:haze={paper||src===i.poster} {src} alt="" loading="lazy" referrerpolicy="no-referrer" onload={()=>ask=true} onerror={e=>{ask=true;e.currentTarget.setAttribute('hidden','')}}/>{/key}{/if}
+    {#if src}{#key src}<img use:arrive class:haze={paper||src===i.poster} srcset={cardSources(src)} sizes="(max-width: 700px) 100vw, 52vw" {src} decoding="async" alt="" loading="lazy" referrerpolicy="no-referrer" onload={()=>ask=true} onerror={e=>{ask=true;e.currentTarget.setAttribute('hidden','')}}/>{/key}{/if}
     {#if i.poster&&(paper||src===i.poster)}<img class="cover" src={i.poster} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}
     {#if i.going}<span class="tray"><Disc kind={i.kind} tmdb={i.tmdb} poster={i.poster} share={i.share}/></span>{/if}
     <span class="said"><TitleName small title={i.title} kind={i.kind} tmdb={i.tmdb} ask={ask||!src}/><span class="sub">{line}</span></span>

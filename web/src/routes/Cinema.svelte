@@ -47,7 +47,7 @@
   import { gallery, pieceOf, ready } from './gallery.svelte';
   import { fade, fly } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
-  import { awardsAt, canDetail, discoverAt, fittingAt, follow, infoAt, libraryAt, loadInfo, loadLogo, loadScores, reviewAt, scoresAt, shelfAt, type Filled, type Review, type Honour, type Info, type Scores } from './titles';
+  import { awardsAt, canDetail, discoverAt, fittingAt, follow, infoAt, libraryAt, loadInfo, loadLogo, reviewAt, scoresAt, shelfAt, type Filled, type Review, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
   import { ArrowLeft, Clapperboard, Search, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin } from 'lucide-svelte';
   import { appFetch } from './session';
@@ -170,11 +170,19 @@
     return ()=>{for(const stop of stops)stop()};
   });
   let ahead:ReturnType<typeof setTimeout>|undefined;
+  // A pointer crossing a shelf or a finger scrolling past shouldn't start a download.
   function prepare(i:Item){
     clearTimeout(ahead);
-    if(canDetail(i))ahead=setTimeout(()=>void loadInfo(i).then(v=>loadLogo(i,v)).catch(()=>{}),140);
-    if(i.kind!=='book')void picture(enrich(i).backdrop||enrich(i).poster,true,0);
+    const network=(navigator as Navigator&{connection?:{saveData?:boolean;effectiveType?:string}}).connection;
+    if(i.kind==='book'||network?.saveData||network?.effectiveType?.includes('2g'))return;
+    ahead=setTimeout(()=>{
+      if(document.hidden)return;
+      const full=enrich(i);
+      void picture(full.backdrop||full.poster,true,0);
+      if(canDetail(full))void loadInfo(full).then(v=>loadLogo(full,v)).catch(()=>{});
+    },110);
   }
+  onMount(()=>()=>clearTimeout(ahead));
   // The wall behind Settings is made of whatever is on the shelves.
   const posters=$derived([...library,...movies,...shows,...tapes].filter(hidden.visible).map(i=>i.poster).filter((p):p is string=>!!p).slice(0,28));
   let formats=$state<string[]>([]),topic=$state('');
@@ -186,34 +194,32 @@
   const category=$derived(directory.find(c=>c.code===topic));
   $effect(()=>{
     if(!exploring)return;
-    const controller=new AbortController();
     void import('./categories.json').then(m=>categories=m.default);
-    void get<{configured:boolean;lists:Category[]}>('curated',controller.signal).then(data=>{
+    return follow<{configured:boolean;lists:Category[]}>('cinema/curated',data=>{
       lists=data.lists.map(l=>({...l,code:'mdb:'+l.path}));
       listStatus=data.configured?'':'Connect MDBList in Settings to load these lists.';
-    }).catch(()=>{if(!controller.signal.aborted)listStatus='MDBList directory unavailable.'});
-    return ()=>controller.abort();
+    },()=>listStatus='MDBList directory unavailable.');
   });
   $effect(()=>{
     const pick=category,revision=attempt;
-    selectionRows=[];fetchStatus='';
-    if(!exploring||!pick||focused)return;
-    const path=pick.path?'curated/'+pick.path:credits(pick.name)?.path;
-    if(!path)return;
-    const controller=new AbortController();
-    fetchStatus='Loading titles…';
-    void get<Item[]>(path,AbortSignal.any([controller.signal,AbortSignal.timeout(18000)])).then(data=>{
-      if(!controller.signal.aborted){selectionRows=data;fetchStatus=''}
-    }).catch(e=>{if(!controller.signal.aborted)fetchStatus=String(e)==='Error: 503'?'This source needs a provider key.':'This list is unavailable.'});
-    return ()=>controller.abort();
+    const path=pick?.path?'curated/'+pick.path:pick&&credits(pick.name)?.path;
+    if(!path){selectionRows=[];fetchStatus='';return}
+    if(!exploring||focused)return;
+    if(path!==lastSelection){selectionRows=[];lastSelection=path}
+    fetchStatus=untrack(()=>selectionRows.length)?'':'Loading titles…';
+    return follow<Item[]>('cinema/'+path,data=>{
+      selectionRows=data;fetchStatus='';
+    },e=>fetchStatus=String(e)==='Error: 503'?'This source needs a provider key.':'This list is unavailable.');
   });
+  let lastSelection='';
   const candidates=$derived(unique([...inventory,...moods.flatMap(m=>m.items)],2000));
   $effect(()=>{if(exploring&&couch&&category?.name.includes('for Ages'))ages.want(candidates)});
   let applied=$state.raw(emptyFilters()),remote=$state.raw<Item[]>([]),mixStatus=$state('');
   $effect(()=>{
     const f=applied;
+    if(!exploring||focused)return;
     remote=[];mixStatus='';
-    if(!exploring||focused||!active(f))return;
+    if(!active(f))return;
     const paths=['movie','tv'].filter(k=>!formats.length||formats.includes(k)).map(k=>queryFor(k,f)).filter(Boolean);
     if(!paths.length)return;
     let live=true;
@@ -426,7 +432,7 @@
         const main=shelf('movies').then(()=>{hasTmdb=true}), rest=['series','classics','comedy'].map(shelf);
         // Home takes one of everything, so it gives the slower ones a moment too.
         const soon=()=>{setTimeout(()=>inList('home'),900)};
-        void Promise.allSettled([main,firstPage,rest[0],extras[0],heard,loadWatching()]).then(()=>inList('home'));
+        void Promise.allSettled([main,firstPage,rest[0],extras[0],heard,loadWatching(true)]).then(()=>inList('home'));
         void main.then(soon,()=>{});void firstPage.then(()=>{if(library.length)soon()});
         const checks=await Promise.allSettled(rest);
         await main;
@@ -446,7 +452,11 @@
   const rails=()=>[...(screen?.querySelectorAll<HTMLElement>('.fnrail[data-row]')??[])];
   const here=():Kept=>({tab,age,focused,trail,query,showSearch,y:window.scrollY,
     rails:Object.fromEntries(rails().filter(r=>r.scrollLeft>0).map(r=>[r.dataset.row!,r.scrollLeft]))});
-  function keep(){views[at]=here()}
+  const positions=new Map<string,Kept>();
+  function keep(){
+    const v=views[at]=here();
+    if(!focused&&!query&&!showSearch)positions.set(tab,v);
+  }
   function step(){
     keep();
     // Whatever was ahead in the history is gone once something new opens.
@@ -454,7 +464,10 @@
     window.history.pushState({at},'');
   }
   function settle(v:Kept){
-    for(const r of rails())r.scrollTo({left:v.rails[r.dataset.row!]??0,behavior:'instant'});
+    for(const r of rails()){
+      const left=v.rails[r.dataset.row!]??0;
+      if(r.scrollLeft!==left)r.scrollTo({left,behavior:'instant'});
+    }
     window.scrollTo({top:v.y,behavior:'instant'});
   }
   let settled=$state(false), stepping=false;
@@ -491,7 +504,14 @@
     if(name===tab&&!focused&&!query&&!showSearch){window.scrollTo({top:0,behavior:'smooth'});return}
     const move=name===tab?'out':along(tab,name);
     step();
-    void scene(move,()=>{tab=name;focused=undefined;trail=[];showSearch=false;query='';top()});
+    ++opening;
+    clearTimeout(ahead);
+    const previous=positions.get(name);
+    void scene(move,()=>{
+      tab=name;focused=undefined;trail=[];showSearch=false;query='';
+      if(previous)void tick().then(()=>{if(tab===name&&!focused)settle(previous)});
+      else top();
+    });
   }
   function back(){
     if(at>0&&views[at-1])window.history.back();
@@ -507,8 +527,9 @@
     const left=focused, move=next<at?(left?'out':along(tab,v.tab)):v.focused?'in':along(tab,v.tab);
     at=next;stepping=true;
     const tile=()=>left?[...(screen?.querySelectorAll<HTMLElement>('.fntile')??[])].find(t=>{
+      if(t.dataset.id!==left.id)return false;
       const box=t.getBoundingClientRect();
-      return t.dataset.id===left.id&&box.bottom>0&&box.top<innerHeight&&box.right>0&&box.left<innerWidth;
+      return box.bottom>0&&box.top<innerHeight&&box.right>0&&box.left<innerWidth;
     }):undefined;
     void scene(move,()=>{
       tab=v.tab;age=v.age??0;focused=v.focused as Item|undefined;trail=v.trail as Item[];query=v.query;showSearch=v.showSearch;stepping=false;
@@ -544,12 +565,13 @@
       return;
     }
     if(i.kind==='tv'&&i.season)wantSeason=i.season;
+    clearTimeout(ahead);
     const tile=pressed?.querySelector<HTMLElement>('.fnart');
     pressed=undefined;
     const full=enrich(i), mine=++opening;
     // The details usually arrive with the picture, so the page can open complete.
-    const known=canDetail(full)?Promise.race([loadInfo(full).then(v=>v.imdb?loadScores(v.imdb):undefined).catch(()=>{}),new Promise(go=>setTimeout(go,180))]):undefined;
-    const [img]=await Promise.all([picture(full.backdrop||full.poster,true),known]);
+    const known=canDetail(full)?Promise.race([loadInfo(full).catch(()=>{}),new Promise(go=>setTimeout(go,90))]):undefined;
+    const [img]=await Promise.all([picture(full.backdrop||full.poster,true,90),known]);
     if(mine!==opening||!mounted)return;
     const path=focused&&focused.id!==i.id?[...trail,focused].slice(-20):trail;
     step();
@@ -701,10 +723,25 @@
   // Whoever lent something to this screen is named at its foot.
   const lent=$derived((gallery.on?' Lettering and pictures from fanart.tv.':'')+(couch||scores?.letterboxd!=null?' Scores and ages from MDBList.':''));
   const movieKey=(t:string)=>t.replace(/[^a-z0-9]/gi,'').toLowerCase();
-  let watchingRevision=0;
-  async function loadWatching(){
+  let watchingRevision=0, snapshotAt=-Infinity;
+  // Home and its download status need the same snapshot. Explicit refreshes after a
+  // mutation always supersede a pending background read.
+  let pendingWatch:Promise<Watching[]|undefined>|undefined;
+  function loadWatching(background=false){
+    if(background&&pendingWatch)return pendingWatch;
+    // Capabilities sometimes arrive just after the initial Home request.
+    if(background&&performance.now()-snapshotAt<1000)return Promise.resolve(untrack(()=>watching));
     const revision=++watchingRevision;
-    try{const r=await appFetch('/api/v1/watching',{signal:AbortSignal.timeout(12000)});if(r.ok){const rows=await r.json();if(revision===watchingRevision)watching=rows}}catch{/* The buttons return with the next request. */}
+    pendingWatch=appFetch('/api/v1/watching',{signal:AbortSignal.timeout(12000)})
+      .then(async r=>{
+        if(!r.ok)return;
+        const rows:Watching[]=await r.json();
+        if(revision!==watchingRevision||!Array.isArray(rows))return;
+        snapshotAt=performance.now();
+        watching=rows;
+        return rows;
+      }).catch(()=>undefined).finally(()=>{if(revision===watchingRevision)pendingWatch=undefined});
+    return pendingWatch;
   }
   $effect(()=>{if(movieRequests)void loadUsual()});
   // The picture quality to ask for: chosen here for one title, or else what the household usually wants.
@@ -779,7 +816,7 @@
   const mine=(i:Item)=>i.kind==='tv'?watching.find(w=>w.kind==='season'&&!w.episode&&w.tmdb===i.tmdb&&w.season===season)
     :i.kind==='movie'?watching.find(w=>w.kind==='movie'&&(w.tmdb&&i.tmdb?w.tmdb===i.tmdb:w.year===i.year&&w.key===movieKey(i.title))):undefined;
   // What someone in this house asked for: on its way, and there but not watched yet.
-  const reels=new Reels(()=>movieRequests&&tab==='Home'&&!focused&&!query.trim());
+  const reels=new Reels(()=>movieRequests&&tab==='Home'&&!focused&&!query.trim(),()=>loadWatching(true));
   const coming=$derived(reels.going.map((t):Item=>enrichArt({id:t.tmdb?'tmdb:'+t.kind+':'+t.tmdb:t.key,kind:t.kind,title:t.title,year:t.year,tmdb:t.tmdb,poster:t.poster,going:true,share:t.progress,season:t.season,
     tag:[t.season!=null?'Season '+t.season:'',t.episode?'Episode '+t.episode:'',t.progress?Math.floor(t.progress*100)+'%':t.message].filter(Boolean).join(' · ')})));
   const playable=$derived(watching.filter(w=>(w.kind==='movie'||w.kind==='season')&&!w.watched&&plays(w)).sort((a,b)=>(b.at??0)-(a.at??0)).slice(0,30).map((w):Item=>{
@@ -792,9 +829,6 @@
     const known=i.tmdb?inventory.find(x=>x.kind===i.kind&&x.tmdb===i.tmdb&&(x.backdrop||x.progress||x.watched)):undefined;
     return {...i,watched:known?.watched,progress:known?.progress,backdrop:known?.backdrop,poster:i.poster??known?.poster,overview:known?.overview};
   }
-  // Something that was on its way has arrived.
-  const arrived=$derived(reels.ready.length);
-  $effect(()=>{if(arrived)untrack(()=>void loadWatching())});
   const plays=(w?:Watching)=>!!w&&w.state==='available'&&!w.lost;
   const visibleWatching=$derived(watching.filter(w=>hidden.visible({kind:['movie','premiere'].includes(w.kind)?'movie':'tv',title:w.title,tmdb:w.tmdb??undefined})));
   const finished=$derived(visibleWatching.filter(w=>w.watched));
@@ -860,8 +894,8 @@
   let clearing=$state(false);
   // Keep the open show current while the server looks for episodes in the background.
   $effect(()=>{
-    if(!movieRequests||(focused&&!subscription(focused)&&!finale(focused))||(!focused&&!['Home','TV Shows'].includes(tab)))return;
-    const timer=setInterval(()=>{if(document.visibilityState==='visible'&&!clearing)void loadWatching()},20000);
+    if(!movieRequests||(focused&&!subscription(focused)&&!finale(focused))||(!focused&&tab!=='TV Shows'))return;
+    const timer=setInterval(()=>{if(document.visibilityState==='visible'&&!clearing)void loadWatching(true)},20000);
     return ()=>clearInterval(timer);
   });
   let skipOlder=$state<Record<string,boolean>>({});

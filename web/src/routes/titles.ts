@@ -62,6 +62,7 @@ async function renew(path:string){
 export function once<T>(path:At<T>):Promise<T>{
   const known=held.get(path);
   if(known){
+    held.delete(path);held.set(path,known);
     if(Date.now()-known.at>later(path))void renew(path);
     return known.job as Promise<T>;
   }
@@ -70,9 +71,13 @@ export function once<T>(path:At<T>):Promise<T>{
     if(old)void renew(path);
     return JSON.parse(text) as T;
   })};
-  if(held.size>300)held.clear();
+  // Evict cold answers individually. Keep live subscriptions and in-flight reads.
+  if(held.size>=300)for(const [key,value] of held){
+    if(!ears.has(key)&&value.text!==undefined&&!value.busy)held.delete(key);
+    if(held.size<300)break;
+  }
   held.set(path,mine);
-  mine.job.catch(()=>held.delete(path));
+  mine.job.catch(()=>{if(held.get(path)===mine)held.delete(path)});
   return mine.job as Promise<T>;
 }
 /** Hands over the answer, and again whenever a newer one comes in. Returns how to stop listening. */

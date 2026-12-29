@@ -60,7 +60,7 @@ function catchTaps() {
 /** Changes the screen, animated where the browser can and the person hasn't asked for less motion. */
 export async function scene(move: Move, change: () => void, from?: Target, to?: Target, plain = false) {
   const doc = document as Document & { startViewTransition?: (update: () => Promise<void>) => Transition };
-  if (plain || !doc.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) {
+  if (plain || ((move === 'next' || move === 'prev') && innerWidth <= 680) || !doc.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) {
     change();
     await tick();
     return;
@@ -98,6 +98,7 @@ export async function picture(src: string | undefined, anonymous: boolean, wait 
     const img = new Image();
     if (anonymous) img.crossOrigin = 'anonymous';
     img.referrerPolicy = 'no-referrer';
+    if (!wait) img.fetchPriority = 'low';
     img.src = src;
     loaded = img.decode().then(() => img, () => {
       if (decoded.get(key) === loaded) decoded.delete(key);
