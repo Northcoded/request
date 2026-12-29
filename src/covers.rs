@@ -1,4 +1,4 @@
-//! Book covers kept in the data folder. Open Library is slow, so each one is fetched from it once.
+//! Persistent artwork shared by the book, movie and TV shelves.
 use axum::{
     extract::Path,
     http::{StatusCode, header},
@@ -7,14 +7,40 @@ use axum::{
 use reqwest::Url;
 use std::{
     path::PathBuf,
-    sync::{LazyLock, OnceLock},
+    sync::{LazyLock, Mutex, OnceLock},
     time::{Duration, SystemTime},
 };
 use tokio::sync::Semaphore;
 
 const LARGEST: usize = 4_000_000;
-/// Trim to 4,000 images or 512 MiB, oldest first.
-const MOST: usize = 4000;
+const LIMIT: u64 = 5 * 1024 * 1024 * 1024;
+const MOST: usize = 120_000;
+
+#[derive(Default)]
+struct Usage {
+    bytes: u64,
+    files: usize,
+    scanning: bool,
+}
+static USAGE: LazyLock<Mutex<Usage>> = LazyLock::new(Default::default);
+
+impl Usage {
+    fn charge(&mut self, bytes: u64, files: usize) -> bool {
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.files = self.files.saturating_add(files);
+        if self.scanning || (self.bytes <= LIMIT && self.files <= MOST) {
+            return false;
+        }
+        // Count writes made during the scan separately. Overwrites can cause
+        // an early recount but never require another stat on the write path.
+        *self = Self {
+            scanning: true,
+            ..Default::default()
+        };
+        true
+    }
+}
+
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 /// Open Library is a charity's server. Ask it for a few pictures at a time.
 static TURNS: Semaphore = Semaphore::const_new(5);
@@ -34,30 +60,62 @@ pub fn start(data: &std::path::Path) {
         return;
     }
     let _ = FOLDER.set(folder);
+    USAGE.lock().unwrap_or_else(|e| e.into_inner()).scanning = true;
     tokio::task::spawn_blocking(tidy);
 }
 
 fn tidy() {
-    let Some(files) = FOLDER.get().and_then(|f| std::fs::read_dir(f).ok()) else {
-        return;
-    };
+    let result = FOLDER
+        .get()
+        .and_then(|folder| trim(folder, LIMIT, MOST).ok());
+    let mut usage = USAGE.lock().unwrap_or_else(|e| e.into_inner());
+    usage.scanning = false;
+    // Leave room before retrying an unreadable directory.
+    let (bytes, files) = result.unwrap_or((LIMIT - LIMIT / 10, MOST - MOST / 10));
+    usage.bytes = usage.bytes.saturating_add(bytes);
+    usage.files = usage.files.saturating_add(files);
+}
+
+fn trim(folder: &std::path::Path, limit: u64, most: usize) -> std::io::Result<(u64, usize)> {
     let mut used = 0u64;
-    let mut files: Vec<_> = files
-        .flatten()
-        .filter(|f| f.path().extension().is_none())
-        .filter_map(|f| {
-            let m = f.metadata().ok()?;
-            Some((m.modified().ok()?, f.path(), m.len()))
-        })
-        .collect();
-    files.sort();
-    for (n, (_, path, len)) in files.iter().rev().enumerate() {
-        used = used.saturating_add(*len);
-        if n < MOST && used <= 512 * 1024 * 1024 {
+    let mut files = Vec::new();
+    for f in std::fs::read_dir(folder)?.flatten() {
+        let path = f.path();
+        if path.extension().is_some() {
             continue;
         }
-        let _ = std::fs::remove_file(path);
+        let Ok(m) = f.metadata() else { continue };
+        if !m.is_file() {
+            continue;
+        }
+        used = used.saturating_add(m.len());
+        files.push((m.modified()?, path, m.len()));
     }
+    let mut count = files.len();
+    if used > limit || count > most {
+        // Reclaim a batch to avoid scanning again on the very next write.
+        let target = if used > limit {
+            limit - limit / 10
+        } else {
+            limit
+        };
+        let max = if count > most { most - most / 10 } else { most };
+        files.sort_unstable();
+        for (modified, path, len) in files {
+            if used <= target && count <= max {
+                break;
+            }
+            // A concurrent refresh may have replaced the file since enumeration.
+            if std::fs::symlink_metadata(&path)
+                .is_ok_and(|m| m.is_file() && m.modified().ok() == Some(modified) && m.len() == len)
+                && std::fs::remove_file(path).is_ok()
+            {
+                used -= len;
+                count -= 1;
+            }
+        }
+    }
+    Ok((used, count))
 }
 
 /// The kind of picture, judged by its first bytes and never by what a server says.
@@ -100,8 +158,11 @@ pub async fn keep(name: &str, bytes: &[u8]) {
         || tokio::fs::rename(&part, &path).await.is_err()
     {
         let _ = tokio::fs::remove_file(&part).await;
-    }
-    if n % 50 == 49 {
+    } else if USAGE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .charge(bytes.len() as u64, 1)
+    {
         tokio::task::spawn_blocking(tidy);
     }
 }
@@ -230,6 +291,35 @@ pub fn ahead(ids: Vec<i64>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cleanup_is_batched_and_never_overlaps() {
+        let mut u = Usage::default();
+        assert!(!u.charge(LIMIT, 50_000));
+        assert!(u.charge(1, 1));
+        assert!(!u.charge(50, 1));
+        assert_eq!((u.bytes, u.files), (50, 1));
+        assert!(Usage::default().charge(1, MOST + 1));
+    }
+
+    #[test]
+    fn trims_oldest_images_and_skips_pending_writes() {
+        let dir = std::env::temp_dir().join(format!("request-art-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for i in 0..11 {
+            let f = std::fs::File::create(dir.join(i.to_string())).unwrap();
+            f.set_len(10).unwrap();
+            f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(i))
+                .unwrap();
+        }
+        std::fs::write(dir.join("image.part1"), [0; 120]).unwrap();
+        assert_eq!(trim(&dir, 100, 20).unwrap(), (90, 9));
+        assert!(!dir.join("1").exists());
+        assert!(dir.join("2").exists());
+        assert_eq!(trim(&dir, 100, 5).unwrap(), (50, 5));
+        assert!(dir.join("image.part1").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     use super::*;
     #[test]
     fn follows_only_the_archive() {
