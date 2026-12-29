@@ -31,8 +31,8 @@ def trial(browser, root, width):
 
     def answer(route):
         url=urlsplit(route.request.url)
-        if url.hostname=="image.tmdb.org":
-            hits[url.path.split('/')[3]]+=1
+        if url.hostname=="image.tmdb.org" or url.path.startswith("/api/v1/art/"):
+            hits[url.path.split('/')[-2]]+=1
             return route.fulfill(content_type="image/svg+xml",headers={"Access-Control-Allow-Origin":"*"},
                                  body='<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"/>')
         if url.hostname!="localhost":

@@ -60,8 +60,9 @@ def home(page, asks=(), kept=(), listed=(), library=(), films=14, shows=12):
 
     page.route("**/api/v1/**", answer)
     page.route("https://**", lambda r: r.abort())
-    page.route("https://image.tmdb.org/**", lambda r: r.fulfill(
-        content_type="image/svg+xml", headers={"Access-Control-Allow-Origin": "*"}, body=SVG % INK.get(r.request.url.split("/")[-1].split(".")[0], "#888")))
+    for pattern in ("https://image.tmdb.org/**", "**/api/v1/art/**"):
+        page.route(pattern, lambda r: r.fulfill(
+            content_type="image/svg+xml", headers={"Access-Control-Allow-Origin": "*"}, body=SVG % INK.get(r.request.url.split("/")[-1].split(".")[0], "#888")))
 
 
 ASK = dict(id=7, subject="movie:30", kind="movie", title="Film 30", poster=None, year=2030, season=None, tmdb="30", quality="1080p",

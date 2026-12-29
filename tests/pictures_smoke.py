@@ -134,6 +134,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         page = browser.new_page(service_workers="block", viewport=dict(width=1366, height=768), base_url="http://" + address)
         page.set_default_timeout(12000)
         errors, away = [], []
+        page.route("**/api/v1/art/**", lambda r: r.fulfill(body=JPEG, content_type="image/jpeg"))
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route(re.compile("^https://"), lambda r: (away.append(r.request.url), r.fulfill(body=JPEG, content_type="image/jpeg", headers={"Access-Control-Allow-Origin": "*"}) if "image.tmdb.org" in r.request.url else r.abort()))
         page.route("**/api/v1/debrid/capabilities", lambda r: r.fulfill(json=dict(movie_requests=True, show_requests=True, pictures=True)))

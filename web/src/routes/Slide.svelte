@@ -1,4 +1,6 @@
 <script lang="ts">
+import { cachedArt } from './shelfWindow';
+
   // One of the titles a tab opens with. A phone gets the picture, the lettering, what it scored and one row of buttons.
   // A wide screen has room for the whole block.
   import type { Snippet } from 'svelte';
@@ -34,7 +36,7 @@
   <div class="fnstage">
     {#if woken&&(i.backdrop||i.poster)}
       {#if !i.backdrop}<img class="fnscene haze" src={i.poster} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}
-      <img use:arrive use:sharpen={live?i.backdrop:undefined} class="fnscene" class:portrait={!i.backdrop} src={i.backdrop||i.poster} fetchpriority={live?'high':'low'} crossorigin={paper?undefined:'anonymous'} alt="" referrerpolicy="no-referrer"
+      <img use:arrive use:sharpen={live?i.backdrop:undefined} class="fnscene" class:portrait={!i.backdrop} src={cachedArt(i.backdrop||i.poster)} fetchpriority={live?'high':'low'} crossorigin={paper?undefined:'anonymous'} alt="" referrerpolicy="no-referrer"
         onload={e=>read(e.currentTarget as HTMLImageElement)} onerror={e=>e.currentTarget.setAttribute('hidden','')}/>
     {/if}
   </div>

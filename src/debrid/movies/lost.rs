@@ -221,20 +221,22 @@ async fn settled(db: &SqlitePool, transfer: i64, remote: i64) -> Result<(), sqlx
     .execute(db)
     .await?;
     sqlx::query(
-        "DELETE FROM lost WHERE EXISTS(SELECT 1 FROM titles t
+        "DELETE FROM lost WHERE wanted<>3 AND EXISTS(SELECT 1 FROM titles t
          WHERE t.kind=lost.kind AND t.id=lost.title_id AND t.transfer=?)",
     )
     .bind(transfer)
     .execute(db)
     .await?;
-    for table in ["stream_movies", "stream_seasons"] {
-        sqlx::query(&format!(
-            "UPDATE {table} SET state='available',updated_at=unixepoch()
-             WHERE transfer_id=? AND state='repairing' AND jellyfin_item_id IS NOT NULL"
-        ))
-        .bind(transfer)
-        .execute(db)
-        .await?;
+    // Presence in the account alone does not prove that the file plays.
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT kind,id FROM titles WHERE transfer=? AND state='repairing'
+         AND item IS NOT NULL AND NOT lost",
+    )
+    .bind(transfer)
+    .fetch_all(db)
+    .await?;
+    for (kind, id) in rows {
+        recheck(db, &kind, id).await
     }
     Ok(())
 }
@@ -327,6 +329,20 @@ pub(crate) async fn played(db: &SqlitePool, kind: &str, id: i64, transfer: i64) 
         }
     }
 }
+// Distinct from an expired transfer. Account listings cannot cure a CDN refusal.
+const REFUSED: i64 = 3;
+pub(crate) async fn failed_source(db: &SqlitePool, kind: &str, id: i64, transfer: i64) {
+    if !enabled() || (kind == "season" && !shows::enabled()) {
+        return;
+    }
+    if let Ok(title) = Title::one(db, kind, id).await
+        && title.transfer == transfer
+        && !busy(db, &title).await
+        && WISHES.spend()
+    {
+        wish(db, &title, REFUSED, None).await;
+    }
+}
 /// Another copy is on its way, or was looked for not long ago.
 async fn busy(db: &SqlitePool, title: &Title) -> bool {
     sqlx::query_scalar(
@@ -377,15 +393,21 @@ pub(crate) async fn again(
 }
 /// It can be played again, so it goes back on the shelf.
 async fn cured(db: &SqlitePool, title: &Title) {
-    found(db, &title.kind, title.id).await;
-    if let Ok(table) = table(&title.kind) {
-        let _ = sqlx::query(&format!(
-            "UPDATE {table} SET state='available',updated_at=unixepoch()
-             WHERE id=? AND state='repairing' AND jellyfin_item_id IS NOT NULL"
-        ))
+    if sqlx::query("DELETE FROM lost WHERE kind=? AND title_id=? AND wanted<>3 AND why IS NULL")
+        .bind(&title.kind)
         .bind(title.id)
         .execute(db)
-        .await;
+        .await
+        .is_ok_and(|r| r.rows_affected() > 0)
+    {
+        recheck(db, &title.kind, title.id).await;
+    }
+}
+async fn recheck(db: &SqlitePool, kind: &str, id: i64) {
+    if kind == "movie" {
+        let _ = stream::look(db, id).await;
+    } else {
+        let _ = stream::seasons::look(db, id).await;
     }
 }
 pub(super) async fn found(db: &SqlitePool, kind: &str, id: i64) {
@@ -587,7 +609,7 @@ async fn act(db: &SqlitePool) {
         .await;
     }
     let hears = match wanted {
-        PLAYED => "all",
+        PLAYED | REFUSED => "all",
         ASKED => "asker",
         _ => "nobody",
     };
@@ -606,7 +628,7 @@ async fn act(db: &SqlitePool) {
         .execute(db)
         .await;
     // Someone may have asked for it by hand, long after TorBox got it back from another person.
-    if revive(db, title.transfer).await == Back::Here {
+    if wanted != REFUSED && revive(db, title.transfer).await == Back::Here {
         asks::forget(db, &title.subject).await;
         if wanted > 0 {
             let mut message = news(&title, "is back").await;
@@ -616,6 +638,14 @@ async fn act(db: &SqlitePool) {
         return;
     }
     begin(db, &title).await;
+    if wanted == REFUSED {
+        let _ = sqlx::query(
+            "UPDATE asks SET message='Playback failed. Finding another copy…' WHERE subject=?",
+        )
+        .bind(&title.subject)
+        .execute(db)
+        .await;
+    }
     let answer = search(db, &title, wanted > 0).await;
     match &answer {
         // Not a good moment. The title stays on the list, and the next try is in a while.
@@ -740,7 +770,7 @@ pub(super) fn back(mut message: Value) -> Value {
         .and_then(|t| t.strip_suffix(" is ready"))
     {
         message["title"] = json!(format!("{name} is back"));
-        message["body"] = json!("TorBox had let it go, so Request found another copy.");
+        message["body"] = json!("Request found another copy. Press play to try it.");
     }
     message
 }

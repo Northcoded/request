@@ -55,7 +55,7 @@ fn missing_note(missing: &[u32]) -> Option<String> {
     }
 }
 
-/// Jellyfin lists every episode, and TorBox sends the first one.
+/// Jellyfin lists every episode, and TorBox sends a range for each file.
 async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Value>, Refusal> {
     let (mut seen, mut problem) = seasons::look(db, id).await?;
     let mut gone = false;
@@ -65,6 +65,14 @@ async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Valu
             lost::Back::Gone => gone = true,
             lost::Back::Unsure => problem = Some(stream::Problem::Quiet),
         }
+    }
+    if let Some(stream::Problem::Bytes(status)) = problem {
+        let failure = unsent(status);
+        return Err(if status == StatusCode::BAD_GATEWAY {
+            shelf.offer(replaceable(failure)).await
+        } else {
+            failure
+        });
     }
     if let Some(problem) = problem {
         if problem == stream::Problem::NotListed && seen.listed > 0 {
@@ -89,9 +97,6 @@ async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Valu
             json!({"state":"scanning","listed":seen.listed,"total":seen.total}),
         ));
     };
-    if let Err(status) = crate::debrid::relay::reachable(db, seen.transfer, seen.first_file).await {
-        return Err(shelf.offer(replaceable(unsent(status))).await);
-    }
     let Json(mut answer) = ready(&item, stream::probe(&episode).await)?;
     answer["total"] = json!(seen.total);
     Ok(Json(answer))
@@ -236,7 +241,9 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
     if shown.is_none() && !show.poll {
         if show.episode.is_some() {
             let packed: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM titles WHERE subject=?1)
+                "SELECT EXISTS(SELECT 1 FROM titles t WHERE subject=?1 AND
+                    (?5 IS NULL OR state!='available' OR EXISTS(
+                       SELECT 1 FROM stream_episodes e WHERE e.season_id=t.id AND ?6 BETWEEN e.first AND e.last)))
                  OR EXISTS(SELECT 1 FROM follows WHERE subject=?1)
                  OR EXISTS(SELECT 1 FROM finales WHERE tmdb=?2 AND season=?3 AND id IS NOT ?4)",
             )
@@ -244,6 +251,7 @@ async fn attempt(db: &SqlitePool, show: &Show) -> Result<Json<Value>, Refusal> {
             .bind(show.tmdb)
             .bind(show.season)
             .bind(show.gap)
+            .bind(show.subscription).bind(show.episode)
             .fetch_one(db)
             .await
             .map_err(|_| DB)?;
