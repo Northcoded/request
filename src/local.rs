@@ -9,6 +9,7 @@ const BAD: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 async fn schema(db: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
         "
+    CREATE TABLE IF NOT EXISTS home_dates(id TEXT PRIMARY KEY,day TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS media (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, people TEXT NOT NULL, card TEXT NOT NULL,
       gone INTEGER NOT NULL, detailed INTEGER NOT NULL);
@@ -91,6 +92,11 @@ fn detail(key: &str, v: &Value) -> Option<Value> {
     card["kind"] = json!(kind);
     card["id"] = json!(format!("tmdb:{kind}:{id}"));
     card["tmdb"] = json!(id);
+    for field in ["votes", "minutes", "seasons", "imdb"] {
+        card[field] = v[field].clone()
+    }
+    card["ended"] = json!(v["facts"]["ended"].is_string());
+    card["home"] = v["home"]["on"].clone();
     card["rating"] = v["score"].clone();
     card["genres"] = v["genres"].clone();
     let credits: Vec<_> = crate::titles::list(&v["cast"])
@@ -145,6 +151,12 @@ async fn save(db: &SqlitePool, rows: Vec<(Value, i64, bool)>) -> Result<(), sqlx
             || !matches!(card["kind"].as_str(), Some("tv" | "movie" | "book"))
         {
             continue;
+        }
+        if let Some(day) = card["home"]
+            .as_str()
+            .filter(|d| crate::titles::days(d).is_some() && *d <= crate::titles::today().as_str())
+        {
+            sqlx::query("INSERT INTO home_dates VALUES (?,?) ON CONFLICT(id) DO UPDATE SET day=min(day,excluded.day)").bind(id).bind(day).execute(&mut *tx).await?;
         }
         let people = crate::titles::list(&card["credits"])
             .filter_map(Value::as_str)
@@ -205,6 +217,54 @@ pub async fn search(
         .map_err(|_| BAD)
 }
 
+/// Prefer recent detail pages and retain room for books and fresh releases.
+pub async fn suggestions() -> Vec<Value> {
+    let Some(db) = DB.get() else { return vec![] };
+    let rows:Vec<(String,Option<String>,Option<i64>)>=sqlx::query_as(
+ "WITH picks AS (
+ SELECT * FROM (SELECT id,card FROM media WHERE detailed=1 AND gone>unixepoch() ORDER BY gone DESC LIMIT 160)
+ UNION SELECT * FROM (SELECT m.id,m.card FROM home_dates h JOIN media m ON m.id=h.id WHERE day>=date('now','start of month','-1 month') AND gone>unixepoch() ORDER BY day DESC LIMIT 80)
+ UNION SELECT * FROM (SELECT id,card FROM media WHERE id LIKE '/works/%' AND gone>unixepoch() ORDER BY gone DESC LIMIT 60))
+ SELECT p.card,h.day,coalesce(json_extract(a.value,'$.scores.critics'),json_extract(o.value,'$.critics')) FROM picks p LEFT JOIN home_dates h ON h.id=p.id
+ LEFT JOIN answers a ON a.key='mdblist/'||json_extract(p.card,'$.imdb') AND a.gone>unixepoch()
+ LEFT JOIN answers o ON o.key='omdb/'||json_extract(p.card,'$.imdb') AND o.gone>unixepoch()")
+ .fetch_all(db).await.unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|(s, day, critics)| {
+            let mut v: Value = serde_json::from_str(&s).ok()?;
+            v["home"] = json!(day);
+            v["critics"] = json!(critics);
+            v.as_object_mut()?.remove("credits");
+            Some(v)
+        })
+        .collect()
+}
+
+pub async fn fill_details() {
+    let Some(db) = DB.get() else { return };
+    if crate::cinema::secret("REQUEST_TMDB_TOKEN").is_err() {
+        return;
+    }
+    let ids:Vec<String>=sqlx::query_scalar("SELECT id FROM media WHERE detailed=0 AND gone>unixepoch() AND id LIKE 'tmdb:%' ORDER BY gone DESC LIMIT 80")
+ .fetch_all(db).await.unwrap_or_default();
+    if ids.is_empty() {
+        return;
+    }
+    let offset = (crate::known::now() as usize / 900 * 6) % ids.len();
+    for key in ids.iter().cycle().skip(offset).take(ids.len().min(6)) {
+        let mut parts = key.split(':').skip(1);
+        if let (Some(kind), Some(id)) = (parts.next(), parts.next().and_then(|n| n.parse().ok()))
+            && let Ok(v) = crate::titles::facts(kind, id).await
+            && let Some(imdb) = v["imdb"].as_str()
+        {
+            let _ = crate::titles::ratings(
+                axum::extract::Path(imdb.to_owned()),
+                crate::known::Newest(false),
+            )
+            .await;
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

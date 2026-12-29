@@ -288,6 +288,44 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator('.fntile[data-id="tmdb:movie:799"]')).to_have_count(1)
         page.wait_for_timeout(550)
         expect(page.locator('.fntile[data-id="tmdb:movie:799"]')).to_have_count(1)
+        # The household has watched comedy. A new browser inherits impressions
+        # but the ranking, ready-only surprise and explicit searches stay independent.
+        from datetime import date, timedelta
+        last = (date.today().replace(day=1)-timedelta(days=1)).isoformat()
+        page = screen(390,844)
+        home(page, library=[card(7,watched=True),card(8,link="http://jellyfin.test/8",minutes=75)])
+        tracked = []
+        def signals(r):
+            if r.request.method=="POST":
+                tracked.extend(r.request.post_data_json)
+                return r.fulfill(status=204)
+            r.fulfill(json=dict(seen=["movie:tmdb:41"],uhd=["movie:tmdb:8"],cards=[
+                card(1,rating=8,votes=250,critics=25,minutes=85,home=last),
+                card(2,genreIds=[27]),card(20,"tv",seasons=1,ended=True)]))
+        page.route("**/api/v1/cinema/insights",signals)
+        page.goto("/",wait_until="domcontentloaded")
+        def tiles(name):
+            return page.locator('.fnrail[data-row="'+name+'"] .fntile')
+        expect(tiles("New at home").nth(1)).to_have_attribute("data-id","tmdb:movie:42")
+        for name in ("Picked for you","You missed these last month","Recently available in 4K",
+                     "One-season wonders","Critics hated it, audiences loved it","Books better than the movie",
+                     "Great movies nobody’s watching","Under 90 minutes and worth it",
+                     "Something completely outside your usual taste","From page to screen"):
+            expect(tiles(name).first).to_be_attached()
+        page.locator('.fnrail[data-row^="Today"]').first.wait_for(state="attached")
+        tiles("New at home").first.scroll_into_view_if_needed()
+        page.wait_for_timeout(1600)
+        assert "movie:tmdb:40" in tracked and "movie:tmdb:45" not in tracked,tracked
+        page.get_by_label("Maximum runtime").select_option(label="Up to 60 min")
+        surprise=page.get_by_role("button",name="Surprise me",exact=True)
+        expect(surprise).to_be_disabled()
+        page.get_by_label("Maximum runtime").select_option(label="Up to 90 min")
+        page.get_by_label("Mood",exact=True).select_option(label="Lighthearted")
+        surprise.click()
+        page.wait_for_url("**/movie/8/film-8")
+        page.route("**/api/v1/cinema/playback-health",lambda r:r.fulfill(json=dict(linked=1,issues=[["Show 20","Missing episode",1,3]])))
+        page.goto("/settings",wait_until="domcontentloaded")
+        page.get_by_text("Show 20 S1 E3").wait_for()
         assert not errors, errors
         browser.close()
     finally:

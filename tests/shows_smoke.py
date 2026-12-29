@@ -84,6 +84,8 @@ class Fake(BaseHTTPRequestHandler):
         if fake_cdn.serve(self):
             return
         # Ignore unrelated home-page suggestions.
+        if path.startswith("/3/movie/"):
+            return self.reply({}, 404)  # catalogue enrichment in a TV-only fixture
         if path == "/3/tv/88" or path.startswith(("/3/discover/", "/3/trending/")):
             return self.reply(dict(results=[]))
         # TMDB

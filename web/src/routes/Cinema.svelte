@@ -19,6 +19,8 @@ import { cachedArt } from './shelfWindow';
   import type {Tracked} from './guide';
   import {guide,type Guide} from './guide';
   import Explore from './Explore.svelte';
+  import Surprise from './Surprise.svelte';
+  import {identity, connections, dailyRows} from './daily';
   import {hidden} from './hidden.svelte';
   import HideTitle from './HideTitle.svelte';
   import {once} from './titles';
@@ -62,7 +64,7 @@ import { cachedArt } from './shelfWindow';
   import './motion.css';
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
-  type Item = {staff?:string;progress?:number;watched?:boolean;language?:string;countries?:string[];id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;going?:boolean;share?:number;season?:number};
+  type Item = {home?:string;votes?:number;critics?:number;seasons?:number;ended?:boolean;staff?:string;progress?:number;watched?:boolean;language?:string;countries?:string[];id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;going?:boolean;share?:number;season?:number};
   type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
   let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,couch=false,problem,returning=false,heading=$bindable('')}:{
     heading?:string;
@@ -191,7 +193,7 @@ import { cachedArt } from './shelfWindow';
   const posters=$derived([...library,...movies,...shows,...tapes].filter(hidden.visible).map(i=>i.poster).filter((p):p is string=>!!p).slice(0,28));
   let formats=$state<string[]>([]),topic=$state('');
   const exploring=$derived(tab==='Explore');
-  const moods=$derived(exploring||tab==='Video Store'?mixes(unique(inventory,2000),enrich).map(r=>({...r,items:r.items.filter(hidden.visible)})).filter(r=>r.items.length):[]);
+  const moods=$derived(exploring||tab==='Home'||tab==='Video Store'?mixes(unique(inventory,2000),enrich).map(r=>({...r,items:r.items.filter(hidden.visible)})).filter(r=>r.items.length):[]);
   let categories=$state.raw<Category[]>([]),lists=$state.raw<Category[]>([]),selectionRows=$state.raw<Item[]>([]);
   let listStatus=$state(''),fetchStatus=$state(''),attempt=$state(0);
   const directory=$derived([...lists,...categories]);
@@ -323,6 +325,43 @@ import { cachedArt } from './shelfWindow';
     'Trending audiobooks','Modern favourites','Comedy aisle','From the vault','The back wall','New at home']);
   const rotates=(row:Line)=>!focused&&!query.trim()&&!aged&&!row.own&&row.look!=='ten'&&
     (discoveryRows.has(row.name)||(exploring&&!category&&!active(applied)));
+  let watchedKeys=$state.raw<string[]>([]),suggestions=$state.raw<Item[]>([]),previously=$state.raw(new Set<string>()),uhd=$state.raw<string[]>([]);
+  const visitDate=new Date();
+  onMount(()=>{
+    const ctrl=new AbortController();
+    void get<{watched?:string[];cards:Item[];seen:string[];uhd:string[]}>('insights',ctrl.signal).then(r=>{
+      if(Array.isArray(r.cards)&&Array.isArray(r.seen)&&Array.isArray(r.uhd)){
+        watchedKeys=r.watched??[];suggestions=r.cards;previously=new Set(r.seen);uhd=r.uhd;
+      }
+    }).catch(()=>{});
+    return ()=>ctrl.abort();
+  });
+  const combined=$derived.by(()=>{
+    const records=new Map(suggestions.map(i=>[identity(i),i]));
+    return unique([...movies,...shows,...bookPool,...(filled['at-home']?.items??[]),...playable,...suggestions,...library,...subscriptions],3000)
+      .map(i=>{
+        const extra=records.get(identity(i));
+        if(!extra)return enrich(i);
+        return {...enrich(i),...extra,poster:i.poster||extra.poster,backdrop:i.backdrop||extra.backdrop,
+          genres:extra.genres?.length?extra.genres:i.genres,minutes:extra.minutes||i.minutes,overview:i.overview||extra.overview};
+      });
+  });
+  const pairs=$derived(connections(combined,(card)=>enrich(card as Item)));
+  const readyNow=$derived.by(()=>{
+    const broken=new Set(watching.filter(w=>w.lost||w.state==='repairing').map(w=>(w.kind==='movie'?'movie':'tv')+':tmdb:'+w.tmdb));
+    return combined.filter(i=>i.link&&!i.watched&&!i.book?.finished&&hidden.visible(i)&&!broken.has(identity(i)));
+  });
+  const personalized=$derived.by(()=>{
+    const likes=new Set([...library.filter(i=>i.watched||i.progress),...audio.filter(i=>i.book?.finished||i.book?.progress),...subscriptions].map(identity));
+    for(const key of watchedKeys)likes.add(key);
+    for(const w of watching)if(w.watched&&w.tmdb)likes.add((w.kind==='movie'?'movie':'tv')+':tmdb:'+w.tmdb);
+    const rows=dailyRows(combined,likes,hidden.keys,previously,uhd,visitDate);
+    const daily=moods[Math.floor(visitDate.getTime()/86400000)%moods.length];
+    if(daily)rows.splice(1,0,{...daily,name:'Today · '+daily.name});
+    rows.push({name:'Books better than the movie',note:'Our picks. Decide for yourself.',items:pairs.filter(p=>p.screen.kind==='movie').map(p=>p.book)});
+    rows.push({name:'From page to screen',note:'Original books and their adaptations.',items:pairs.flatMap(p=>[p.book,p.screen])});
+    return rows;
+  });
   const shelves=$derived.by(()=>{
     let rows:Line[]=[];
     if(query.trim())rows=[{name:'Search results',items:searchItems,look:'grid'}];
@@ -331,7 +370,8 @@ import { cachedArt } from './shelfWindow';
       const ids=keys(focused);
       const similar=related.filter(i=>!keys(i).some(k=>ids.includes(k)));
       const common=similar.filter(i=>i.genreIds?.some(g=>focused?.genreIds?.includes(g))||i.genres?.some(g=>focused?.genres?.includes(g)));
-      rows=[{name:'From page to screen',items:inventory.filter(i=>i.kind!==focused?.kind && words(i.title)===words(focused?.title||''))},
+      const matched=pairs.filter(p=>p.screen.tmdb===focused?.tmdb&&p.screen.kind===focused?.kind).map(p=>p.book);
+      rows=[{name:'From page to screen',items:matched.length?matched:inventory.filter(i=>i.kind!==focused?.kind && words(i.title)===words(focused?.title||''))},
         ...(info?.related.length?[{name:'More like '+focused.title,items:info.related.map(enrich),look:'wide' as const}]
           :detailing?[]:[{name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,look:focused.kind==='book'?undefined:'wide' as const}])];
     } else if(exploring)rows=exploreRows;
@@ -361,7 +401,7 @@ import { cachedArt } from './shelfWindow';
       {name:'New in Jellyfin',items:library.slice(0,30),look:'wide'},
       ...extra('at-home','grand'),
       {name:'Shows everyone’s watching',items:shows.slice(0,30),look:'wide'},
-      {name:'Trending audiobooks',items:fresh},
+      {name:'Trending audiobooks',items:fresh},...personalized,
       // Without Jellyfin or a list there would be little to see.
       ...(library.length||watchlist.length?[]:[{name:'Movies to explore',items:movies}])];
     else rows=[
@@ -376,7 +416,13 @@ import { cachedArt } from './shelfWindow';
       {name:'Movies to explore',items:besides(movies,tenMovies)}];
     const names=new Set<string>();
     if(!query.trim()&&(focused||tab!=='My list'))rows=rows.map(r=>({...r,items:r.items.filter(hidden.visible)}));
-    rows=rows.map(row=>rotates(row)?{...row,items:rotate(row.name,row.items,who,row.name==='New at home'?1:0)}:row);
+    rows=rows.map(row=>{
+      if(!rotates(row))return row;
+      const keep=row.name==='New at home'?1:0;
+      const cards=rotate(row.name,row.items,who,keep);
+      const rank=(i:Item)=>Number(previously.has(identity(i)));
+      return {...row,items:[...cards.slice(0,keep),...cards.slice(keep).sort((a,b)=>rank(a)-rank(b))]};
+    });
     return arriving?[]:rows.filter(r=>r.items.length&&!names.has(r.name)&&names.add(r.name));
   });
   $effect(()=>{
@@ -1322,12 +1368,13 @@ import { cachedArt } from './shelfWindow';
   {/if}
   {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {snapshot} {unavailable} refresh={()=>revision++} waiting={!!finale(focused)||!!mine(focused)} {review} {couch} open={detail}/>{/if}
   {#if subject&&focused&&info&&!query.trim()}{#key subject}<Connections {info} item={focused} open={detail} {couch}/>{/key}{/if}
-  {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
+  {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} track={rotates(row)||(!focused&&!query.trim()&&tab==='Home'&&personalized.some(r=>r.name===row.name))} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
   {#if movieRequests&&!focused&&!query.trim()&&!aged&&(tab==='Home'||tab==='TV Shows')}
     <Television rows={visibleWatching} home={tab==='Home'}/>
   {/if}
   {@render stacked(shelves.filter(r=>r.own))}
   {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed,held)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false,kept:held}:w)}}/>{/if}
+  {#if tab==='Home'&&!focused&&!query.trim()}<Surprise items={readyNow} open={detail}/>{/if}
   {@render stacked(shelves.filter(r=>!r.own))}
   {#if loading&&!shelves.length&&!focused&&!query.trim()&&!['Settings','My list'].includes(tab)}
     {#each [0,1] as n (n)}<div class="fnrow fnblank" aria-hidden="true">

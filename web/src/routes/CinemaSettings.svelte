@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PlaybackHealth from "./PlaybackHealth.svelte";
   import HiddenTitles from './HiddenTitles.svelte';
   import { onMount } from 'svelte';
   import { RefreshCw } from 'lucide-svelte';
@@ -54,6 +55,7 @@
   </ul>
   {#if requests}<Usual/>{/if}
   <Prowlarr/>
+  {#if requests}<PlaybackHealth/>{/if}
   <HiddenTitles/>
   <Notifications/>
   {#if person}

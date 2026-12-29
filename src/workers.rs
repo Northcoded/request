@@ -1,4 +1,4 @@
-//! Supervise the four periodic jobs. Each pass finishes before its successor starts.
+//! Supervise the periodic jobs. Each pass finishes before its successor starts.
 use crate::{
     alarm,
     debrid::movies::{follow, lost, subscriptions},
@@ -23,6 +23,7 @@ enum Job {
     Subscriptions,
     Repair,
     Alerts,
+    Catalogue,
 }
 impl Job {
     fn name(self) -> &'static str {
@@ -31,11 +32,13 @@ impl Job {
             Self::Subscriptions => "subscriptions",
             Self::Repair => "repairs",
             Self::Alerts => "alerts",
+            Self::Catalogue => "catalogue",
         }
     }
     fn delay(self) -> u64 {
         match self {
             Self::Repair => 3,
+            Self::Catalogue => 60,
             Self::Alerts => alarm::every(),
             _ => 5,
         }
@@ -83,7 +86,7 @@ impl Beat {
     }
 }
 #[derive(Clone)]
-pub struct Monitor(Arc<Mutex<[Beat; 4]>>);
+pub struct Monitor(Arc<Mutex<[Beat; 5]>>);
 impl Monitor {
     fn summary(&self) -> (bool, Vec<Value>) {
         let jobs = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -99,7 +102,13 @@ impl Monitor {
 }
 
 pub fn start(db: &SqlitePool, stop: Stop) -> (Monitor, JoinSet<()>) {
-    let jobs = [Job::Follow, Job::Subscriptions, Job::Repair, Job::Alerts];
+    let jobs = [
+        Job::Follow,
+        Job::Subscriptions,
+        Job::Repair,
+        Job::Alerts,
+        Job::Catalogue,
+    ];
     let monitor = Monitor(Arc::new(Mutex::new(jobs.map(Beat::new))));
     let mut tasks = JoinSet::new();
     for (n, job) in jobs.into_iter().enumerate() {
@@ -122,6 +131,7 @@ pub fn start(db: &SqlitePool, stop: Stop) -> (Monitor, JoinSet<()>) {
                         Job::Follow => follow::pass(&pool).await,
                         Job::Subscriptions => subscriptions::pass(&pool, &mut next_search).await,
                         Job::Repair => lost::pass(&pool).await,
+                        Job::Catalogue => crate::insights::pass(&pool).await,
                         Job::Alerts => alarm::pass(&pool).await,
                     };
                     (delay, next_search)
@@ -207,7 +217,7 @@ mod tests {
         let (send, stop) = tokio::sync::watch::channel(false);
         let db = SqlitePool::connect_lazy("sqlite::memory:").unwrap();
         let (m, mut tasks) = start(&db, stop);
-        assert_eq!(m.summary().1.len(), 4);
+        assert_eq!(m.summary().1.len(), 5);
         send.send(true).unwrap();
         tokio::time::timeout(Duration::from_secs(1), async {
             while let Some(r) = tasks.join_next().await {
