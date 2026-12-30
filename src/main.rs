@@ -362,6 +362,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/tv-shows",
                 "/audiobooks",
                 "/audiobooks/{page}",
+                "/audiobooks/{page}/{name}",
                 "/video-store",
                 "/explore",
                 "/my-list",

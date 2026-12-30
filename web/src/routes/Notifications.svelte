@@ -38,7 +38,7 @@
   </div>
 </section>
 <style>
-  .bell{display:flex;gap:18px;align-items:flex-start;padding:18px 0 8px;margin:0 0 34px;border-top:3px solid var(--hot,var(--accent))}
+  .bell{display:flex;gap:16px;align-items:flex-start;padding:18px;margin:0;background:#ffffff0b}
   .disc{flex:none;display:grid;place-items:center;width:48px;height:48px;background:color-mix(in srgb,currentColor 12%,transparent)}
   .on .disc{background:var(--hot,var(--accent));color:var(--bg,#fffaf2)}
   .disc :global(svg){width:22px;height:22px}
@@ -46,8 +46,9 @@
   @keyframes ring{0%,100%{rotate:0deg}15%{rotate:16deg}35%{rotate:-13deg}55%{rotate:9deg}75%{rotate:-5deg}}
   @media(prefers-reduced-motion:reduce){.on .disc :global(svg){animation:none}}
   .text{min-width:0;flex:1}
-  h2{margin:2px 0 4px!important;font-size:24px!important}
-  p{margin:0 0 12px;line-height:1.5;font-size:16px!important}
+  h2{margin:0 0 4px!important;font-size:19px!important;font-weight:800!important;font-stretch:100%!important;letter-spacing:-.015em!important;line-height:1.2!important;text-transform:none!important}
+  p{margin:0 0 12px;line-height:1.42;font-size:15px!important;opacity:.82}
+  p:last-child{margin:0}
   label{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:600;line-height:1.35}
   input{width:20px;height:20px;flex:none;accent-color:var(--hot,var(--accent))}
   .bell small{display:block;margin:0 0 14px;opacity:.75;font-size:13px;color:inherit;text-transform:none;letter-spacing:0;font-weight:400}

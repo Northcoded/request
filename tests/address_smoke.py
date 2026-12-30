@@ -133,6 +133,24 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.goto(BASE + "/audiobooks/settings")
         page.locator("main").wait_for()
         at("/audiobooks/settings")
+        # A genre, an author and a search for a book have their own.
+        page.route("**/api/v1/books/browse?*", lambda r: r.fulfill(json=[]))
+        page.route("**/api/v1/books/author?*", lambda r: r.fulfill(json=dict(works=[], more=False)))
+        page.route("**/api/v1/books/search?*", lambda r: r.fulfill(json=[]))
+        main = page.locator("main")
+        page.goto(BASE + "/audiobooks/genre/science-fiction")
+        main.locator("h1").filter(has_text="Science fiction").wait_for()
+        at("/audiobooks/genre/science-fiction")
+        page.goto(BASE + "/audiobooks/author/Ursula%20K.%20Le%20Guin")
+        main.locator("h1").filter(has_text="Ursula K. Le Guin").wait_for()
+        at("/audiobooks/author/Ursula%20K.%20Le%20Guin")
+        page.goto(BASE + "/audiobooks/search?q=dune")
+        main.locator("h1").filter(has_text="dune").wait_for()
+        assert main.get_by_label("Search catalog").input_value() == "dune"
+        # A genre nobody has heard of, and the old addresses, lead to the tab.
+        for old in ("/audiobooks/genre/unknown", "/audiobooks/find", "/?view=books"):
+            page.goto(BASE + old)
+            at("/audiobooks")
         page.goto(BASE + "/?view=downloads")
         at("/downloads")
         page.goto(BASE + "/?open=tv/77&season=2")

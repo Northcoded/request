@@ -127,12 +127,18 @@
 {/if}
 
 <style>
-  .stream-test {margin:1rem 0;padding:1rem;border:1px solid #958873;overflow-wrap:anywhere;min-width:0}
-  summary {cursor:pointer;font-weight:650}
-  fieldset {display:grid;gap:.8rem;min-width:0;grid-template-columns:minmax(0,1fr);border:0;padding:1rem 0}
-  article {display:flex;flex-wrap:wrap;align-items:center;gap:.6rem}
+  .stream-test {margin:0 0 10px;overflow-wrap:anywhere;min-width:0}
+  .stream-test[open] {background:#ffffff0b;padding-bottom:18px}
+  .stream-test>:global(:not(summary)) {margin-inline:16px}
+  fieldset {display:grid;gap:14px;justify-items:start;min-width:0;grid-template-columns:minmax(0,1fr);border:0;padding:4px 0 14px}
+  article {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
   strong {min-width:0}
-  input:not([type=checkbox]),select {display:block;margin-top:.3rem;padding:.65rem;width:100%;box-sizing:border-box;min-width:0}
-  button {background:#342d26;color:#fffaf2;border:0;padding:.7rem;cursor:pointer}
+  label {width:min(100%,460px)}
+  label:has([type=checkbox]) {display:flex;gap:10px;align-items:center;min-height:44px}
+  [type=checkbox] {flex:none;width:20px;height:20px;accent-color:var(--accent)}
+  input:not([type=checkbox]),select {display:block;margin-top:6px;padding:10px 12px;min-height:46px;width:100%;box-sizing:border-box;min-width:0;background:none;color:inherit;border:2px solid #ffffff4d;font:inherit}
+  option {color:#15100c;background:#f6f3ec}
+  button {background:none;color:inherit;border:2px solid currentColor;padding:0 18px;min-height:46px;font:inherit;font-weight:700;cursor:pointer}
+  button:hover:not(:disabled) {background:#ffffff26}
   button:disabled {opacity:.55;cursor:default}
 </style>

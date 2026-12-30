@@ -165,8 +165,8 @@
 .fn{--bar:calc(58px + env(safe-area-inset-top));--tab-height:76px;--foot:calc(var(--tab-height) + env(safe-area-inset-bottom));padding-bottom:calc(var(--foot) + 24px)}
 .fn .fnbar{padding:calc(5px + env(safe-area-inset-top)) var(--pad) 5px;gap:0;z-index:20}
 .fn .fnlogo{font-size:23px}.fnlogo svg{width:25px}
-.fntools{margin-right:-9px}
-.fn .fntools button{width:40px;height:46px;padding:0}
+.fntools{gap:2px;margin-right:-11px}
+.fn .fntools button{width:44px;height:46px;padding:0}
 .fntools svg{width:22px;height:22px}
 .fn.lit .fnhero.full{min-height:calc(100svh - var(--foot))}
 .fntabs{position:fixed;z-index:20;inset:auto 0 0;height:var(--foot);padding:0 max(4px,env(safe-area-inset-left)) env(safe-area-inset-bottom);background:var(--bg);box-shadow:0 -1px #ffffff1c;view-transition-name:menu}
@@ -188,7 +188,7 @@
 .fn .fnwhy{display:inline-block;width:fit-content;margin:0 0 14px;padding:5px 8px 6px;background:var(--ink);color:var(--bg);font-size:15px;font-weight:900;font-stretch:80%;line-height:1;text-transform:uppercase;opacity:1}
 .fn .fnplus{width:46px;padding:0!important}
 .fn .fnplus svg{display:block!important;width:22px;height:22px}
-@media(min-width:861px){.fn.lit .fnhero.slide{padding-bottom:clamp(40px,7vh,74px)}}
+@media(min-width:861px){.fn.lit .fnhero.slide{padding-bottom:clamp(40px,7vh,74px)}.fn.lit .slide .fnscene.portrait{height:calc(85% - var(--bar))}}
 @media(max-width:860px){.fn.lit .fnhero.slide{padding-bottom:44px}}
 @media(max-width:619px){
 .fn.lit .fnhero.slide{min-height:clamp(500px,72svh,650px);padding:calc(var(--bar) + 60px) var(--pad) 40px}

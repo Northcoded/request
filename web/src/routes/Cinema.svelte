@@ -44,6 +44,8 @@ import { cachedArt } from './shelfWindow';
   import Couch from './Couch.svelte';
   import Deck from './Deck.svelte';
   import Slide from './Slide.svelte';
+  import Aisle from './Aisle.svelte';
+  import Moods from './Moods.svelte';
   import Shelf, { type Row } from './Shelf.svelte';
   import Disc from './Disc.svelte';
   import { Cast } from './billing.svelte';
@@ -64,12 +66,15 @@ import { cachedArt } from './shelfWindow';
   import './motion.css';
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
-  type Item = {home?:string;votes?:number;critics?:number;seasons?:number;ended?:boolean;staff?:string;progress?:number;watched?:boolean;language?:string;countries?:string[];id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;going?:boolean;share?:number;season?:number};
+  type Item = {home?:string;votes?:number;critics?:number;seasons?:number;ended?:boolean;staff?:string;progress?:number;watched?:boolean;language?:string;countries?:string[];id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;/** Words from the book itself. */line?:string;going?:boolean;share?:number;season?:number};
+  /** A book someone put on My list, and what the audiobook pages can be asked for. */
+  type Saved = {id:string;title:string;author:string;year?:number;poster?:string};
+  type Hear = {/** What is in Audiobookshelf is known, or it can't be. */known:boolean;akin?:{title:string;ids:string[]};saved:Saved[];lines:Record<string,string>;genre:(name:string)=>void};
   type JellyMatch = Pick<Item,'id'|'kind'|'tmdb'|'imdb'> & {link:string};
-  let {start='Home',searching:lookingFor=false,openBook,books,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,couch=false,problem,returning=false,heading=$bindable('')}:{
+  let {start='Home',searching:lookingFor=false,openBook,books,hear,picks,modern,leave:leaveFor,streaming,movieRequests,showRequests=false,couch=false,problem,returning=false,heading=$bindable('')}:{
     heading?:string;
     returning?:boolean;
-    start?:string;searching?:boolean;openBook:(id:string,title:string,author:string,year?:number,cover?:number)=>void;books:Book[];modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number,from?:string)=>void;streaming:boolean;movieRequests:boolean;showRequests?:boolean;/** Ages are known, so shelves can be picked by them. */couch?:boolean;problem:string
+    start?:string;searching?:boolean;openBook:(id:string,title:string,author:string,year?:number,cover?:number)=>void;books:Book[];hear:Hear;modern:readonly (readonly unknown[])[];picks:readonly (readonly unknown[])[];leave:(to:string,title?:string,year?:number,from?:string)=>void;streaming:boolean;movieRequests:boolean;showRequests?:boolean;/** Ages are known, so shelves can be picked by them. */couch?:boolean;problem:string
   }=$props();
   const kept=untrack(()=>returning?views[window.history.state?.at]:undefined);
   let tab=$state(kept?.tab??untrack(()=>start)), query=$state(kept?.query??''), age=$state(kept?.age??0), showSearch=$state(kept?.showSearch??untrack(()=>lookingFor)), focused=$state.raw<Item|undefined>(kept?.focused as Item|undefined), input=$state<HTMLInputElement>();
@@ -107,7 +112,7 @@ import { cachedArt } from './shelfWindow';
     poster:'/api/v1/library/books/'+encodeURIComponent(b.id)+'/cover',minutes:Math.round(b.seconds/60),link:b.url})));
   const selection=(p:readonly unknown[]):Item=>({
     id:'pick:'+p[0],title:String(p[0]),author:String(p[1]),year:Number(p[3]),
-    kind:'book',genres:[String(p[4])],poster:String(p[5]),overview:String(p[2])
+    kind:'book',genres:[String(p[4])],poster:String(p[5]),overview:String(p[2]),line:hear.lines[String(p[0])]
   });
   const classics=$derived(picks.map(selection));
   const modernBooks=$derived(modern.map(selection));
@@ -148,7 +153,9 @@ import { cachedArt } from './shelfWindow';
   const comedies=$derived(unique([...(online.comedy||[]).map(enrich),...movies.filter(i=>i.genreIds?.includes(35)||i.genres?.includes('Comedy'))]));
   const vintage=$derived(unique([...(online.classics||[]).map(enrich),...movies.filter(i=>i.year&&i.year<=1960)]));
   const tapes=$derived(unique([...movies,...comedies,...vintage]).filter(hidden.visible));
-  const watchlist=$derived(Object.values(saved).map(enrich).reverse());
+  const later=$derived(hear.saved.map((b):Item=>({id:b.id,kind:'book',title:b.title,author:b.author,year:b.year,poster:b.poster})));
+  // One list for everything: what to watch, then what to hear.
+  const watchlist=$derived([...Object.values(saved).map(enrich).reverse(),...later]);
   const inventory=$derived([...library,...bookPool,...movies,...shows,...tapes,...local]);
   let nearby=$state.raw<Item[]>([]);
   const searchItems=$derived(query.trim()?unique([
@@ -280,28 +287,34 @@ import { cachedArt } from './shelfWindow';
   let filled=$state.raw<Record<string,Filled>>({});
   let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,Item[]>>({}), turned=$state<Record<string,number>>({});
   const list=$derived(tab==='Home'?'home':reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
-  const choosing=$derived(arriving||(!focused&&!store&&!!list&&!listed[list]));
+  // What someone is listening to belongs up front, so Home and Audiobooks wait a moment for that too.
+  const choosing=$derived(arriving||(!focused&&!store&&!!list&&(!listed[list]||(tab==='Home'||reading)&&!hear.known&&!listed.late)));
   // The same film has one ID from TMDB and another once it is found in Jellyfin.
   const who=(i:Item)=>canDetail(i)?i.kind+'/'+i.tmdb:i.id;
   const slot=$derived(tab+(fit?.age??''));
   const pictured=(i:Item)=>i.kind==='book'?!!i.poster:!!i.backdrop;
   const five=(from:Item[])=>{from=from.filter(hidden.visible);const good=from.filter(pictured);return (good.length?good:from).slice(0,5)};
+  /** One from each list, never the same title twice. */
+  function oneOfEach(from:[string,Item[]][],rest:Item[]):Item[]{
+    const same=(i:Item)=>i.kind==='book'?workKey(i):who(i), took=new Set<string>(), out:Item[]=[];
+    const take=(i:Item|undefined,why?:string)=>{if(i&&!took.has(same(i))&&out.length<5){took.add(same(i));out.push({...i,why})}};
+    for(const [why,items] of from)take(items.find(i=>pictured(i)&&!took.has(same(i))),why);
+    for(const i of rest)take(i);
+    return out;
+  }
+  const dayNo=()=>Math.floor(Date.now()/864e5), turnBy=<T,>(items:T[],n:number)=>items.length?[...items.slice(n%items.length),...items.slice(0,n%items.length)]:[];
   /** Home shows one of everything: what is ready, what is new, a show and something to listen to. */
   function varied():Item[]{
-    const news=filled['at-home']?.items.map(enrich)??[], heard=listening[0]??fresh[0], took=new Set<string>();
-    const first=(why:string,from:Item[])=>{
-      const i=from.find(x=>hidden.visible(x)&&pictured(x)&&!took.has(who(x)));
-      if(!i)return [];
-      took.add(who(i));
-      return [{...i,why}];
-    };
-    const seen=unique([...first('Ready to watch',playable),...first('New at home',news),...first('New in Jellyfin',library),
-      ...first('Everyone’s watching',rotate('banner/Home',shows.filter(i=>!i.link),who).concat(shows)),...[...news,...movies,...library].filter(pictured),...movies],5);
+    const news=filled['at-home']?.items.map(enrich)??[], heard=listening[0]??fresh[0];
+    const seen=oneOfEach([['Ready to watch',playable.filter(hidden.visible)],['New at home',news.filter(hidden.visible)],['New in Jellyfin',library.filter(hidden.visible)],['Everyone’s watching',rotate('banner/Home',shows.filter(i=>!i.link),who).concat(shows).filter(hidden.visible)]],
+      [...[...news,...movies,...library].filter(pictured),...movies].filter(hidden.visible));
     return [...seen.slice(0,heard?4:5),...(heard?[{...heard,why:listening[0]?'Keep listening':'Trending audiobook'}]:[])];
   }
+  const spoken=()=>oneOfEach([['Keep listening',listening],['Waiting on your shelf',turnBy(audio.filter(i=>!i.book?.progress&&!i.book?.finished),dayNo())],
+    ['Trending',fresh],['New this year',newBooks],['A classic',turnBy(classics,dayNo())]],bookPool);
   const deck=$derived.by(()=>{
     if(focused||store||exploring||choosing||tab==='Settings')return [];
-    const picks=pinned[slot]??(tab==='Home'?varied():five(fit||tab==='My list'?pool:rotate('banner/'+slot,pool,who)));
+    const picks=pinned[slot]??(tab==='Home'?varied():reading?spoken():five(fit||tab==='My list'?pool:rotate('banner/'+slot,pool,who)));
     // It stays when a newer list no longer has it.
     return picks.filter(hidden.visible).map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
   });
@@ -364,7 +377,15 @@ import { cachedArt } from './shelfWindow';
   });
   const shelves=$derived.by(()=>{
     let rows:Line[]=[];
-    if(query.trim())rows=[{name:'Search results',items:searchItems,look:'grid'}];
+    if(query.trim()){
+      // The one they meant comes first and large, then each kind on a shelf of its own.
+      const kinds:Line[]=[{name:'Movies',items:searchItems.filter(i=>i.kind==='movie')},{name:'TV Shows',items:searchItems.filter(i=>i.kind==='tv')},
+        {name:'Audiobooks',items:heardOf,more:{label:'Every source',go:()=>leave('Browse',query.trim())}}];
+      if(reading)kinds.unshift(kinds.pop()!);
+      const q=words(query.trim()), all=kinds.flatMap(k=>k.items);
+      const top=all.find(i=>words(i.title)===q)??(q.length>3?all.find(i=>words(i.title).startsWith(q)):undefined);
+      rows=[...(top?[{name:'Top match',items:[top]}]:[]),...kinds.map(k=>({...k,items:k.items.filter(i=>i!==top)}))];
+    }
     else if(focused){
       const related=focused.kind==='tv'?shows:focused.kind==='book'?bookPool:tapes;
       const ids=keys(focused);
@@ -375,13 +396,13 @@ import { cachedArt } from './shelfWindow';
         ...(info?.related.length?[{name:'More like '+focused.title,items:info.related.map(enrich),look:'wide' as const}]
           :detailing?[]:[{name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,look:focused.kind==='book'?undefined:'wide' as const}])];
     } else if(exploring)rows=exploreRows;
-    else if(store)rows=[
-      {name:'Staff Picks',items:unique(moods.flatMap(m=>m.items.filter(i=>i.kind==='movie'&&i.staff).slice(0,1)))},
-      ...moods.filter((_,n)=>[0,1,2,4,8].includes(n)).map(m=>({...m,items:m.items.filter(i=>i.kind==='movie')})),
-      {name:'Comedy aisle',items:comedies},{name:'From the vault',items:vintage},{name:'The back wall',items:tapes}];
-    else if(reading)rows=[{name:'Continue listening',items:listening,look:'square'},...bookRows.map((r,n)=>n||r.items.length<10?r:{...r,items:r.items.slice(0,10),look:'ten' as const}),
-      {name:'Perfect for a long drive',items:audio.filter(i=>(i.minutes||0)>300),look:'square'},
-      {name:'Your shelves',items:audio,look:'square'},{name:'Classics worth revisiting',items:classics.slice(0,4)}];
+    else if(store)rows=[];
+    else if(reading)rows=[{name:'Continue listening',items:listening,look:'square',own:true},
+      {name:'On your shelves',items:audio.slice(0,30),look:'square',own:true,more:{label:'All '+audio.length,go:()=>leave('Library')}},
+      ...(hear.akin?[{name:'Because you listened to '+hear.akin.title,items:audio.filter(i=>hear.akin?.ids.includes(i.book!.id)),look:'square' as const,own:true}]:[]),
+      ...bookRows.map((r,n)=>n||r.items.length<10?r:{...r,items:r.items.slice(0,10),look:'ten' as const}),
+      {name:'Perfect for a long drive',items:audio.filter(i=>(i.minutes||0)>300&&!i.book?.finished),look:'square'},
+      {name:'Classics worth revisiting',items:classics}];
     else if(aged&&(fit||unfit))rows=[{name:aisle==='tv'?'Series in Jellyfin':'In Jellyfin',items:fitting,look:'wide'},
       ...(fit?.rows??[]).map((r,n)=>({name:r.name,note:r.note,items:r.items.map(enrich),look:n===1?'grand' as const:undefined}))];
     else if(tab==='TV Shows')rows=[{name:'Subscriptions',note:'New episodes as they air.',items:subscriptions,look:'wide'},
@@ -425,6 +446,23 @@ import { cachedArt } from './shelfWindow';
     });
     return arriving?[]:rows.filter(r=>r.items.length&&!names.has(r.name)&&names.add(r.name));
   });
+  // The Video Store sorts its tapes by aisle. Each stands in one, and what is left fills the back wall.
+  const signs:[string,number[],string[]][]=[['Laughs',[35],['Comedy']],['Things that go bump',[27],['Horror']],['Little hands',[10751,16],['Family','Animation']],['Space, mostly',[878],['Science Fiction']],
+    ['Explosions',[28],['Action']],['Whodunit',[9648,80],['Mystery','Crime']],['Bring tissues',[10749,18],['Romance','Drama']]];
+  const aisles=$derived.by(():{name:string;note?:string;items:Item[]}[]=>{
+    if(!store||focused||query.trim())return [];
+    const films=moods.map(m=>({...m,items:m.items.filter(i=>i.kind==='movie')}));
+    const left=new Map([...films.flatMap(m=>m.items),...tapes].filter(i=>i.kind==='movie').map(i=>[who(i),i] as const)), take=(name:string,from:Item[],least=4,note='')=>{
+      const items=from.filter(i=>left.has(who(i))).slice(0,24);
+      if(items.length<least)return [];
+      for(const i of items)left.delete(who(i));
+      return [{name,note,items}];
+    };
+    return [...take('Staff picks',films.flatMap(m=>m.items.filter(i=>i.staff).slice(0,1)),1),
+      ...films.filter((_,n)=>[0,1,2,4,8].includes(n)).flatMap(m=>take(m.name,m.items,6,m.note)),...take('From the vault',vintage),
+      ...signs.flatMap(([name,ids,names])=>take(name,[...left.values()].filter(i=>i.genreIds?.some(g=>ids.includes(g))||i.genres?.some(g=>names.includes(g))))),
+      ...(left.size?[{name:'The back wall',items:[...left.values()].slice(0,60)}]:[])];
+  });
   $effect(()=>{
     for(const row of shelves)if(rotates(row)){
       const picks=row.items.slice(row.name==='New at home'?1:0);
@@ -434,7 +472,7 @@ import { cachedArt } from './shelfWindow';
   // Every poster on the page says how old one should be, where Common Sense Media does.
   $effect(()=>{
     if(!couch)return;
-    const items=[...shelves.flatMap(r=>r.items.slice(0,60)),...(aged?library:[])];
+    const items=[...shelves.flatMap(r=>r.items.slice(0,60)),...aisles.flatMap(a=>a.items),...(aged?library:[])];
     untrack(()=>ages.want(items));
   });
   async function get<T>(path:string,signal?:AbortSignal):Promise<T>{
@@ -494,7 +532,7 @@ import { cachedArt } from './shelfWindow';
       try{
         const main=shelf('movies').then(()=>{hasTmdb=true}), rest=['series','classics','comedy'].map(shelf);
         // Home takes one of everything, so it gives the slower ones a moment too.
-        const soon=()=>{setTimeout(()=>inList('home'),900)};
+        const soon=()=>{setTimeout(()=>{inList('home');inList('late')},900)};
         void Promise.allSettled([main,firstPage,rest[0],extras[0],heard,loadWatching(true)]).then(()=>inList('home'));
         void main.then(soon,()=>{});void firstPage.then(()=>{if(library.length)soon()});
         const checks=await Promise.allSettled(rest);
@@ -693,6 +731,25 @@ import { cachedArt } from './shelfWindow';
     document.addEventListener('visibilitychange',seen);
     return ()=>document.removeEventListener('visibilitychange',seen);
   });
+  // Books come from their own catalogue. It is asked once someone has stopped typing.
+  let heardOf=$state.raw<Item[]>([]), hearing=$state(false);
+  $effect(()=>{
+    const q=query.trim();
+    if(q.length<3){heardOf=[];hearing=false;return}
+    const own=untrack(()=>distinctBooks([...audio,...bookPool].filter(i=>hits(i,q)))), ctrl=new AbortController();
+    heardOf=own;hearing=true;
+    const timer=setTimeout(async()=>{
+      try{
+        const r=await appFetch('/api/v1/books/search?q='+encodeURIComponent(q),{signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(20000)])});
+        const found:Work[]=r.ok?await r.json():[];
+        if(ctrl.signal.aborted)return;
+        heardOf=distinctBooks([...own,...found.filter(w=>w.title&&w.author_name?.length).map((w):Item=>({id:w.key,kind:'book',title:w.title,author:w.author_name.join(', '),
+          year:w.first_publish_year,poster:w.cover_i&&w.cover_i>0?'/api/v1/books/cover/id/'+w.cover_i:undefined}))]).slice(0,30);
+      }catch{/* What is already known stays, and every source can still be searched. */}
+      if(!ctrl.signal.aborted)hearing=false;
+    },600);
+    return ()=>{clearTimeout(timer);ctrl.abort()};
+  });
   let trouble=$state(false);
   $effect(()=>{
     const q=query.trim();
@@ -722,7 +779,7 @@ import { cachedArt } from './shelfWindow';
     heard=fetchBooks('trending').then(rows=>popular=rows).catch(()=>{}).finally(()=>inList('books'));
     void load();
     // A slow source doesn't hold the banner up for long.
-    const enough=setTimeout(()=>{for(const name of ['home','movies','series','books'])inList(name)},3500);
+    const enough=setTimeout(()=>{for(const name of ['home','movies','series','books','late'])inList(name)},3500);
     void fetchBooks('new').then(rows=>releases=rows).catch(()=>{});
     return ()=>{clearTimeout(enough);availabilityRequest?.abort()};
   });
@@ -1260,7 +1317,6 @@ import { cachedArt } from './shelfWindow';
     {:else if homeOf(i,b)?.out===false&&!w}<button class="fnaction" onclick={()=>ask(i,waitFor)}><Hourglass size={16}/> Get it when it’s out</button>
     {:else}<button class="fnaction" onclick={()=>ask(i,requestMovie)}>{w?.lost?'Get it again':'Request movie'}</button>{/if}
     {#if more}<button class="fnoutline" aria-label="View details" onclick={()=>detail(i)}>Details</button>{/if}
-    {#if i.kind==='book'&&reading}<button class="fnoutline" aria-label="Browse audiobooks →" onclick={()=>leave('Home')}>Browse</button>{/if}
     {#if i.kind!=='book'}
       {@const kept=keys(i).some(k=>saved[k])}
       <button class="fnoutline fnplus" aria-pressed={kept} aria-label={kept?'Saved':'My list'} title={kept?'On your list':'Add to My list'} onclick={()=>toggle(i)}>{#if kept}<Check/>{:else}<Plus/>{/if}</button>
@@ -1275,10 +1331,11 @@ import { cachedArt } from './shelfWindow';
     </div>
   {/if}
   {#if query.trim()}
-    <div class="fninfo" role="status">
-      {searching?'Searching…':trouble?'Some sources are unavailable.':!searchItems.length?'No matching titles here.':''}
-      <button onclick={()=>leave('Browse',query.trim())}>Search audiobook providers for “{query.trim()}” →</button>
-    </div>
+    <h1 class="fnunseen">Search results</h1>
+    {#if searching||hearing||trouble||!shelves.length}<div class="fninfo" role="status">
+      {searching||hearing?'Searching…':trouble?'Some sources are unavailable.':'Nothing by that name here.'}
+      {#if !hearing&&!heardOf.length&&query.trim().length>1}<button onclick={()=>leave('Browse',query.trim())}>Look for the audiobook in every source →</button>{/if}
+    </div>{/if}
   {:else if tab==='Settings'&&!focused}
     <CinemaSettings more={()=>leave('Settings')} art={posters} requests={movieRequests}/>
   {:else if focused&&spotlight}
@@ -1372,11 +1429,13 @@ import { cachedArt } from './shelfWindow';
   {#if movieRequests&&!focused&&!query.trim()&&!aged&&(tab==='Home'||tab==='TV Shows')}
     <Television rows={visibleWatching} home={tab==='Home'}/>
   {/if}
+  {#each aisles as aisle,n (aisle.name)}<Aisle {...aisle} {couch} shown={n?'':aisle.items[Math.min(2,aisle.items.length-1)].id} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}
   {@render stacked(shelves.filter(r=>r.own))}
   {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed,held)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false,kept:held}:w)}}/>{/if}
+  {#if reading&&!focused&&!query.trim()&&!arriving}<Moods go={g=>{keep();hear.genre(g)}}/>{/if}
   {#if tab==='Home'&&!focused&&!query.trim()}<Surprise items={readyNow} open={detail}/>{/if}
   {@render stacked(shelves.filter(r=>!r.own))}
-  {#if loading&&!shelves.length&&!focused&&!query.trim()&&!['Settings','My list'].includes(tab)}
+  {#if loading&&!shelves.length&&!aisles.length&&!focused&&!query.trim()&&!['Settings','My list'].includes(tab)}
     {#each [0,1] as n (n)}<div class="fnrow fnblank" aria-hidden="true">
       <div class="fnheading"><i></i></div>
       <div class="fnrail">{#each {length:9} as _,k (k)}<span class="fntile"><span class="fnart" style="animation-delay:{k*90}ms"></span></span>{/each}</div>

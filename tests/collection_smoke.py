@@ -74,7 +74,8 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
             p.route("**/api/v1/books/browse?*",lambda r:r.fulfill(json=[]))
             p.route("**/api/v1/providers",lambda r:r.fulfill(json=[]))
             p.goto(root+"/?view=books",wait_until="domcontentloaded")
-            p.locator("main").get_by_text("Continue listening",exact=True).wait_for()
+            p.wait_for_url("**/audiobooks")
+            p.get_by_role("heading",name="Continue listening").wait_for()
             assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             return p
         p = client(1280)
@@ -86,44 +87,75 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
         assert "private-test-token" not in data.text()
         assert len(data.json()["items"]) == 101
         assert p.request.get(root+"/api/v1/library/books/unknown/cover").status == 404
-        p.get_by_text("Resume · 42%",exact=False).first.wait_for()
-        p.locator(".collection-item button").first.click()
+        # What someone is in the middle of comes first, in the banner and on the first shelf.
+        p.locator(".slide.live .fnwhy").get_by_text("Keep listening").wait_for()
+        going = p.locator(".fnrail[data-row='Continue listening'] .fntile").first
+        # Progress is a real <progress> bar now, so read its value.
+        assert abs(going.locator("progress").evaluate("e => e.value") - 0.42) < 0.005
+        going.click()
         dialog = p.locator("dialog")
-        for label in ("Read by Sam Reader","2 hours 4 min","Chronicles · Book 1","A remarkable adventure.","Related in your library"):
+        for label in ("Read by Sam Reader","2 hours 4 min","Chronicles · Book 1","A remarkable adventure."):
             dialog.get_by_text(label,exact=True).wait_for()
+        dialog.get_by_role("heading",name="Also on your shelves").wait_for()
         p.wait_for_function("document.querySelector('dialog .preview-art img')?.naturalWidth>0")
         dialog.get_by_text("All recordings (2)").click()
         dialog.get_by_text("Alternate Reader · 135 min",exact=True).click()
         dialog.get_by_text("Read by Alternate Reader",exact=True).wait_for()
-        dialog.get_by_text("Save for later",exact=True).click()
-        dialog.get_by_text("Saved for later",exact=True).wait_for()
+        # Books and movies share one list.
+        dialog.get_by_role("button",name="My list",exact=True).click()
+        dialog.get_by_role("button",name="Saved",exact=True).wait_for()
+        assert len(p.request.get(root+"/api/v1/bookmarks").json()) == 1
         q = client(360)
-        q.get_by_text("Browse by length, series or narrator").click()
-        q.get_by_text("Sam Reader · 100",exact=True).click()
-        q.locator("#browse h2").filter(has_text="Read by Sam Reader").wait_for()
+        q.get_by_role("button",name="All 100",exact=True).click()
+        q.wait_for_url("**/library")
+        tiles = q.locator(".fnrail[data-row='On your shelves'] .fntile")
+        assert tiles.count() == 48
+        q.get_by_role("button",name="Show more books").click()
+        assert tiles.count() == 96
+        # By voice, by length, or by whatever someone types.
+        q.get_by_role("radio",name="Sam Reader").check(force=True)
+        q.get_by_role("heading",name="Sam Reader").wait_for()
         assert q.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-        q.get_by_label("Search catalog").fill("horror books narrated by Sam Reader under 3 hours")
-        q.get_by_label("Search catalog").press("Enter")
-        q.get_by_text("Book details",exact=True).first.wait_for()
-        q.locator("nav").get_by_text("Library").click()
-        q.get_by_text("Remove bookmark").wait_for()
+        q.get_by_role("radio",name="Long journeys").check(force=True)
+        q.get_by_text("Nothing like that on your shelves yet.").wait_for()
+        q.get_by_role("button",name="Show all of them").click()
         q.get_by_label("Filter library").fill("Unknown fixture")
-        q.get_by_text("Clear filter").click()
+        q.get_by_text("No books match “Unknown fixture”.").wait_for()
+        q.get_by_role("button",name="Show all of them").click()
         q.get_by_label("Filter library").fill("Alternate Reader")
-        q.locator(".collection-item strong").filter(has_text="A Writer - Story 0").first.wait_for()
-        assert q.locator(".collection-item .album").count()==1
+        tiles.filter(has_text="A Writer - Story 0").first.wait_for()
+        assert tiles.count() == 1
         q.get_by_label("Filter library").fill("Story 100")
-        q.locator(".album").first.wait_for()
-        assert q.locator(".collection-item .album").count()==1
+        tiles.filter(has_text="Story 100").first.wait_for()
+        assert tiles.count() == 1
         assert q.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-        q.get_by_text("Remove bookmark").click()
-        q.get_by_text("Remove bookmark").wait_for(state="hidden")
+        # One search for everything. What someone describes in words goes on to every source.
+        q.get_by_role("button",name="Search everything").click()
+        q.get_by_label("Find a title").fill("horror books narrated by Sam Reader under 3 hours")
+        q.get_by_role("button",name="Look for the audiobook in every source").click()
+        q.wait_for_url("**/audiobooks/search?q=horror*")
+        q.get_by_text("Book details",exact=True).first.wait_for()
+        assert q.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        # An author's page, and Back leads through all of it again.
+        q.locator(".recording .writer").first.click()
+        q.wait_for_url("**/audiobooks/author/A%20Writer")
+        q.locator("h1").filter(has_text="A Writer").wait_for()
+        q.go_back()
+        q.wait_for_url("**/audiobooks/search?q=horror*")
+        q.get_by_text("Book details",exact=True).first.wait_for()
+        # The saved book is on the list, and leaves it again from its own page.
+        q.get_by_role("button",name="My list",exact=True).first.click()
+        q.locator(".fnrail[data-row='On the list'] .fntile").first.click()
+        q.locator("dialog").get_by_role("button",name="Saved",exact=True).click()
+        q.locator("dialog").get_by_role("button",name="My list",exact=True).wait_for()
         assert not p.request.get(root+"/api/v1/bookmarks").json()
+        q.goto(root+"/library",wait_until="domcontentloaded")
+        tiles.first.wait_for()
         Shelf.offline = True
         time.sleep(10.1)
         q.get_by_role("button",name="Refresh",exact=True).click()
         q.get_by_text("Sync failed.",exact=False).wait_for()
-        q.get_by_text("Story 100",exact=True).last.wait_for()
+        assert tiles.count() == 48
         browser.close()
     finally:
         proc.terminate()

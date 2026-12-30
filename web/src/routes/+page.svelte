@@ -3,21 +3,17 @@
   import HideTitle from './HideTitle.svelte';
   import { appFetch } from "./session";
   import {
-    ArrowLeft,
-    AudioLines, Library, Download, Bookmark,
-    Compass,
-    Headphones,
     Activity,
-    Settings,
+    AlertCircle,
+    ArrowLeft,
+    ArrowRight,
+    Check,
+    Headphones,
+    Pin,
+    Plus,
+    RefreshCw,
     Search,
     X,
-    ArrowRight,
-    ChevronRight,
-    ChevronLeft,
-    AlertCircle,
-    RefreshCw,
-    SlidersHorizontal,
-    Pin,
   } from "lucide-svelte";
   import Cinema from "./Cinema.svelte";
   import Reel from "./Reel.svelte";
@@ -35,14 +31,20 @@
     });
   }
   let heading=$state("");
-  let cameFrom="Home", bookOnTop=false;
+  let cameFrom="Home", bookOnTop=false, instead=false;
   let startTab=$state("Home"), startSearch=$state(false), returning=$state(false);
-  /** From the audiobook side to any tab of the main one. */
+  /** From one of these pages to any tab of the main screen. */
   function visit(tab:string,search=false,back=false,plain=false){
     void scene(along("Audiobooks",tab),()=>{startTab=tab;startSearch=search;returning=back;discover()},undefined,undefined,plain);
   }
-  /** Between the audiobook side's own pages. */
+  /** Between these pages. */
   const turnTo=(name:string)=>void scene("rise",()=>navigate(name));
+  /** The way back to the Audiobooks tab. Straight from there, it is the same as Back. */
+  const toBooks=()=>{if(cameFrom==="Audiobooks"&&window.history.state?.away===1)window.history.back();else visit("Audiobooks")};
+  /** Everything of one genre, or by one author. */
+  function openShelf(name:string,author=""){
+    void scene("in",()=>{navigate("Shelf");void browse(name,author)});
+  }
   /** A book opens over whatever is on screen. */
   function openBook(id:string,title:string,author:string,year?:number,cover?:number){
     const item=id.startsWith("book:")?library.find(b=>"book:"+b.id===id):undefined;
@@ -50,7 +52,7 @@
     openPreview(item?libraryBook(item):known?pick(known):{key:id,title,author_name:author?[author]:[],first_publish_year:year,cover_i:cover} as Book);
   }
   function discover(){
-    cinema=true;selected="Home";seedTitle="";window.scrollTo(0,0);
+    cinema=true;selected="Library";seedTitle="";window.scrollTo(0,0);
   }
   onMount(()=>{
     const sync=()=>{if(!document.hidden)void hidden.load()};
@@ -63,7 +65,9 @@
       const wasBook=bookOnTop;bookOnTop=false;
       if(dialog.open)dialog.close();
       if(wasBook)return;
-      if(!cinema&&!e.state?.away)visit(cameFrom,false,true,(e as PopStateEvent&{hasUAVisualTransition?:boolean}).hasUAVisualTransition);
+      if(cinema)return;
+      if(e.state?.away)reopen();
+      else visit(cameFrom,false,true,(e as PopStateEvent&{hasUAVisualTransition?:boolean}).hasUAVisualTransition);
     };
     window.addEventListener("popstate",back);
     return ()=>window.removeEventListener("popstate",back);
@@ -88,18 +92,16 @@
   import TitleBill from "./TitleBill.svelte";
   import TitleReview from "./TitleReview.svelte";
   import Discovery from "./Discovery.svelte";
-  import { onMount, untrack } from "svelte";
+  import Moods, { drawn } from "./Moods.svelte";
+  import Chips from "./Chips.svelte";
+  import Shelf, { type Shown } from "./Shelf.svelte";
+  import { onMount, tick } from "svelte";
   import "../app.css";
   import "./room.css";
   import TopBar from "./TopBar.svelte";
-  import Device from "./Device.svelte";
+  import "./install.svelte";
   import { gallery } from './gallery.svelte';
   import {genres, collections, intent, inDuration, matchesGenre, seriesInfo} from "./discover";
-  const nav = [
-    ["For you", Compass],
-    ["Library", Library],
-    ["Downloads", Download],
-  ] as const;
   const modern = [
     ["Project Hail Mary", "Andy Weir", "A teacher wakes up alone in deep space. To save Earth, he first has to work out why he’s there.", 2021, "Science fiction", "/api/v1/books/cover/isbn/9780593135204"],
     ["The Thursday Murder Club", "Richard Osman", "Four retirees meet to puzzle over cold cases. Then a murder lands on their doorstep.", 2020, "Mystery", "/api/v1/books/cover/isbn/9781984880963"],
@@ -168,8 +170,6 @@
   ] as const;
   const selections = [...modern,...picks];
   type PickItem = (typeof selections)[number];
-  let feature = $state(0),
-    spotlight = $derived(picks[(feature + 5) % picks.length]);
   const excerpts: Record<(typeof picks)[number][0], string> = {
     "Dracula": "Left Munich at 8:35 p.m., on 1st May, arriving at Vienna early next morning…",
     "Moby-Dick": "Call me Ishmael.",
@@ -360,9 +360,6 @@
     rememberCover(book.key, book);
     return mutate("requests", { key: book.key, title: book.title });
   }
-  function slide(step: number) {
-    feature = (feature + step + picks.length) % picks.length;
-  }
   function providerLabel(book: Book) {
     if (book.recording) return "LibriVox";
     if (book.key.startsWith("asin:")) return "Audible";
@@ -431,7 +428,7 @@
     counts: Record<string, number>;
     requests: Job[];
   };
-  let selected = $state("Home"),
+  let selected = $state("Library"),
     mode = $state("all"),
     bookQuery = $state(""),
     loading = $state(false),
@@ -449,7 +446,8 @@
     history = $state<Record<number, { state: string; created_at: number }[]>>(
       {},
     );
-  let field: HTMLInputElement;
+  let field = $state<HTMLInputElement>();
+  const toField = () => void tick().then(() => field?.focus());
   let source: EventSource | undefined,
     timer: ReturnType<typeof setTimeout>,
     disposed = false,
@@ -942,10 +940,10 @@
     for(const i of library) if(i.reader) counts.set(i.reader,(counts.get(i.reader)??0)+1);
     return [...counts].sort((a,b)=>b[1]-a[1]).slice(0,6);
   });
-  const seriesGroups=$derived.by(()=>{
+  const series=$derived.by(()=>{
     const groups=new Map<string,LibraryItem[]>();
     for (const item of library) {
-      if(!item.series || (shelfName==="author" && normalize(item.author)!==normalize(shelfAuthor))) continue;
+      if(!item.series) continue;
       const {name}=seriesInfo(item.series);
       const key=item.author+" / "+name;
       if(!groups.has(key)) groups.set(key,[]);
@@ -960,16 +958,35 @@
       return {items,gaps,name:seriesInfo(items[0].series).name};
     });
   });
-  const localShelf=$derived.by(()=>{
-    if(shelfName==="narrator") return library.filter(i=>i.reader===shelfAuthor);
-    if(shelfName===collections[3]) return seriesGroups.flatMap(({items})=>items.filter((i,k)=>
-      k>0 && items[k-1].finished && !i.finished && !i.progress &&
-      (seriesInfo(items[k-1].series).position??-2)+1===seriesInfo(i.series).position));
-    return library.filter(i=>i.seconds>0 && (shelfName===collections[0] ? i.seconds<18000 :
-      shelfName===collections[1] ? i.seconds>=18000 && i.seconds<=43200 : i.seconds>43200));
-  });
+  // One's own books, by how long they take, what comes next, or who reads them.
+  let only=$state("");
+  function suits(i:LibraryItem) {
+    if(!only) return true;
+    if(only.startsWith("by ")) return i.reader===only.slice(3);
+    if(only===collections[3]) return following.has(i.id);
+    return i.seconds>0 && (only===collections[0] ? i.seconds<18000 :
+      only===collections[1] ? i.seconds>=18000 && i.seconds<=43200 : i.seconds>43200);
+  }
+  const seriesGroups=$derived(series.filter(g=>normalize(g.items[0].author)===normalize(shelfAuthor)));
+  const following=$derived(new Set(series.flatMap(({items})=>items.filter((i,k)=>
+    k>0 && items[k-1].finished && !i.finished && !i.progress &&
+    (seriesInfo(items[k-1].series).position??-2)+1===seriesInfo(i.series).position)).map(i=>i.id)));
+  const chosen=$derived(matching.filter(suits));
+  const chips=$derived([{value:"",name:"All",count:library.length},...collections.map(c=>({value:c,name:c})),...narrators.map(([reader,count])=>({value:"by "+reader,name:reader,count}))]);
+  /** A book on a shelf, the way every other title looks. */
+  const asCard=(b:Book):Shown=>{
+    const i=localEdition(b), where=i ? (i.progress && !i.finished ? Math.round(i.progress*100)+"%" : i.finished ? "Finished" : versions(i).length>1 ? versions(i).length+" recordings" : "") : "";
+    return {id:b.key,kind:"book",title:b.title,year:b.first_publish_year??undefined,poster:bookCover(b),
+      tag:[b.author_name.join(", "),where].filter(Boolean).join(" · "),...(i ? {book:{author:i.author,progress:i.progress,finished:i.finished}} : {})};
+  };
+  /** Found with more options on: it also says where. */
+  const asFound=(b:Book):Shown=>({...asCard(b),tag:[b.author_name.join(", "),b.recording??b.first_publish_year,[providerLabel(b),...(b.engines??[])].join(", "),current(b)?.state].filter(Boolean).join(" · ")});
+  const open=(from:Book[])=>(card:Shown)=>{const b=from.find(x=>x.key===card.id);if(b)openPreview(b);};
+  const moodLines:Record<string,string>={Horror:"Leave a light on.",Fantasy:"Bring a cloak.","Science fiction":"The future, now with chapters.",Mystery:"Nobody leaves the room.",
+    Romance:"Enemies first, usually.",History:"It all happened. Mostly.",Biography:"Other people’s lives, out loud.",Thriller:"Just one more chapter."};
   async function browse(name: string, author = "", next=1) {
     const n = ++shelfVersion;
+    if(next===1 && (name!==shelfName || author!==shelfAuthor)) shelfBooks=[];
     shelfName = name;
     shelfAuthor = author;
     shelfBusy = true;
@@ -977,7 +994,6 @@
     if(next===1) {
       shelfBooks=[]; bio=""; attribution=""; missing=false; moreWorks=false; page=1;
     }
-    if(collections.includes(name) || name==="narrator") {shelfBusy=false; return;}
     const params = new URLSearchParams({ shelf: author ? "author" : name });
     if (author) params.set("author", author);
     if(genres.includes(name)){params.set("shelf","genre");params.set("genre",name.toLowerCase());}
@@ -1001,18 +1017,18 @@
     } catch {
       if (n === shelfVersion)
         shelfError =
-          "This shelf couldn’t load. You can still search or browse the classics.";
+          "This shelf couldn’t load. You can still search for a book.";
     } finally {
       if (n === shelfVersion) shelfBusy = false;
     }
   }
   function viewAuthor(author: string) {
+    if (cinema) cameFrom = "Audiobooks";
+    // The page that opens takes the book's place in the history.
+    instead = bookOnTop;
+    bookOnTop = false;
     dialog.close();
-    navigate("Home");
-    void browse("author", author);
-    requestAnimationFrame(() =>
-      document.getElementById("browse")?.scrollIntoView({ block: "start" }),
-    );
+    openShelf("author", author);
   }
   function sameBook(j: Job, b: Book) {
     return (
@@ -1179,7 +1195,6 @@
   }
   let soulTarget=$state<{title:string;author:string;job?:Job}>();
   function trySoul(title:string,author="",job?:Job) {
-    endHover();
     soulTarget={title,author,job};
   }
   async function searchSoul(query:string):Promise<Folder[]> {
@@ -1266,18 +1281,16 @@
         directBay = items.some((i) => i.id === "bay-download" && i.discovery);
         viaTorBox = items.some((i) => i.id === "bay-torbox");
         directVox = items.some((i) => i.id === "librivox" && i.acquisition);
-        if (selected === "Home" && !shelfVersion) void browse("trending");
       })
       .catch(() => {});
   }
   let bayEnabled = $state(false);
   onMount(() => {
-    const {away}=readAddress(location.href);
-    cinema=!away;
-    if (away) {selected=away; window.history.replaceState({away:true},"");}
-    placed=true;
+    const place=readAddress(location.href);
+    cinema=!place.away;
+    if (place.away) {selected=place.away; window.history.replaceState({away:99},"");}
     // Its contents load on opening it, once the saved preferences below have been read.
-    if (away==="Settings") queueMicrotask(()=>navigate("Settings"));
+    queueMicrotask(()=>{if(!cinema)reopen(place);placed=true;});
     void appFetch("/api/v1/debrid/capabilities").then(r=>r.json()).then(data=>{streaming=!!data.stream_poc;movieRequests=!!data.movie_requests;showRequests=!!data.show_requests;couch=!!data.ages;gallery.on=!!data.pictures}).catch(()=>{});
     const clicked = (e:MessageEvent) => {
       if (e.data?.open==="/?view=downloads") {dialog.close(); navigate("Downloads");}
@@ -1337,7 +1350,6 @@
       clearInterval(syncTimer);
       clearInterval(bookmarkTimer);
 
-      endHover();
     };
   });
   async function mutate(path: string, body: object = {}) {
@@ -1463,20 +1475,21 @@
   // The address follows the page on this side too.
   let placed=$state(false);
   $effect(()=>{
-    const address=awayAddress(selected);
+    const address=awayAddress(selected,{genre:shelfName,author:shelfName==="author"?shelfAuthor:"",query:submitted});
     if(!placed||cinema||location.pathname+location.search===address)return;
     window.history.replaceState(window.history.state,"",address);
   });
   function navigate(name: string) {
     // So the phone's Back button returns to where the person was instead of leaving the site.
-    if(cinema) {window.history.pushState({away:true},"");bookOnTop=false;}
-    if(name==="For you") name="Home";
+    if(cinema||name!==selected||name==="Shelf") {
+      const state={away:cinema?1:(Number(window.history.state?.away)||0)+1};
+      if(bookOnTop||instead)window.history.replaceState(state,"");else window.history.pushState(state,"");
+      bookOnTop=instead=false;
+    }
     cinema=false;
-    if(name==="Home" && shelfName==="author") void browse("trending");
     suggesting = false;
     selected = name;
     notice = "";
-    endHover();
     window.scrollTo(0, 0);
     if (name === "Library" && queue?.enabled) {
       libraryQuery = "";
@@ -1489,7 +1502,7 @@
       limit = 100;
       void refresh();
     }
-    if (name === "Browse" && !bookQuery.trim()) field.focus();
+    if (name === "Browse" && !bookQuery.trim()) toField();
     if (name === "Settings") {
       draft = { ...prefs };
       saved = "";
@@ -1497,6 +1510,14 @@
       void loadSettings();
       void loadEngines();
     }
+  }
+  /** Shows what the address names, without adding to the history. */
+  function reopen({away,genre,author,query}=readAddress(location.href)) {
+    if(!away)return;
+    cinema=false;selected=away;
+    if(away==="Shelf"&&(author||genre))void browse(author?"author":genre!,author);
+    else if(away==="Browse"&&query&&query!==submitted)find(query,"all");
+    else if(away!=="Browse"&&away!=="Shelf")navigate(away);
   }
   function changeMode(next: string) {
     smart="";
@@ -1747,10 +1768,6 @@
       }
     >
   >({});
-  const featuredBook = $derived(pick(spotlight));
-  const featuredJob = $derived(queue?.requests.find(j => sameBook(j, featuredBook)));
-  const featuredMatch = $derived(ownership[featuredBook.key]);
-  const featuredUrl = $derived(localEdition(featuredBook)?.url ?? featuredMatch?.links?.[0]?.url);
   const imported = $derived.by(() => {
     const items = new Map<string, Job>();
     for (const job of queue?.requests ?? []) {
@@ -1764,12 +1781,6 @@
       if(seen.has(key)||editionsByWork.has(key)) return false;
       seen.add(key); return true;
     });
-  });
-  $effect(() => {
-    if (selected === "Home" && queue?.enabled && (canSoul || canBay)) {
-      const book = featuredBook;
-      untrack(() => void checkOwnership(book));
-    }
   });
   async function checkOwnership(book: Book) {
     if (
@@ -1808,8 +1819,6 @@
     Record<string, { text: string | null; error?: string }>
   >({});
   const pending = new Set<string>();
-  let hoverTimer: ReturnType<typeof setTimeout>;
-  let hovered = $state("");
   async function loadSummary(book: Book) {
     if (
       (summaries[book.key] && !summaries[book.key].error) ||
@@ -1840,18 +1849,6 @@
     } finally {
       pending.delete(book.key);
     }
-  }
-  function startHover(book: Book, event: PointerEvent) {
-    if (event.pointerType !== "mouse") return;
-    clearTimeout(hoverTimer);
-    hoverTimer = setTimeout(() => {
-      hovered = book.key;
-      void loadSummary(book);
-    }, 600);
-  }
-  function endHover() {
-    clearTimeout(hoverTimer);
-    hovered = "";
   }
   type SourceList = {
     enabled: boolean;
@@ -1910,8 +1907,17 @@
     return `--l:${c.l};--s:${c.s};--hue:${c.h}`;
   }
   const asked = new Set<string>();
+  const upNext = $derived(listening[0] ?? library.find(i => !i.finished) ?? library[0]);
+  const pageMood = $derived(mood(selected === "Library" ? upNext && bookCover(libraryBook(upNext)) : selected === "Shelf" ? visibleWorks.map(bookCover).find(Boolean)
+    : selected === "Browse" ? books[0] && bookCover(books[0]) : undefined));
   const shelfArt = $derived([...library.map(i => bookCover(libraryBook(i))), ...selections.map(p => p[5])].filter((x): x is string => !!x));
-  const featured = new Known(() => !cinema && selected === "Home" ? {title: spotlight[0], author: spotlight[1]} : undefined);
+  const hear=$derived({
+    known:!!collection || !!syncIssue || queue?.enabled===false || !!queueError,
+    akin:inspiration && recommendations.length ? {title:inspiration.title,ids:recommendations.map(i=>i.id)} : undefined,
+    saved:bookmarks.map(b=>{const k=savedBook(b);return {id:k.key,title:k.title,author:k.author_name.join(", "),year:k.first_publish_year??undefined,poster:bookCover(k)}}),
+    lines:excerpts,
+    genre:(name:string)=>{cameFrom="Audiobooks";openShelf(name);},
+  });
   const known = new Known(() => preview ? {title: preview.title, author: preview.author_name[0] ?? "", work: preview.key,
     readers: preview.ratings_average && preview.ratings_count ? {value: Math.round(preview.ratings_average * 10) / 10, count: preview.ratings_count} : null} : undefined);
   function bookClosed() {
@@ -1929,7 +1935,6 @@
           if (preview?.key === book.key) sources = data;
         })
         .catch(() => {});
-    endHover();
     notice = "";
     preview = book;
     if (!dialog.open) {
@@ -2056,62 +2061,17 @@
       !(document.activeElement instanceof HTMLInputElement)
     ) {
       e.preventDefault();
-      field.focus();
+      if (cinema || selected !== "Browse") return;
+      toField();
     }
   }}
 />
 {#if cinema}
-  <Cinema bind:heading start={startTab} searching={startSearch} {openBook} books={library} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} {couch} {returning} problem={queue?.problem||""}/>
+  <Cinema bind:heading start={startTab} searching={startSearch} {openBook} books={library} {hear} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} {couch} {returning} problem={queue?.problem||""}/>
 {/if}
 {#if !cinema}
-  <div class="fn roombar"><TopBar current={selected === "Downloads" ? "Downloads" : "Audiobooks"} go={visit} search={()=>visit("Home",true)} leave={turnTo}/></div>
+  <div class="fn roombar" style={pageMood}><TopBar current={selected === "Downloads" ? "Downloads" : selected === "Settings" ? "Settings" : "Audiobooks"} go={visit} search={()=>visit(selected === "Downloads" ? "Home" : "Audiobooks",true)} leave={turnTo}/></div>
 {/if}
-<header style:display={cinema || selected === "Downloads" ? "none" : undefined}>
-  <nav aria-label="Main">
-    {#each nav as [name, Icon]}<button
-        aria-current={selected === name || (["Browse","Home"].includes(selected) && name==="For you") ? "page" : undefined}
-        onclick={() => turnTo(name)}
-      >
-        <Icon size={18} />{name}{#if name === "Downloads" && active}<b>
-            {active}
-          </b>{/if}
-      </button>{/each}
-  </nav>
-  <form
-    class="lookup"
-    onfocusout={(e) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null))
-        suggesting = false;
-    }}
-    onsubmit={(e) => {
-      e.preventDefault();
-      void searchBooks();
-    }}
-  >
-    <button type="button" class="open-search" aria-label="Browse books" onclick={()=>{navigate("Browse");field.focus();}}><Search size={18}/></button><input
-      bind:this={field}
-      required
-      minlength="2"
-      maxlength="120"
-      bind:value={bookQuery}
-      oninput={() => (suggesting = true)}
-      placeholder="Search books" title="Search by title or author"
-      aria-label="Search catalog"
-    /><button aria-label="Search"><ArrowRight size={18} /></button>
-    {#if suggesting && suggestions.length}
-      <div class="suggestions">
-        {#each suggestions as title}<button
-            type="button"
-            onclick={() => find(title, mode)}
-          >
-            <Search size={14} />{title}
-          </button>{/each}
-      </div>{/if}
-  </form>
-  <button class="settings-button" aria-label="Audiobook settings" title="Audiobook settings"
-    aria-current={selected === "Settings" ? "page" : undefined}
-    onclick={() => turnTo("Settings")}><SlidersHorizontal size={20}/></button>
-</header>
 {#snippet loadingStatus(label:string)}
   <div class="waiting" role="status"><RefreshCw size={18}/>{label}</div>
 {/snippet}
@@ -2358,25 +2318,6 @@
           </div>
         </article>
 {/snippet}
-{#snippet collectionShelf(items: LibraryItem[], grid = false)}
-  <div class={grid ? "library-grid" : "shelf"}>
-    {#each items as item (item.id)}
-      {@const book = libraryBook(item)}
-      <div class="collection-item">
-        <button class="card" onclick={() => openPreview(book)}>
-          <div class="album">{@render jacket(item.title,bookCover(book))}</div>
-          <strong>{item.title}</strong><small>{item.author}{versions(item).length>1?" · "+versions(item).length+" recordings":""}</small>
-        </button>
-        {#if item.progress && !item.finished}
-          <progress value={item.progress} max="1" aria-label={"Listening progress for " + item.title}></progress>
-        {/if}
-        <a class="listen" href={item.url} target="_blank" rel="noreferrer">
-          {item.finished ? "Listen again" : item.progress ? "Resume · " + Math.round(item.progress*100) + "%" : "Listen"} ↗
-        </a>
-      </div>
-    {/each}
-  </div>
-{/snippet}
 {#if soulTarget}
   <SoulSearch title={soulTarget.title} author={soulTarget.author} direct={directSoul}
     torrent={!!soulTarget.job && !terminal.includes(soulTarget.job.state)}
@@ -2402,226 +2343,54 @@
     {#if failedBook}<button disabled={busy} onclick={()=>failedBook && downloadBook(failedBook)}>Try again</button>{/if}
     <button onclick={()=>{downloadError="";failedBook=undefined;}}>Dismiss</button>
   </div>{/if}
-<main style:display={cinema?"none":undefined}>
+<main style="{pageMood}{cinema ? ";display:none" : ""}">
   {#if selected !== "Downloads"}{@render warning()}{/if}
   {#if selected==="Settings"}
     <div class="fn lit desktop" style={mood()}>
-      <Banner name="Settings" art={shelfArt} facts={["Search", "This device", "Backups", "Sources"]}>
-        <p class="fnline">The audiobook side.</p>
-        <p>{#if focused}Search preferences apply to this browser.{:else}Search preferences apply to this browser. Server credentials stay in your stack.{/if}</p>
+      <Banner name="Audiobook settings" art={shelfArt} facts={["Search", "Backups", "Sources"]} back={{label: "Settings", go: () => visit("Settings")}}>
+        <p class="fnline">Where books come from.</p>
+        <p>What you choose for searching applies to this browser.{focused ? "" : " Server credentials stay in your stack."}</p>
         <div class="fnactions">
           <button class="fnaction" onclick={loadSettings} disabled={settingsLoading}><RefreshCw size={16}/>Refresh status</button>
-          <button class="fnoutline" onclick={() => visit("Settings")}>Movie and TV settings</button>
         </div>
       </Banner>
     </div>
   {/if}
-  <Device shown={selected==="Settings"} />
-  {#if selected === "Home"}
-    {#if shelfName!=="author"}
-    <section class="hero" aria-label="Featured classics">
-      <div class="fn lit desktop" style={mood(spotlight[5])}>
-      <Banner name={spotlight[0]} cover={spotlight[5]} facts={featured.facts(spotlight[1], Number(spotlight[3]) || undefined).concat(featured.sound ? [] : [spotlight[4]])}>
-        {#snippet side()}<BookSide known={featured} open={(film) => location.assign(titleAddress(film.kind, film.tmdb ?? "", film.title))}/>{/snippet}
-        <p class="fnline">“{excerpts[spotlight[0]]}”</p>
-        <p>{spotlight[2]}</p>
-        <div class="fnactions">
-          {#if featuredUrl}
-            <a class="fnaction" href={featuredUrl} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
-          {:else if featuredJob}
-            <button class="fnaction" onclick={() => navigate("Downloads")}>
-              {featuredJob.state === "completed" ? "View download" : "View progress"}
-            </button>
-          {:else if queue?.enabled && canGet}
-            <button class="fnaction" disabled={busy || !featuredMatch || featuredMatch.state === "checking"}
-              onclick={() => downloadBook(featuredBook)}>
-              <Download size={18} />{resolving===featuredBook.title ? "Finding recording…" : !featuredMatch || featuredMatch.state === "checking" ? "Checking library…" : "Download"}
-            </button>
-          {:else}
-            <button class="fnaction" onclick={() => find(spotlight[0], "audio")}>
-              <Headphones size={18} />Find recordings
-            </button>
-          {/if}
-          <button class="fnoutline" onclick={() => openPreview(featuredBook)}>Book details</button>
-          <button class="fnoutline bookmark" aria-pressed={isSaved(featuredBook)}
-            aria-label="Save for later" title="Save for later" disabled={saving || !queue} onclick={() => toggleBookmark(featuredBook)}>
-            <Bookmark size={18}/>
-          </button>
-          <div class="slider">
-            <button aria-label="Previous spotlight" onclick={() => slide(-1)}><ChevronLeft size={18} /></button>
-            <span>{feature + 1} / {picks.length}</span>
-            <button aria-label="Next spotlight" onclick={() => slide(1)}><ChevronRight size={18} /></button>
-          </div>
-        </div>
-        {#if canBay && queue?.enabled && !featuredJob && !featuredUrl}
-          <p class="fine">Only download authorized recordings. Torrents can also share files.</p>
-        {/if}
-        {#if saveError}<p class="fine" role="alert">{saveError}</p>{/if}
-        {#if featuredMatch?.state === "Library check unavailable"}<p class="fine">Library check unavailable</p>{/if}
+  {#if selected === "Shelf"}
+    {@const author = shelfName === "author"}
+    {@const art = visibleWorks.map(bookCover).filter((x): x is string => !!x)}
+    {@const owned = library.filter(i => author ? normalize(i.author) === normalize(shelfAuthor) : matchesGenre(i.genres ?? "", shelfName)).map(libraryBook)}
+    <div class="fn lit desktop" style={pageMood}>
+      <Banner name={author ? shelfAuthor : shelfName} drawn={author ? undefined : drawn[shelfName]} {art} busy={shelfBusy} back={{label: "Audiobooks", go: toBooks}}
+        facts={[visibleWorks.length ? visibleWorks.length + (moreWorks ? "+ books" : visibleWorks.length === 1 ? " book" : " books") : shelfBusy ? "Looking…" : "No books yet", owned.length ? owned.length + " on your shelves" : "", author ? "Open Library" : "Audiobooks"]}>
+        {#if author && bio}{#key shelfAuthor}<Blurb text={bio} full/>{/key}
+        {:else}<p class="fnline">{author ? "Everything they wrote, as far as anyone kept count." : moodLines[shelfName] ?? "Pull up a chair."}</p>{/if}
+        {#if author}<div class="fnactions">
+          <button class="fnaction" onclick={() => find(shelfAuthor, "all")}><Search size={16}/>Find recordings</button>
+          {#if attribution}<a class="fnoutline" href={attribution} target="_blank" rel="noreferrer">Open Library ↗</a>{/if}
+        </div>{/if}
       </Banner>
-      </div>
-    </section>
-    {#if listening.length}
-      <div class="line"><h2>Continue listening</h2><small>Audiobookshelf account</small></div>
-      {@render collectionShelf(listening.slice(0,6))}
-    {/if}
-    {#if recommendations.length && inspiration}
-      <h2>Because you listened to {inspiration.title}</h2>
-      {@render collectionShelf(recommendations.slice(0,6))}
-    {/if}
-    {#if library.length}
-      <div class="line">
-        <h2>Recently added</h2>
-        <button onclick={() => turnTo("Library")}>Library <ChevronRight size={17}/></button>
-      </div>
-      {@render collectionShelf(library.slice(0,6))}
-      {#if syncIssue}<small>{syncIssue}</small>{/if}
-    {/if}
-    <h2>Modern favourites</h2>
-    <div class="shelf" data-modern>
-      {#each modern as p}
-        <button class="card" onclick={()=>openPreview(pick(p))}>
-          <div class="jacket">{@render jacket(p[0],p[5])}</div>
-          <strong>{p[0]}</strong><small>{p[1]}</small>
-        </button>
-      {/each}
+      {#if owned.length}<Shelf row={{name: "On your shelves", items: owned.map(asCard), look: "square"}} open={open(owned)}/>{/if}
+      {#if author}{#each seriesGroups as group (group.name)}{#if group.gaps.length}
+        <div class="fnrow missing"><div class="fnheading"><h2>{group.name}</h2></div>
+          <div class="fnwords">{#each group.gaps as gap}<button class="fnoutline" onclick={() => find(group.name + " book " + gap, "all")}>Find book {gap}</button>{/each}</div></div>
+      {/if}{/each}{/if}
+      {#if shelfBusy && !shelfBooks.length}<div class="fninfo" role="status">Pulling books off the shelf…</div>
+      {:else if shelfError && !moreWorks}<div class="fninfo" role="status">{shelfError} <button onclick={() => browse(shelfName, shelfAuthor)}>Try again</button></div>
+      {:else}
+        <div class="fnheading"><h2>{author ? "Every book" : "What people are reading"}</h2>
+          {#if author && collection && !collection.stale && !syncIssue && owned.length}<label class="fntick"><input type="checkbox" bind:checked={missing}/> Missing from library</label>{/if}</div>
+        {#if visibleWorks.length}<Shelf bare row={{name: author ? "Every book" : shelfName, items: visibleWorks.map(asCard), look: "grid"}} open={open(visibleWorks)}/>
+        {:else}<div class="fninfo" role="status">No matching titles here yet.</div>{/if}
+      {/if}
+      {#if moreWorks}<div class="fninfo"><button class="fnoutline" disabled={shelfBusy} onclick={() => browse("author", shelfAuthor, page + 1)}>{shelfBusy ? "Loading…" : shelfError ? "Try the next page again" : "More works"}</button></div>{/if}
+      {#if !author}<Moods go={(g) => openShelf(g)}/>{/if}
     </div>
-    <div class="line">
-      <h2>Classics to explore</h2>
-      <button onclick={() => {
-        bookQuery = "";
-        advanced = false;
-        changeMode("all");
-        navigate("Browse");
-      }}>
-        View all <ChevronRight size={17} />
-      </button>
-    </div>
-    <div class="shelf" data-classics>
-      {#each picks.filter(p => p !== spotlight) as p}
-        <button
-          class="card"
-          onclick={() => openPreview(pick(p))}
-          onpointerenter={(e) => startHover(pick(p), e)}
-          onpointerleave={endHover}
-        >
-          <div class="jacket">
-            {@render jacket(p[0], p[5])}
-          </div>
-          <strong>{p[0]}</strong><small>{p[1]}</small>
-          {#if hovered === "pick:" + p[0]}<span class="brief">{p[2]}</span>{/if}
-        </button>{/each}
-    </div>
-    {:else}
-      <button class="soft" onclick={()=>navigate("Home")}>← Back to Home</button>
-    {/if}
-    <section id="browse">
-        <div class="tabs">
-          <button
-            aria-pressed={shelfName === "trending"}
-            onclick={() => browse("trending")}
-          >
-            Trending
-          </button>
-          <button
-            aria-pressed={shelfName === "new"}
-            onclick={() => browse("new")}
-          >
-            New releases
-          </button>
-          {#if suggestedAuthor}<button
-              aria-pressed={shelfName === "suggested"}
-              onclick={() => browse("suggested", suggestedAuthor)}
-            >
-              For you
-            </button>{/if}
-        </div>
-        {#if shelfName!=="author"}
-          <div class="choices" aria-label="Genres">
-            {#each genres as g}<button class="soft" aria-pressed={shelfName===g} onclick={()=>browse(g)}>{g}</button>{/each}
-          </div>
-          {#if library.length}
-            <details class="shelf-tools">
-            <summary>Browse by length, series or narrator</summary>
-            <div class="choices">
-              {#each collections as c}<button class="soft" aria-pressed={shelfName===c} onclick={()=>browse(c)}>{c}</button>{/each}
-            </div>
-            {#if narrators.length}<h3>Popular narrators in your library</h3>
-              <div class="choices">
-                {#each narrators as [reader,count]}<button class="soft" aria-pressed={shelfName==="narrator" && shelfAuthor===reader} onclick={()=>browse("narrator",reader)}>{reader} · {count}</button>{/each}
-              </div>
-            {/if}
-            </details>
-          {/if}
-        {/if}
-        <h2>
-          {shelfName==="narrator" ? "Read by "+shelfAuthor : genres.includes(shelfName)||collections.includes(shelfName) ? shelfName :
-          shelfName === "author"
-            ? shelfAuthor
-            : shelfName === "suggested"
-              ? "More by " + shelfAuthor
-              : shelfName === "new"
-                ? "First published this year"
-                : "Trending on Open Library"}
-        </h2>
-        {#if shelfName==="author"}
-          {#if bio}<p class="bio">{bio}</p><a href={attribution} target="_blank" rel="noreferrer">Open Library ↗</a>{/if}
-          {#each seriesGroups as group}
-            <h3>{group.name}</h3>
-            <div class="choices">
-              {#each group.items as i}<button class="soft" onclick={()=>openPreview(libraryBook(i))}>{seriesInfo(i.series).position??"•"} · {i.title}</button>{/each}
-              {#each group.gaps as gap}<button class="soft" onclick={()=>find(group.name+" book "+gap,"all")}>Find possible gap · Book {gap}</button>{/each}
-            </div>
-          {/each}
-          <h3>Works on Open Library</h3>
-          {#if collection && !collection.stale && !syncIssue}<label><input type="checkbox" bind:checked={missing}/> Missing from library</label>{/if}
-        {/if}
-        {#if collections.includes(shelfName)||shelfName==="narrator"}
-          {#if localShelf.length}{@render collectionShelf(localShelf,true)}{:else}<p>No matching recordings in your library yet.</p>{/if}
-        {:else if shelfBusy && !shelfBooks.length}{@render loadingStatus("Loading books…")}
-        {:else if shelfError && !moreWorks}<p role="status">{shelfError}</p>
-          <button class="soft" onclick={() => browse(shelfName, shelfAuthor)}>
-            Retry shelf
-          </button>
-        {:else if !visibleWorks.length}<p>No matching titles here yet.</p>
-        {:else}
-          <div class="shelf">
-            {#each visibleWorks.slice(0, shelfName === "author" ? visibleWorks.length : 6) as book (book.key)}
-              <button class="card" onclick={() => openPreview(book)}>
-                <div class="jacket">
-                  {@render jacket(book.title, bookCover(book))}
-                </div>
-                <strong>{book.title}</strong><small>
-                  {book.author_name.join(", ")}{localEdition(book)?" · In library":""}
-                </small>
-              </button>
-            {/each}
-          </div>
-        {/if}
-        {#if moreWorks}
-          <button class="soft" disabled={shelfBusy} onclick={()=>browse("author",shelfAuthor,page+1)}>{shelfBusy?"Loading…":shelfError?"Retry next page":"More works"}</button>
-        {/if}
-      </section>
-    {#if trending.length && shelfName!=="author"}
-      <h2>Trending in your household</h2>
-      <p>
-        Matching titles in the latest 100 requests updated in the past 30 days.
-      </p>
-      <div class="actions">
-        {#each trending as item}<button onclick={() => find(item.title, "all")}>
-            {item.title}<b>{item.count}</b>
-          </button>{/each}
-      </div>
-    {/if}
-    {#if !focused && queue?.enabled}<Discovery
-        find={(q) => find(q, "all")}
-        {refresh}
-      />{/if}
   {:else if selected === "Library"}
-    {@const now = listening[0] ?? library.find(i => !i.finished) ?? library[0]}
+    {@const now = upNext}
     {@const hours = Math.round(library.reduce((n, i) => n + i.seconds, 0) / 3600)}
-    <div class="fn lit desktop" style={mood(now && bookCover(libraryBook(now)))}>
-      <Banner name="Library" cover={now && bookCover(libraryBook(now))} art={shelfArt} busy={syncing}
+    <div class="fn lit desktop" style={pageMood}>
+      <Banner name="Your shelves" cover={now && bookCover(libraryBook(now))} art={shelfArt} busy={syncing} back={{label: "Audiobooks", go: toBooks}}
         facts={[library.length + (library.length === 1 ? " audiobook" : " audiobooks"), new Set(library.map(i => i.author)).size + (new Set(library.map(i => i.author)).size === 1 ? " author" : " authors"),
           library.filter(i => i.finished).length + " finished", collection ? "Synced " + new Date(collection.synced * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) : ""]}
         marks={library.length ? [{value: String(library.length), name: library.length === 1 ? "Audiobook" : "Audiobooks"}, ...(hours ? [{value: String(hours), name: hours === 1 ? "Hour" : "Hours"}] : [])] : []}>
@@ -2636,90 +2405,59 @@
         {#if syncIssue}<p role="status">{syncIssue}</p>{/if}
         <div class="fnactions">
           {#if now}<a class="fnaction" href={now.url} target="_blank" rel="noreferrer">{now.finished ? "Listen again" : now.progress ? "Keep listening" : "Start listening"} ↗</a>
-          {:else}<button class="fnaction" onclick={()=>navigate("Browse")}>Find a book</button>{/if}
+          {:else}<button class="fnaction" onclick={toBooks}>Find a book</button>{/if}
           {#if queue?.enabled}<button class="fnoutline" disabled={syncing} onclick={() => refreshCollection(true)}>
             <RefreshCw size={16}/>{syncing ? "Syncing…" : "Refresh"}
           </button>{/if}
         </div>
       </Banner>
-    </div>
     {#if collection && library.length}
-      <div class="line"><h2>On your shelves</h2>
-      <input type="search" class="library-filter" aria-label="Filter library" placeholder="Filter by book, series, author or narrator"
-        bind:value={libraryQuery} oninput={() => displayLimit = 48}/></div>
-      {#if matching.length}
-        {@render collectionShelf(matching.slice(0,displayLimit),true)}
-        {#if matching.length > displayLimit}
-          <button class="soft" onclick={() => displayLimit += 48}>Show more books</button>
-        {/if}
+      <div class="fnheading"><h2>{chips.find(c => c.value === only)?.name ?? "All"}{only ? "" : " " + library.length}</h2>
+        <label class="fnfilter"><Search size={18}/><input type="search" aria-label="Filter library" placeholder="Book, series, author or voice"
+          bind:value={libraryQuery} oninput={() => displayLimit = 48}/></label></div>
+      <Chips label="Show" options={chips} bind:value={only}/>
+      {#if chosen.length}
+        {@const shown = chosen.slice(0, displayLimit).map(libraryBook)}
+        <Shelf bare row={{name: "On your shelves", items: shown.map(asCard), look: "covers"}} open={open(shown)}/>
+        {#if chosen.length > displayLimit}<div class="fninfo"><button class="fnoutline" onclick={() => displayLimit += 48}>Show more books</button></div>{/if}
       {:else}
-        <p>No books match “{libraryQuery}”.</p>
-        <button class="soft" onclick={()=>libraryQuery=""}>Clear filter</button>
+        <div class="fninfo" role="status">{libraryQuery ? "No books match “" + libraryQuery + "”." : "Nothing like that on your shelves yet."}
+          <button onclick={() => {libraryQuery = ""; only = "";}}>Show all of them</button></div>
       {/if}
+    {:else if imported.length}
+      <!-- Audiobookshelf can't be asked for all of it, but Request knows what it put there. -->
+      <div class="fnheading"><h2>Added to Audiobookshelf</h2></div>
+      <div class="fninside">{@render readyWall(imported.map((job): Entry => ({at: job.updated_at, key: "job" + job.job_id, job})))}</div>
     {/if}
-    {#if imported.length}
-      <div class="line">
-        <h2>Added to Audiobookshelf</h2>
-        <small>Recent imports · {imported.length}</small>
-      </div>
-      <div class="library-grid">
-        {#each imported as job (job.item_id)}
-          <a class="library-book" href={"/api/v1/activity/" + job.job_id + "/open"}
-            target="_blank" rel="noreferrer">
-            {@render jobJacket(job)}
-            <strong>{friendlyTitle(job.title)}</strong>
-            {#if job.book_author}<small>{job.book_author}</small>{/if}
-            <span class="listen">Listen in Audiobookshelf ↗</span>
-          </a>
-        {/each}
-      </div>
-
-    {/if}
-    <h2>Saved for later</h2>
-    <p>{queue?.enabled ? "Shared household bookmarks" : "Saved in this browser"}</p>
-    {#if saveError}<p role="alert">{saveError}</p>{/if}
-    <div class="library-grid">
-      {#each bookmarks as entry (entry.key)}
-        {@const book = savedBook(entry)}
-        <div class="collection-item">
-          <button class="card" onclick={() => openPreview(book)}>
-            <div class="jacket">{@render jacket(book.title, bookCover(book))}</div>
-            <strong>{book.title}</strong><small>{book.author_name.join(", ")}</small>
-          </button>
-          <button disabled={saving} onclick={() => toggleBookmark(book)}>Remove bookmark</button>
-        </div>
-      {:else}
-        <div><p>Tap Save for later on a book to keep it here.</p><button class="soft" onclick={() => navigate("Home")}>Explore books</button></div>
-      {/each}
     </div>
+    {#if !focused && queue?.enabled}<Discovery find={(q) => find(q, "all")} {refresh}/>{/if}
   {:else if selected === "Browse"}
-    <div class="line">
-      <h1>{submitted ? "Search results" : "Browse books"}</h1>
-      {#if focused}<button
-          class="soft"
-          aria-pressed={advanced}
-          onclick={toggleOptions}
-        >
-          {advanced ? "Simple view" : "More options"}
-        </button>
-      {:else if submitted}<small>Results for “{submitted}”</small>{/if}
+    <div class="fn lit desktop" style={pageMood}>
+      <div class="fnfind">
+        <button class="fnback" onclick={toBooks}><ArrowLeft size={16}/> Audiobooks</button>
+        <h1><span>{submitted || "Every source"}</span></h1>
+        <form class="lookup" role="search" onsubmit={(e) => { e.preventDefault(); void searchBooks(); }}
+          onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) suggesting = false; }}>
+          <Search size={20}/>
+          <input bind:this={field} required minlength="2" maxlength="120" bind:value={bookQuery} oninput={() => (suggesting = true)} aria-label="Search catalog" placeholder="A title, an author, or “scary books under 10 hours”"/>
+          <button aria-label="Search"><ArrowRight size={20}/></button>
+          {#if suggesting && suggestions.length}<div class="suggestions">
+            {#each suggestions as title}<button type="button" onclick={() => find(title, mode)}><Search size={14}/>{title}</button>{/each}
+          </div>{/if}
+        </form>
+        {#if smart}<p>{smart}</p>{/if}
+        {#if submitted && (simple || smart)}<p class="fine">Only download recordings you have permission to use.{canBay ? " Torrent downloads can also share files with others." : ""}
+          {#if smart && !loading && books.some(b => matchedEditions[b.key])}Recording length and narrator can vary by edition. Check Book details before downloading.{/if}</p>{/if}
+        {#if focused}<button class="fnmode" aria-pressed={advanced} onclick={toggleOptions}>{advanced ? "Simple view" : "More options"}</button>{/if}
+      </div>
+      {#if !submitted}
+        <Shelf row={{name: "Try one of these", items: picks.map(pick).map(asCard)}} open={open(picks.map(pick))}/>
+        {#if trending.length}<div class="fnheading"><h2>Asked for here lately</h2></div>
+          <div class="fnwords">{#each trending as item}<button class="fnoutline" onclick={() => find(item.title, "all")}>{item.title}</button>{/each}</div>{/if}
+      {/if}
     </div>
     {#if simple || smart}
-      {#if smart}<p>{smart}</p>
-        {#if !loading && books.some(b=>matchedEditions[b.key])}<small>Recording length and narrator can vary by edition. Check Book details before downloading.</small>{/if}
-      {/if}
-      {#if !submitted}
-        <p>Try a title, an author, or “scary books under 10 hours”.</p>
-        <div class="shelf">
-          {#each picks as p}<button
-              class="card"
-              onclick={() => find(p[0], "all")}
-            >
-              <div class="jacket">{@render jacket(p[0], p[5])}</div>
-              <strong>{p[0]}</strong><small>{p[1]}</small>
-            </button>{/each}
-        </div>
-      {:else}
+      {#if submitted}
         {#if loading}{@render loadingStatus("Finding audiobooks for “"+submitted+"”…")}
         {:else if !books.length}
           <p role="status">
@@ -2733,77 +2471,37 @@
               Try again
             </button>{/if}
         {:else}
-          <p>Results for “{submitted}”</p>
-          <small>
-            Only download recordings you have permission to use.{canBay
-              ? " Torrent downloads can also share files with others."
-              : ""}
-          </small>
+          <div class="recordings">
           {#each books.slice(0, shown) as book (book.key)}
             {@const existing = queue?.requests.find((j) => sameBook(j, book))}
             {@const recording = localEdition(book)}
             {@const detail = matchedEditions[book.key] ?? editions[book.key]?.[0]}
             {@const owned = recording ?? ownership[book.key]?.links?.[0]}
             <article class="recording">
-              <div class="spine">
-                {@render jacket(book.title, bookCover(book))}
-              </div>
-              <div>
-                <h2>
-                  <button class="booklink" onclick={() => openPreview(book)}>
-                    {book.title}
-                  </button>
-                </h2>
-                {#if book.author_name.length}<button
-                    class="booklink writer"
-                    onclick={() => viewAuthor(book.author_name[0])}
-                  >
-                    {book.author_name.join(", ")}
-                  </button>{:else}Unknown author{/if}
+              <button class="spine" aria-label={"About " + book.title} onclick={() => openPreview(book)}>{@render jacket(book.title, bookCover(book))}</button>
+              <div class="info">
+                <h2><button class="booklink" onclick={() => openPreview(book)}>{book.title}</button></h2>
+                {#if book.author_name.length}<button class="booklink writer" onclick={() => viewAuthor(book.author_name[0])}>{book.author_name.join(", ")}</button>{:else}<small>Unknown author</small>{/if}
                 <small>{[book.first_publish_year, recording?.reader || detail?.reader ? "Read by "+(recording?.reader || detail?.reader) : "",
                   recording?.seconds ? Math.round(recording.seconds/60)+" min" : detail?.minutes ? detail.minutes+" min":""].filter(Boolean).join(" · ")}</small>
-                <button
-                  class="booklink writer"
-                  onclick={() => openPreview(book)}
-                >
-                  Book details
-                </button>
-                {#if soulEnabled && prefs.soul && !owned && (!existing || existing.provider==="audiobookbay" && existing.state==="transferring")}
-                  <button class="booklink writer" onclick={()=>trySoul(book.title,book.author_name[0],existing)}>Search Soulseek</button>
-                {/if}
-                {#if ownership[book.key]?.state === "Library check unavailable"}<small>
-                    Library check unavailable
-                  </small>{/if}
+                {#if ownership[book.key]?.state === "Library check unavailable"}<small>Library check unavailable</small>{/if}
+                <div class="acts">
+                  {#if owned}<a class="primary" href={owned.url} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
+                  {:else if existing?.state==="completed" && existing.item_id}
+                    <a class="primary" href={"/api/v1/activity/"+existing.job_id+"/open"} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
+                  {:else if existing}<button class="soft" onclick={() => navigate("Downloads")}>{existing.state === "completed" ? "In library" : "View progress"}</button>
+                  {:else if !book.author_name.length}<small>Author unknown</small>
+                  {:else if !canGet}<small>Downloads disabled</small>
+                  {:else}<button class="primary" disabled={busy || !queue?.enabled} onclick={() => downloadBook(book)}>{resolving === book.title ? "Finding…" : "Download"}</button>{/if}
+                  <button class="aside" onclick={() => openPreview(book)}>Book details</button>
+                  {#if soulEnabled && prefs.soul && !owned && (!existing || existing.provider==="audiobookbay" && existing.state==="transferring")}
+                    <button class="aside" onclick={()=>trySoul(book.title,book.author_name[0],existing)}>Search Soulseek</button>
+                  {/if}
+                </div>
               </div>
-              {#if owned}<a
-                  class="primary"
-                  href={owned.url}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Listen in Audiobookshelf ↗
-                </a>
-              {:else if existing?.state==="completed" && existing.item_id}
-                <a class="primary" href={"/api/v1/activity/"+existing.job_id+"/open"} target="_blank" rel="noreferrer">Listen in Audiobookshelf ↗</a>
-              {:else if existing}<button
-                  class="soft"
-                  onclick={() => navigate("Downloads")}
-                >
-                  {existing.state === "completed"
-                    ? "In library"
-                    : "View progress"}
-                </button>
-              {:else if !book.author_name.length}<small>Author unknown</small>
-              {:else if !canGet}<small>Downloads disabled</small>
-              {:else}<button
-                  class="primary"
-                  disabled={busy || !queue?.enabled}
-                  onclick={() => downloadBook(book)}
-                >
-                  {resolving === book.title ? "Finding…" : "Download"}
-                </button>{/if}
             </article>
           {/each}
+          </div>
           {#if books.length > shown}<button
               class="soft"
               onclick={() => {
@@ -2827,7 +2525,7 @@
               }
               changeMode(key);
               if (bookQuery.trim().length >= 2) void searchBooks();
-              else field.focus();
+              else toField();
             }}
           >
             {label}
@@ -2882,53 +2580,7 @@
       {#if mode!=="bay" && !books.length && !listings.length && !soulDone}{#if searched && !loading && !error}<p>
             No matches. Try a shorter title.
           </p>{/if}
-        {#if !loading}<h2>Try a title</h2>
-          <div class="shelf">
-            {#each picks as p}<button
-                class="card"
-                onclick={() => find(p[0], mode)}
-              >
-                <div class="jacket">{@render jacket(p[0], p[5])}</div>
-                <strong>{p[0]}</strong><small>{p[1]}</small>
-              </button>{/each}
-          </div>
-        {/if}{:else if books.length}
-        <div class="results">
-          {#each books as book}
-            <button
-              class="card"
-              onclick={() => openPreview(book)}
-              onpointerenter={(e) => startHover(book, e)}
-              onpointerleave={endHover}
-            >
-              <div class="jacket">
-                {@render jacket(book.title, bookCover(book))}
-              </div>
-              <strong>{book.title}</strong><small>
-                {book.author_name.join(", ")}
-              </small><small>
-                {book.recording ?? book.first_publish_year ?? ""}
-              </small>
-              <small>
-                {providerLabel(book)}{book.engines
-                  ? " · " + book.engines.join(", ")
-                  : ""}
-              </small>
-              {#if current(book)}<small>{current(book)?.state}</small>{/if}
-              {#if hovered === book.key}<span class="brief">
-                  {summaries[book.key]?.text ??
-                    editions[book.key]?.find(
-                      (h) =>
-                        ["Google Books", "Hardcover"].includes(h.provider) &&
-                        h.details,
-                    )?.details ??
-                    summaries[book.key]?.error ??
-                    (summaries[book.key]
-                      ? "No description available."
-                      : "Loading…")}
-                </span>{/if}
-            </button>{/each}
-        </div>{/if}
+        {:else if books.length}<div class="fn lit desktop inroom found" style={pageMood}><Shelf bare row={{name: "Results", items: books.map(asFound), look: "grid"}} open={open(books)}/></div>{/if}
       {#if listings.length && mode !== "soul"}
         <h2>AudiobookBay listings</h2>
         <p>
@@ -3045,8 +2697,7 @@
   {:else if selected === "Settings"}
     {#key seedTitle}<MovieStream {seedTitle} {seedYear}/>{/key}
     {#if focused}
-      <article class="recording">
-        <div class="spine"><Headphones size={25} /></div>
+      <article class="integration-card">
         <div>
           <h2>Audiobook search</h2>
           <small>
@@ -3372,9 +3023,9 @@
                 {/if}
               {/if}
               <HideTitle item={{kind:"book",title:book.title,author:book.author_name.join(", ")}}/>
-              <button class="fnoutline save-book" aria-pressed={isSaved(book)} disabled={saving || !queue} onclick={() => toggleBookmark(book)}>
-                <Bookmark size={16}/>{isSaved(book) ? "Saved for later" : "Save for later"}
-              </button>
+              <div class="fnsmall"><button class="fnoutline save-book" aria-pressed={isSaved(book)} disabled={saving || !queue} onclick={() => toggleBookmark(book)}>
+                {#if isSaved(book)}<Check/>Saved{:else}<Plus/>My list{/if}
+              </button></div>
               {#if !focused && prefs.libby}<a class="fnoutline libby" href={libby(book.title)} rel="noreferrer" target="_blank">
                 {prefs.library ? "Search in Libby" : "Open Libby"} ↗</a>{/if}
             </div>
@@ -3418,15 +3069,8 @@
           unavailable.{/if}
       </p>{/if}
       {#if related.length}
-        <h2>Related in your library</h2>
-        <div class="shelf">
-          {#each related as item}
-            <button class="card" onclick={() => openPreview(libraryBook(item))}>
-              <span class="jacket">{@render jacket(item.title,bookCover(libraryBook(item)))}</span>
-              <strong>{item.title}</strong><small>{item.author}</small>
-            </button>
-          {/each}
-        </div>
+        <div class="fnheading"><h2>Also on your shelves</h2></div>
+        <Shelf bare row={{name: "Also on your shelves", items: related.map(libraryBook).map(asCard), look: "square"}} open={open(related.map(libraryBook))}/>
       {/if}
     </div>
     </div>

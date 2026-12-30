@@ -235,7 +235,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             page = apple.new_page()
             page.set_default_timeout(9000)
             page.route("https://**", lambda r: r.abort())
-            page.goto("/audiobooks/settings", wait_until="domcontentloaded")
+            page.goto("/settings", wait_until="domcontentloaded")
             page.get_by_text("On an iPhone or iPad, tap Share, then Add to Home Screen.").wait_for()
             page.goto("/explore", wait_until="domcontentloaded")
             page.get_by_label("Choose a mood").wait_for()

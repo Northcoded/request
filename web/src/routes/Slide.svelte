@@ -20,7 +20,7 @@ import { cachedArt } from './shelfWindow';
   import { arrive, sharpen } from './motion';
   import { canDetail, type Card } from './titles';
   import type { Colour } from './colour';
-  type Shown = {id:string;kind:string;title:string;tmdb?:string;year?:number;minutes?:number;overview?:string;poster?:string;backdrop?:string;author?:string;why?:string;book?:{author:string;reader:string}};
+  type Shown = {id:string;kind:string;title:string;tmdb?:string;year?:number;minutes?:number;overview?:string;poster?:string;backdrop?:string;author?:string;why?:string;line?:string;book?:{author:string;reader:string}};
   let {item:i,live,near,couch,colour,read,open,buttons}:{item:Shown;live:boolean;/** Close enough to have everything ready. */near:boolean;couch:boolean;colour:Colour;
     read:(img:HTMLImageElement)=>void;open:(c:Card)=>void;buttons:Snippet<[Billing]>}=$props();
   let woken=$state(false);
@@ -49,6 +49,7 @@ import { cachedArt } from './shelfWindow';
     <div class="fnunder">
       <div class="fnact">
         {#if bill.info?.tagline}<p class="fnline">{bill.info.tagline}</p>
+        {:else if i.line}<p class="fnline">“{i.line}”</p>
         {:else if paper&&novel.sound?.series}<p class="fnline">{novel.sound.series}{novel.sound.place?' · Book '+novel.sound.place:''}</p>{/if}
         {#if i.overview||novel.sound?.about}<Blurb text={i.overview||novel.sound?.about||''} full={false}/>{/if}
         <TitleGenres info={bill.info} age={bill.scores?.age} title={i.title} waiting={couch&&!!bill.info?.imdb&&waiting}/>
