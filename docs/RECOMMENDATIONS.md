@@ -53,3 +53,13 @@ Migrations 0034 to 0036 add nine tables to the household database. Only titles, 
 
 1. `python3 tests/foryou_smoke.py` reads made-up lists: matching by year, a list that is gone, and saved opinions.
 2. `python3 tests/home_smoke.py` opens the page at phone width, says something about a title, narrows it to directors, and reloads the address.
+
+## Deep Cuts
+
+Open **For you → Deep Cuts** (`/for-you?type=deep`) or choose **Go deeper** on a movie. The dial moves from familiar favourites to smaller audiences and finally a daily wildcard. Shuffle changes the mix. The same household feedback, hidden titles, lists and catalogue power both views. Connections use cast, filmmakers, keywords and genres when available. Themed shelves use metadata clues. For example, “Under the radar in theatres” uses theatrical release information and fewer than 200 TMDB votes. It does not measure ticket sales.
+
+**Never watched** starts on. **Never recommended** checks the previous browsing history retained by Request (up to 90 days and 10,000 entries). The current visit keeps a stable snapshot so posters stay put while scrolling. **Ready now** requires a playback link and excludes known missing or repairing streams.
+
+When Jellyfin is configured, opening Deep Cuts reads played movies across the household (up to 20 accounts and 20,000 movies per account, cached for 15 minutes). Migration 0037 stores cumulative watched movie IDs, impression counts and catalogue progress. Unwatching in Jellyfin does not erase that history. Under **Filters, connections & history**, import a Letterboxd watched CSV or Trakt movie history JSON up to 5 MB. The browser matches CSV names and years only when unique, or uses explicit TMDB IDs. Confirm to save up to 10,000 IDs at a time. The file stays on your device.
+
+Catalogue growth uses the existing TMDB token. Each pass checks up to six pages across decades, languages and vote counts, at least two minutes apart. Background growth stops after a week without visits. The guest collection selector uses configured MDBList lists or a fixed public Wikidata query for festival winners. No personal history is sent to Wikidata. Leave `REQUEST_WIKIDATA_API_URL` unset for the public endpoint. The override is for local test fixtures.

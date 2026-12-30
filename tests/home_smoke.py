@@ -407,6 +407,41 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_text("All 2 on").wait_for()
         assert turned==[dict(ids=["blog/a"],on=False),dict(ids=["blog/a","blog/b"],on=True)],turned
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+
+        page=screen(390,844)
+        home(page, films=0, shows=0)
+        def deep_feed(r):
+            if r.request.method=="POST":
+                return r.fulfill(json=0)
+            r.fulfill(json=dict(played=["222"],visits=[["223",4,1800000000]],films=[
+                card(i,year=1997,votes=20+i%5000,rating=7.7,language="fr",countries=["CA"],minutes=92)
+                for i in range(220,2720)]))
+        page.route("**/api/v1/cinema/deep",deep_feed)
+        page.route("**/api/v1/cinema/deep/history",lambda r:r.fulfill(json=["222"]))
+        page.route("**/api/v1/cinema/for-you",lambda r:r.fulfill(json=dict(taste={"movie:tmdb:220":"seen","tv:tmdb:221":"seen"},cards={},lists=[])))
+        page.goto("/for-you?type=deep",wait_until="domcontentloaded")
+        page.get_by_label("Discovery dial").wait_for()
+        page.get_by_text("2,498",exact=False).first.wait_for()
+        page.get_by_label("Never recommended").check()
+        page.get_by_text("2,497",exact=False).first.wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        before=page.locator(".cuts .fntile").first.get_attribute("data-id")
+        page.get_by_label("Discovery dial").press("End")
+        expect(page.locator(".cuts .fntile").first).not_to_have_attribute("data-id",before)
+        page.get_by_text("Filters, connections & history").click()
+        page.get_by_role("combobox",name="Decade",exact=True).select_option(label="1980s")
+        page.get_by_text("No films match this combination.",exact=False).first.wait_for()
+        page.get_by_role("combobox",name="Decade",exact=True).select_option(label="1990s")
+        page.get_by_role("combobox",name="Country",exact=True).select_option(label="Canada")
+        page.get_by_role("combobox",name="Language",exact=True).select_option(label="French")
+        expect(page.locator(".cuts .fntile").first).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.route("**/api/v1/cinema/deep/like/*",lambda r:r.fulfill(json=dict(
+            seed=card(int(r.request.url.split("/")[-1]),year=1997),films=[card(1300,year=1997,via="with_cast")])))
+        page.locator(".cuts .fntile").first.click()
+        page.get_by_role("button",name="Seen it",exact=True).first.wait_for()
+        page.get_by_role("button",name="Go deeper",exact=True).click()
+        page.get_by_role("button",name="Clear connection").wait_for()
         assert not errors, errors
         browser.close()
     finally:

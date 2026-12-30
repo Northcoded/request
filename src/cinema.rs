@@ -73,7 +73,7 @@ fn valid(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn jelly() -> Result<(Url, header::HeaderValue), StatusCode> {
+pub(crate) fn jelly() -> Result<(Url, header::HeaderValue), StatusCode> {
     if std::env::var("REQUEST_ENABLE_CINEMA").as_deref() != Ok("true") {
         return Err(OFF);
     }
@@ -379,6 +379,13 @@ fn facts(data: &Value) -> (Option<u64>, Option<u64>) {
 }
 
 pub(crate) fn tmdb_titles(data: &Value) -> Result<Json<Value>, StatusCode> {
+    let cards = movie_batch(data)?;
+    if let Value::Array(items) = &cards.0 {
+        crate::local::cards(items);
+    }
+    Ok(cards)
+}
+pub(crate) fn movie_batch(data: &Value) -> Result<Json<Value>, StatusCode> {
     let mut items = Vec::new();
     for row in data["results"].as_array().ok_or(BAD)?.iter().take(40) {
         let Some(id) = row["id"].as_u64() else {
@@ -396,15 +403,25 @@ pub(crate) fn tmdb_titles(data: &Value) -> Result<Json<Value>, StatusCode> {
         if row[title].as_str().is_none_or(|s| s.trim().is_empty()) {
             continue;
         }
-        items.push(json!({
+        let mut item = json!({
             "id":format!("tmdb:{kind}:{id}"),"tmdb":id.to_string(),"kind":kind,
             "title":row[title],"overview":row["overview"],
             "year":row[date].as_str().and_then(|s|s.get(..4)) .and_then(|y|y.parse::<u32>().ok()),
             "poster":art(&row["poster_path"],"w500"),"backdrop":art(&row["backdrop_path"],"w1280"),
             "rating":row["vote_average"],"votes":row["vote_count"],"genreIds":row["genre_ids"],"language":row["original_language"],"countries":row["origin_country"]
-        }));
+        });
+        // A null in a JSON merge patch erases previously enriched data.
+        if let Some(minutes) = row["runtime"].as_u64().filter(|m| *m > 0) {
+            item["minutes"] = json!(minutes);
+        }
+        if let Some(date) = row[date]
+            .as_str()
+            .filter(|d| crate::titles::days(d).is_some())
+        {
+            item["released"] = json!(date);
+        }
+        items.push(item);
     }
-    crate::local::cards(&items);
     Ok(Json(json!(items)))
 }
 

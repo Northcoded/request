@@ -83,7 +83,7 @@ async fn tidy(db: &SqlitePool) -> Result<(), sqlx::Error> {
     .await?;
     Ok(())
 }
-fn detail(key: &str, v: &Value) -> Option<Value> {
+pub(crate) fn detail(key: &str, v: &Value) -> Option<Value> {
     let (kind, id) = key.split_once('/')?;
     if !matches!(kind, "movie" | "tv") || id.parse::<u64>().is_err() || !v["card"].is_object() {
         return None;
@@ -97,6 +97,24 @@ fn detail(key: &str, v: &Value) -> Option<Value> {
     }
     card["ended"] = json!(v["facts"]["ended"].is_string());
     card["home"] = v["home"]["on"].clone();
+    if kind == "movie" {
+        card["language"] = v["languageCode"].clone();
+        card["countries"] = v["originCodes"].clone();
+        card["genreIds"] = v["genreIds"].clone();
+        card["theatrical"] = json!(v["theatrical"].is_boolean() && v["theatrical"] == true);
+        card["released"] = v["facts"]["released"].clone();
+        card["budget"] = v["facts"]["budget"].clone();
+        card["keywords"] = v["keywords"].clone();
+        card["people"] = json!(
+            crate::titles::list(&v["cast"])
+                .take(8)
+                .map(|p| json!([p["id"], p["name"], "Cast"]))
+                .chain(
+                    crate::titles::list(&v["crew"]).map(|p| json!([p["id"], p["name"], p["jobs"]]))
+                )
+                .collect::<Vec<_>>()
+        );
+    }
     card["rating"] = v["score"].clone();
     card["genres"] = v["genres"].clone();
     let credits: Vec<_> = crate::titles::list(&v["cast"])
@@ -168,7 +186,7 @@ async fn save(db: &SqlitePool, rows: Vec<(Value, i64, bool)>) -> Result<(), sqlx
            ON CONFLICT(id) DO UPDATE SET title=excluded.title,people=excluded.people,
             card=excluded.card,gone=excluded.gone,detailed=excluded.detailed
             WHERE media.gone<=unixepoch() OR excluded.detailed>media.detailed OR
-             (excluded.detailed=media.detailed AND excluded.gone>media.gone)",
+             (excluded.detailed=media.detailed AND (excluded.gone>media.gone OR (excluded.detailed=1 AND json_type(media.card,'$.people') IS NULL AND json_type(excluded.card,'$.people') IS NOT NULL)))",
         )
         .bind(id)
         .bind(title)
@@ -265,6 +283,29 @@ pub async fn fill_details() {
         }
     }
 }
+/// Use compact cards for browsing thousands of films. Load plots and full
+/// credits through the existing detail route only when a title is opened.
+pub async fn films() -> Vec<Value> {
+    let Some(db) = DB.get() else { return vec![] };
+    let rows:Vec<String>=sqlx::query_scalar(
+    "SELECT json_remove(card,'$.overview','$.backdrop','$.credits') FROM media WHERE id GLOB 'tmdb:movie:*'
+     AND gone>unixepoch() AND json_type(card,'$.poster')='text'
+     ORDER BY detailed DESC,gone DESC,id LIMIT 5000")
+     .fetch_all(db).await.unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|s| serde_json::from_str(&s).ok())
+        .collect()
+}
+pub async fn save_films(cards: Vec<Value>) -> Result<(), StatusCode> {
+    let gone = crate::known::now() + 180 * 86400;
+    save(
+        DB.get().ok_or(BAD)?,
+        cards.into_iter().map(|c| (c, gone, false)).collect(),
+    )
+    .await
+    .map_err(|_| BAD)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
