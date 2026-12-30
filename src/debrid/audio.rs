@@ -92,6 +92,8 @@ pub(crate) enum Reach {
     Anywhere,
     /// The Internet Archive and its own storage servers.
     Archive,
+    /// Film blogs, which like to know who is calling.
+    Blogs,
 }
 impl Reach {
     /// Fixtures may serve files from loopback, under the same rule as the addresses they stand in for.
@@ -99,10 +101,11 @@ impl Reach {
         match self {
             Self::Anywhere => fixture(url),
             Self::Archive => crate::pipeline::librivox::fixture(url),
+            Self::Blogs => crate::blogs::fixture(url),
         }
     }
     fn allows(self, host: &str) -> bool {
-        self == Self::Anywhere || host == "archive.org" || host.ends_with(".archive.org")
+        self != Self::Archive || host == "archive.org" || host.ends_with(".archive.org")
     }
 }
 
@@ -119,7 +122,7 @@ pub(crate) async fn open(
             .no_proxy()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(20));
-        if reach == Reach::Archive {
+        if reach != Reach::Anywhere {
             // A public library likes to know who is calling.
             client = client.user_agent("Request/0.1 (https://github.com/Northcoded/request)");
         }

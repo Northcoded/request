@@ -382,6 +382,25 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.route("**/api/v1/cinema/playback-health",lambda r:r.fulfill(json=dict(linked=1,issues=[["Show 20","Missing episode",1,3]])))
         page.goto("/settings",wait_until="domcontentloaded")
         page.get_by_text("Show 20 S1 E3").wait_for()
+        # Every source has a switch, and so does a group.
+        turned=[]
+        def sources(r):
+            if r.request.method=="POST":
+                turned.append(r.request.post_data_json)
+                return r.fulfill(status=204)
+            r.fulfill(json=dict(closed=[dict(name="Shy Blog",site="https://shy.example/",why="It has no feed to read.")],sources=[
+                dict(id="blog/a",name="Blog A",group="Blogs",on=True,site="https://a.example/",count=12,about="Best films of 2026",problem=None,fresh=1),
+                dict(id="blog/b",name="Blog B",group="Blogs",on=True,site="https://b.example/",count=0,about=None,problem="It turns programs away.",fresh=None)]))
+        page.route("**/api/v1/cinema/sources",sources)
+        page.goto("/settings",wait_until="domcontentloaded")
+        page.get_by_text("All 2 on").click()
+        page.get_by_text("12 titles · Best films of 2026").wait_for()
+        page.get_by_role("switch",name="Blog A").click()
+        page.get_by_text("1 of 2 on").wait_for()
+        page.get_by_role("button",name="Turn all on").click()
+        page.get_by_text("All 2 on").wait_for()
+        assert turned==[dict(ids=["blog/a"],on=False),dict(ids=["blog/a","blog/b"],on=True)],turned
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert not errors, errors
         browser.close()
     finally:

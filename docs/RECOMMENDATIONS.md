@@ -12,6 +12,19 @@
 - Best Picture winners and Ebert's picks are written down in the file, so a new winner has to be added by hand.
 - Trending titles and the audiobook shelves count as lists too.
 
+## Blogs
+
+`src/blogs.json` names 101 film blogs from Feedspot's list. 80 can be read. The others are listed with the reason: they turn programs away, ask not to be read, or have no feed or secure address.
+
+- Once a day Request opens a blog's feed and picks out headlines that promise films or shows to watch. Reviews, news, games, books and casino ads are passed over. It reads at most three new posts per visit.
+- Titles come from the feed when it carries the whole post, otherwise from the page. A title needs the year beside it, or a headline about one year. It then has to match a TMDB title by exact name and year, with at least 20 votes. A post with fewer than three matches is not a list.
+- Only the title, order and headline are kept, for 400 days. Never the writing.
+- `robots.txt` is read first and followed, including the pause it asks for. Request says who it is and waits at least two seconds between questions. Addresses go through the same checks as every public address: HTTPS only, no private networks, every redirect checked.
+- **Best of the year** gathers titles that at least two blogs put on a list about the same year. It fills up as blogs publish, so older years are thin.
+- A numbered list without any years, or spread over several pages, is read partly or not at all.
+
+Settings → What For you reads has a switch for every list and blog, and one per group. A source that is off is not read and doesn't count. `REQUEST_BLOGS_URL` points all blogs at a loopback stand-in for tests, and only works without sign-in on loopback.
+
 ## What decides the order
 
 `web/src/routes/foryou.ts` adds up: genres, directors and authors the household watched or liked, how many lists have a title, its place on them, its TMDB rating, and a little chance that changes every day. Titles someone has browsed before move down. Watched, saved and hidden titles are left out.
@@ -20,7 +33,7 @@
 
 ## Data
 
-Migration 0034 adds five tables to the household database. Only titles, years and order are kept from a list. `GET /api/v1/cinema/for-you` returns the lists, their cards and what was said. `POST` takes `{key, title, verdict}` with `more`, `seen` or null.
+Migrations 0034 and 0035 add eight tables to the household database. Only titles, years and order are kept from a list. `GET /api/v1/cinema/for-you` returns the lists, their cards and what was said. `POST` takes `{key, title, verdict}` with `more`, `seen` or null.
 
 ## Acceptance
 

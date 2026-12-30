@@ -9,6 +9,7 @@
   import Prowlarr from './Prowlarr.svelte';
   import Notifications from './Notifications.svelte';
   import Usual from './Usual.svelte';
+  import Sources from './Sources.svelte';
   import Folded from './Folded.svelte';
   import { apple, turnOff } from './push';
   import { install } from './install.svelte';
@@ -58,6 +59,7 @@
   {#if requests}<Usual/>{/if}
   <Prowlarr/>
   {#if requests}<PlaybackHealth/>{/if}
+  <Sources/>
   <HiddenTitles/>
   <h2>This device</h2>
   <Notifications/>

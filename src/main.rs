@@ -3,6 +3,7 @@ mod alarm;
 mod audiobookbay;
 mod auth;
 mod backup;
+mod blogs;
 mod bookmarks;
 mod books;
 mod catalog;
@@ -218,6 +219,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/cinema/insights",
             get(insights::feed).post(insights::seen),
+        )
+        .route(
+            "/api/v1/cinema/sources",
+            get(foryou::choices).post(foryou::choose),
         )
         .route(
             "/api/v1/cinema/for-you",

@@ -21,3 +21,4 @@ base64 = "0.22"
 jsonwebtoken = { version = "9", default-features = false }
 ring = "0.17"
 png = "0.18"
+regex = "1.13.2"
