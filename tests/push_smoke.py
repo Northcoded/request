@@ -224,6 +224,28 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         bell.get_by_role("button", name="Turn off").click()
         bell.get_by_role("button", name="Turn on notifications").wait_for()
         assert not errors, errors
+
+        # Safari has no install button, so iPhones and iPads are told how. A modern iPad says it is a Mac.
+        # Fields stay at 16px or more, because iOS zooms the page into anything smaller.
+        for agent, platform, width in (("iPhone", "iPhone", 390), ("Macintosh", "MacIntel", 1024)):
+            apple = browser.new_context(viewport=dict(width=width, height=844), user_agent=f"Mozilla/5.0 ({agent}) Safari/605.1",
+                                        has_touch=True, base_url=base, service_workers="block")
+            apple.add_init_script("""Object.defineProperty(navigator,'platform',{get:()=>'%s'});
+                Object.defineProperty(navigator,'maxTouchPoints',{get:()=>5})""" % platform)
+            page = apple.new_page()
+            page.set_default_timeout(9000)
+            page.route("https://**", lambda r: r.abort())
+            page.goto("/audiobooks/settings", wait_until="domcontentloaded")
+            page.get_by_text("On an iPhone or iPad, tap Share, then Add to Home Screen.").wait_for()
+            page.goto("/explore", wait_until="domcontentloaded")
+            page.get_by_label("Choose a mood").wait_for()
+            page.get_by_role("button", name="Build a mix").click()
+            page.get_by_role("button", name="Search everything").click()
+            page.get_by_label("Find a title").wait_for()
+            small = page.evaluate("""()=>[...document.querySelectorAll('input:not([type=checkbox],[type=radio],[type=range]),select,textarea')]
+                .map(e=>[e.getAttribute('aria-label')||e.placeholder||e.name,parseFloat(getComputedStyle(e).fontSize)])""")
+            assert len(small) > 4 and all(size >= 16 for _, size in small), small
+            apple.close()
         browser.close()
 
         log.flush()
