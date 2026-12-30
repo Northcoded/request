@@ -46,3 +46,40 @@ outbox_events(id, topic, payload_json, created_at, delivered_at)
 - Orphaned/running jobs recover after process restart with leases and retries.
 - Cache records retain source, confidence, freshness and licensing restrictions.
 - Define data retention and foreign-key ON DELETE behavior before shipping.
+
+## Local catalogue and recovery
+
+Request stores public movie, TV and Open Library cards in the rebuildable
+`known.db`. The `media` table uses provider and media type identifiers.
+Triggers maintain a SQLite FTS5 index on title, author and available cast and
+crew names. On startup a background task reads cached details and shelves
+in batches of 64. Discovery cards expire after 180 days. Detail cards use
+their source expiry. Periodic cleanup retains at most 50,000 current rows.
+
+`GET /api/v1/cinema/search?q=...` matches accent-insensitive word prefixes.
+It treats input as words, with no user-supplied FTS syntax. Search combines
+local hits with live matches. A catalogue hit alone never establishes that
+a title is ready to play.
+
+At startup the video poller revisits existing follows and recovers interrupted
+working requests with an existing title or used choice. Recovery only polls.
+It leaves failed requests and the separate lost-source queue alone and
+does not replay a quality change or request another release.
+
+## Migration 0033
+
+The household database stores up to 10,000 recent discovery keys shared
+across devices. Impressions expire after 90 days and refresh at most once
+an hour. The first known linked 4K date is keyed by media kind and TMDB ID.
+The separate rebuildable catalogue retains the earliest observed home date
+for movie cards. Playback samples store the transfer, file, indexer name,
+result and check time for up to 90 days. No stream links are stored here.
+
+Settings shows linked titles, failed checks, repairs, lost sources and
+outstanding episode gaps from `GET /api/v1/cinema/playback-health`.
+Refresh reads the latest records. The catalogue worker probes up to three
+available files per pass, oldest first, skipping files checked within a
+day. A failed check alone cannot trigger deletion or a new request.
+Ranking groups files by transfer and requires at least two releases per
+source. It uses two successful checks and one failure as a prior. Results
+break ties after language, completeness and quality in automatic selection.

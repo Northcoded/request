@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 import fake_cdn
+from ready import wait as wait_until_ready
 from playwright.sync_api import sync_playwright
 
 GB = 10**9
@@ -58,6 +59,7 @@ RELEASES = {
     "Our.Show.S02-S03.1080p.WEB": ("everything", 6 * GB, 30),
 }
 account = {}
+weekly = {"enabled": False, "next_season": False}
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -81,6 +83,11 @@ class Fake(BaseHTTPRequestHandler):
         path = url.path
         if fake_cdn.serve(self):
             return
+        # Ignore unrelated home-page suggestions.
+        if path.startswith("/3/movie/"):
+            return self.reply({}, 404)  # catalogue enrichment in a TV-only fixture
+        if path == "/3/tv/88" or path.startswith(("/3/discover/", "/3/trending/")):
+            return self.reply(dict(results=[]))
         # TMDB
         if path in ("/3/tv/77", "/3/tv/78"):
             assert self.headers["Authorization"] == "Bearer tmdb-token"
@@ -89,16 +96,24 @@ class Fake(BaseHTTPRequestHandler):
                         external_ids=dict(tvdb_id=5), next_episode_to_air=None if over else dict(season_number=4), number_of_seasons=4, seasons=[
                             dict(season_number=n, episode_count=c, air_date=d) for n, c, d in
                             ((0, 2, "2019-01-01"), (1, 4, "2019-03-01"), (2, 3, "2020-03-01"), (3, 3, "2021-03-01"), (4, 3, "2024-01-01"))])
+            if weekly["next_season"]:
+                show["seasons"].append(dict(season_number=5, episode_count=2, air_date="2025-01-01"))
+                show["next_episode_to_air"] = dict(season_number=5, episode_number=2, air_date="2999-01-01")
             for part in q["append_to_response"].split(","):
                 if part.startswith("season/"):
                     n = int(part[7:])
+                    if n == 5 and weekly["next_season"]:
+                        show[part] = dict(air_date="2025-01-01", episodes=[
+                            dict(episode_number=1, runtime=45, air_date="2025-01-01"),
+                            dict(episode_number=2, runtime=45, air_date=None)])
                     if n <= 4:
                         show[part] = dict(air_date="2019-03-01", episodes=[
                             dict(episode_number=e, runtime=45, air_date="2999-01-01" if n == 4 and e == 3 and not over else "2020-01-01")
                             for e in range(1, 5 if n == 1 else 4)])
             return self.reply(show)
         if path.startswith("/3/tv/77/season/"):
-            return self.reply(dict(episodes=[dict(episode_number=1, name="First night", air_date="2020-01-01", runtime=45, still_path="/a.jpg")]))
+            return self.reply(dict(episodes=[dict(episode_number=1, name="First night", air_date="2020-01-01", runtime=45, still_path="/a.jpg"),
+                dict(episode_number=3, name="Later", air_date="2999-01-01", runtime=45)]))
         # Prowlarr
         if path == "/api/v1/indexer":
             return self.reply([dict(id=1, name="Shows", enable=True, protocol="torrent", supportsSearch=True, capabilities=dict(
@@ -126,7 +141,7 @@ class Fake(BaseHTTPRequestHandler):
         if path == "/Users":
             return self.reply([dict(Id="u1", Name="One"), dict(Id="u2", Name="Two")])
         if path == "/Items" and "ids" in q:
-            return self.reply(dict(Items=[dict(Id=i, Type="Season", UserData=views.get((q["userId"], i), dict(Played=False)))
+            return self.reply(dict(Items=[dict(Id=i, Type="Episode" if i=="2"*32 else "Season", UserData=views.get((q["userId"], i), dict(Played=False)))
                                           for i in q["ids"].split(",")]))
         if path == "/Items":
             assert q["IncludeItemTypes"] == "Episode", q
@@ -138,7 +153,12 @@ class Fake(BaseHTTPRequestHandler):
         if path.endswith("/Images/Primary"):
             return self.reply({}, 404)
         if path.startswith("/Shows/"):
-            return self.reply(dict(Items=[dict(Id="1" * 32, LocationType="Virtual")]))
+            rows = [dict(Id="1" * 32, LocationType="Virtual", IndexNumber=2)]
+            if weekly.get("partial") and q.get("season")=="3":
+                rows.append(dict(Id="2"*32, ParentIndexNumber=3, IndexNumber=1, IndexNumberEnd=2))
+            if weekly["enabled"] and q.get("season") == "4":
+                rows.append(dict(Id="2" * 32, ParentIndexNumber=4, IndexNumber=1, RunTimeTicks=1000, Name="First night"))
+            return self.reply(dict(Items=rows))
         if path.startswith("/Videos/"):
             return self.reply(b"video", 206, "video/mp4")
         # TorBox
@@ -159,7 +179,10 @@ class Fake(BaseHTTPRequestHandler):
         if self.path.endswith("/controltorrent"):
             body = json.loads(raw)
             assert body["operation"] == "delete"
-            deleted.append(account.pop(body["torrent_id"])["hash"])
+            item = account.pop(body["torrent_id"], None)
+            if item is None:
+                return self.reply({}, 404)
+            deleted.append(item["hash"])
             return self.torbox(None)
         found = next(x for x in CACHE if x.encode() in raw)
         submits.append(found)
@@ -334,10 +357,16 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         ui.get_by_role("button", name="Done watching").wait_for()
         ui.get_by_text("First night").wait_for()
         pick.get_by_role("radio", name="Season 4").click()
+        # Both choices are visible together. Waiting for the finale must not start a subscription.
+        ui.get_by_role("button", name="Subscribe", exact=True).wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if os.getenv("SHOT_CHOICES"):
+            page.screenshot(path=os.environ["SHOT_CHOICES"])
         # A season still on the air can be asked for in advance.
         ui.get_by_role("button", name="Get it when it’s finished").click()
         ui.get_by_text("Request gets the whole season", exact=False).wait_for()
         ui.get_by_role("button", name="Waiting for the finale").wait_for()
+        api("shows/subscribe", dict(tmdb=77), 409)
         assert ui.get_by_role("button", name="Done watching").count() == 0
         pick.get_by_role("radio", name="Season 3").click()
         ui.get_by_role("button", name="Request season 3").click()
@@ -460,11 +489,189 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         got = api("shows/request", dict(tmdb=78, season=1))
         assert got["choice"]["name"] == "Our.Show.2008.S01.1080p.WEB" and submits[-1] == h("older"), got
 
+        # A subscription starts during season 4 and keeps up with season 5 after a restart.
+        over.clear()
+        weekly["enabled"] = True
+        for n, ep in ((4, 2), (4, 3), (5, 1)):
+            code = "S%02dE%02d" % (n, ep)
+            RELEASES["Our.Show." + code + ".1080p.WEB"] = (code, GB, 50)
+            CACHE[h(code)] = pack(SHOW, n, [ep])
+        RELEASES["Our.Show.S04E02.1080p.Bad"] = ("mismatch", GB, 9999)
+        CACHE[h("mismatch")] = pack(SHOW, 4, [3])
+        initial = len(submits)
+        start = len(searches)
+        api("shows/subscribe", dict(tmdb=0), 400)
+        api("shows/subscribe", dict(tmdb=77, quality="bad"), 400)
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers="block", viewport=dict(width=360, height=800))
+        page.set_default_timeout(10000)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("https://**", lambda r: r.abort())
+        page.route("**/api/v1/cinema/discover/**", lambda r: r.fulfill(json=[]))
+        page.goto(base + "/tv/77/our-show?season=4", wait_until="domcontentloaded")
+        ui = page.locator(".fn:not(.desktop, dialog .fn)")
+        views["u1","2"*32] = dict(Played=True)
+        views["u2","2"*32] = dict(Played=False, PlaybackPositionTicks=250)
+        page.reload(wait_until="domcontentloaded")
+        guide_link = ui.get_by_role("link",name="Resume · 25%")
+        guide_link.wait_for()
+        ui.locator(".ticket").get_by_text("In ",exact=False).first.wait_for()
+        assert ui.get_by_role("region", name="Episodes").get_by_role("progressbar").first.get_attribute("value")=="0.25"
+        hero = ui.get_by_role("link", name="Resume Episode 1")
+        assert hero.get_attribute("href") == guide_link.get_attribute("href")
+        assert hero.get_attribute("href").endswith("2"*32)
+        ui.get_by_role("button",name="Get all seasons").wait_for()
+        older = ui.get_by_role("checkbox",name="Include earlier seasons")
+        assert older.is_checked()
+        older.uncheck()
+        ui.get_by_role("button", name="Subscribe", exact=True).click()
+        manage = ui.get_by_text("Manage subscription", exact=True)
+        manage.wait_for()
+        stop = ui.get_by_role("button", name="Unsubscribe", exact=True)
+        assert not stop.is_visible()
+        manage.focus()
+        page.keyboard.press("Enter")
+        stop.wait_for()
+        ui.get_by_role("button",name="Get all seasons").wait_for()
+        page.keyboard.press("Enter")
+        stop.wait_for(state="hidden")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_viewport_size(dict(width=1440, height=900))
+        views["u1","2"*32] = views["u2","2"*32] = dict(Played=False)
+        page.reload(wait_until="domcontentloaded")
+        watch = ui.get_by_role("link", name="Watch Episode 1")
+        watch.wait_for()
+        assert watch.get_attribute("href").endswith("2"*32)
+        views["u1","2"*32] = dict(Played=True)
+        views["u2","2"*32] = dict(Played=False, PlaybackPositionTicks=250)
+        page.set_viewport_size(dict(width=360, height=800))
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        sid = api("shows/subscribe", dict(tmdb=77, quality="1080p"))["id"]
+        sub, = [w for w in api("watching") if w["kind"] == "subscription"]
+        assert sub["id"] == sid and sub["season"] == sub["first_season"] == 4
+        api("shows/finale", dict(tmdb=77, season=4), 409)
+        assert not any(w.get("batch") for w in api("watching"))
+        page.goto(base, wait_until="domcontentloaded")
+        resume=ui.get_by_role("region",name="Up next").get_by_role("link",name="Resume")
+        resume.wait_for()
+        assert resume.get_attribute("href").endswith("2"*32)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        browser.close()
+
+        def arrived(n, episode):
+            for _ in range(120):
+                rows = [w for w in api("watching") if w.get("episode") == episode and w["season"] == n]
+                if rows and rows[0]["state"] == "available":
+                    assert len(rows) == 1 and rows[0]["subject"] == f"tv:77:{n}:{episode}"
+                    assert rows[0]["link"].endswith(h(f"Our Show S{n:02}E{episode:02}.strm")[:32])
+                    return rows[0]
+                time.sleep(.25)
+            raise AssertionError((n, episode, searches[start:], submits[initial:], api("watching"), api("asks")))
+
+        def restart_for_schedule():
+            global app
+            app.terminate()
+            app.wait(timeout=12)
+            with sqlite3.connect(data / "request.db") as db:
+                db.execute("UPDATE show_subscriptions SET next_at=0")
+            app = subprocess.Popen(["target/debug/request"], env=env, stdout=log, stderr=log)
+            wait_until_ready(address)
+
+        second = arrived(4, 2)
+        assert searches[start:] == ["our show S04E02"], searches[start:]
+        assert submits[initial:] == [h("S04E02")]
+        assert [w["last"] for w in api("watching") if w["kind"] == "subscription"] == ["2999-01-01"]
+        second_file, = shows.rglob("*S04E02.strm")
+        second_url = second_file.read_text().strip()
+        # If no release turns up yet, the episode stays due. It doesn't become a failed download.
+        over.append(1)
+        late = RELEASES.pop("Our.Show.S04E03.1080p.WEB")
+        restart_for_schedule()
+        for _ in range(80):
+            with sqlite3.connect(data / "request.db") as db:
+                if db.execute("SELECT 1 FROM subscription_episodes WHERE season=4 AND episode=3 AND attempts=1 AND next_at>unixepoch()").fetchone():
+                    break
+            time.sleep(.25)
+        else:
+            raise AssertionError((searches[start:], api("asks")))
+        assert not [a for a in api("asks") if a.get("episode") == 3]
+        check=api("shows/guide/77/4")["episodes"]
+        assert check["3"]["state"]=="searching" and check["3"]["retry"]>0
+        assert check["1"]["progress"]==.25
+        views["u2","2"*32]=dict(Played=False)
+        assert api("shows/guide/77/4")["episodes"]["1"]["state"]=="watched"
+        RELEASES["Our.Show.S04E03.1080p.WEB"] = late
+        with sqlite3.connect(data / "request.db") as db:
+            db.execute("UPDATE subscription_episodes SET next_at=0 WHERE episode=3")
+        restart_for_schedule()
+        third = arrived(4, 3)
+        assert second_file.read_text().strip() == second_url
+        with urlopen(Request(second_url, headers={"Range": "bytes=100-199"})) as res:
+            assert res.read() == fake_cdn.DATA[100:200]
+        api("watching/season/%d/done" % second["id"], post=True)
+        assert not second_file.exists() and list(shows.rglob("*S04E03.strm"))
+        weekly["next_season"] = True
+        restart_for_schedule()
+        arrived(5, 1)
+        assert submits[initial:] == [h("S04E02"), h("S04E03"), h("S05E01")], submits[initial:]
+        assert not second_file.exists()
+        assert [w["season"] for w in api("watching") if w["kind"] == "subscription"] == [5]
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers="block", viewport=dict(width=390, height=844))
+        page.set_default_timeout(10000)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("https://**", lambda r: r.abort())
+        page.route("**/api/v1/cinema/discover/**", lambda r: r.fulfill(json=[]))
+        page.goto(base + "/tv-shows", wait_until="domcontentloaded")
+        page.get_by_role("region",name="Release calendar").get_by_text("S5 · E2").first.wait_for()
+        page.goto(base + "/?view=downloads", wait_until="domcontentloaded")
+        page.get_by_role("button", name="Unsubscribe from Our Show").click()
+        page.get_by_text("Unsubscribed.", exact=False).wait_for()
+        assert not [w for w in api("watching") if w["kind"] == "subscription"]
+        assert any(w["id"] == third["id"] and w.get("episode") == 3 for w in api("watching"))
+        with sqlite3.connect(data / "request.db") as db:
+            assert not db.execute("SELECT * FROM subscription_episodes").fetchall()
+        browser.close()
+        assert not errors, errors
+
+        # An explicit subscription covers all earlier seasons once. An all-seasons order
+        # also works without leaving a subscription behind.
+        # Earlier tests left whole seasons 1 and 2 in the library. Season 3 has
+        # a double episode in Jellyfin, so only the third one should be acquired.
+        weekly["partial"] = True
+        RELEASES["Our.Show.S03E03.1080p.WEB"] = ("S03E03", GB, 50)
+        CACHE[h("S03E03")] = pack(SHOW, 3, [3])
+        owned = {w["season"] for w in api("watching") if w.get("tmdb") == "77"
+                 and w["kind"] == "season" and not w.get("episode")}
+        order = api("shows/subscribe", dict(tmdb=77))
+        active = api("watching")
+        start_at = next(w["first_season"] for w in active if w["kind"] == "subscription")
+        assert start_at == 5, active
+        expected = set(range(1, start_at)) - owned
+        assert 3 in expected and order["queued"] == len(expected), (active, owned)
+        assert {w["season"] for w in active if w.get("batch")} == expected, active
+        assert api("shows/subscribe", dict(tmdb=77))["queued"] == 0
+        assert api("shows/all", dict(tmdb=77))["queued"] == 0
+        api("watching/subscription/%d/done" % order["id"], post=True)
+        for w in api("watching"):
+            if w.get("batch"):
+                api("watching/finale/%d/done" % w["id"], post=True)
+        all_seasons = api("shows/all", dict(tmdb=77))
+        queued = api("watching")
+        assert not any(w["kind"] == "subscription" for w in queued)
+        assert {w["season"] for w in queued if w["kind"] == "finale"} == set(range(1, 6)) - owned, queued
+        assert all_seasons["queued"] == 5 - len(owned)
+        with sqlite3.connect(data / "request.db") as db:
+            db.execute("UPDATE finales SET next_at=CASE WHEN season=3 THEN 0 ELSE unixepoch()+3600 END")
+        mark=len(searches)
+        restart_for_schedule()
+        arrived(3,3)
+        assert searches[mark:]==["our show S03E03"],searches[mark:]
         log.flush()
         everything = "\n".join(answers) + (data / "log").read_text()
         for secret in ("torbox-key", "tmdb-token", "prowl\""):
             assert secret not in everything, secret
-        print("Shows smoke passed: season choice, episodes, seeking, next best, shared packs, done watching, page")
+        print("Shows smoke passed: season packs, subscriptions, seeking, done watching, page and restart")
     finally:
         app.terminate()
         app.wait(timeout=12)

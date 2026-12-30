@@ -10,10 +10,11 @@ export type Info = {
   logo?:{src:string;small?:string|null;ratio:number}|null;facts?:Facts;
   /** TMDB has no lettering for it, but there may be some elsewhere. */
   lettering?:boolean;
+  keywords?:{id:number;name:string}[];
   crew?:{id:number;name:string;jobs:string;photo?:string|null}[];collection?:{id:number;name:string}|null;
   /** When a movie can be watched at home, and whether that day has come. */
   home?:{on:string|null;out:boolean;cinema?:string|null}|null;
-  season_list?:Season[];card?:{title:string|null;year:number|null;overview:string|null;poster:string|null;backdrop:string|null};
+  subscribe_from?:number|null;season_list?:Season[];card?:{title:string|null;year:number|null;overview:string|null;poster:string|null;backdrop:string|null};
   tagline:string|null;minutes:number|null;seasons:number|null;genres:string[];certificate:string|null;makers:string[];
   cast:Star[];trailer:{key:string;name:string|null}|null;related:Card[];imdb:string|null;score:number|null;votes:number;
 };
@@ -61,6 +62,7 @@ async function renew(path:string){
 export function once<T>(path:At<T>):Promise<T>{
   const known=held.get(path);
   if(known){
+    held.delete(path);held.set(path,known);
     if(Date.now()-known.at>later(path))void renew(path);
     return known.job as Promise<T>;
   }
@@ -69,9 +71,13 @@ export function once<T>(path:At<T>):Promise<T>{
     if(old)void renew(path);
     return JSON.parse(text) as T;
   })};
-  if(held.size>300)held.clear();
+  // Evict cold answers individually. Keep live subscriptions and in-flight reads.
+  if(held.size>=300)for(const [key,value] of held){
+    if(!ears.has(key)&&value.text!==undefined&&!value.busy)held.delete(key);
+    if(held.size<300)break;
+  }
   held.set(path,mine);
-  mine.job.catch(()=>held.delete(path));
+  mine.job.catch(()=>{if(held.get(path)===mine)held.delete(path)});
   return mine.job as Promise<T>;
 }
 /** Hands over the answer, and again whenever a newer one comes in. Returns how to stop listening. */

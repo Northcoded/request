@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {hidden} from './hidden.svelte';
   import { tick } from 'svelte';
   import { ahead } from './motion';
   import { X } from 'lucide-svelte';
@@ -49,10 +50,10 @@
           <h3>{person.name}</h3>
           {#if person.born||person.place}<p class="born">{[person.born?(person.died?year(person.born)+' to '+year(person.died):'Born '+year(person.born)):'',person.place].filter(Boolean).join(' · ')}</p>{/if}
           {#if person.about}<p class="about">{person.about}</p>{/if}
-          {#if person.titles.length}
+          {#if person.titles.some(hidden.visible)}
             <h4>Known for</h4>
             <div class="fnrail works">
-              {#each person.titles as t (t.id)}
+              {#each person.titles.filter(hidden.visible) as t (t.id)}
                 <button class="fntile" onclick={()=>open(t)}>
                   <span class="fnart">{t.title}{#if t.poster}<img src={t.poster} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}</span>
                   <strong>{t.title}</strong><span>{[t.kind==='tv'?'Series':'Movie',t.year].filter(Boolean).join(' · ')}</span>

@@ -99,12 +99,32 @@ fn whole(item: &Value, files: &HashSet<i64>) -> bool {
     held(item) == Held::Here && files.is_subset(&super::super::numbers(item))
 }
 
+// Serialize requests for the same transfer (including different episodes).
+// Waiters for that transfer do not take up other transfers' provider slots.
+type Gate = tokio::sync::Mutex<()>;
+fn gate(transfer: i64) -> std::sync::Arc<Gate> {
+    use std::sync::{Arc, LazyLock, Weak};
+    static GATES: LazyLock<Mutex<HashMap<i64, Weak<Gate>>>> = LazyLock::new(Default::default);
+    let mut map = GATES.lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, v| v.strong_count() > 0);
+    if let Some(g) = map.get(&transfer).and_then(Weak::upgrade) {
+        return g;
+    }
+    let g = Arc::new(Gate::new(()));
+    map.insert(transfer, Arc::downgrade(&g));
+    g
+}
+
 /// Puts the very same copy back, when TorBox's shared cache still has it.
 pub(super) async fn revive(db: &SqlitePool, transfer: i64) -> Back {
-    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
     static LAST: Mutex<Vec<(i64, Instant)>> = Mutex::new(Vec::new());
-    // A player opens several connections at once. The others wait here and find it done.
-    let Ok(_turn) = tokio::time::timeout(Duration::from_secs(40), ONE.lock()).await else {
+    let Ok((_turn, Ok(_slot))) = tokio::time::timeout(Duration::from_secs(40), async {
+        let turn = gate(transfer).lock_owned().await;
+        (turn, SLOTS.acquire().await)
+    })
+    .await
+    else {
         return Back::Unsure;
     };
     let (Ok(client), Ok(row), Ok(files)) = (
@@ -201,20 +221,22 @@ async fn settled(db: &SqlitePool, transfer: i64, remote: i64) -> Result<(), sqlx
     .execute(db)
     .await?;
     sqlx::query(
-        "DELETE FROM lost WHERE EXISTS(SELECT 1 FROM titles t
+        "DELETE FROM lost WHERE wanted<>3 AND EXISTS(SELECT 1 FROM titles t
          WHERE t.kind=lost.kind AND t.id=lost.title_id AND t.transfer=?)",
     )
     .bind(transfer)
     .execute(db)
     .await?;
-    for table in ["stream_movies", "stream_seasons"] {
-        sqlx::query(&format!(
-            "UPDATE {table} SET state='available',updated_at=unixepoch()
-             WHERE transfer_id=? AND state='repairing' AND jellyfin_item_id IS NOT NULL"
-        ))
-        .bind(transfer)
-        .execute(db)
-        .await?;
+    // Presence in the account alone does not prove that the file plays.
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT kind,id FROM titles WHERE transfer=? AND state='repairing'
+         AND item IS NOT NULL AND NOT lost",
+    )
+    .bind(transfer)
+    .fetch_all(db)
+    .await?;
+    for (kind, id) in rows {
+        recheck(db, &kind, id).await
     }
     Ok(())
 }
@@ -307,6 +329,20 @@ pub(crate) async fn played(db: &SqlitePool, kind: &str, id: i64, transfer: i64) 
         }
     }
 }
+// Distinct from an expired transfer. Account listings cannot cure a CDN refusal.
+const REFUSED: i64 = 3;
+pub(crate) async fn failed_source(db: &SqlitePool, kind: &str, id: i64, transfer: i64) {
+    if !enabled() || (kind == "season" && !shows::enabled()) {
+        return;
+    }
+    if let Ok(title) = Title::one(db, kind, id).await
+        && title.transfer == transfer
+        && !busy(db, &title).await
+        && WISHES.spend()
+    {
+        wish(db, &title, REFUSED, None).await;
+    }
+}
 /// Another copy is on its way, or was looked for not long ago.
 async fn busy(db: &SqlitePool, title: &Title) -> bool {
     sqlx::query_scalar(
@@ -339,6 +375,7 @@ async fn wish(db: &SqlitePool, title: &Title, how: i64, device: Option<&str>) {
     .bind(device)
     .execute(db)
     .await;
+    crate::workers::REPAIR.notify_one();
 }
 /// "Get it again" on the Downloads page.
 pub(crate) async fn again(
@@ -356,15 +393,21 @@ pub(crate) async fn again(
 }
 /// It can be played again, so it goes back on the shelf.
 async fn cured(db: &SqlitePool, title: &Title) {
-    found(db, &title.kind, title.id).await;
-    if let Ok(table) = table(&title.kind) {
-        let _ = sqlx::query(&format!(
-            "UPDATE {table} SET state='available',updated_at=unixepoch()
-             WHERE id=? AND state='repairing' AND jellyfin_item_id IS NOT NULL"
-        ))
+    if sqlx::query("DELETE FROM lost WHERE kind=? AND title_id=? AND wanted<>3 AND why IS NULL")
+        .bind(&title.kind)
         .bind(title.id)
         .execute(db)
-        .await;
+        .await
+        .is_ok_and(|r| r.rows_affected() > 0)
+    {
+        recheck(db, &title.kind, title.id).await;
+    }
+}
+async fn recheck(db: &SqlitePool, kind: &str, id: i64) {
+    if kind == "movie" {
+        let _ = stream::look(db, id).await;
+    } else {
+        let _ = stream::seasons::look(db, id).await;
     }
 }
 pub(super) async fn found(db: &SqlitePool, kind: &str, id: i64) {
@@ -393,22 +436,29 @@ fn suspicious(missing: usize, all: usize) -> bool {
     missing >= 5 && missing * 2 > all
 }
 
-/// Runs for as long as Request does.
-pub(crate) async fn run(db: SqlitePool) {
+pub(crate) async fn pass(db: &SqlitePool) -> u64 {
     static NEXT: AtomicI64 = AtomicI64::new(0);
-    loop {
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        if !enabled() {
-            continue;
+    if !enabled() {
+        return 60;
+    }
+    if NEXT.load(Ordering::Relaxed) <= now() {
+        NEXT.store(now() + every(), Ordering::Relaxed);
+        if look(db).await.is_err() {
+            NEXT.store(now() + wait(1200), Ordering::Relaxed);
         }
-        if NEXT.load(Ordering::Relaxed) <= now() {
-            NEXT.store(now() + every(), Ordering::Relaxed);
-            // After a failed look nothing is known, so try again sooner.
-            if look(&db).await.is_err() {
-                NEXT.store(now() + wait(1200), Ordering::Relaxed);
-            }
-        }
-        act(&db).await;
+    }
+    let pending: Option<bool> =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lost WHERE why IS NULL) FROM lost LIMIT 1")
+            .fetch_optional(db)
+            .await
+            .unwrap_or_default();
+    if pending.is_some() {
+        act(db).await;
+    }
+    if pending == Some(true) || every() < 60 {
+        3
+    } else {
+        30
     }
 }
 
@@ -524,14 +574,6 @@ async fn look(db: &SqlitePool) -> Result<(), StatusCode> {
 /// Deals with one lost title. What someone asked for goes first.
 async fn act(db: &SqlitePool) {
     static AFTER: AtomicI64 = AtomicI64::new(0);
-    // Most of the time nothing is missing, and this is all there is to do.
-    let any: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lost)")
-        .fetch_one(db)
-        .await
-        .unwrap_or(false);
-    if !any {
-        return;
-    }
     // Gone from Jellyfin in the meantime, or already on its way.
     let _ = sqlx::query(
         "DELETE FROM lost WHERE NOT EXISTS(SELECT 1 FROM titles t WHERE t.kind=lost.kind AND t.id=lost.title_id)",
@@ -567,7 +609,7 @@ async fn act(db: &SqlitePool) {
         .await;
     }
     let hears = match wanted {
-        PLAYED => "all",
+        PLAYED | REFUSED => "all",
         ASKED => "asker",
         _ => "nobody",
     };
@@ -586,7 +628,7 @@ async fn act(db: &SqlitePool) {
         .execute(db)
         .await;
     // Someone may have asked for it by hand, long after TorBox got it back from another person.
-    if revive(db, title.transfer).await == Back::Here {
+    if wanted != REFUSED && revive(db, title.transfer).await == Back::Here {
         asks::forget(db, &title.subject).await;
         if wanted > 0 {
             let mut message = news(&title, "is back").await;
@@ -596,6 +638,14 @@ async fn act(db: &SqlitePool) {
         return;
     }
     begin(db, &title).await;
+    if wanted == REFUSED {
+        let _ = sqlx::query(
+            "UPDATE asks SET message='Playback failed. Finding another copy…' WHERE subject=?",
+        )
+        .bind(&title.subject)
+        .execute(db)
+        .await;
+    }
     let answer = search(db, &title, wanted > 0).await;
     match &answer {
         // Not a good moment. The title stays on the list, and the next try is in a while.
@@ -720,7 +770,7 @@ pub(super) fn back(mut message: Value) -> Value {
         .and_then(|t| t.strip_suffix(" is ready"))
     {
         message["title"] = json!(format!("{name} is back"));
-        message["body"] = json!("TorBox had let it go, so Request found another copy.");
+        message["body"] = json!("Request found another copy. Press play to try it.");
     }
     message
 }
@@ -782,4 +832,15 @@ mod tests {
             json!({"download_present":false,"download_state":"expired","files":item["files"]});
         assert!(!whole(&gone, &HashSet::from([0])));
     }
+}
+
+#[tokio::test]
+async fn separate_transfers_can_recover_together() {
+    let held = gate(61).lock_owned().await;
+    assert!(gate(61).try_lock_owned().is_err());
+    let other = gate(62).try_lock_owned().unwrap();
+    drop(held);
+    assert!(gate(61).try_lock_owned().is_ok());
+    assert!(gate(62).try_lock_owned().is_err());
+    drop(other);
 }

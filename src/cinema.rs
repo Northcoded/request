@@ -101,12 +101,47 @@ pub async fn library(
     Newest(newest): Newest,
 ) -> Result<Answer, StatusCode> {
     let (base, _) = jelly()?;
-    if search.match_only || !search.q.trim().is_empty() {
+    if search.match_only && search.q.trim().is_empty() {
+        // Share provider-ID pages across clients; never cache a search or playback progress here.
+        let key = format!("{}:ids:{}", shelf_key(&base, 0), search.page);
+        return tell(&key, newest, move || async move {
+            Ok((
+                look(search).await?,
+                Span::within(Duration::from_secs(30), Duration::from_secs(30)),
+            ))
+        })
+        .await;
+    }
+    if !search.q.trim().is_empty() {
         let value = look(search).await?;
         return Ok(Answer { value, old: false });
     }
     tell(&shelf_key(&base, search.page), newest, move || async move {
-        let found = look(search).await?;
+        let mut found = look(search).await?;
+        // Only enrich visible library pages. Keep search, ID indexing and workers independent.
+        if let Some(rows) = found["items"].as_array_mut() {
+            let ids: Vec<_> = rows
+                .iter()
+                .filter_map(|r| r["id"].as_str()?.strip_prefix("jf:"))
+                .collect();
+            if let Ok(Ok(hist)) = tokio::time::timeout(
+                Duration::from_millis(1500),
+                crate::stream::read_history(&ids, &["Movie", "Series"]),
+            )
+            .await
+            {
+                for row in rows {
+                    if let Some(id) = row["id"].as_str().and_then(|id| id.strip_prefix("jf:"))
+                        && let Some(entry) = hist.get(&id.replace('-', ""))
+                    {
+                        let (state, progress) =
+                            crate::stream::position(&entry.people, row["ticks"].as_u64());
+                        row["watched"] = json!(state == "watched");
+                        row["progress"] = json!(progress);
+                    }
+                }
+            }
+        }
         Ok((found, Span::within(Duration::from_secs(15), 7 * DAY)))
     })
     .await
@@ -174,7 +209,7 @@ pub(crate) async fn look(search: Search) -> Result<Value, StatusCode> {
         items.push(json!({
             "id": format!("jf:{id}"), "title":row["Name"], "kind":kind,
             "year":row["ProductionYear"], "overview":row["Overview"], "genres":row["Genres"],
-            "minutes":row["RunTimeTicks"].as_u64().map(|v|v/600_000_000),
+            "ticks":row["RunTimeTicks"],"minutes":row["RunTimeTicks"].as_u64().map(|v|v/600_000_000),
             "tmdb":row["ProviderIds"]["Tmdb"], "imdb":row["ProviderIds"]["Imdb"],
             "poster":poster.then(||format!("/api/v1/cinema/art/{id}/Primary")),
             "backdrop":backdrop.then(||format!("/api/v1/cinema/art/{id}/Backdrop")),
@@ -247,6 +282,37 @@ pub async fn discover(
             "discover/movie?primary_release_date.lte=1960-12-31&vote_count.gte=200",
             DAY,
         ),
+        "cast" | "director" if (2..=100).contains(&search.q.chars().count()) => {
+            let role = if shelf == "cast" { "cast" } else { "crew" };
+            let name = search.q.trim().to_owned();
+            return tell(
+                &format!("explore/{role}/{name}"),
+                newest,
+                move || async move {
+                    let people = listed("search/person", &[("query", &name)]).await?;
+                    let person = crate::titles::list(&people["results"]).find(|p| {
+                        p["adult"] != true
+                            && p["name"]
+                                .as_str()
+                                .is_some_and(|s| s.eq_ignore_ascii_case(&name))
+                    });
+                    let Some(id) = person.and_then(|p| p["id"].as_u64()) else {
+                        return Ok((json!([]), Span::of(DAY)));
+                    };
+                    let credits = listed(&format!("person/{id}/combined_credits"), &[]).await?;
+                    let rows: Vec<_> = crate::titles::list(&credits[role])
+                        .filter(|r| role == "cast" || r["job"] == "Director")
+                        .collect();
+                    let mut out = Vec::new();
+                    for group in rows.chunks(40).take(6) {
+                        let Json(cards) = tmdb_titles(&json!({"results":group}))?;
+                        out.extend(crate::titles::list(&cards).cloned());
+                    }
+                    Ok((json!(out), Span::of(DAY)))
+                },
+            )
+            .await;
+        }
         "search" if (2..=120).contains(&search.q.chars().count()) => {
             let data = listed("search/multi", &[("query", &search.q)]).await?;
             let Json(value) = tmdb_titles(&data)?;
@@ -262,7 +328,23 @@ pub async fn discover(
         {
             rows.sort_by_key(|r| r["vote_count"].as_u64().unwrap_or(0) < 200);
         }
-        let Json(value) = tmdb_titles(&data)?;
+        // Keep the provider's actual top ten. Pull in a different deeper
+        // page on each refresh so the discovery pool is not just page one.
+        let Json(mut value) = tmdb_titles(&data)?;
+        let pages = data["total_pages"].as_u64().unwrap_or(1).min(8);
+        if pages > 1 {
+            let page = 2 + (crate::known::now() as u64 / fresh.as_secs()) % (pages - 1);
+            if let Ok(more) = listed(path, &[("page", &page.to_string())]).await
+                && let Ok(Json(Value::Array(extra))) = tmdb_titles(&more)
+                && let Some(items) = value.as_array_mut()
+            {
+                for item in extra {
+                    if !items.iter().any(|other| other["id"] == item["id"]) {
+                        items.push(item)
+                    }
+                }
+            }
+        }
         Ok((value, Span::of(fresh)))
     })
     .await
@@ -319,9 +401,10 @@ pub(crate) fn tmdb_titles(data: &Value) -> Result<Json<Value>, StatusCode> {
             "title":row[title],"overview":row["overview"],
             "year":row[date].as_str().and_then(|s|s.get(..4)) .and_then(|y|y.parse::<u32>().ok()),
             "poster":art(&row["poster_path"],"w500"),"backdrop":art(&row["backdrop_path"],"w1280"),
-            "genreIds":row["genre_ids"]
+            "rating":row["vote_average"],"votes":row["vote_count"],"genreIds":row["genre_ids"],"language":row["original_language"],"countries":row["origin_country"]
         }));
     }
+    crate::local::cards(&items);
     Ok(Json(json!(items)))
 }
 

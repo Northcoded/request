@@ -133,7 +133,7 @@ static BUILD: LazyLock<i64> = LazyLock::new(|| {
 fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|e| e.into_inner())
 }
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
@@ -157,6 +157,7 @@ pub(crate) async fn start(data: &Path) {
             }
         }
     };
+    crate::local::start(&db).await;
     let _ = FAR.set(db);
 }
 async fn open(file: &Path) -> Result<SqlitePool, sqlx::Error> {
@@ -235,6 +236,7 @@ pub(crate) fn put(key: &str, value: &Value, span: Span) {
         fresh: end(span.fresh.min(span.shown)),
         gone: end(span.shown),
     };
+    crate::local::remember(key, value, row.gone);
     locked(&NEAR).put(key, row.clone());
     let Some(db) = FAR.get() else {
         return;

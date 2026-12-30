@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PlaybackHealth from "./PlaybackHealth.svelte";
+  import HiddenTitles from './HiddenTitles.svelte';
   import { onMount } from 'svelte';
   import { RefreshCw } from 'lucide-svelte';
   import { appFetch, whoami, type Person } from './session';
@@ -55,6 +57,8 @@
   <Folded word={off+' off'} rows={those('off')}/>
   {#if requests}<Usual/>{/if}
   <Prowlarr/>
+  {#if requests}<PlaybackHealth/>{/if}
+  <HiddenTitles/>
   <h2>This device</h2>
   <Notifications/>
   <div class="tile device">

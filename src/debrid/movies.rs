@@ -3,11 +3,13 @@ pub(crate) mod asks;
 pub(crate) mod done;
 pub(crate) mod finale;
 pub(crate) mod follow;
+pub(crate) mod guide;
 pub(crate) mod keep;
 pub(crate) mod lost;
 pub(crate) mod premiere;
 pub(crate) mod quality;
 pub(crate) mod shows;
+pub(crate) mod subscriptions;
 pub(crate) mod watched;
 use super::*;
 use crate::{
@@ -125,6 +127,7 @@ impl Goal {
         match (self, by_id) {
             (Self::Movie(_), true) => "Movie ID, title and year",
             (Self::Movie(_), false) => "Title and year",
+            (Self::Season(s), _) if s.single.is_some() => "Title, season and episode",
             (Self::Season(_), true) => "Show ID, title and season",
             (Self::Season(_), false) => "Title and season",
         }
@@ -860,11 +863,14 @@ impl TorBox {
         }
         // Better quality wins. At equal quality a cached torrent plays sooner. A torrent whose
         // contents stay unknown is a last resort.
+        let learned = crate::insights::reliability(db).await;
+        let score = |c: &Choice| learned.get(&c.source).copied().unwrap_or(66);
         choices.sort_by(|(a, x), (b, y)| {
             let blind = |c: &Choice| c.kind() == Kind::Torrent && !c.checked;
             blind(x)
                 .cmp(&blind(y))
                 .then_with(|| b.level().cmp(&a.level()))
+                .then_with(|| score(y).cmp(&score(x)))
                 .then((x.kind() == Kind::Usenet).cmp(&(y.kind() == Kind::Usenet)))
                 .then(b.cmp(a))
         });
@@ -1401,6 +1407,14 @@ async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Valu
             lost::Back::Unsure => problem = Some(stream::Problem::Quiet),
         }
     }
+    if let Some(stream::Problem::Bytes(status)) = problem {
+        let failure = unsent(status);
+        return Err(if status == StatusCode::BAD_GATEWAY {
+            shelf.offer(replaceable(failure)).await
+        } else {
+            failure
+        });
+    }
     if let Some(problem) = problem {
         let mut refusal = refuse(StatusCode::CONFLICT, problem.message(false));
         refusal.gone = gone;
@@ -1414,15 +1428,6 @@ async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Valu
     let Some(item) = row["jellyfin_item_id"].as_str() else {
         return Ok(Json(json!({"state":"scanning"})));
     };
-    let (transfer, file): (i64, i64) =
-        sqlx::query_as("SELECT transfer_id,file_id FROM stream_movies WHERE id=?")
-            .bind(id)
-            .fetch_one(db)
-            .await
-            .map_err(|_| DB)?;
-    if let Err(status) = super::relay::reachable(db, transfer, file).await {
-        return Err(shelf.offer(replaceable(unsent(status))).await);
-    }
     Ok(ready(item, stream::probe(item).await)?)
 }
 fn unsent(status: StatusCode) -> Refusal {
@@ -1771,6 +1776,7 @@ struct Title {
     year: i64,
     tmdb: Option<i64>,
     season: Option<i64>,
+    episode: Option<u32>,
     /// Where its choices are kept.
     shelf: String,
     shelf_year: i64,
@@ -1830,7 +1836,9 @@ impl Title {
         let quality = self.quality.as_deref().and_then(Quality::parse);
         let quality = quality.map(Quality::label);
         match self.season {
-            Some(season) => json!({"tmdb":self.tmdb,"season":season,"quality":quality}),
+            Some(season) => {
+                json!({"tmdb":self.tmdb,"season":season,"episode":self.episode,"quality":quality})
+            }
             None => {
                 json!({"title":self.name,"year":self.year,"tmdb":self.tmdb,"quality":quality})
             }

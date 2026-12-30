@@ -187,7 +187,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert movie("Locked Film")["state"] == "available" and posted[-1][1] and not posted[0][1]
 
         # Same quality: the cached torrent plays sooner. Better quality: Usenet wins.
-        assert movie("Equal Film")["choice"]["via"] == "torrent" and magnets == ["a" * 40]
+        equal = movie("Equal Film")
+        assert equal["choice"]["via"] == "torrent" and magnets == ["a" * 40], (equal, magnets)
         assert movie("Better Film")["choice"]["via"] == "usenet" and len(magnets) == 1
 
         # A program among the files means refusal, and the next one is offered.

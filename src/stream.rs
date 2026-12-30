@@ -1,6 +1,7 @@
 //! Opt-in single-movie STRM proof of concept.
 //! A path capability authorizes one previously approved Request-owned file.
 //! Browser sessions are not required on the narrowly scoped /stream/:token route.
+mod index;
 pub(crate) mod seasons;
 use axum::{
     Json,
@@ -174,6 +175,35 @@ pub(crate) async fn probe(id: &str) -> bool {
     matches!(response.chunk().await,Ok(Some(bytes)) if !bytes.is_empty())
 }
 
+/// The household can resume a paused title even if another viewer finished it.
+pub(crate) fn position(people: &[Value], duration: Option<u64>) -> (&'static str, Option<f64>) {
+    let mut best = 0f64;
+    let mut paused = false;
+    for p in people {
+        let ticks = p["PlaybackPositionTicks"].as_u64().unwrap_or_default();
+        let percent = p["PlayedPercentage"].as_f64().unwrap_or_default();
+        if ticks > 0 || (p["Played"] != true && percent > 0. && percent < 100.) {
+            paused = true;
+            let fraction = match duration {
+                Some(d) if d > 0 && ticks > 0 => ticks as f64 / d as f64,
+                _ => percent / 100.,
+            };
+            if fraction < 1. {
+                best = best.max(fraction)
+            }
+        }
+    }
+    if paused {
+        ("resume", (best > 0.).then_some(best))
+    } else if people.iter().any(|p| p["Played"] == true) {
+        ("watched", None)
+    } else if people.iter().any(|p| p["Played"] == false) {
+        ("ready", None)
+    } else {
+        ("unknown", None)
+    }
+}
+
 /// One item as Jellyfin knows it.
 #[derive(Default)]
 pub(crate) struct Known {
@@ -220,6 +250,29 @@ async fn sessions() -> Result<Value, StatusCode> {
 }
 /// What Jellyfin says about these items. An error if any answer is missing.
 pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Known>, StatusCode> {
+    history(items, false).await
+}
+pub(crate) async fn history(
+    items: &[&str],
+    episodes: bool,
+) -> Result<HashMap<String, Known>, StatusCode> {
+    read_history(
+        items,
+        if episodes {
+            &["Episode"]
+        } else {
+            &["Movie", "Season"]
+        },
+    )
+    .await
+}
+pub(crate) async fn read_history(
+    items: &[&str],
+    kinds: &[&str],
+) -> Result<HashMap<String, Known>, StatusCode> {
+    if items.is_empty() {
+        return Ok(HashMap::new());
+    }
     let jelly = Jellyfin::movies()?;
     let get = async |path: &str, query: &[(&str, &str)]| -> Result<Value, StatusCode> {
         let url = jelly.base.join(path).map_err(|_| BAD_UPSTREAM)?;
@@ -253,8 +306,8 @@ pub(crate) async fn watched(items: &[&str]) -> Result<HashMap<String, Known>, St
             .await?;
             for item in answer["Items"].as_array().ok_or(BAD_UPSTREAM)? {
                 // A season that Jellyfin listed only by its first episode can't be judged.
-                if let (Some(id), Some("Movie" | "Season")) =
-                    (item["Id"].as_str(), item["Type"].as_str())
+                if let (Some(id), Some(kind)) = (item["Id"].as_str(), item["Type"].as_str())
+                    && kinds.contains(&kind)
                 {
                     let known = found.entry(id.replace('-', "")).or_default();
                     known.people.push(item["UserData"].clone());
@@ -321,7 +374,7 @@ impl Jellyfin {
             .query(&[
                 ("Recursive", "true".to_owned()),
                 ("IncludeItemTypes", kind.to_owned()),
-                ("Fields", "Path".to_owned()),
+                ("Fields", "Path,ProviderIds".to_owned()),
                 ("SortBy", "DateCreated".to_owned()),
                 ("SortOrder", "Descending".to_owned()),
                 ("StartIndex", (page * size).to_string()),
@@ -335,11 +388,19 @@ impl Jellyfin {
         }
         let mut data: Value = response.json().await.map_err(|_| BAD_UPSTREAM)?;
         match data["Items"].take() {
-            Value::Array(items) => Ok(items),
+            Value::Array(items) => {
+                index::remember(kind, page, &items);
+                Ok(items)
+            }
             _ => Err(BAD_UPSTREAM),
         }
     }
-    async fn find(&self, local_path: &Path, root: &Path) -> Result<Option<String>, StatusCode> {
+    async fn find(
+        &self,
+        local_path: &Path,
+        root: &Path,
+        tmdb: Option<i64>,
+    ) -> Result<Option<String>, StatusCode> {
         let relative = local_path.strip_prefix(root).map_err(|_| DB)?;
         let expected = self
             .mapped_root
@@ -347,7 +408,11 @@ impl Jellyfin {
             .to_string_lossy()
             .to_string();
         let tail = format!("/{}", relative.to_string_lossy());
-        for page in 0..100usize {
+        let mut last = 100;
+        for page in index::order("Movie", &tail, 100) {
+            if page > last {
+                return Ok(None);
+            }
             let items = self.page("Movie", page, 100).await?;
             for item in &items {
                 // The folder name holds Request's own number, so its end is enough even when
@@ -356,6 +421,15 @@ impl Jellyfin {
                     .as_str()
                     .is_some_and(|p| p == expected || p.replace('\\', "/").ends_with(&tail))
                 {
+                    if let (Some(expected), Some(actual)) = (
+                        tmdb,
+                        item["ProviderIds"]["Tmdb"]
+                            .as_str()
+                            .and_then(|v| v.parse::<i64>().ok()),
+                    ) && expected != actual
+                    {
+                        return Ok(None);
+                    }
                     return item["Id"]
                         .as_str()
                         .map(ToOwned::to_owned)
@@ -364,10 +438,17 @@ impl Jellyfin {
                 }
             }
             if items.len() < 100 {
+                last = last.min(page);
+            }
+            if page == 0 && last == 0 {
                 return Ok(None);
             }
         }
-        Err(BAD_UPSTREAM)
+        if last < 100 {
+            Ok(None)
+        } else {
+            Err(BAD_UPSTREAM)
+        }
     }
 }
 fn writable(path: &Path) -> bool {
@@ -674,6 +755,7 @@ pub(crate) enum Problem {
     TorBox,
     /// TorBox did not answer, which says nothing about the file.
     Quiet,
+    Bytes(StatusCode),
 }
 impl Problem {
     pub(crate) fn message(&self, show: bool) -> String {
@@ -690,6 +772,7 @@ impl Problem {
             Self::Jellyfin => "Jellyfin didn't answer Request. Check that it's running and that its API key still works.".into(),
             Self::File => "Request's file for Jellyfin is missing or can't be read. Check the streams folder.".into(),
             Self::TorBox => "TorBox no longer has this copy.".into(),
+            Self::Bytes(_) => "TorBox did not return a playable byte range.".into(),
             Self::Quiet => "TorBox didn't answer Request. Check again shortly.".into(),
         }
     }
@@ -704,12 +787,19 @@ pub(crate) async fn status(
 /// The current record, and the problem when it is not available or still being scanned.
 pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Value, Option<Problem>), StatusCode> {
     guard()?;
+    inspect(db, id, false).await
+}
+pub(crate) async fn inspect(
+    db: &SqlitePool,
+    id: i64,
+    sync: bool,
+) -> Result<(Value, Option<Problem>), StatusCode> {
     let entry = record(db, id).await?;
     if entry["state"] == "removed" {
         return Err(StatusCode::GONE);
     }
-    let (file_path, file_id): (String, i64) =
-        sqlx::query_as("SELECT file_path,file_id FROM stream_movies WHERE id=?")
+    let (file_path, file_id, tmdb, hash): (String, i64, Option<i64>, Option<String>) =
+        sqlx::query_as("SELECT file_path,file_id,tmdb,token_hash FROM stream_movies WHERE id=?")
             .bind(id)
             .fetch_one(db)
             .await
@@ -727,37 +817,48 @@ pub(crate) async fn look(db: &SqlitePool, id: i64) -> Result<(Value, Option<Prob
             .parent()
             .and_then(|p| p.canonicalize().ok())
             .as_deref()
-            == local.parent();
+            == local.parent()
+        && owns(&local, hash.as_deref());
     let mut item = None;
     let problem = if !intact {
         Some(Problem::File)
     } else {
         let jellyfin = Jellyfin::movies()?;
-        match jellyfin.find(&local, &movies).await {
+        match jellyfin.find(&local, &movies, tmdb).await {
             Ok(Some(found)) => {
                 let transfer = entry["transfer_id"].as_i64().ok_or(DB)?;
                 item = Some(found);
-                match crate::debrid::video_file_name(db, transfer, file_id).await {
-                    Ok(_) => None,
-                    Err(
-                        StatusCode::NOT_FOUND
-                        | StatusCode::CONFLICT
-                        | StatusCode::UNPROCESSABLE_ENTITY,
-                    ) => Some(Problem::TorBox),
-                    Err(_) => Some(Problem::Quiet),
+                if sync {
+                    None
+                } else {
+                    match crate::debrid::video_file_name(db, transfer, file_id).await {
+                        Ok(_) => crate::debrid::relay::reachable(db, transfer, file_id)
+                            .await
+                            .err()
+                            .map(Problem::Bytes),
+                        Err(
+                            StatusCode::NOT_FOUND
+                            | StatusCode::CONFLICT
+                            | StatusCode::UNPROCESSABLE_ENTITY,
+                        ) => Some(Problem::TorBox),
+                        Err(_) => Some(Problem::Quiet),
+                    }
                 }
             }
             Ok(None) => waiting(&jellyfin, (false, id)).await,
             Err(_) => Some(Problem::Jellyfin),
         }
     };
+    if sync && problem == Some(Problem::Jellyfin) {
+        return Err(BAD_UPSTREAM);
+    }
     let next = match (&problem, &item) {
         (Some(_), _) => "repairing",
         (None, Some(_)) => "available",
         (None, None) => "preparing",
     };
-    sqlx::query("UPDATE stream_movies SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed')")
-        .bind(next).bind(item).bind(id)
+    sqlx::query("UPDATE stream_movies SET state=?,jellyfin_item_id=?,updated_at=unixepoch() WHERE id=? AND state NOT IN ('removed','failed') AND transfer_id=? AND (NOT ? OR state='available')")
+        .bind(next).bind(item).bind(id).bind(entry["transfer_id"].as_i64().ok_or(DB)?).bind(sync)
         .execute(db).await.map_err(|_| DB)?;
     Ok((record(db, id).await?, problem))
 }
@@ -790,13 +891,28 @@ pub(crate) async fn playback(
     }
     let hash = token_hash(&token);
     let (kind, id, transfer, file) = playing(&db, &hash).await?.ok_or(StatusCode::NOT_FOUND)?;
-    let mut answer = crate::debrid::relay::serve(&db, (transfer, file), &method, &headers).await;
+    let mut answer =
+        crate::debrid::relay::serve(&db, (transfer, file), &method, &headers, Some((&kind, id)))
+            .await;
     // TorBox may have let the file go since. Often it can be had back while the player waits.
     if matches!(answer, Err(StatusCode::NOT_FOUND | StatusCode::CONFLICT))
         && crate::debrid::movies::lost::played(&db, &kind, id, transfer).await
         && let Some((_, _, transfer, file)) = playing(&db, &hash).await?
     {
-        answer = crate::debrid::relay::serve(&db, (transfer, file), &method, &headers).await;
+        answer = crate::debrid::relay::serve(
+            &db,
+            (transfer, file),
+            &method,
+            &headers,
+            Some((&kind, id)),
+        )
+        .await;
+    }
+    // A new signed link was refused too. A different encode cannot safely
+    // continue the current byte range, so replace it for the next playback.
+    if matches!(answer, Err(StatusCode::GONE)) {
+        crate::debrid::movies::lost::failed_source(&db, &kind, id, transfer).await;
+        return Err(StatusCode::BAD_GATEWAY);
     }
     match answer {
         Ok(answer) => Ok(answer),

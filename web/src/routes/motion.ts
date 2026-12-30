@@ -1,3 +1,5 @@
+
+import { cachedArt } from './shelfWindow';
 import { tick } from 'svelte';
 
 /** How a change of screen should feel: into a title, back out of it, or along the menu. */
@@ -5,7 +7,7 @@ export type Move = 'in' | 'out' | 'next' | 'prev' | 'rise';
 type Target = () => HTMLElement | null | undefined;
 type Transition = { ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void>; skipTransition: () => void };
 
-const tabs = ['Home', 'Movies', 'TV Shows', 'Audiobooks', 'Video Store'];
+const tabs = ['Home', 'Movies', 'TV Shows', 'Audiobooks', 'Video Store', 'Explore'];
 export function along(from: string, to: string): Move {
   const a = tabs.indexOf(from), b = tabs.indexOf(to);
   return a < 0 || b < 0 || a === b ? 'rise' : b > a ? 'next' : 'prev';
@@ -60,7 +62,7 @@ function catchTaps() {
 /** Changes the screen, animated where the browser can and the person hasn't asked for less motion. */
 export async function scene(move: Move, change: () => void, from?: Target, to?: Target, plain = false) {
   const doc = document as Document & { startViewTransition?: (update: () => Promise<void>) => Transition };
-  if (plain || !doc.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) {
+  if (plain || ((move === 'next' || move === 'prev') && innerWidth <= 680) || !doc.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) {
     change();
     await tick();
     return;
@@ -89,13 +91,24 @@ export async function scene(move: Move, change: () => void, from?: Target, to?: 
 }
 
 /** Waits a moment for a picture, so it is there when the screen changes. */
+const decoded = new Map<string, Promise<HTMLImageElement | undefined>>();
 export async function picture(src: string | undefined, anonymous: boolean, wait = 180) {
   if (!src) return undefined;
-  const img = new Image();
-  if (anonymous) img.crossOrigin = 'anonymous';
-  img.referrerPolicy = 'no-referrer';
-  img.src = src;
-  const loaded = img.decode().then(() => img, () => undefined);
+  const key = anonymous + ':' + src;
+  let loaded = decoded.get(key);
+  if (!loaded) {
+    const img = new Image();
+    if (anonymous) img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    if (!wait) img.fetchPriority = 'low';
+    img.src = src;
+    loaded = img.decode().then(() => img, () => {
+      if (decoded.get(key) === loaded) decoded.delete(key);
+      return undefined;
+    });
+    if (decoded.size >= 5) decoded.delete(decoded.keys().next().value!);
+    decoded.set(key, loaded);
+  }
   return Promise.race([loaded, new Promise<undefined>((r) => setTimeout(() => r(undefined), wait))]);
 }
 
@@ -122,7 +135,7 @@ export function sharpen(img: HTMLImageElement, src: string | undefined) {
     const full = new Image();
     if (img.crossOrigin) full.crossOrigin = img.crossOrigin;
     full.referrerPolicy = 'no-referrer';
-    full.src = from.replace('/w1280/', '/original/');
+    full.src = (cachedArt(from)??from).replace('/w1280/', '/original/');
     try {
       await full.decode();
     } catch {

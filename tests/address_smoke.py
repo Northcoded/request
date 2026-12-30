@@ -70,6 +70,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             ui.locator(".fntabs button").filter(has_text=name).click()
             page.wait_for_function("!document.documentElement.dataset.move")
 
+        # Before hydration the menu is visible but cannot accept a dead tap.
+        shell = browser.new_page(java_script_enabled=False)
+        shell.goto(BASE)
+        assert shell.locator(".fnbar").get_attribute("inert") is not None
+        shell.close()
         # Moving around writes the address.
         page.goto(BASE)
         ui.locator(".fntile").first.wait_for()

@@ -90,7 +90,8 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw, ThreadingHTTPS
         # What someone is in the middle of comes first, in the banner and on the first shelf.
         p.locator(".slide.live .fnwhy").get_by_text("Keep listening").wait_for()
         going = p.locator(".fnrail[data-row='Continue listening'] .fntile").first
-        assert going.locator(".fnprogress").evaluate("e => e.style.width") == "42%"
+        # Progress is a real <progress> bar now, so read its value.
+        assert abs(going.locator("progress").evaluate("e => e.value") - 0.42) < 0.005
         going.click()
         dialog = p.locator("dialog")
         for label in ("Read by Sam Reader","2 hours 4 min","Chronicles · Book 1","A remarkable adventure."):

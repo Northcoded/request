@@ -51,6 +51,7 @@
 </script>
 <section class="aisle" aria-label={name}>
   <h2>{name}</h2>
+  {#if items.some(i=>i.staff)}<em class="staff-note">{items.find(i=>i.staff)?.staff}</em>{/if}
   <div class="tapes" data-row={name} use:preload>
     {#each items as i,n (i.id)}
       {@const dice=roll(i.title)}
@@ -75,6 +76,7 @@
 <style>
   .aisle{--h:clamp(236px,23vw,330px);--w:calc(var(--h)*.19);position:relative;margin:0 0 clamp(38px,4vw,60px)}
   h2{display:inline-block;margin:0 var(--pad) 4px!important}
+  .staff-note{display:block;margin:0 var(--pad) 10px;font-style:normal;font-size:15px;opacity:.82}
   .tapes{display:flex;align-items:flex-end;gap:3px;overflow-x:auto;overflow-y:hidden;padding:26px var(--pad) 0;scrollbar-width:none}
   .tapes::-webkit-scrollbar{display:none}
   /* A shelf to stand on. */

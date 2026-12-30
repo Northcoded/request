@@ -238,6 +238,55 @@ fn family(data: &Value) -> Value {
         .collect();
     json!({"worlds":worlds,"kin":kin})
 }
+// Public list references from github.com/JahsiasWhite/mdblist-movie-tv-lists.
+// Fetch only the selected list. No client-supplied URL or API key.
+fn catalogue() -> &'static Value {
+    static DATA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    DATA.get_or_init(|| {
+        serde_json::from_str(include_str!("curated.json")).expect("valid list directory")
+    })
+}
+pub async fn directory() -> Json<Value> {
+    Json(json!({"configured":configured(),"lists":catalogue()}))
+}
+fn picks(data: &Value) -> Value {
+    let mut seen = std::collections::HashSet::new();
+    let cards: Vec<_> = [data, &data["movies"], &data["shows"]]
+        .into_iter()
+        .flat_map(list)
+        .filter(|row| row["adult"] != true && row["adult"] != 1)
+        .filter_map(member)
+        .filter(|c| seen.insert(c["id"].to_string()))
+        .take(80)
+        .collect();
+    json!(cards)
+}
+pub async fn curated(
+    Path((owner, slug)): Path<(String, String)>,
+    known::Newest(newest): known::Newest,
+) -> Result<Answer, StatusCode> {
+    let key = format!("{owner}/{slug}");
+    if !list(catalogue()).any(|r| r["path"] == key) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    token()?;
+    tell(&format!("curated/{key}"), newest, move || async move {
+        let data = ask(
+            &format!("lists/{key}/items/"),
+            &[
+                ("append_to_response", "poster"),
+                ("limit", "80"),
+                ("unified", "true"),
+            ],
+            None,
+        )
+        .await?
+        .ok_or(StatusCode::NOT_FOUND)?;
+        Ok((picks(&data), Span::within(DAY, WEEK)))
+    })
+    .await
+}
+
 /// Every title of one world, in the order they came out.
 pub(crate) async fn world(id: u64, newest: bool) -> Result<Answer, StatusCode> {
     token()?;
@@ -435,6 +484,23 @@ pub(crate) async fn test() -> (bool, &'static str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn curated_lists_use_provider_ids_and_filter_explicit_items() {
+        assert!(
+            super::list(super::catalogue())
+                .any(|r| r["path"] == "slander2328/stoner-comedy-movies")
+        );
+        let rows = serde_json::json!([
+          {"id":77,"title":"No TMDB ID","mediatype":"movie"},
+          {"ids":{"tmdb":9},"title":"Movie","mediatype":"movie"},
+          {"ids":{"tmdb":9},"title":"Show","mediatype":"show"},
+          {"ids":{"tmdb":9},"title":"Repeat","mediatype":"movie"},
+          {"ids":{"tmdb":10},"title":"Adult","mediatype":"movie","adult":1}
+        ]);
+        let found = super::picks(&rows);
+        assert_eq!(found.as_array().unwrap().len(), 2);
+        assert_eq!(found[1]["kind"], "tv");
+    }
     use super::*;
     #[test]
     fn every_source_keeps_its_scale() {

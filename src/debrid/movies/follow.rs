@@ -44,11 +44,11 @@ pub(crate) async fn show(
     headers: HeaderMap,
     Json(show): Json<shows::Show>,
 ) -> Answer {
-    let (tmdb, season) = (show.tmdb, show.season);
+    let season = show.season;
     let subject = Subject {
         kind: "tv",
-        key: format!("tv:{tmdb}:{season}"),
-        body: json!({"tmdb":tmdb,"season":season,"quality":show.quality,"switch":show.switch}),
+        key: show.key(),
+        body: show.body(),
         name: format!("Season {season}"),
     };
     asks::begin(
@@ -149,7 +149,7 @@ async fn credit(db: &SqlitePool, key: &str, device: Option<&str>) {
     };
     for (table, subject) in [
         ("stream_movies", "'movie:'||title_key||':'||release_year"),
-        ("stream_seasons", "'tv:'||tmdb||':'||season"),
+        ("stream_seasons", "subject"),
     ] {
         let _ = sqlx::query(&format!(
             "UPDATE {table} SET device=? WHERE device IS NULL AND {subject}=?
@@ -232,7 +232,7 @@ pub(super) async fn season_ready(
     credit(db, &key, device).await;
     ready_message(&key, &body, name, answer).await
 }
-pub(super) async fn movie_ready(
+pub(super) async fn media_ready(
     db: &SqlitePool,
     key: &str,
     body: &Value,
@@ -270,6 +270,10 @@ pub(super) async fn dress(key: &str, body: &Value, name: &str) -> (Value, String
         Some(n) if card["title"].is_string() => format!("{title}, season {n}"),
         _ => title,
     };
+    let name = match body["episode"].as_u64() {
+        Some(n) => format!("{name}, episode {n}"),
+        None => name,
+    };
     let year = card["year"].as_i64().or(body["year"].as_i64());
     let message =
         json!({"tag":key,"url":address(body),"icon":card["poster"],"image":card["backdrop"]});
@@ -281,7 +285,10 @@ async fn ready_message(key: &str, body: &Value, name: &str, answer: &Value) -> V
         .as_str()
         .filter(|q| q.ends_with('p'));
     let facts: Vec<String> = [
-        answer["total"].as_u64().map(|n| format!("{n} episodes")),
+        answer["total"]
+            .as_u64()
+            .filter(|_| body["episode"].is_null())
+            .map(|n| format!("{n} episodes")),
         year.filter(|_| body["season"].is_null())
             .map(|y| y.to_string()),
         quality.map(str::to_owned),
@@ -291,6 +298,8 @@ async fn ready_message(key: &str, body: &Value, name: &str, answer: &Value) -> V
     .collect();
     let line = if body["season"].is_null() {
         "Lights down, popcorn up."
+    } else if body["episode"].is_number() {
+        "A new episode is in Jellyfin."
     } else {
         "Your next binge is waiting."
     };
@@ -315,39 +324,83 @@ type Follow = (
     i64,
     Option<String>,
 );
-/// Runs for as long as Request does.
-pub(crate) async fn run(db: SqlitePool) {
-    loop {
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        books(&db).await;
-        if !super::enabled() {
-            continue;
-        }
-        finale::check(&db).await;
-        premiere::check(&db).await;
-        watched::check(&db).await;
-        // Often at first, then once a minute for a long Usenet download.
-        let due: Vec<Follow> = sqlx::query_as(
-            "SELECT id,kind,subject,body,name,device,misses,unixepoch()-created_at,back FROM follows
+/// Restore requests interrupted between accepting the job and handing it to
+/// the poller. Never replay a new search, quality switch or cancellation.
+pub(crate) async fn recover(db: &SqlitePool) -> Result<(), sqlx::Error> {
+    if !super::enabled() {
+        return Ok(());
+    }
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE follows SET page_at=0,checked_at=0")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT OR IGNORE INTO follows(kind,subject,body,name,page_at,checked_at,created_at)
+        SELECT a.kind,a.subject,json_set(a.body,'$.poll',json('true'),'$.next',json('false'),'$.switch',json('false')),a.title,0,0,a.created_at
+        FROM asks a WHERE a.state='working' AND json_valid(a.body)
+        AND (a.kind='movie' OR ?)
+        AND NOT EXISTS(SELECT 1 FROM lost l WHERE l.subject=a.subject)
+        AND (EXISTS(SELECT 1 FROM titles t WHERE t.subject=a.subject)
+         OR EXISTS(SELECT 1 FROM movie_choices c WHERE c.state='used' AND
+           (CASE WHEN c.release_year=0 THEN c.title_key ELSE 'movie:'||c.title_key||':'||c.release_year END)=a.subject))")
+        .bind(shows::enabled()).execute(&mut *tx).await?;
+    tx.commit().await
+}
+/// One batch, followed by a five-second pause.
+pub(crate) async fn pass(db: &SqlitePool) -> u64 {
+    books(db).await;
+    if !super::enabled() {
+        return 5;
+    }
+    // The three checks touch shared title state. Keep their order while
+    // unrelated download verification proceeds independently.
+    let maintenance = async {
+        finale::check(db).await;
+        premiere::check(db).await;
+        watched::check(db).await;
+    };
+    tokio::join!(maintenance, check_due(db));
+    5
+}
+async fn check_due(db: &SqlitePool) {
+    let due: Vec<Follow> = sqlx::query_as(
+        "SELECT id,kind,subject,body,name,device,misses,unixepoch()-created_at,back FROM follows
              WHERE page_at<unixepoch()-?1
              AND checked_at<=unixepoch()-CASE WHEN created_at>unixepoch()-600 THEN 10 ELSE 60 END
              ORDER BY checked_at LIMIT 10",
-        )
-        .bind(AWAY)
-        .fetch_all(&db)
-        .await
-        .unwrap_or_default();
-        for follow in due {
-            check(&db, follow).await;
+    )
+    .bind(AWAY)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    // Let other jobs finish even if one panics. Propagate the failure to the
+    // supervisor after draining the batch, so it can apply backoff.
+    let mut group = tokio::task::JoinSet::new();
+    let mut failed = false;
+    for follow in due {
+        if group.len() >= 3 {
+            failed |= matches!(group.join_next().await, Some(Err(_)));
         }
+        let pool = db.clone();
+        group.spawn(async move { check(&pool, follow).await });
     }
+    while let Some(result) = group.join_next().await {
+        failed |= result.is_err();
+    }
+    assert!(!failed, "background request check panicked");
 }
 async fn check(db: &SqlitePool, follow: Follow) {
     let (id, kind, key, raw, name, device, misses, age, back) = follow;
-    let _ = sqlx::query("UPDATE follows SET checked_at=unixepoch() WHERE id=?")
-        .bind(id)
-        .execute(db)
-        .await;
+    if !sqlx::query(
+        "UPDATE follows SET checked_at=unixepoch() WHERE id=? AND page_at<unixepoch()-?",
+    )
+    .bind(id)
+    .bind(AWAY)
+    .execute(db)
+    .await
+    .is_ok_and(|r| r.rows_affected() == 1)
+    {
+        return;
+    }
     let body: Value = serde_json::from_str(&raw).unwrap_or_default();
     asks::begin(db, &key, &kind, &body, &name, false).await;
     let state = State(db.clone());

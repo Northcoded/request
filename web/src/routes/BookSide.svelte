@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {hidden} from './hidden.svelte';
   // The dark box for a book: what listeners and readers gave it, its prizes, and whether it was filmed.
   import audible from 'simple-icons/icons/audible.svg?raw';
   import Stamp from './Stamp.svelte';
@@ -16,8 +17,8 @@
     ...(known.sound?.voice?[{value:known.sound.voice.value.toFixed(1),name:'Narration',mark:mic,ink:'var(--ink)',said:of}]:[]),
     ...(known.readers?[{value:known.readers.value.toFixed(1),name:'Open Library',mark:pages,ink:'var(--ink)',said:of}]:[]),
   ]);
-  const film=$derived(known.world?.screen[0]);
-  const more=$derived((known.world?.screen.length??0)-1);
+  const film=$derived(known.world?.screen.find(hidden.visible));
+  const more=$derived((known.world?.screen.filter(hidden.visible).length??0)-1);
   const many=(n:number)=>new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(n);
   const long=$derived(known.sound?.minutes??0);
 </script>

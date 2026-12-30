@@ -181,6 +181,8 @@ fn shape(data: &Value, kind: &str) -> Value {
         "tagline":text(&data["tagline"],200),
         "logo":logo(data),
         "crew":crew(data),
+        "keywords":list(&data["keywords"]["keywords"]).chain(list(&data["keywords"]["results"]))
+            .filter_map(|v|Some(json!({"id":v["id"].as_u64()?,"name":text(&v["name"],60)?}))).take(16).collect::<Vec<_>>(),
         "collection":Some(&data["belongs_to_collection"])
             .and_then(|c|Some(json!({"id":c["id"].as_u64()?,"name":text(&c["name"],120)?}))),
         "facts":{
@@ -199,6 +201,7 @@ fn shape(data: &Value, kind: &str) -> Value {
         "minutes":data["runtime"].as_u64().filter(|n|*n>0),
         "seasons":data["number_of_seasons"].as_u64().filter(|n|*n>0),
         "season_list":season_list(data, &today()),
+        "subscribe_from":if kind=="tv" { subscribe_from(data,&today()) } else {None},
         "genres":list(&data["genres"]).filter_map(|g|text(&g["name"],40)).take(3).collect::<Vec<_>>(),
         "home":if kind=="movie" {dates_of(data)} else {Value::Null},
         "certificate":certificate(data),
@@ -383,9 +386,38 @@ fn airing(data: &Value) -> Value {
         "last":text(&last["air_date"],10),
     })
 }
+/// Start with the season on air, or the next one between seasons. Never backfill the series.
+fn subscribe_from(data: &Value, today: &str) -> Option<u32> {
+    if matches!(data["status"].as_str(), Some("Ended" | "Canceled")) {
+        return None;
+    }
+    let next = data["next_episode_to_air"]["season_number"]
+        .as_u64()
+        .filter(|n| *n > 0);
+    let last = list(&data["seasons"])
+        .filter(|s| air_date(s).is_some_and(|d| d <= today))
+        .filter_map(|s| s["season_number"].as_u64().filter(|n| *n > 0))
+        .max();
+    // During a mid-season break the next air date may be unknown.
+    let ongoing = last.filter(|&n| {
+        let aired = &data["last_episode_to_air"];
+        aired["season_number"] == n
+            && aired["episode_number"].as_u64().is_some_and(|out| {
+                list(&data["seasons"]).any(|s| {
+                    s["season_number"] == n
+                        && s["episode_count"].as_u64().is_some_and(|count| count > out)
+                })
+            })
+    });
+    let n = next
+        .or(ongoing)
+        .or_else(|| last?.checked_add(1))
+        .or_else(|| (data["seasons"].is_array() && last.is_none()).then_some(1))?;
+    (n <= 100).then_some(n as u32)
+}
 /// Regular seasons that have begun. Specials are left out.
 fn season_list(data: &Value, today: &str) -> Vec<Value> {
-    let airing = data["next_episode_to_air"]["season_number"].as_u64();
+    let airing = subscribe_from(data, today).map(u64::from);
     list(&data["seasons"])
         .filter_map(|s| {
             let n = s["season_number"].as_u64().filter(|n| *n > 0)?;
@@ -421,9 +453,14 @@ pub(crate) async fn season(
     id: i64,
     number: u32,
 ) -> Result<crate::prowlarr::season::Season, &'static str> {
+    let data = season_data(id, number).await?;
+    let part = format!("season/{number}");
+    season_of(&data, &data[&part], number, &today())
+}
+async fn season_data(id: i64, number: u32) -> Result<Value, &'static str> {
     let key = format!("season/{id}/{number}");
     let part = format!("season/{number}");
-    let data = match recall(&key) {
+    Ok(match recall(&key) {
         Some(found) => found,
         None => {
             let found = tmdb(format!("tv/{id}"), &format!("external_ids,{part}"))
@@ -438,14 +475,118 @@ pub(crate) async fn season(
             keep(key, &found, HOUR);
             found
         }
-    };
-    season_of(&data, &data[&part], number, &today())
+    })
 }
+
+/// An individually requested episode must have a real air date, even when retried from Downloads.
+pub(crate) async fn episode(
+    id: i64,
+    number: u32,
+    episode: u32,
+) -> Result<crate::prowlarr::season::Season, &'static str> {
+    let data = season_data(id, number).await?;
+    let season = &data[&format!("season/{number}")];
+    let mut wanted = season_details(&data, season, number)?;
+    if !aired(season, &today()).contains(&episode) {
+        return Err("This episode has no confirmed air date yet or hasn't aired.");
+    }
+    wanted.single = Some(episode);
+    wanted.episodes = [episode].into();
+    Ok(wanted)
+}
+
+fn air_date(row: &Value) -> Option<&str> {
+    let day = row["air_date"].as_str()?;
+    (day.len() == 10 && date(days(day)?) == day).then_some(day)
+}
+fn aired(part: &Value, today: &str) -> std::collections::BTreeSet<u32> {
+    list(&part["episodes"])
+        .filter_map(|e| {
+            let n = u32::try_from(e["episode_number"].as_u64()?).ok()?;
+            ((1..=999).contains(&n) && air_date(e)? <= today).then_some(n)
+        })
+        .collect()
+}
+
+pub(crate) struct Schedule {
+    pub calendar: Value,
+    pub aired: std::collections::BTreeSet<u32>,
+    pub next_on: Option<String>,
+    pub following: Option<u32>,
+    pub ended: bool,
+}
+/// Refresh only this season. A season break never means the show has ended.
+pub(crate) async fn schedule(id: i64, number: u32) -> Result<Schedule, &'static str> {
+    forget_season(id, number);
+    let show = season_data(id, number).await?;
+    let part = &show[&format!("season/{number}")];
+    let today = today();
+    let aired = aired(part, &today);
+    let next_on = list(&part["episodes"])
+        .chain([&show["next_episode_to_air"]])
+        .filter_map(air_date)
+        .filter(|d| *d > today.as_str())
+        .min()
+        .map(str::to_owned);
+    let following = list(&show["seasons"])
+        .filter_map(|s| {
+            let n = u32::try_from(s["season_number"].as_u64()?).ok()?;
+            (n > number && n <= 100 && air_date(s)? <= today.as_str()).then_some(n)
+        })
+        .min();
+    let ended = matches!(show["status"].as_str(), Some("Ended" | "Canceled"))
+        && following.is_none()
+        && next_on.is_none()
+        && !show["next_episode_to_air"].is_object()
+        && !aired.is_empty()
+        && aired.len() == list(&part["episodes"]).count();
+    // Tonight may still be yesterday in UTC for viewers west of Greenwich.
+    let earliest = date(days(&today).unwrap_or_default() - 1);
+    let mut dates = std::collections::BTreeMap::new();
+    for e in list(&part["episodes"]).chain([&show["next_episode_to_air"]]) {
+        if let Some(day) = air_date(e).filter(|day| *day >= earliest.as_str())
+            && let Some(n) = e["episode_number"]
+                .as_u64()
+                .filter(|n| (1..=999).contains(n))
+        {
+            let s = e["season_number"].as_u64().unwrap_or(number.into());
+            if s > 0 {
+                dates.insert((s, n), json!({"day":day,"season":s,"episode":n}));
+            }
+        }
+    }
+    Ok(Schedule {
+        calendar: json!(dates.into_values().take(100).collect::<Vec<_>>()),
+        aired,
+        next_on,
+        following,
+        ended,
+    })
+}
+
 fn season_of(
     show: &Value,
     season: &Value,
     number: u32,
     today: &str,
+) -> Result<crate::prowlarr::season::Season, &'static str> {
+    let rows: Vec<_> = list(&season["episodes"]).collect();
+    if rows.is_empty() {
+        return Err("TMDB has no episode list for this season.");
+    }
+    // TMDB may list only the episodes so far, so its next air date counts as well.
+    let more = subscribe_from(show, today) == Some(number)
+        && list(&show["seasons"]).any(|s| s["season_number"] == number)
+        || show["next_episode_to_air"]["season_number"] == number;
+    if more || !rows.iter().all(|e| air_date(e).is_some_and(|d| d <= today)) {
+        return Err(AIRING);
+    }
+    season_details(show, season, number)
+}
+fn season_details(
+    show: &Value,
+    season: &Value,
+    number: u32,
 ) -> Result<crate::prowlarr::season::Season, &'static str> {
     let mut titles: Vec<String> = [&show["name"], &show["original_name"]]
         .into_iter()
@@ -455,17 +596,6 @@ fn season_of(
     let rows: Vec<_> = list(&season["episodes"]).collect();
     if titles.is_empty() || rows.is_empty() {
         return Err("TMDB has no episode list for this season.");
-    }
-    // TMDB may list only the episodes so far, so its next air date counts as well.
-    let more = show["next_episode_to_air"]["season_number"].as_u64() == Some(u64::from(number));
-    if more
-        || !rows.iter().all(|e| {
-            e["air_date"]
-                .as_str()
-                .is_some_and(|d| !d.is_empty() && d <= today)
-        })
-    {
-        return Err(AIRING);
     }
     let mut lengths: Vec<u64> = rows
         .iter()
@@ -481,6 +611,7 @@ fn season_of(
             .map(|c| if c == "gb" { "uk".into() } else { c })
             .collect(),
         season: number,
+        single: None,
         tvdb: show["external_ids"]["tvdb_id"].as_u64(),
         minutes: lengths.get(lengths.len() / 2).copied(),
         episodes: rows
@@ -522,9 +653,9 @@ fn lasts(found: &Value, today: &str) -> Duration {
 }
 async fn about(kind: &str, id: u64, newest: bool) -> Result<Answer, StatusCode> {
     let more = match kind {
-        "movie" => "credits,videos,release_dates,recommendations,images",
+        "movie" => "credits,videos,release_dates,recommendations,images,keywords",
         "tv" => {
-            "aggregate_credits,credits,videos,content_ratings,recommendations,external_ids,images"
+            "aggregate_credits,credits,videos,content_ratings,recommendations,external_ids,images,keywords"
         }
         _ => return Err(StatusCode::NOT_FOUND),
     };
@@ -558,6 +689,12 @@ pub(crate) async fn facts(kind: &str, id: u64) -> Result<Value, StatusCode> {
     Ok(about(kind, id, false).await?.value)
 }
 
+/// An explicit full-series order can come just after a season premiere, while
+/// the title page still has yesterday's season list. Keep the offline fallback.
+pub(crate) async fn order_seasons(id: u64) -> Result<Value, StatusCode> {
+    known::doubt(&format!("tv/{id}")).await;
+    Ok(about("tv", id, true).await?.value)
+}
 /// Every film of a series, in the order they came out.
 pub async fn collection(Path(id): Path<u64>, Newest(newest): Newest) -> Result<Answer, StatusCode> {
     let key = format!("collection/{id}");
@@ -640,7 +777,7 @@ pub async fn episodes(
                         .map(|n|(n*10.).round()/10.)}),
                 )
             })
-            .take(80)
+            .take(999)
             .collect();
         // Pictures and scores follow in the weeks after an episode.
         let now = days(&today()).unwrap_or(0);
@@ -1303,6 +1440,25 @@ mod tests {
             (&v["certificate"], &v["imdb"]),
             (&json!("14+"), &json!("tt1"))
         );
+    }
+    #[test]
+    fn subscription_dates_and_season_breaks() {
+        let today = "2026-12-26";
+        let mut show = json!({"seasons":[{"season_number":2,"air_date":"2026-12-01"}],
+            "next_episode_to_air":{"season_number":2}});
+        assert_eq!(subscribe_from(&show, today), Some(2));
+        show["next_episode_to_air"] = Value::Null;
+        assert_eq!(subscribe_from(&show, today), Some(3));
+        show["last_episode_to_air"] = json!({"season_number":2,"episode_number":5});
+        show["seasons"][0]["episode_count"] = json!(8);
+        assert_eq!(subscribe_from(&show, today), Some(2));
+        assert_eq!(season_list(&show, today)[0]["finished"], false);
+        show["status"] = json!("Ended");
+        assert_eq!(subscribe_from(&show, today), None);
+        let part = json!({"episodes":[{"episode_number":0,"air_date":today},{"episode_number":1,"air_date":today},
+            {"episode_number":2,"air_date":"2026-12-27"},{"episode_number":3,"air_date":null},
+            {"episode_number":4,"air_date":"2026-02-31"},{"episode_number":5,"air_date":"bad"}]});
+        assert_eq!(aired(&part, today), [1].into());
     }
     #[test]
     fn seasons_must_be_finished() {
