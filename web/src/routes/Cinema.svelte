@@ -449,15 +449,17 @@ import { cachedArt } from './shelfWindow';
   // The Video Store sorts its tapes by aisle. Each stands in one, and what is left fills the back wall.
   const signs:[string,number[],string[]][]=[['Laughs',[35],['Comedy']],['Things that go bump',[27],['Horror']],['Little hands',[10751,16],['Family','Animation']],['Space, mostly',[878],['Science Fiction']],
     ['Explosions',[28],['Action']],['Whodunit',[9648,80],['Mystery','Crime']],['Bring tissues',[10749,18],['Romance','Drama']]];
-  const aisles=$derived.by(():{name:string;items:Item[]}[]=>{
+  const aisles=$derived.by(():{name:string;note?:string;items:Item[]}[]=>{
     if(!store||focused||query.trim())return [];
-    const left=new Map(tapes.filter(i=>i.kind==='movie').map(i=>[who(i),i] as const)), take=(name:string,from:Item[],least=4)=>{
+    const films=moods.map(m=>({...m,items:m.items.filter(i=>i.kind==='movie')}));
+    const left=new Map([...films.flatMap(m=>m.items),...tapes].filter(i=>i.kind==='movie').map(i=>[who(i),i] as const)), take=(name:string,from:Item[],least=4,note='')=>{
       const items=from.filter(i=>left.has(who(i))).slice(0,24);
       if(items.length<least)return [];
       for(const i of items)left.delete(who(i));
-      return [{name,items}];
+      return [{name,note,items}];
     };
-    return [...take('Staff picks',tapes.filter((_,n)=>n%3===0).slice(0,12),1),...take('From the vault',vintage),
+    return [...take('Staff picks',films.flatMap(m=>m.items.filter(i=>i.staff).slice(0,1)),1),
+      ...films.filter((_,n)=>[0,1,2,4,8].includes(n)).flatMap(m=>take(m.name,m.items,6,m.note)),...take('From the vault',vintage),
       ...signs.flatMap(([name,ids,names])=>take(name,[...left.values()].filter(i=>i.genreIds?.some(g=>ids.includes(g))||i.genres?.some(g=>names.includes(g))))),
       ...(left.size?[{name:'The back wall',items:[...left.values()].slice(0,60)}]:[])];
   });

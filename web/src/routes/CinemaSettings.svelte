@@ -10,7 +10,7 @@
   import Notifications from './Notifications.svelte';
   import Usual from './Usual.svelte';
   import Folded from './Folded.svelte';
-  import { turnOff } from './push';
+  import { apple, turnOff } from './push';
   import { install } from './install.svelte';
   type Check = {name:string;state:'ok'|'off'|'bad';message:string};
   let {more,art,requests=false}:{more:()=>void;art:string[];requests?:boolean}=$props();
@@ -29,8 +29,8 @@
   const good=$derived(count('ok')), bad=$derived(count('bad')), off=$derived(count('off'));
   const first=$derived(checks.find(c=>c.state==='bad'));
   const those=(s:Check['state'])=>checks.filter(c=>c.state===s).map(c=>({name:c.name,about:c.message}));
-  let person=$state<Person|null>(null), secure=$state(true);
-  onMount(()=>{secure=window.isSecureContext;void check();void whoami().then(p=>person=p).catch(()=>{})});
+  let person=$state<Person|null>(null), secure=$state(true), ios=$state(false);
+  onMount(()=>{secure=window.isSecureContext;ios=apple();void check();void whoami().then(p=>person=p).catch(()=>{})});
 </script>
 <Banner name="Settings" {art} busy={busy&&!checks.length} facts={['Connections','Prowlarr','Notifications','Audiobooks']}
   marks={checks.length?[{value:String(good),name:'Working'},...(bad?[{value:String(bad),name:'Need attention'}]:[]),...(off?[{value:String(off),name:'Turned off'}]:[])]:[]}>
@@ -63,7 +63,7 @@
   <Notifications/>
   <div class="tile device">
     <strong>{install.done?'Request is installed':'On your home screen'}</strong>
-    <span>{install.done?'It runs as an app of its own.':!secure?'Open Request at its https address to install it as an app.':'Request can be an app of its own. Look for Install app or Add to Home Screen in your browser’s menu.'}</span>
+    <span>{install.done?'It runs as an app of its own.':!secure?'Open Request at its https address to install it as an app.':ios?'On an iPhone or iPad, tap Share, then Add to Home Screen.':'Request can be an app of its own. Look for Install app or Add to Home Screen in your browser’s menu.'}</span>
     {#if install.offer&&!install.done}<button class="fnaction" onclick={()=>install.ask()}>Install Request</button>{/if}
   </div>
   {#if person}

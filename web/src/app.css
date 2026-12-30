@@ -679,3 +679,8 @@ a.primary {display:inline-flex;align-items:center;text-decoration:none;font-weig
   .transfer-note {bottom:calc(88px + env(safe-area-inset-bottom))}
 }
 main:has(.transfer-note) {padding-bottom:260px}
+
+/* iPhones and iPads zoom the page when a field's text is under 16px. Component styles set smaller ones. */
+@media (pointer:coarse){
+  input:not([type=checkbox],[type=radio],[type=range]),select,textarea {font-size:16px !important}
+}

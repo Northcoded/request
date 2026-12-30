@@ -208,3 +208,5 @@ main:has(>.desktop){background:none}
 .recording .aside{min-height:44px;padding:0;margin:0;border:0;background:none;font-size:15px;font-weight:700;color:inherit;opacity:.85}
 .found .fntile>span:last-child{white-space:normal}
 .found .fntile>span:last-child{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+/* The menu at the bottom of a phone must not cover the end of the page. */
+@media(max-width:860px){main:has(>.desktop){padding-bottom:calc(100px + env(safe-area-inset-bottom))}}

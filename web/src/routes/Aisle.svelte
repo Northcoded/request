@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Tape = {id:string;kind:string;title:string;year?:number;tmdb?:string;poster?:string};
+  export type Tape = {id:string;kind:string;title:string;year?:number;tmdb?:string;poster?:string;staff?:string};
   // How much room a letter takes next to an ordinary capital, so a title can be set as large as its spine allows.
   const WIDE:Record<string,number>={I:.5,J:.85,M:1.25,W:1.45,'1':.75,' ':.42,'.':.45,',':.45,"'":.42,'’':.42,'·':.45,':':.45,'!':.5,'-':.6};
   const units=(s:string)=>[...s.toUpperCase()].reduce((n,c)=>n+(WIDE[c]??(c>'\u2e7f'?1.8:1)),0);
@@ -34,9 +34,12 @@
   // A mouse only has to point.
   import { ages } from './ages.svelte';
   import { ahead as preload, arrive } from './motion';
-  let {name,items,couch=false,shown='',open,near,away}:{name:string;items:T[];couch?:boolean;/** Already out when someone walks in. */shown?:string;open:(i:T)=>void;near:(i:T)=>void;away:()=>void}=$props();
+  import { artwork } from './artwork';
+  let {name,note='',items,couch=false,shown='',open,near,away}:{name:string;note?:string;items:T[];couch?:boolean;/** Already out when someone walks in. */shown?:string;open:(i:T)=>void;near:(i:T)=>void;away:()=>void}=$props();
   let out=$state<string>(), was=$state<string>();
   const now=$derived(out??shown);
+  // What the staff wrote about the tape that is out.
+  const said=$derived(items.find(i=>i.id===now)?.staff);
   let later:ReturnType<typeof setTimeout>|undefined, pointing:ReturnType<typeof setTimeout>|undefined;
   function pull(i:T){
     if(now===i.id)return;
@@ -51,7 +54,8 @@
 </script>
 <section class="aisle" aria-label={name}>
   <h2>{name}</h2>
-  {#if items.some(i=>i.staff)}<em class="staff-note">{items.find(i=>i.staff)?.staff}</em>{/if}
+  {#if note}<p>{note}</p>{/if}
+  {#if said}<em class="staff-note">“{said}”</em>{/if}
   <div class="tapes" data-row={name} use:preload>
     {#each items as i,n (i.id)}
       {@const dice=roll(i.title)}
@@ -62,11 +66,11 @@
         onclick={()=>press(i)} onpointerenter={e=>{if(e.pointerType==='mouse')pointing=setTimeout(()=>pull(i),70)}} onpointerleave={()=>{clearTimeout(pointing);away()}}>
         <span class="case">
           <span class="edge look{dice%5}">
-            {#if i.poster}<img src={strip(i.poster)} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}
+            {#if i.poster}<img src={strip(i.poster)} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{:else}<img hidden use:artwork={i} alt="" referrerpolicy="no-referrer"/>{/if}
             <b><span style="--size:{name.size}">{#each name.lines as line,k (k)}{#if k}<br/>{/if}{line}{/each}</span></b>
             {#if age}<i>{age}+</i>{:else if i.year}<em>{String(i.year).slice(2)}</em>{/if}
           </span>
-          {#if now===i.id||was===i.id}<span class="fnart sleeve">{i.title}{#if i.poster}<img use:arrive src={front(i.poster)} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}<u>Take it home</u></span>{/if}
+          {#if now===i.id||was===i.id}<span class="fnart sleeve">{i.title}{#if i.poster}<img use:arrive src={front(i.poster)} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{:else}<img hidden use:artwork={i} alt="" referrerpolicy="no-referrer"/>{/if}<u>Take it home</u></span>{/if}
         </span>
       </button>
     {/each}
@@ -76,7 +80,7 @@
 <style>
   .aisle{--h:clamp(236px,23vw,330px);--w:calc(var(--h)*.19);position:relative;margin:0 0 clamp(38px,4vw,60px)}
   h2{display:inline-block;margin:0 var(--pad) 4px!important}
-  .staff-note{display:block;margin:0 var(--pad) 10px;font-style:normal;font-size:15px;opacity:.82}
+  p,.staff-note{display:block;margin:0 var(--pad) 4px;font-size:15px;line-height:1.4;opacity:.82}
   .tapes{display:flex;align-items:flex-end;gap:3px;overflow-x:auto;overflow-y:hidden;padding:26px var(--pad) 0;scrollbar-width:none}
   .tapes::-webkit-scrollbar{display:none}
   /* A shelf to stand on. */
