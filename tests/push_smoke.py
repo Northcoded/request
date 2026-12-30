@@ -219,6 +219,10 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         page.goto(m["url"], wait_until="domcontentloaded")
         page.locator("#friday-title").filter(has_text="Garden Film").wait_for()
         ui.get_by_role("button", name="Done watching").wait_for()
+        # The small actions share one row on a phone, each as wide as the next.
+        small = ui.locator(".fnsmall > button").evaluate_all(
+            "all=>all.map(b=>{const r=b.getBoundingClientRect();return [Math.round(r.top),Math.round(r.width),b.scrollWidth<=b.clientWidth]})")
+        assert len(small) > 3 and all(b == small[0] and b[2] for b in small), small
         page.wait_for_url("**/movie/*/garden-film")
         ui.get_by_role("button", name="Settings", exact=True).click()
         bell.get_by_role("button", name="Turn off").click()

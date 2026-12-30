@@ -45,16 +45,21 @@
   <section aria-label="Connections">
     <h2>Follow a connection</h2>
     <div>{#each options as option}
-      <button class="fnoutline" aria-pressed={selected===option} onclick={()=>choose(option)}>{option.name}</button>
+      <button aria-pressed={selected===option} onclick={()=>choose(option)}>{option.name}</button>
     {/each}</div>
     {#if selected&&(message||!visible.length)}<p role="status">{message||'No other titles found.'}</p>{/if}
   </section>
   {#if selected&&visible.length}<Shelf row={{name:selected.name,items:visible}} {open} {couch} near={()=>{}} away={()=>{}}/>{/if}
 {/if}
 <style>
-  section{padding:24px var(--pad)}
-  h2{margin:0 0 14px;font-size:1.2rem}
-  div{display:flex;gap:8px;overflow:auto;padding-bottom:8px}
-  button{flex:none;min-height:44px}
-  button[aria-pressed=true]{background:var(--hot);color:var(--bg)}
+  section{padding:24px 0}
+  h2{margin:0 0 14px;padding:0 var(--pad);font-size:1.2rem}
+  p{margin:8px var(--pad) 0}
+  /* The same chips as everywhere else. They keep their width and slide off the edge of a phone. */
+  div{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:3px var(--pad)}
+  div::-webkit-scrollbar{display:none}
+  div button{flex:none;min-height:44px;padding:0 14px;background:none;color:inherit;border:2px solid #ffffff4d;font:700 15px var(--face);white-space:nowrap;cursor:pointer}
+  div button:hover{border-color:var(--hot)}
+  div button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+  div button:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
 </style>
