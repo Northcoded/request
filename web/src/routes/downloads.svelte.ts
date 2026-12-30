@@ -67,10 +67,11 @@ export class Reels {
     this.snapshot = snapshot;
     $effect(() => {
       if (!open()) return;
-      let timer: ReturnType<typeof setTimeout>, over = false;
+      let timer: ReturnType<typeof setTimeout>, over = false, quiet = 0;
       const again = async () => {
-        if (document.visibilityState === 'visible') await this.load();
-        if (!over) timer = setTimeout(again, this.going.length ? 4000 : 20000);
+        // With nothing on the way, every fifth turn is enough. A retry can start something in between.
+        if (document.visibilityState === 'visible' && (quiet++ % 5 === 0 || this.going.length)) await this.load();
+        if (!over) timer = setTimeout(again, 4000);
       };
       const seen = () => { if (document.visibilityState === 'visible') void this.load(); };
       void again();
