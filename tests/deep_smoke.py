@@ -47,4 +47,14 @@ with house.household(REQUEST_WIKIDATA_API_URL="PLACE") as h:
     assert api(path)["visits"][0][:2]==["12",1]
     assert api(path+"/like/12")["seed"]["keywords"][0]["id"]==7
     assert api(path+"/festival")[0]["tmdb"]=="12"
+    rating=dict(tmdb=12,halves=9,title="Film 12",year=1988,genreIds=[27],poster="https://image.tmdb.org/t/p/w500/p12.jpg")
+    def ratings(): return api("cinema/for-you")["ratings"]
+    def rate(value,status=204): api("cinema/movie-rating",dict(rating,halves=value),status)
+    rate(9)
+    rate(11,400)
+    assert ratings()==[dict(rating,tmdb="12",kind="movie",id="tmdb:movie:12")]
+    rate(1)
+    assert ratings()[0]["halves"]==1
+    rate(0)
+    assert not ratings() and "10" in api(path)["played"]
 print("Discovery pool, merged household history, festival and film links passed")

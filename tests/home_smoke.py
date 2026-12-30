@@ -442,6 +442,25 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button",name="Seen it",exact=True).first.wait_for()
         page.get_by_role("button",name="Go deeper",exact=True).click()
         page.get_by_role("button",name="Clear connection").wait_for()
+
+        # Save through the actual household API and reopen the movie on a fresh page.
+        page = screen()
+        home(page)
+        for endpoint in ("for-you", "movie-rating"):
+            page.route("**/api/v1/cinema/" + endpoint, lambda r: r.continue_())
+        page.goto("/movie/8/film-8", wait_until="domcontentloaded")
+        stars = page.get_by_role("button", name="4.5 stars", exact=True)
+        stars.click()
+        expect(stars).to_have_attribute("aria-pressed", "true")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.goto("/for-you?type=rated", wait_until="domcontentloaded")
+        page.get_by_text("4.5 ★", exact=False).first.wait_for()
+        page.locator(".fntile").first.click()
+        expect(stars).to_have_attribute("aria-pressed", "true")
+        page.get_by_role("button", name="1 star", exact=True).click()
+        expect(stars).to_have_attribute("aria-pressed", "false")
+        page.get_by_role("button", name="Clear rating", exact=True).click()
+        page.get_by_text("Unrated", exact=True).wait_for()
         assert not errors, errors
         browser.close()
     finally:
