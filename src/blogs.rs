@@ -1,6 +1,9 @@
 //! Film blogs. Once a day Request looks at a blog's feed for new lists, reads those posts, and keeps
 //! which titles are on them, never the writing. A blog whose robots.txt asks programs to stay away
 //! is left alone, and nothing is asked twice.
+//!
+//! A few sites keep years of lists. When nothing else is due, Request digs through those, one page
+//! every few seconds, until it has them all.
 use crate::{
     debrid::audio::{Reach, open},
     known::now,
@@ -11,12 +14,17 @@ use reqwest::Url;
 use scraper::{ElementRef, Html, Selector};
 use serde::Deserialize;
 use sqlx::SqlitePool;
-use std::{collections::HashSet, sync::OnceLock, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
 
 const BAD: StatusCode = StatusCode::BAD_GATEWAY;
 /// Posts read on one visit, and titles looked up for one post.
 const POSTS: i64 = 3;
 const TITLES: usize = 60;
+pub(crate) const LONG: usize = 500;
 /// Between two questions to the same blog, unless it asks for longer.
 const PAUSE: u64 = 2;
 /// A list older than this makes room for newer ones.
@@ -30,6 +38,38 @@ pub(crate) struct Blog {
     pub(crate) feed: Option<String>,
     /// Why it can't be read.
     pub(crate) why: Option<String>,
+    pub(crate) group: Option<String>,
+    pub(crate) dig: Option<Dig>,
+}
+/// How to find a site's older lists. `{year}` stands for every year since the first.
+#[derive(Deserialize)]
+pub(crate) struct Dig {
+    index: Vec<Seed>,
+    link: String,
+    next: String,
+    since: Option<i64>,
+    /// Every list there is someone else's.
+    #[serde(default)]
+    many: bool,
+    /// Everything it links to is a list, whatever it is called.
+    #[serde(default)]
+    trust: bool,
+    /// Links outside headings count too.
+    #[serde(default)]
+    loose: bool,
+}
+#[derive(Deserialize)]
+struct Seed {
+    url: String,
+    kind: Option<String>,
+}
+impl Blog {
+    pub(crate) fn many(&self) -> bool {
+        self.dig.as_ref().is_some_and(|d| d.many)
+    }
+    pub(crate) fn open(&self) -> bool {
+        self.feed.is_some() || self.dig.is_some()
+    }
 }
 pub(crate) fn all() -> &'static [Blog] {
     static ALL: OnceLock<Vec<Blog>> = OnceLock::new();
@@ -77,6 +117,12 @@ pattern!(
     after,
     r"(?i)\s[|–—-]\s|\s\(|,?\s+(?:dir\b|directed)|:\s+[a-z]{3,}\s+[a-z]"
 );
+pattern!(count, r"^#?\d{1,3}\s*[.):]?$");
+pattern!(gallery, r#""title":"([^"]{2,120}?)\s*\(((?:19|20)\d\d)\)""#);
+pattern!(
+    by,
+    r"^(?:[^:]{0,20} pick: )?(.{2,90}?) by ([A-Z][^,.(]{2,60}?)(?: and [A-Z][^,.(]*)?(?:,.*)?$"
+);
 pattern!(season, r"(?i)[:,]?\s*\(?(?:season|series)\s+\w+\)?$");
 
 /// A headline that promises titles worth watching.
@@ -116,7 +162,7 @@ fn clean(text: &str) -> String {
 
 /// The titles on a page, in order, each with the year beside it. A list about one year rarely repeats
 /// it, so there the names in headings, or that open a line, count too. TMDB has the last word.
-pub(crate) fn titles(page: &str, headline: &str) -> Vec<(String, i64)> {
+pub(crate) fn titles(page: &str, year: Option<i64>, most: usize) -> Vec<(String, i64)> {
     let html = Html::parse_document(page);
     let pick = |s: &str| Selector::parse(s).expect("valid selector");
     let root = html
@@ -124,7 +170,6 @@ pub(crate) fn titles(page: &str, headline: &str) -> Vec<(String, i64)> {
         .max_by_key(|a| a.text().map(str::len).sum::<usize>())
         .or_else(|| html.select(&pick("main")).next())
         .unwrap_or_else(|| html.root_element());
-    let (year, _) = about(headline);
     let (mut out, mut loose, mut seen) = (Vec::new(), Vec::new(), HashSet::new());
     let mut add = |out: &mut Vec<(String, i64)>, text: &str, year: i64| {
         let text = clean(text);
@@ -201,13 +246,99 @@ pub(crate) fn titles(page: &str, headline: &str) -> Vec<(String, i64)> {
             }
         }
     }
+    // Tables and plain lines: the name, then the year in a piece of its own.
+    if out.len() < 4 {
+        let mut before = String::new();
+        for piece in root.text() {
+            let piece = piece.split_whitespace().collect::<Vec<_>>().join(" ");
+            if let Some(c) = dated().captures(&piece)
+                && c.get(0).is_some_and(|m| m.start() == 0)
+                && let Ok(y) = c[1].parse::<i64>()
+            {
+                add(&mut out, &before, y);
+                before.clear();
+            } else if piece.chars().any(char::is_alphanumeric) && !count().is_match(&piece) {
+                before = piece;
+            }
+        }
+    }
+    // A gallery that shows its pages one by one has all of them in its script.
+    let shown: Vec<_> = gallery()
+        .captures_iter(page)
+        .filter_map(|c| {
+            let name = Html::parse_fragment(&c[1].replace("\\u2019", "’").replace("\\/", "/"));
+            Some((plain_text(name.root_element()), c[2].parse::<i64>().ok()?))
+        })
+        .collect();
+    if shown.len() > out.len() {
+        for (name, y) in shown {
+            add(&mut out, &name, y);
+        }
+    }
     if let Some(year) = year.filter(|_| out.len() < 4) {
         for text in loose {
             add(&mut out, &text, year);
         }
     }
-    out.truncate(TITLES);
+    out.truncate(most);
     out
+}
+
+/// A page that marks each entry and who made it. Those need no guessing.
+fn entries(page: &str) -> Vec<(String, String)> {
+    let html = Html::parse_document(page);
+    let pick = |s: &str| Selector::parse(s).expect("valid selector");
+    let (title, by) = (pick(".entry-title"), pick(".book-author"));
+    html.select(&pick("li .entry-work"))
+        .filter_map(|e| {
+            let who = e.select(&by).next().map(plain_text).unwrap_or_default();
+            Some((plain_text(e.select(&title).next()?), who))
+        })
+        .take(200)
+        .collect()
+}
+/// "Title by Author" on lines of their own, for pages about books.
+fn written(page: &str) -> Vec<(String, String)> {
+    let html = Html::parse_document(page);
+    let pick = Selector::parse("p,li,h2,h3,h4").expect("valid selector");
+    let mut seen = HashSet::new();
+    html.select(&pick)
+        .filter_map(|e| {
+            let text = plain_text(e);
+            let c = by().captures(&text).filter(|_| text.len() < 160)?;
+            Some((clean(&c[1]), c[2].trim().to_owned()))
+        })
+        .filter(|b| seen.insert(b.0.to_lowercase()))
+        .take(200)
+        .collect()
+}
+/// The books on a page that is a list by itself, each with who wrote it.
+pub(crate) async fn books(url: &str) -> Result<Vec<(String, String)>, StatusCode> {
+    let at = Url::parse(url).map_err(|_| BAD)?;
+    let found = page(&at, 6_000_000).await?.ok_or(StatusCode::NOT_FOUND)?;
+    tokio::task::spawn_blocking(move || written(&found))
+        .await
+        .map_err(|_| BAD)
+}
+/// Links on a page of links, with what each is called.
+fn links(page: &str, at: &Url, loose: bool) -> Vec<(Url, String)> {
+    let html = Html::parse_document(page);
+    let heading = |n: &str| matches!(n, "h1" | "h2" | "h3" | "h4");
+    let pick = |s: &str| Selector::parse(s).expect("valid selector");
+    html.select(&pick("a[href]"))
+        .filter_map(|a| {
+            let mut url = at.join(a.value().attr("href")?).ok()?;
+            url.set_fragment(None);
+            let near = loose
+                || a.ancestors()
+                    .filter_map(ElementRef::wrap)
+                    .any(|e| heading(e.value().name()))
+                || a.descendants()
+                    .filter_map(ElementRef::wrap)
+                    .any(|e| heading(e.value().name()));
+            Some((url, if near { plain_text(a) } else { String::new() }))
+        })
+        .collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -394,14 +525,55 @@ async fn text(url: &Url, limit: usize) -> Result<Option<String>, StatusCode> {
         .await
         .map_err(|_| BAD)?
 }
-async fn rules(url: &Url) -> Result<Rules, StatusCode> {
-    let at = url.join("/robots.txt").map_err(|_| BAD)?;
-    match text(&at, 500_000).await {
-        Ok(Some(t)) if !t.trim_start().starts_with('<') => Ok(Rules::read(&t)),
-        // A site without rules has none. One that doesn't answer may well have some.
-        Ok(_) | Err(StatusCode::FORBIDDEN) => Ok(Rules::default()),
-        Err(e) => Err(e),
+type Known = std::collections::HashMap<String, (i64, Arc<Rules>)>;
+async fn rules(url: &Url) -> Result<Arc<Rules>, StatusCode> {
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    let host = url.host_str().unwrap_or_default().to_owned();
+    if let Some((at, rules)) = KNOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|k| k.get(&host))
+        && *at > now() - 43_200
+    {
+        return Ok(rules.clone());
     }
+    let at = url.join("/robots.txt").map_err(|_| BAD)?;
+    let rules = Arc::new(match text(&at, 500_000).await {
+        Ok(Some(t)) if !t.trim_start().starts_with('<') => Rules::read(&t),
+        // A site without rules has none. One that doesn't answer may well have some.
+        Ok(_) | Err(StatusCode::FORBIDDEN) => Rules::default(),
+        Err(e) => return Err(e),
+    });
+    KNOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_default()
+        .insert(host, (now(), rules.clone()));
+    Ok(rules)
+}
+/// One page, when its site allows it, after the pause it asks for.
+async fn page(url: &Url, limit: usize) -> Result<Option<String>, StatusCode> {
+    let law = rules(url).await?;
+    if !law.allows(url) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let quick = if place(url).is_ok_and(|p| fixture(&p)) {
+        0
+    } else {
+        PAUSE
+    };
+    tokio::time::sleep(Duration::from_secs(law.wait.clamp(quick, 20))).await;
+    text(url, limit).await
+}
+/// The titles on one page that is a list by itself.
+pub(crate) async fn list(url: &str, name: &str) -> Result<Vec<(String, i64)>, StatusCode> {
+    let at = Url::parse(url).map_err(|_| BAD)?;
+    let found = page(&at, 6_000_000).await?.ok_or(StatusCode::NOT_FOUND)?;
+    let year = about(name).0;
+    tokio::task::spawn_blocking(move || titles(&found, year, LONG))
+        .await
+        .map_err(|_| BAD)
 }
 /// A stand-in for every blog, for tests on this computer.
 fn place(real: &Url) -> Result<Url, StatusCode> {
@@ -416,31 +588,137 @@ fn place(real: &Url) -> Result<Url, StatusCode> {
     ))
     .map_err(|_| BAD)
 }
+/// Tests don't have to wait for blogs that aren't there.
+pub(crate) fn hurry() -> bool {
+    crate::cinema::provider("REQUEST_BLOGS_URL", "https://blogs.invalid/")
+        .is_ok_and(|b| b.scheme() == "http")
+}
 pub(crate) fn fixture(url: &Url) -> bool {
     crate::cinema::provider("REQUEST_BLOGS_URL", "https://blogs.invalid/").is_ok_and(|b| {
         b.scheme() == "http" && url.scheme() == "http" && b.host_str() == url.host_str()
     })
 }
 
+fn lost(_: sqlx::Error) -> StatusCode {
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+struct Open {
+    url: String,
+    title: String,
+    kind: Option<String>,
+    year: Option<i64>,
+}
+async fn next_posts(db: &SqlitePool, blog: &str, most: i64) -> Result<Vec<Open>, StatusCode> {
+    let rows: Vec<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT url,title,kind,year FROM blog_posts WHERE blog=? AND done=0 ORDER BY tries,year DESC,found DESC,rowid LIMIT ?",
+    )
+    .bind(blog).bind(most).fetch_all(db).await.map_err(lost)?;
+    Ok(rows
+        .into_iter()
+        .map(|(url, title, kind, year)| Open {
+            url,
+            title,
+            kind,
+            year,
+        })
+        .collect())
+}
+/// Reads one list and keeps which titles are on it. A feed that carried the whole post spares its page.
+async fn read(db: &SqlitePool, post: &Open, body: String, most: usize) -> Result<(), StatusCode> {
+    let (said, guess) = about(&post.title);
+    let year = post.year.or(said);
+    let kind = post.kind.as_deref().unwrap_or(guess).to_owned();
+    let look = move |page: String| {
+        tokio::task::spawn_blocking(move || {
+            let marked = entries(&page);
+            let loose = if marked.is_empty() {
+                titles(&page, year, most)
+            } else {
+                Vec::new()
+            };
+            (marked, loose)
+        })
+    };
+    let (mut marked, mut names) = look(body).await.unwrap_or_default();
+    if marked.is_empty() && names.len() < 5 {
+        let Ok(at) = Url::parse(&post.url) else {
+            return done(db, &post.url).await;
+        };
+        // A long list may be spread over a few pages.
+        let (mut next, mut more) = (Some(at.clone()), 2);
+        while let Some(url) = next.take() {
+            match page(&url, 6_000_000).await {
+                Ok(Some(text)) => {
+                    let follow = at.join(&format!("{more}/")).ok().filter(|u| {
+                        more < 7 && at.path().ends_with('/') && text.contains(u.as_str())
+                    });
+                    let (m, n) = look(text).await.unwrap_or_default();
+                    marked.extend(m);
+                    names.extend(n);
+                    next = follow;
+                    more += 1;
+                }
+                Ok(None) | Err(StatusCode::FORBIDDEN) => {}
+                Err(_) if more > 2 => {}
+                Err(e) => {
+                    // Trouble that lasts is not worth a fourth try.
+                    sqlx::query("UPDATE blog_posts SET done=tries>=2,tries=tries+1 WHERE url=?")
+                        .bind(&post.url)
+                        .execute(db)
+                        .await
+                        .map_err(lost)?;
+                    return Err(e);
+                }
+            }
+        }
+    }
+    let mut ids = Vec::new();
+    if kind == "book" {
+        for (name, by) in &marked {
+            if let Some(id) = crate::foryou::book(db, name, by).await? {
+                ids.push(id);
+            }
+        }
+    } else {
+        let marked = marked
+            .iter()
+            .filter_map(|(n, _)| Some((season().replace(n, "").into_owned(), year?)));
+        for (name, year) in marked.chain(names) {
+            if let Some(id) = crate::foryou::exact(db, &kind, &name, year).await? {
+                ids.push(id);
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(*id));
+    // One or two titles are a mention, not a list.
+    if ids.len() > 2 {
+        for id in ids.iter().filter(|_| kind != "book") {
+            crate::foryou::fill(db, &kind, *id).await?;
+        }
+        sqlx::query("INSERT OR REPLACE INTO blog_picks SELECT ?,key,?,value FROM json_each(?)")
+            .bind(&post.url)
+            .bind(&kind)
+            .bind(serde_json::json!(ids).to_string())
+            .execute(db)
+            .await
+            .map_err(lost)?;
+    }
+    done(db, &post.url).await
+}
+async fn done(db: &SqlitePool, url: &str) -> Result<(), StatusCode> {
+    sqlx::query("UPDATE blog_posts SET done=1 WHERE url=?")
+        .bind(url)
+        .execute(db)
+        .await
+        .map(|_| ())
+        .map_err(lost)
+}
+
 /// Looks for new lists on one blog and reads a few. Says what its newest list is called.
 pub(crate) async fn visit(db: &SqlitePool, blog: &Blog) -> Result<Option<String>, StatusCode> {
-    let err = |_| StatusCode::INTERNAL_SERVER_ERROR;
     let feed = Url::parse(blog.feed.as_deref().ok_or(StatusCode::NOT_FOUND)?).map_err(|_| BAD)?;
-    let mut law = rules(&feed).await?;
-    let mut host = feed.host_str().map(str::to_owned);
-    if !law.allows(&feed) {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let wait = |law: &Rules| {
-        let quick = if place(&feed).is_ok_and(|p| fixture(&p)) {
-            0
-        } else {
-            PAUSE
-        };
-        tokio::time::sleep(Duration::from_secs(law.wait.clamp(quick, 20)))
-    };
-    wait(&law).await;
-    let found = text(&feed, 12_000_000)
+    let found = page(&feed, 12_000_000)
         .await?
         .ok_or(StatusCode::NOT_FOUND)?;
     let found = tokio::task::spawn_blocking(move || posts(&found))
@@ -448,105 +726,100 @@ pub(crate) async fn visit(db: &SqlitePool, blog: &Blog) -> Result<Option<String>
         .map_err(|_| BAD)?
         .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     for post in found.iter().filter(|p| promising(&p.title)) {
-        sqlx::query("INSERT INTO blog_posts(url,blog,title,year,found) VALUES(?,?,?,?,?) ON CONFLICT(url) DO NOTHING")
+        sqlx::query("INSERT INTO blog_posts(url,blog,title,year,found,voice) VALUES(?1,?2,?3,?4,?5,?2) ON CONFLICT(url) DO NOTHING")
             .bind(&post.url).bind(&blog.id).bind(&post.title).bind(about(&post.title).0).bind(now())
-            .execute(db).await.map_err(err)?;
+            .execute(db).await.map_err(lost)?;
     }
-    let new: Vec<(String, String)> = sqlx::query_as(
-        "SELECT url,title FROM blog_posts WHERE blog=? AND done=0 ORDER BY found DESC,rowid LIMIT ?",
-    )
-    .bind(&blog.id)
-    .bind(POSTS)
-    .fetch_all(db)
-    .await
-    .map_err(err)?;
-    for (url, title) in new {
-        let body = found
-            .iter()
-            .find(|p| p.url == url)
-            .map(|p| p.body.clone())
-            .unwrap_or_default();
-        let look = |page: String| {
-            let title = title.clone();
-            tokio::task::spawn_blocking(move || titles(&page, &title))
-        };
-        // Many feeds carry the whole post. Then its page is left alone.
-        let mut names = look(body).await.unwrap_or_default();
-        if names.len() < 5 {
-            let Ok(page) = Url::parse(&url) else {
-                continue;
-            };
-            if page.host_str().map(str::to_owned) != host {
-                law = rules(&page).await?;
-                host = page.host_str().map(str::to_owned);
-            }
-            wait(&law).await;
-            match law.allows(&page) {
-                false => {}
-                true => match text(&page, 6_000_000).await {
-                    Ok(Some(page)) => {
-                        let more = look(page).await.unwrap_or_default();
-                        if more.len() > names.len() {
-                            names = more;
-                        }
-                    }
-                    Ok(None) | Err(StatusCode::FORBIDDEN) => {}
-                    Err(e) => {
-                        // Trouble that lasts is not worth a fourth try.
-                        sqlx::query(
-                            "UPDATE blog_posts SET tries=tries+1,done=tries>=2 WHERE url=?",
-                        )
-                        .bind(&url)
-                        .execute(db)
-                        .await
-                        .map_err(err)?;
-                        if e == StatusCode::TOO_MANY_REQUESTS {
-                            return Err(e);
-                        }
-                        continue;
-                    }
-                },
-            }
+    for post in next_posts(db, &blog.id, POSTS).await? {
+        let body = found.iter().find(|p| p.url == post.url);
+        let body = body.map(|p| p.body.clone()).unwrap_or_default();
+        if let Err(StatusCode::TOO_MANY_REQUESTS) = read(db, &post, body, TITLES).await {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
         }
-        let kind = about(&title).1;
-        let mut ids = Vec::new();
-        for (name, year) in names {
-            if let Some(id) = crate::foryou::exact(db, kind, &name, year).await?
-                && !ids.contains(&id)
-            {
-                ids.push(id);
-            }
-        }
-        // One or two titles are a mention, not a list.
-        if ids.len() > 2 {
-            for id in &ids {
-                crate::foryou::fill(db, kind, *id).await?;
-            }
-            for (place, id) in ids.iter().enumerate() {
-                sqlx::query("INSERT OR REPLACE INTO blog_picks VALUES(?,?,?,?)")
-                    .bind(&url)
-                    .bind(place as i64)
-                    .bind(kind)
-                    .bind(id)
-                    .execute(db)
-                    .await
-                    .map_err(err)?;
-            }
-        }
-        sqlx::query("UPDATE blog_posts SET done=1 WHERE url=?")
-            .bind(&url)
+    }
+    if blog.dig.is_none() {
+        sqlx::query("DELETE FROM blog_posts WHERE blog=? AND found<?")
+            .bind(&blog.id)
+            .bind(now() - KEPT)
             .execute(db)
             .await
-            .map_err(err)?;
+            .map_err(lost)?;
     }
-    sqlx::query("DELETE FROM blog_posts WHERE blog=? AND found<?")
-        .bind(&blog.id)
-        .bind(now() - KEPT)
+    sqlx::query_scalar("SELECT title FROM blog_posts b WHERE blog=? AND EXISTS (SELECT 1 FROM blog_picks p WHERE p.url=b.url) ORDER BY found DESC,rowid LIMIT 1")
+        .bind(&blog.id).fetch_optional(db).await.map_err(lost)
+}
+
+fn this_year() -> i64 {
+    crate::titles::today()
+        .get(..4)
+        .and_then(|y| y.parse().ok())
+        .unwrap_or(2026)
+}
+/// Turns one page of an archive. False when there is nothing left to do for now.
+pub(crate) async fn dig(db: &SqlitePool, blog: &Blog) -> Result<bool, StatusCode> {
+    let Some(way) = &blog.dig else {
+        return Ok(false);
+    };
+    let last = this_year();
+    for year in (way.since.unwrap_or(last)..=last).rev() {
+        for seed in &way.index {
+            sqlx::query("INSERT INTO blog_indexes(url,blog,kind,year) VALUES(?,?,?,?) ON CONFLICT(url) DO NOTHING")
+                .bind(seed.url.replace("{year}", &year.to_string())).bind(&blog.id).bind(&seed.kind)
+                .bind(way.since.map(|_| year)).execute(db).await.map_err(lost)?;
+        }
+    }
+    // New lists turn up on the pages for this year and the last, so those are read again each week.
+    let index: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT url,kind,year FROM blog_indexes WHERE blog=? AND (read IS NULL OR read<? AND coalesce(year,9999)>=?) ORDER BY read IS NOT NULL,year DESC,rowid LIMIT 1",
+    )
+    .bind(&blog.id).bind(now() - 7 * 86_400).bind(last - 1).fetch_optional(db).await.map_err(lost)?;
+    // A few lists for every page of links, so there is something to show from the start.
+    static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let turn = TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let post = next_posts(db, &blog.id, 1).await?.into_iter().next();
+    let Some((url, kind, year)) = index.filter(|_| post.is_none() || turn.is_multiple_of(4)) else {
+        return match post {
+            Some(post) => read(db, &post, String::new(), LONG).await.map(|_| true),
+            None => Ok(false),
+        };
+    };
+    let at = Url::parse(&url).map_err(|_| BAD)?;
+    let text = page(&at, 6_000_000).await;
+    if let Err(e) = text
+        && e != StatusCode::FORBIDDEN
+    {
+        return Err(e);
+    }
+    let whole = |p: &str| {
+        let y = year.map(|y| y.to_string()).unwrap_or_default();
+        Regex::new(&p.replace("{year}", &y)).map_err(|_| BAD)
+    };
+    let (link, next, loose) = (whole(&way.link)?, whole(&way.next)?, way.loose);
+    if let Ok(Some(text)) = text {
+        let found = tokio::task::spawn_blocking(move || links(&text, &at, loose))
+            .await
+            .map_err(|_| BAD)?;
+        for (to, name) in found {
+            if next.is_match(to.as_str()) {
+                sqlx::query("INSERT INTO blog_indexes(url,blog,kind,year) VALUES(?,?,?,?) ON CONFLICT(url) DO NOTHING")
+                    .bind(to.as_str()).bind(&blog.id).bind(&kind).bind(year).execute(db).await.map_err(lost)?;
+            } else if link.is_match(to.as_str())
+                && !name.is_empty()
+                && (way.trust || promising(&name))
+            {
+                sqlx::query("INSERT INTO blog_posts(url,blog,title,year,found,kind,voice) VALUES(?,?,?,?,?,?,?) ON CONFLICT(url) DO NOTHING")
+                    .bind(to.as_str()).bind(&blog.id).bind(name.chars().take(300).collect::<String>()).bind(year.or(about(&name).0)).bind(now())
+                    .bind(&kind).bind(if way.many { to.as_str() } else { &blog.id }).execute(db).await.map_err(lost)?;
+            }
+        }
+    }
+    sqlx::query("UPDATE blog_indexes SET read=? WHERE url=?")
+        .bind(now())
+        .bind(&url)
         .execute(db)
         .await
-        .map_err(err)?;
-    sqlx::query_scalar("SELECT title FROM blog_posts b WHERE blog=? AND EXISTS (SELECT 1 FROM blog_picks p WHERE p.url=b.url) ORDER BY found DESC,rowid LIMIT 1")
-        .bind(&blog.id).fetch_optional(db).await.map_err(err)
+        .map_err(lost)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -583,7 +856,7 @@ mod tests {
         let page = "<nav><h3>Menu (1999)</h3></nav><article><h2>10. The Third Man (1949)</h2><p><em>Heat</em> (Michael Mann, 1995) is long.</p>
           <p>A long paragraph.</p><li>“Alien” (1979)</li></article>";
         assert_eq!(
-            titles(page, "Great films"),
+            titles(page, None, 60),
             [
                 ("The Third Man".into(), 1949),
                 ("Heat".into(), 1995),
@@ -592,10 +865,57 @@ mod tests {
         );
         let page = "<article><p><strong>2. Paper Lions</strong> A joy.</p><h3>1. Salt Year – Ana Ruiz</h3><p>Then <strong>nothing</strong> else.</p></article>";
         assert_eq!(
-            titles(page, "Best films of 2026"),
+            titles(page, Some(2026), 60),
             [("Paper Lions".into(), 2026), ("Salt Year".into(), 2026)]
         );
-        assert!(titles(page, "Best films ever").is_empty());
+        assert!(titles(page, None, 60).is_empty());
+    }
+    #[test]
+    fn tables_galleries_and_marked_lists() {
+        let page = "<div><span>1.</span> Pulp Fiction<br><span> (1994, Quentin Tarantino)</span><hr><span>2.</span> Heat<br><span> (1995, Michael Mann)</span></div>";
+        assert_eq!(
+            titles(page, None, 60),
+            [("Pulp Fiction".into(), 1994), ("Heat".into(), 1995)]
+        );
+        let page =
+            "<table><td><a class=t href=x>L.A. Confidential</a> <span>(1997)</span></td></table>";
+        assert_eq!(titles(page, None, 60), [("L.A. Confidential".into(), 1997)]);
+        let page = r#"<script>var g={"gallery":[{"title":"&#8216;Margaret&#8217; (2011)"},{"title":"Winter&#8217;s Bone (2010)"}]}</script>"#;
+        assert_eq!(
+            titles(page, None, 60),
+            [("Margaret".into(), 2011), ("Winter’s Bone".into(), 2010)]
+        );
+        let page = "<ol><li><a class='entry-work'><span class='entry-title'>Room</span><div class='book-author'>Lenny Abrahamson</div></a></li></ol>";
+        assert_eq!(entries(page), [("Room".into(), "Lenny Abrahamson".into())]);
+    }
+    #[test]
+    fn books_with_their_authors() {
+        let page = "<p>Our top pick: End Times by Naomi Klein and Astra Taylor</p><p>End Times by Naomi Klein and Astra Taylor</p><p>My Person is a novel by Téa Mutonji. (House)</p><li>The Garage by Melanie Florence, illustrated by Nadia Alam</li>";
+        assert_eq!(
+            written(page),
+            [
+                ("End Times".into(), "Naomi Klein".into()),
+                ("The Garage".into(), "Melanie Florence".into())
+            ]
+        );
+    }
+    #[test]
+    fn links_in_headings() {
+        let at = Url::parse("https://a.example/b/").unwrap();
+        let page =
+            "<h2><a href='/1'>One</a></h2><a href='2#x'><h2>Two</h2></a><a href='/3'>Three</a>";
+        let got: Vec<_> = links(page, &at, false)
+            .into_iter()
+            .map(|(u, n)| (u.to_string(), n))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("https://a.example/1".into(), "One".into()),
+                ("https://a.example/b/2".into(), "Two".into()),
+                ("https://a.example/3".into(), String::new())
+            ]
+        );
     }
     #[test]
     fn feeds_of_both_kinds() {
@@ -633,12 +953,15 @@ mod tests {
     fn every_blog_can_be_read_or_says_why() {
         let mut ids = HashSet::new();
         for b in all() {
-            assert!(
-                ids.insert(&b.id) && b.feed.is_some() != b.why.is_some(),
-                "{}",
-                b.id
-            );
+            assert!(ids.insert(&b.id) && b.open() != b.why.is_some(), "{}", b.id);
             assert!(b.feed.as_deref().is_none_or(|f| f.starts_with("https://")));
+            if let Some(d) = &b.dig {
+                assert!(
+                    [&d.link, &d.next]
+                        .iter()
+                        .all(|p| Regex::new(&p.replace("{year}", "2020")).is_ok())
+                );
+            }
         }
     }
 }

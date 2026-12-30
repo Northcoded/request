@@ -4,7 +4,7 @@ import {identity,tags} from './daily';
 import type {Shown} from './Shelf.svelte';
 
 export type List={id:string;name:string;short:string;group:string;note:string;total:number;/** Which titles, and their place on the list. */picks:[string,number][];problem?:string|null;needs?:string|null};
-type Card=Shown & {genres?:string[];genreIds?:number[];rating?:number;votes?:number;overview?:string};
+type Card=Shown & {genres?:string[];genreIds?:number[];rating?:number;votes?:number;overview?:string;/** How many lists have it, of all that were read. */lists?:number};
 export type Taste={likes:Set<string>;more:Set<string>;/** Not for this household. */hidden:Set<string>;/** Known already, so no use as a recommendation. */known:Set<string>;/** Shown before. */seen:Set<string>};
 export type Pick<T>=T & {tag?:string;why?:string;worth:number;on:string[]};
 
@@ -38,14 +38,15 @@ export function recommend<T extends Card>(cards:Map<string,T>,lists:List[],pool:
     if(!card?.poster||taste.hidden.has(key)||taste.known.has(key)||taste.likes.has(key)||taste.more.has(key))continue;
     const all=marks(card,lists);
     const fit=all.reduce((n,m)=>n+(weight.get(m)??0)/most,0)/Math.sqrt(all.length||1);
-    const worth=2*fit+Math.min(2,.7*(lists.length-1))+1/(1+(place.get(key)??0)/12)
+    const everywhere=Number(card.lists)||0;
+    const worth=2*fit+Math.min(1.6,Math.log2(everywhere+1)*.28)+Math.min(2,.7*(lists.length-1))+1/(1+(place.get(key)??0)/12)
       +Math.max(0,Math.min(1,(Number(card.rating)||6.5)-6.5))*.6-(taste.seen.has(key)?1.2:0)+spread(key,day)*1.4;
     const names=[...new Set(lists.map(l=>l.short))];
     // Only when two things match, one of them more than a shared genre would by itself.
     const like=fit>.35?liked.map(l=>({l,n:all.filter(m=>l.marks.has(m)).length})).filter(x=>x.n>1).sort((a,b)=>b.n-a.n)[0]?.l:undefined;
     picks.push({...card,worth,on:lists.map(l=>l.id),
-      tag:names.length>2?names[0]+' + '+(names.length-1)+' more':names.join(' · '),
-      why:names.length>2?'On '+names.length+' lists':like?'If you liked '+like.title:names[0]});
+      tag:everywhere>2&&everywhere>=names.length?names[0]+' · On '+everywhere+' lists':names.length>2?names[0]+' + '+(names.length-1)+' more':names.join(' · '),
+      why:Math.max(names.length,everywhere)>2?'On '+Math.max(names.length,everywhere)+' lists':like?'If you liked '+like.title:names[0]});
   }
   picks.sort((a,b)=>b.worth-a.worth);
   // The best ones, without five of the same in a row.

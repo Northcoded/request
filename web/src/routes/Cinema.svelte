@@ -398,7 +398,7 @@ import { cachedArt } from './shelfWindow';
       const best=items.slice(0,5);
       return {group:l.group,worth:best.reduce((n,i)=>n+i.worth,0)/(best.length||1),row:{name:l.name,note:l.note||undefined,items:items.map(i=>({...i,tag:undefined}))}};
     }).filter(r=>r.row.items.length>2);
-    if(adviceGroup==='Decades')return rows.map(r=>r.row);
+    if(['Decades','Best of the year'].includes(adviceGroup))return rows.map(r=>r.row);
     rows.sort((a,b)=>b.worth-a.worth);
     if(adviceGroup)return rows.map(r=>r.row);
     // One from each corner is enough to start with.

@@ -4,7 +4,7 @@
   import {ChevronDown} from 'lucide-svelte';
   import {appFetch} from './session';
   import {forYou} from './foryou.svelte';
-  type Source={id:string;name:string;group:string;on:boolean;site?:string|null;count:number;about?:string|null;problem?:string|null;fresh?:number|null};
+  type Source={id:string;name:string;group:string;on:boolean;site?:string|null;count:number;about?:string|null;problem?:string|null;fresh?:number|null;/** Lists read so far, and how many there are. */read?:number;lists?:number};
   let rows=$state.raw<Source[]>([]), closed=$state.raw<{name:string;site:string;why:string}[]>([]), busy=$state(false), problem=$state('');
   const groups=$derived([...new Set(rows.map(r=>r.group))].map(name=>({name,rows:rows.filter(r=>r.group===name)})));
   async function load(){
@@ -28,7 +28,8 @@
     }catch{rows=before;problem='That wasn’t saved. Try again.'}
     finally{busy=false}
   }
-  const says=(r:Source)=>r.problem??(r.count?r.count+(r.count===1?' title':' titles')+(r.about?' · '+r.about:''):r.fresh?'No lists yet':'Not read yet');
+  const many=(n:number)=>n.toLocaleString('en-CA');
+  const says=(r:Source)=>r.problem??(r.lists?(r.read!<r.lists?many(r.read??0)+' of '+many(r.lists)+' lists read so far':'All '+many(r.lists)+' lists read')+' · '+many(r.count)+' titles':r.count?r.count+(r.count===1?' title':' titles')+(r.about?' · '+r.about:''):r.fresh?'No lists yet':'Not read yet');
 </script>
 <section class="sources" aria-labelledby="sources">
   <h2 id="sources">What For you reads</h2>

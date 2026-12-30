@@ -34,7 +34,7 @@
 {"id": "bright-wall-dark-room", "name": "Bright Wall/Dark Room", "site": "https://www.brightwalldarkroom.com/", "feed": "https://www.brightwalldarkroom.com/feed/"},
 {"id": "comingsoon", "name": "ComingSoon", "site": "https://www.comingsoon.net/", "feed": "https://www.comingsoon.net/feed"},
 {"id": "joblo", "name": "JoBlo", "site": "https://www.joblo.com/", "feed": "https://www.joblo.com/feed/"},
-{"id": "taste-of-cinema", "name": "Taste of Cinema", "site": "https://www.tasteofcinema.com/", "feed": "https://www.tasteofcinema.com/feed/"},
+{"id": "taste-of-cinema", "name": "Taste of Cinema", "site": "https://www.tasteofcinema.com/", "feed": "https://www.tasteofcinema.com/feed/", "dig": {"index": [{"url": "https://www.tasteofcinema.com/category/lists/film-lists/"}], "link": "^https://www\\.tasteofcinema\\.com/20\\d\\d/[^/]+/$", "next": "^https://www\\.tasteofcinema\\.com/category/lists/film-lists/page/\\d+/$"}},
 {"id": "firstshowing", "name": "FirstShowing", "site": "https://www.firstshowing.net/", "feed": "https://www.firstshowing.net/feed/"},
 {"id": "digital-spy", "name": "Digital Spy", "site": "https://www.digitalspy.com/movies/", "feed": "https://www.digitalspy.com/rss/movies.xml"},
 {"id": "screenrant", "name": "ScreenRant", "site": "https://screenrant.com/movies/", "feed": "https://screenrant.com/feed/"},
@@ -79,6 +79,8 @@
 {"id": "film-daze", "name": "Film Daze", "site": "https://filmdaze.net/", "feed": "https://filmdaze.net/feed/"},
 {"id": "movies-in-focus", "name": "Movies In Focus", "site": "https://www.moviesinfocus.com/", "feed": "https://www.moviesinfocus.com/feed/"},
 {"id": "weekly-wilson", "name": "Weekly Wilson", "site": "https://www.weeklywilson.com/", "feed": "https://www.weeklywilson.com/feed/"},
+{"id": "year-end-lists", "name": "Year-End Lists", "site": "https://www.yearendlists.com/", "group": "Archives", "dig": {"since": 2011, "many": true, "trust": true, "index": [{"url": "https://www.yearendlists.com/category/{year}-movies", "kind": "movie"}, {"url": "https://www.yearendlists.com/category/{year}-tvshows", "kind": "tv"}, {"url": "https://www.yearendlists.com/category/{year}-books", "kind": "book"}], "link": "^https://www\\.yearendlists\\.com/{year}/[a-z0-9-]+$", "next": "^https://www\\.yearendlists\\.com/category/{year}-(?:movies|tvshows|books)/page/\\d+$"}},
+{"id": "digitaldreamdoor", "name": "DigitalDreamDoor", "site": "https://digitaldreamdoor.com/pages/movie-home.html", "group": "Archives", "dig": {"loose": true, "index": [{"url": "https://digitaldreamdoor.com/pages/movie-home.html"}], "link": "^https://digitaldreamdoor\\.com/pages/movie-pages/[^/]+\\.html$", "next": "^$"}},
 {"id": "criterion-current", "name": "Criterion Current", "site": "https://www.criterion.com/current/posts", "why": "It turns programs away."},
 {"id": "thewrap", "name": "TheWrap", "site": "https://www.thewrap.com/creative-content/movies/", "why": "Its rules ask programs not to read it."},
 {"id": "screen-daily", "name": "Screen Daily", "site": "https://www.screendaily.com/", "why": "It turns programs away."},
@@ -99,5 +101,7 @@
 {"id": "high-on-films", "name": "High On Films", "site": "https://www.highonfilms.com/", "why": "Its rules ask programs not to read it."},
 {"id": "screen-slate", "name": "Screen Slate", "site": "https://www.screenslate.com/", "why": "It turns programs away."},
 {"id": "battle-royale-with-cheese", "name": "Battle Royale With Cheese", "site": "https://battleroyalewithcheese.com/", "why": "Its rules ask programs not to read it."},
-{"id": "battleship-pretension", "name": "Battleship Pretension", "site": "https://battleshippretension.com/", "why": "It turns programs away."}
+{"id": "battleship-pretension", "name": "Battleship Pretension", "site": "https://battleshippretension.com/", "why": "It turns programs away."},
+{"id": "imdb", "name": "IMDb", "site": "https://www.imdb.com/chart/top/", "why": "Its rules ask programs not to read it."},
+{"id": "letterboxd", "name": "Letterboxd", "site": "https://letterboxd.com/lists/", "why": "It turns programs away."}
 ]
