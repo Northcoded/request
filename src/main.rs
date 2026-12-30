@@ -236,6 +236,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/cinema/for-you",
             get(foryou::feed).post(foryou::say),
         )
+        .route(
+            "/api/v1/cinema/movie-rating",
+            axum::routing::post(foryou::rate),
+        )
         .route("/api/v1/cinema/playback-health", get(insights::health))
         .route("/api/v1/hidden", get(hidden::list).post(hidden::change))
         .route(

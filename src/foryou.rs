@@ -702,7 +702,23 @@ pub async fn feed(State(db): State<SqlitePool>) -> Result<Json<Value>, StatusCod
             .await
             .map_err(|_| ERROR)?;
     let taste: HashMap<_, _> = taste.into_iter().collect();
-    Ok(Json(json!({"lists":lists,"cards":cards,"taste":taste})))
+    let ratings: Vec<String> = sqlx::query_scalar(
+        "SELECT json_object(
+        'id','tmdb:movie:'||tmdb,'kind','movie','tmdb',cast(tmdb AS TEXT),
+        'title',title,'year',year,'poster',poster,'genreIds',json(genres),'halves',halves)
+        FROM movie_ratings ORDER BY updated DESC,tmdb",
+    )
+    .fetch_all(&db)
+    .await
+    .map_err(|_| ERROR)?;
+    let ratings = ratings
+        .iter()
+        .map(|s| serde_json::from_str::<Value>(s))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| ERROR)?;
+    Ok(Json(
+        json!({"lists":lists,"cards":cards,"taste":taste,"ratings":ratings}),
+    ))
 }
 
 /// Everything that can be turned on and off, and how it is doing.
@@ -790,6 +806,53 @@ pub async fn choose(
         .execute(&db)
         .await
         .map_err(|_| ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rating {
+    tmdb: i64,
+    // Zero explicitly removes the rating. Missing scores must not delete anything.
+    halves: u8,
+    title: String,
+    year: Option<u16>,
+    poster: Option<String>,
+    #[serde(default)]
+    genre_ids: Vec<u32>,
+}
+
+pub async fn rate(
+    State(db): State<SqlitePool>,
+    Json(r): Json<Rating>,
+) -> Result<StatusCode, StatusCode> {
+    if !(1..=999_999_999).contains(&r.tmdb)
+        || r.halves > 10
+        || r.title.trim().is_empty()
+        || r.title.len() > 1600
+        || r.genre_ids.len() > 64
+        || r.year.is_some_and(|y| !(1800..=9999).contains(&y))
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if r.halves == 0 {
+        sqlx::query("DELETE FROM movie_ratings WHERE tmdb=?")
+            .bind(r.tmdb)
+            .execute(&db)
+            .await
+            .map_err(|_| ERROR)?;
+    } else {
+        // Only retain public artwork. Library links may expire or include private parameters.
+        let poster = r.poster.filter(|s| {
+            s.starts_with("https://image.tmdb.org/t/p/") && s.len() < 512 && !s.contains(['?', '#'])
+        });
+        sqlx::query("INSERT INTO movie_ratings(tmdb,halves,title,year,poster,genres) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(tmdb) DO UPDATE SET halves=excluded.halves,title=excluded.title,
+            year=coalesce(excluded.year,year),poster=coalesce(excluded.poster,poster),
+            genres=CASE WHEN excluded.genres='[]' THEN genres ELSE excluded.genres END,updated=unixepoch()")
+            .bind(r.tmdb).bind(r.halves).bind(r.title.trim()).bind(r.year).bind(poster)
+            .bind(json!(r.genre_ids).to_string()).execute(&db).await.map_err(|_|ERROR)?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

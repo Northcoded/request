@@ -76,14 +76,14 @@ export function tags(i:Card){
   return [...tags];
 }
 export function dailyRows<T extends Card>(pool:T[],positive:Set<string>,hidden:Set<string>,
-  seen:Set<string>,uhd:string[],now:Date){
+  seen:Set<string>,uhd:string[],now:Date,scores=new Map<string,number>()){
   const weight=new Map<string,number>();
   for(const i of pool){
     const key=identity(i);
-    const amount=hidden.has(key)?-3:positive.has(key)?2:0;
+    const amount=hidden.has(key)?-3:scores.has(key)?scores.get(key)!-6:positive.has(key)?2:0;
     if(amount)for(const tag of tags(i))weight.set(tag,(weight.get(tag)??0)+amount);
   }
-  const items=pool.filter(i=>!hidden.has(identity(i))&&!positive.has(identity(i))&&i.poster);
+  const items=pool.filter(i=>!scores.has(identity(i))&&!hidden.has(identity(i))&&!positive.has(identity(i))&&i.poster);
   const films=items.filter(i=>i.kind==='movie');
   const month=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1)).toISOString().slice(0,7);
   const unseen=(i:T)=>!seen.has(identity(i));

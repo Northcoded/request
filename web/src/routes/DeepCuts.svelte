@@ -19,16 +19,17 @@
   let term=$state(''),pending=$state<number[]>([]),list=$state(''),lists=$state.raw<{name:string;path:string}[]>([]);
   const languages=new Intl.DisplayNames(['en'],{type:'language'}),countries=new Intl.DisplayNames(['en'],{type:'region'});
   const today=Math.floor(Date.now()/86400000);
-  const pool=$derived(mergeFilms([[...forYou.cards.values()],inventory,advice,collection,related,data.films,seed?[seed]:[]]).map(i=>{
+  const pool=$derived(mergeFilms([forYou.ratings,[...forYou.cards.values()],inventory,advice,collection,related,data.films,seed?[seed]:[]]).map(i=>{
     const match=enrich(i);
     return {...i,link:broken.has(i.tmdb)?undefined:match.link,watched:i.watched||match.watched};
   }));
   const marks=$derived(forYou.taste);
-  const played=$derived(new Set([...data.played,...Array.from(forYou.with("seen")).filter(k=>k.startsWith('movie:tmdb:')).map(k=>k.slice(11)),...pool.filter(i=>i.watched).map(i=>i.tmdb)]));
-  const seeds=$derived([...(seed?[seed]:[]),...pool.filter(i=>marks[identity(i)]==='more'||saved.some(m=>m.kind==='movie'&&m.tmdb===i.tmdb)),
-    ...pool.filter(i=>played.has(i.tmdb)).slice(0,6)].filter(hidden.visible).slice(0,12));
+  const played=$derived(new Set([...data.played,...forYou.ratings.map(i=>i.tmdb),...Array.from(forYou.with("seen")).filter(k=>k.startsWith('movie:tmdb:')).map(k=>k.slice(11)),...pool.filter(i=>i.watched).map(i=>i.tmdb)]));
+  const seeds=$derived([...(seed?[seed]:[]),...pool.filter(i=>(forYou.scores.get(identity(i))??0)>=8).slice(0,6),
+    ...pool.filter(i=>!forYou.scores.has(identity(i))&&(marks[identity(i)]==='more'||saved.some(m=>m.kind==='movie'&&m.tmdb===i.tmdb))),
+    ...pool.filter(i=>played.has(i.tmdb)&&!forYou.scores.has(identity(i))).slice(0,6)].filter(hidden.visible).slice(0,12));
   const choices=$derived(pool.filter(i=>hidden.visible(i)&&marks[identity(i)]!=='more'&&i.tmdb!==seed?.tmdb));
-  const result=$derived(build(choices,seeds,played,data.visits,f,today));
+  const result=$derived(build(choices,seeds,played,data.visits,f,today,forYou.ratings.filter(hidden.visible)));
   const availableLanguages=$derived([...new Set(pool.flatMap(i=>i.language&&/^[a-z]{2}$/.test(i.language)?[i.language]:[]))].sort());
   const availableCountries=$derived([...new Set(pool.flatMap(i=>i.countries??[]).filter(c=>/^[A-Z]{2}$/.test(c)))].sort());
   const matches=$derived(term.trim().length>1?pool.filter(i=>hidden.visible(i)&&i.title.toLowerCase().includes(term.trim().toLowerCase())).slice(0,8):[]);

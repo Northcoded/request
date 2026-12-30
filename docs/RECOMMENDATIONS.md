@@ -63,3 +63,11 @@ Open **For you → Deep Cuts** (`/for-you?type=deep`) or choose **Go deeper** on
 When Jellyfin is configured, opening Deep Cuts reads played movies across the household (up to 20 accounts and 20,000 movies per account, cached for 15 minutes). Migration 0037 stores cumulative watched movie IDs, impression counts and catalogue progress. Unwatching in Jellyfin does not erase that history. Under **Filters, connections & history**, import a Letterboxd watched CSV or Trakt movie history JSON up to 5 MB. The browser matches CSV names and years only when unique, or uses explicit TMDB IDs. Confirm to save up to 10,000 IDs at a time. The file stays on your device.
 
 Catalogue growth uses the existing TMDB token. Each pass checks up to six pages across decades, languages and vote counts, at least two minutes apart. Background growth stops after a week without visits. The guest collection selector uses configured MDBList lists or a fixed public Wikidata query for festival winners. No personal history is sent to Wikidata. Leave `REQUEST_WIKIDATA_API_URL` unset for the public endpoint. The override is for local test fixtures.
+
+## Rating movies in Request
+
+Choose the left or right half of a star on a TMDB movie page to give it half a star through five stars. **For you → Ratings** shows the household’s ratings, most recently changed first. Open a film to edit it or choose **Clear rating**. Hidden films stay hidden. Everyone using the same Request database shares these ratings.
+
+A rated movie counts as familiar in recommendations and in the Deep Cuts **Never watched** filter. Three stars is neutral. Higher ratings favour similar films and lower scores reduce their rank. A rating takes precedence over inferred likes. Clearing a score restores the usual signals, including any existing watch history or feedback. Public scores and Jellyfin playback records never change.
+
+Migration 0038 saves the score in half-star units and a small movie card in SQLite. The For You response includes these cards. No external account is required and no ratings are sent to other services.

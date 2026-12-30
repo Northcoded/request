@@ -26,7 +26,9 @@ function noise(id:string,seed:number){
   x=Math.imul(x^(x>>>15),0x846ca68b);
   return ((x^(x>>>16))>>>0)/4294967296;
 }
-export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalogue['visits'],f:Options,day:number){
+export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalogue['visits'],f:Options,day:number,ratings:{genreIds?:number[];halves:number}[]=[]){
+  const weights=new Map<number,number>();
+  for(const r of ratings)for(const g of r.genreIds??[])weights.set(g,(weights.get(g)??0)+r.halves-6);
   const exposure=new Map(visits.map(([id,count,last])=>[id,{count,last}]));
   const genres=new Map<number,string>(),crew=new Map<number,[string,string,number]>(),topics=new Map<number,string>();
   for(const seed of seeds){
@@ -57,7 +59,8 @@ export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalog
       const band=votes?Math.abs(popularity-[4.4,3.6,2.65,1.7,2][f.depth]):2;
       const seen=exposure.get(i.tmdb);
       const penalty=seen?Math.min(5,1+Math.log2(seen.count))*(day-seen.last/86400<7?1:.5):0;
-      const affinity=(person?2:0)+(topic?1.4:0)+(i.via?1.2:0)+Math.min(2,overlap.length)*.45;
+      const preference=(i.genreIds??[]).reduce((sum,id)=>sum+Math.tanh((weights.get(id)??0)/4),0);
+      const affinity=preference/Math.sqrt(i.genreIds?.length||1)+(person?2:0)+(topic?1.4:0)+(i.via?1.2:0)+Math.min(2,overlap.length)*.45;
       const random=noise(i.tmdb,day+f.roll*313);
       const value=(f.depth===4?random*10:quality+affinity-band*1.65+random*(f.roll?4:1.4))-penalty;
       const text=[i.title,...(i.keywords??[]).map(k=>k.name),i.overview].join(' ').toLowerCase();
