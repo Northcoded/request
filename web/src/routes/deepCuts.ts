@@ -1,6 +1,6 @@
 import type {Shown} from './Shelf.svelte';
 
-export type Movie=Omit<Shown,"book"> & {guest?:boolean;theatrical?:boolean;worth?:number;lists?:number;released?:string;genreIds?:number[];genres?:string[];minutes?:number;rating?:number;votes?:number;
+export type Movie=Omit<Shown,"book"> & {studio?:string;why?:string;guest?:boolean;theatrical?:boolean;worth?:number;lists?:number;released?:string;genreIds?:number[];genres?:string[];minutes?:number;rating?:number;votes?:number;
   language?:string;countries?:string[];budget?:number;people?:[number,string,string][];
   keywords?:{id:number;name:string}[];via?:string;overview?:string;backdrop?:string;imdb?:string};
 export type Film=Movie & {tmdb:string};
@@ -15,6 +15,10 @@ export function mergeFilms(groups:Movie[][]){
     if(i.kind!=='movie'||!i.tmdb||!i.title)continue;
     const old=map.get(i.tmdb);
     const film={...old,...i,tmdb:i.tmdb};
+    // A search result can omit credits or have an empty genre list.
+    if(old)for(const field of ['people','keywords','genreIds','countries'] as const){
+      if(old[field]?.length&&!i[field]?.length)Object.assign(film,{[field]:old[field]});
+    }
     if(old)for(const k of Object.keys(old) as (keyof Film)[])if(film[k]==null)Object.assign(film,{[k]:old[k]});
     map.set(i.tmdb,film);
   }
@@ -26,9 +30,84 @@ function noise(id:string,seed:number){
   x=Math.imul(x^(x>>>15),0x846ca68b);
   return ((x^(x>>>16))>>>0)/4294967296;
 }
-export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalogue['visits'],f:Options,day:number,ratings:{genreIds?:number[];halves:number}[]=[]){
-  const weights=new Map<number,number>();
-  for(const r of ratings)for(const g of r.genreIds??[])weights.set(g,(weights.get(g)??0)+r.halves-6);
+type Signal={points:number;source:string;label:string;weight:number;role:string};
+type Score={points:number;reason:string;role:string};
+function traits(i:Film){
+  const out:[string,string,number,string][]=[];
+  for(const [id,name,jobs] of i.people??[]){
+    for(const job of (jobs||'').split(', ')){
+      if(!id||!name||!['Director','Cinematography','Writer','Music','Cast'].includes(job))continue;
+      out.push([job+':'+id,(job==='Music'?'Composer':job)+' · '+name,job==='Director'?2.6:job==='Cast'?.6:1.9,job]);
+    }
+  }
+  if(i.studio)out.push(['studio:'+i.studio,'Studio · '+i.studio,1.1,'Studio']);
+  for(const k of i.keywords??[])if(k.id&&k.name)out.push(['topic:'+k.id,'Theme · '+k.name,1.1,'Theme']);
+  return out;
+}
+
+// Index each taste signal once per catalogue or feedback change. Changing filters,
+// the discovery dial or the shuffle seed reuses this per-film score table.
+export function precompute(pool:Film[],seeds:Film[],ratings:{tmdb:string;genreIds?:number[];halves:number}[]){
+  const signals=new Map<string,Signal>(),weights=new Map<number,number>();
+  const scores=new Map<string,Score>(),rated=new Map(ratings.map(i=>[i.tmdb,i.halves]));
+  const chosen=new Set(seeds.map(i=>i.tmdb));
+  for(const i of pool){
+    const halves=rated.get(i.tmdb);
+    if(halves)for(const g of i.genreIds??[])weights.set(g,(weights.get(g)??0)+halves-6);
+    const amount=chosen.has(i.tmdb)?1:halves?(halves-6)/4:0;
+    if(!amount)continue;
+    for(const [key,label,weight,role] of traits(i)){
+      const old=signals.get(key);
+      signals.set(key,{points:(old?.points??0)+amount,source:amount>0?i.title:old?.source??'',label,weight,role});
+    }
+  }
+  for(const i of pool){
+    const preference=(i.genreIds??[]).reduce((sum,id)=>sum+Math.tanh((weights.get(id)??0)/4),0);
+    let strongest=0,bonus=0,reason='',role='';
+    for(const [key] of traits(i)){
+      const match=signals.get(key);
+      if(!match)continue;
+      const n=match.weight*Math.tanh(match.points);
+      bonus+=n;
+      if(n>strongest&&match.source!==i.title){
+        strongest=n;reason=match.label+' · '+match.source;role=match.role;
+      }
+    }
+    scores.set(i.tmdb,{points:preference/Math.sqrt(i.genreIds?.length||1)+Math.min(3,Math.max(-3,bonus)),reason,role});
+  }
+  return scores;
+}
+
+export function programme(ranked:Film[],mode:'pair'|'roulette',turn:number){
+  const short=ranked.slice(0,40);
+  if(!short.length)return {items:[],note:''};
+  const first=short[turn%Math.min(12,short.length)];
+  const rest=short.filter(i=>i.tmdb!==first.tmdb);
+  if(mode==='roulette'){
+    const items=[first];
+    while(items.length<3&&rest.length){
+      const next=rest.findIndex(i=>!items.some(m=>i.genreIds?.[0]===m.genreIds?.[0]));
+      items.push(rest.splice(Math.max(0,next),1)[0]);
+    }
+    return {items,note:'Three picks from this mix'};
+  }
+  const keys=new Set(traits(first).map(t=>t[0]));
+  const pairs=rest.map((i,n)=>{
+    const shared=traits(i).find(t=>keys.has(t[0]));
+    const genre=i.genreIds?.some(g=>first.genreIds?.includes(g));
+    const contrast=i.language&&first.language&&i.language!==first.language?'different languages':
+      i.year&&first.year&&Math.abs(i.year-first.year)>=10?'different eras':'';
+    const note=shared?.[1]||(genre?'Shared genre':'');
+    const points=(shared?.[2]??0)+(genre?1:0)+(contrast?1:0)-n/80;
+    return {i,note:note&&note+(contrast?' · '+contrast:''),points};
+  }).filter(p=>p.note).sort((a,b)=>b.points-a.points);
+  const best=pairs[0];
+  if(!best)return {items:[],note:''};
+  const minutes=first.minutes&&best.i.minutes?first.minutes+best.i.minutes:0;
+  return {items:[first,best.i],note:best.note+(minutes?' · '+minutes+' min total':'')};
+}
+
+export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalogue['visits'],f:Options,day:number,scores:Map<string,Score>,filmography=false){
   const exposure=new Map(visits.map(([id,count,last])=>[id,{count,last}]));
   const genres=new Map<number,string>(),crew=new Map<number,[string,string,number]>(),topics=new Map<number,string>();
   for(const seed of seeds){
@@ -47,11 +126,14 @@ export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalog
       const person=i.people?.find(([id])=>crew.has(id));
       const topic=i.keywords?.find(k=>topics.has(k.id));
       const cast=i.people?.find(([id,,job])=>job==='Cast'&&crew.get(id)?.[1]==='Cast');
-      const director=i.people?.find(([id,,job])=>job.includes('Director')&&crew.get(id)?.[1].includes('Director'));
+      const director=i.people?.find(([id,,job])=>job?.includes('Director')&&crew.get(id)?.[1]?.includes('Director'));
       const similar=Boolean(person||topic||i.via||overlap.length);
-      const reason=person?person[1]+' · '+crew.get(person[0])?.[0]:topic?topic.name+' · '+topics.get(topic.id):
+      const personal=scores.get(i.tmdb);
+      const connection=personal?.reason;
+      const reason=connection||(person?person[1]+' · '+crew.get(person[0])?.[0]:topic?topic.name+' · '+topics.get(topic.id):
         i.via?({with_cast:'Shared cast',with_keywords:'Shared themes',with_crew:'Shared filmmakers'}[i.via]):
-        overlap.length?'Like '+genres.get(overlap[0]):'';
+        overlap.length?'Shared genre · '+genres.get(overlap[0]):'')||
+        (i.guest?i.tag:'')||(votes?Number(score).toFixed(1)+' on TMDB · '+votes.toLocaleString()+' votes':'Catalogue discovery');
       const evidence=votes/(votes+40);
       const consensus=Math.log2(1+(i.lists||0));
       const quality=(score-6)*evidence+(i.worth??0)*.35+consensus*(.25-f.depth*.14);
@@ -59,12 +141,11 @@ export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalog
       const band=votes?Math.abs(popularity-[4.4,3.6,2.65,1.7,2][f.depth]):2;
       const seen=exposure.get(i.tmdb);
       const penalty=seen?Math.min(5,1+Math.log2(seen.count))*(day-seen.last/86400<7?1:.5):0;
-      const preference=(i.genreIds??[]).reduce((sum,id)=>sum+Math.tanh((weights.get(id)??0)/4),0);
-      const affinity=preference/Math.sqrt(i.genreIds?.length||1)+(person?2:0)+(topic?1.4:0)+(i.via?1.2:0)+Math.min(2,overlap.length)*.45;
+      const affinity=(personal?.points??0)+(i.via?1.2:0)+Math.min(2,overlap.length)*.45;
       const random=noise(i.tmdb,day+f.roll*313);
       const value=(f.depth===4?random*10:quality+affinity-band*1.65+random*(f.roll?4:1.4))-penalty;
       const text=[i.title,...(i.keywords??[]).map(k=>k.name),i.overview].join(' ').toLowerCase();
-      return {i,value,votes,score,similar,reason,cast,director,random,text,seen};
+      return {i,value,votes,score,similar:similar||!!connection,role:personal?.role,reason,cast,director,random,text,seen};
     }).sort((a,b)=>b.value-a.value);
   const rows:{name:string;note:string;items:Film[]}[]=[];
   type Ranked=typeof ranked[number];
@@ -74,7 +155,7 @@ export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalog
     for(const x of list){
       if(!check(x)||used.has(x.i.tmdb))continue;
       used.add(x.i.tmdb);
-      items.push({...x.i,tag:x.i.guest?x.i.tag:x.reason||x.i.tag});
+      items.push({...x.i,why:x.reason,tag:x.reason});
       if(items.length>=limit)break;
     }
     if(items.length)rows.push({name,note,items});
@@ -84,8 +165,9 @@ export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalog
   const foreign=(x:Ranked)=>x.similar&&x.i.language&&x.i.language!==(seeds[0]?.language||'en');
   // Reserve scarce matches for the shelves that explain their connection.
   row('Guest collection','Selected films.',x=>x.i.guest,20);
+  row('Behind the camera','Shared cinematography, writing, music or studio.',x=>['Cinematography','Music','Studio','Writer'].includes(x.role??''));
   row('Before they were famous','Earlier roles from familiar faces.',x=>x.cast&&Number(x.i.year)+5<crew.get(x.cast[0])![2]||/with_cast/.test(x.i.via||'')&&Number(x.i.year)+5<Number(seeds[0]?.year),5);
-  row('The director’s forgotten film','A familiar director, a much smaller audience.',x=>x.director&&x.votes>0&&x.votes<2500,5);
+  row('The director’s forgotten film','A familiar director, a much smaller audience.',x=>(x.director||x.role==='Director')&&x.votes>0&&x.votes<2500,5);
   row('The other movie that actor was in','Follow a cast member into a different story.',x=>x.cast||x.i.via==='with_cast',6);
   row('Made for $1 million and somehow incredible','Reported production budget up to $1M.',x=>x.i.budget&&x.i.budget<=1000000&&x.score>=7);
   row('Straight-to-video masterpieces','Direct-to-video picks and cult sequels.',x=>/direct.to.video|straight.to.video/.test(x.text));
@@ -105,11 +187,11 @@ export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalog
   const front=ranked.slice(0,Math.min(14,Math.max(1,Math.ceil(ranked.length/5))));
   const frontIds=new Set(front.map(x=>x.i.tmdb));
   for(const r of rows)r.items=r.items.filter(i=>!frontIds.has(i.tmdb));
-  if(front.length)rows.unshift({name:levels[f.depth],note:'Picked from your current mix.',items:front.map(x=>({...x.i,tag:x.i.guest?x.i.tag:x.reason||x.i.tag}))});
+  if(front.length)rows.unshift({name:levels[f.depth],note:'Picked from your current mix.',items:front.map(x=>({...x.i,why:x.reason,tag:x.reason}))});
   frontIds.forEach(id=>used.add(id));
   row('Wildcards','A detour from your usual picks.',x=>!x.similar,8,[...ranked].sort((a,b)=>b.random-a.random));
-  row('Keep digging','More films from this mix.',()=>true,24);
-  return {rows:rows.filter(r=>r.items.length),total:ranked.length};
+  row(filmography?'More directing credits':'Keep digging','More films from this mix.',()=>true,filmography?ranked.length:24);
+  return {rows:rows.filter(r=>r.items.length),total:ranked.length,ranked:ranked.slice(0,40).map(x=>({...x.i,why:x.reason}))};
 }
 
 // Parse exported histories locally. A title/year match is safe only when

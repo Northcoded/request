@@ -184,7 +184,7 @@ fn shape(data: &Value, kind: &str) -> Value {
         "genreIds":list(&data["genres"]).filter_map(|g|g["id"].as_u64()).take(8).collect::<Vec<_>>(),
         "tagline":text(&data["tagline"],200),
         "logo":logo(data),
-        "crew":crew(data),
+        "crew":crew(data),"original":text(&data["original_title"],180),
         "keywords":list(&data["keywords"]["keywords"]).chain(list(&data["keywords"]["results"]))
             .filter_map(|v|Some(json!({"id":v["id"].as_u64()?,"name":text(&v["name"],60)?}))).take(16).collect::<Vec<_>>(),
         "collection":Some(&data["belongs_to_collection"])

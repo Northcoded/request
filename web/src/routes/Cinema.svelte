@@ -1498,6 +1498,7 @@ import { cachedArt } from './shelfWindow';
   {/if}
   {#if subject&&focused&&!query.trim()&&(advising||focused.kind==='movie'&&focused.tmdb)}
     <div class="fninfo" style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap">
+      {#if advising&&focused.why}<span>Why this film? <strong>{focused.why}</strong></span>{/if}
       {#if advising}<Verdict item={focused}/>{/if}
       {#if focused.kind==='movie'&&focused.tmdb}
         <button class="fnoutline" onclick={()=>{inspiration=focused;adviceKind='deep';adviceGroup='';switchTo('For you')}}>Go deeper</button>

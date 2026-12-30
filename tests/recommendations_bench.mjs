@@ -1,0 +1,49 @@
+// Synthetic held-out relevance. No household data or network access.
+// All candidates have identical popularity, ratings and genres. Only the
+// credited collaborator distinguishes the withheld favourites.
+import assert from 'node:assert/strict';
+import {build,defaults,mergeFilms,precompute,programme} from '../web/src/routes/deepCuts.ts';
+
+const movie=(id,extra={})=>({kind:'movie',tmdb:String(id),id:'tmdb:movie:'+id,title:'Film '+id,
+  rating:7.5,votes:450,year:1999,genreIds:[18],...extra});
+const roles=['Writer','Cinematography','Music','Director','Studio'];
+let hits=0,control=0,total=0;
+for(const role of roles){
+  const group=i=>role==='Studio'?{studio:'House '+i}:{people:[[i,'Person '+i,role]]};
+  const pool=Array.from({length:100},(_,n)=>movie(n+1,group(1+n%10)));
+  for(let target=1;target<=10;target++){
+    const love=movie(101,group(target)),avoid=movie(102,group(1+target%10));
+    const all=[...pool,love,avoid];
+    const scored=precompute(all,[],[{...love,halves:10},{...avoid,halves:1}]);
+    const watched=new Set(['101','102']);
+    const rank=scores=>build(all,[],watched,[],defaults(),20000+target,scores).ranked.slice(0,5);
+    const relevant=i=>1+(Number(i.tmdb)-1)%10===target;
+    const picks=rank(scored);
+    assert.ok(picks.every(i=>!watched.has(i.tmdb)&&(!relevant(i)||i.why.includes(love.title))),role);
+    hits+=picks.filter(relevant).length;
+    control+=rank(new Map()).filter(relevant).length;
+    total+=5;
+    assert.ok(scored.get(avoid.tmdb).points<0);
+  }
+}
+assert.ok(hits/total>=.9&&hits-control>=total*.5);
+const large=Array.from({length:5000},(_,n)=>movie(n+1,{votes:n+20,minutes:90,year:1970+n%45,link:n%2?'ready':undefined}));
+const mixed=mergeFilms([large,large,[{...large[0],kind:'tv'}]]);
+assert.equal(mixed.length,5000);
+const start=performance.now();
+const cached=precompute(mixed,[],[]);
+const rank=(depth,more={})=>build(mixed,[],new Set(['2']),[['4',3,20000*86400]],{...defaults(),depth,...more},20000,cached);
+const popular=rank(0),rare=rank(3),limited=rank(2,{novel:true,ready:true});
+assert.ok(rare.ranked[0].votes<popular.ranked[0].votes);
+assert.deepEqual(rare.ranked,rank(3).ranked);
+const shown=limited.rows.flatMap(r=>r.items.map(i=>i.tmdb));
+assert.equal(new Set(shown).size,shown.length);
+assert.ok(shown.every(id=>Number(id)%2===0&&Number(id)>4));
+const roll=programme(limited.ranked,'roulette',0);
+assert.equal(new Set(roll.items.map(i=>i.tmdb)).size,3);
+assert.notEqual(roll.items[0],programme(limited.ranked,'roulette',1).items[0]);
+const pair=programme(limited.ranked,'pair',0);
+assert.equal(pair.items.length,2);
+assert.match(pair.note,/180 min/);
+assert.equal(programme([movie(1),movie(2,{genreIds:[80]})],'pair',0).items.length,0);
+console.log({syntheticPrecisionAt5:hits/total,unpersonalized:control/total,cases:total/5,films:large.length,elapsedMs:Math.round(performance.now()-start)});

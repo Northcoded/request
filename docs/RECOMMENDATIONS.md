@@ -71,3 +71,15 @@ Choose the left or right half of a star on a TMDB movie page to give it half a s
 A rated movie counts as familiar in recommendations and in the Deep Cuts **Never watched** filter. Three stars is neutral. Higher ratings favour similar films and lower scores reduce their rank. A rating takes precedence over inferred likes. Clearing a score restores the usual signals, including any existing watch history or feedback. Public scores and Jellyfin playback records never change.
 
 Migration 0038 saves the score in half-star units and a small movie card in SQLite. The For You response includes these cards. No external account is required and no ratings are sent to other services.
+
+## Following connections
+
+In **For you → Deep Cuts**, search the local catalogue by title, original title, crew, actor or studio. Search includes familiar titles so you can use one as a starting point. Pick **Go deeper** on its movie page, or choose a director from indexed credits. **More by** shortcuts use the current starting film and household favourites. Director filmographies use up to 1,000 unique TMDB directing credits, cached for a week, with a local fallback. The discovery filters still apply, including **Never watched**. Clear that filter to include watched movies. Hidden films stay out.
+
+A movie’s **Why this film?** line shows the strongest available connection or supporting evidence such as its audience score and vote count. The browser precomputes a score table per catalogue, starting film and feedback state. The discovery dial, filters and shuffle reuse it. Matching production roles use person ID and role together. Studio matches use the first credited studio name. The same name in a different job does not earn the same role bonus. Scores include genre preference, people, keywords and studio, with a cap on the total contribution of connections.
+
+**Double feature** pairs films from the top 40 matches by shared credits, studio, subject or genre. A different language or era earns extra weight. Total runtime appears when both runtimes are known. **Movie roulette** draws three films from those matches and prefers different lead genres. **Spin again** changes the first pick. Both modes honour filters, including **Ready now**, and show a message if there are too few matches.
+
+### Regression benchmark
+
+Run `node --experimental-strip-types tests/recommendations_bench.mjs` from the repository root with Node 22.18 or later. The frontend CI job runs the same benchmark. Fifty synthetic cases hold popularity, genre and public score constant while varying writers, cinematographers, composers, directors and studios. Relevance is membership in the held-out favourite group. The gate requires at least 90% precision at five and a 50 percentage point gain over the unpersonalized control. This checks the ranking logic without collecting household data. A 5,000-film fixture also checks duplicate removal, filter compliance, dial behaviour, repeatability and programme choices. Wall time is informational.

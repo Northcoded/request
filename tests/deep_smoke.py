@@ -18,6 +18,9 @@ class Deep(house.Fake):
         if url.path == "/Items" and "IsPlayed" in q:
             first = 10 if q["userId"] == ["a"] else 11
             return self.reply(dict(Items=[dict(Type="Movie", ProviderIds=dict(Tmdb=str(n)), UserData=dict(Played=n!=99)) for n in (first,99)]))
+        if url.path == "/3/person/22/movie_credits":
+            records=[dict(film(n),job="Director") for n in range(100,145)]
+            return self.reply(dict(id=22,crew=records+[records[0],dict(film(21),job="Writer"),dict(film(20),job="Director",adult=True)]))
         if url.path == "/3/discover/movie":
             if "primary_release_date.gte" in q:
                 pages.append(q["primary_release_date.gte"][0])
@@ -47,6 +50,9 @@ with house.household(REQUEST_WIKIDATA_API_URL="PLACE") as h:
     assert api(path)["visits"][0][:2]==["12",1]
     assert api(path+"/like/12")["seed"]["keywords"][0]["id"]==7
     assert api(path+"/festival")[0]["tmdb"]=="12"
+    directed=api(path+"/director/22")
+    assert len(directed)==45 and {int(i["tmdb"]) for i in directed}==set(range(100,145))
+    assert api("cinema/search?q=film+144")[0]["tmdb"]=="144"
     rating=dict(tmdb=12,halves=9,title="Film 12",year=1988,genreIds=[27],poster="https://image.tmdb.org/t/p/w500/p12.jpg")
     def ratings(): return api("cinema/for-you")["ratings"]
     def rate(value,status=204): api("cinema/movie-rating",dict(rating,halves=value),status)

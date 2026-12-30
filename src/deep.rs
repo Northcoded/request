@@ -133,10 +133,12 @@ pub async fn history(State(db): State<SqlitePool>) -> Result<Json<Value>, Status
 
 // Traverse decades, vote bands and languages independently of the trending feed.
 fn page(cursor: i64) -> String {
-    let decades = [1990, 1970, 2000, 1980, 2010, 1960, 1950, 2020, 1940, 1930];
-    let low = decades[(cursor % 10) as usize];
+    let decades = [
+        1990, 1970, 2000, 1980, 2010, 1960, 1950, 2020, 1940, 1930, 1920, 1910,
+    ];
+    let low = decades[(cursor % 12) as usize];
     let languages = ["ja", "fr", "it", "de", "es", "ko", "zh", "sv", "hi", "pt"];
-    let language = languages[((cursor / 50 + cursor) % 10) as usize];
+    let language = languages[((cursor / 60 + cursor) % 10) as usize];
     let foreign = format!("vote_count.gte=100&with_original_language={language}");
     let band = [
         "vote_count.gte=50&vote_count.lte=999",
@@ -144,8 +146,8 @@ fn page(cursor: i64) -> String {
         "vote_count.gte=250&vote_count.lte=4999",
         foreign.as_str(),
         "vote_count.gte=1000",
-    ][(cursor / 10 % 5) as usize];
-    let n = 1 + cursor / 50 % 20;
+    ][(cursor / 12 % 5) as usize];
+    let n = 1 + cursor / 60 % 20;
     format!(
         "discover/movie?primary_release_date.gte={low}-01-01&primary_release_date.lte={}-12-31&{band}&vote_average.gte=6&sort_by=vote_average.desc&page={n}",
         low + 9
@@ -278,6 +280,36 @@ pub async fn festival() -> Result<known::Answer, StatusCode> {
         }
         let Json(found) = cinema::tmdb_titles(&json!({"results":cards}))?;
         Ok((found, known::Span::of(known::DAY)))
+    })
+    .await
+}
+
+/// Use directing credits only. A person's popular acting roles often bury these.
+pub async fn director(Path(id): Path<u64>) -> Result<known::Answer, StatusCode> {
+    if !(1..=999999999).contains(&id) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    known::tell(&format!("directed/{id}"), false, move || async move {
+        let data = cinema::listed(&format!("person/{id}/movie_credits"), &[]).await?;
+        if data["id"] != id || !data["crew"].is_array() {
+            return Err(BAD);
+        }
+        let mut seen = BTreeSet::new();
+        let mut credits: Vec<_> = titles::list(&data["crew"])
+            .filter(|c| {
+                c["job"] == "Director"
+                    && c["adult"] != true
+                    && c["id"].as_u64().is_some_and(|n| n > 0 && seen.insert(n))
+            })
+            .collect();
+        credits.sort_by_key(|c| std::cmp::Reverse(c["release_date"].as_str().unwrap_or("")));
+        let mut films = vec![];
+        for chunk in credits.chunks(40).take(25) {
+            let Json(cards) = cinema::movie_batch(&json!({"results":chunk}))?;
+            films.extend(titles::list(&cards).cloned());
+        }
+        local::save_films(films.clone()).await?;
+        Ok((json!(films), known::Span::of(7 * known::DAY)))
     })
     .await
 }

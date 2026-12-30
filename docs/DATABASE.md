@@ -52,14 +52,22 @@ outbox_events(id, topic, payload_json, created_at, delivered_at)
 Request stores public movie, TV and Open Library cards in the rebuildable
 `known.db`. The `media` table uses provider and media type identifiers.
 Triggers maintain a SQLite FTS5 index on title, author and available cast and
-crew names. On startup a background task reads cached details and shelves
-in batches of 64. Discovery cards expire after 180 days. Detail cards use
-their source expiry. Periodic cleanup retains at most 50,000 current rows.
+crew names, original movie titles and the first credited production studio. On startup a background task reads cached details and shelves
+in batches of 64. Discovery and background-enriched cards have a 180-day lifetime. A detail
+refresh keeps the later of the existing card expiry and its source expiry. Periodic cleanup retains at most 50,000 current rows.
 
 `GET /api/v1/cinema/search?q=...` matches accent-insensitive word prefixes.
 It treats input as words, with no user-supplied FTS syntax. Search combines
 local hits with live matches. A catalogue hit alone never establishes that
 a title is ready to play.
+
+The catalogue worker uses the enrichment table in `known.db` to remember
+attempts across restarts. Each pass tries up to 12 titles in 120 seconds,
+including up to three recently rated movies. Failed lookups for incomplete
+cards wait a day. Detailed cards are eligible again after 30 days. Updates
+use canonical TMDB movie IDs, preserve populated fields when incoming
+metadata is empty and allow full detail records to correct the search index.
+Movies sharing a title retain distinct provider IDs.
 
 At startup the video poller revisits existing follows and recovers interrupted
 working requests with an existing title or used choice. Recovery only polls.

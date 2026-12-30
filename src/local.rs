@@ -13,6 +13,10 @@ async fn schema(db: &SqlitePool) -> Result<(), sqlx::Error> {
     CREATE TABLE IF NOT EXISTS media (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, people TEXT NOT NULL, card TEXT NOT NULL,
       gone INTEGER NOT NULL, detailed INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS enrichment(id TEXT PRIMARY KEY, checked INTEGER NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS enrichment_delete AFTER DELETE ON media BEGIN
+        DELETE FROM enrichment WHERE id=old.id;
+    END;
     CREATE INDEX IF NOT EXISTS media_expiry ON media(gone);
     CREATE VIRTUAL TABLE IF NOT EXISTS media_search USING fts5(title,people,
         tokenize='unicode61 remove_diacritics 2',prefix='2 3');
@@ -98,6 +102,8 @@ pub(crate) fn detail(key: &str, v: &Value) -> Option<Value> {
     card["ended"] = json!(v["facts"]["ended"].is_string());
     card["home"] = v["home"]["on"].clone();
     if kind == "movie" {
+        card["studio"] = v["facts"]["studio"].clone();
+        card["original"] = v["original"].clone();
         card["language"] = v["languageCode"].clone();
         card["countries"] = v["originCodes"].clone();
         card["genreIds"] = v["genreIds"].clone();
@@ -161,7 +167,24 @@ fn enqueue(rows: Vec<(Value, i64, bool)>) {
 }
 async fn save(db: &SqlitePool, rows: Vec<(Value, i64, bool)>) -> Result<(), sqlx::Error> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    for (card, gone, detailed) in rows {
+    for (mut card, gone, detailed) in rows {
+        // Provider IDs, never title similarity, establish identity. Normalise list variants.
+        if card["kind"] == "movie"
+            && let Some(n) = card["tmdb"]
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .filter(|n| *n > 0)
+        {
+            card["id"] = json!(format!("tmdb:movie:{n}"));
+            card["tmdb"] = json!(n.to_string());
+            if let Some(obj) = card.as_object_mut() {
+                obj.retain(|_, v| {
+                    !v.is_null()
+                        && !v.as_str().is_some_and(|s| s.trim().is_empty())
+                        && !v.as_array().is_some_and(Vec::is_empty)
+                });
+            }
+        }
         let (Some(id), Some(title)) = (card["id"].as_str(), card["title"].as_str()) else {
             continue;
         };
@@ -179,14 +202,19 @@ async fn save(db: &SqlitePool, rows: Vec<(Value, i64, bool)>) -> Result<(), sqlx
         let people = crate::titles::list(&card["credits"])
             .filter_map(Value::as_str)
             .chain(card["author"].as_str())
+            .chain(card["studio"].as_str())
+            .chain(card["original"].as_str())
             .collect::<Vec<_>>()
             .join(" ");
         sqlx::query(
             "INSERT INTO media(id,title,people,card,gone,detailed) VALUES(?,?,?,?,?,?)
-           ON CONFLICT(id) DO UPDATE SET title=excluded.title,people=excluded.people,
-            card=excluded.card,gone=excluded.gone,detailed=excluded.detailed
+           ON CONFLICT(id) DO UPDATE SET title=excluded.title,
+            people=CASE WHEN excluded.people='' AND media.gone>unixepoch() THEN media.people ELSE excluded.people END,
+            card=CASE WHEN media.gone>unixepoch() AND excluded.id GLOB 'tmdb:movie:*'
+                THEN json_patch(media.card,excluded.card) ELSE excluded.card END,
+            gone=max(media.gone,excluded.gone),detailed=excluded.detailed
             WHERE media.gone<=unixepoch() OR excluded.detailed>media.detailed OR
-             (excluded.detailed=media.detailed AND (excluded.gone>media.gone OR (excluded.detailed=1 AND json_type(media.card,'$.people') IS NULL AND json_type(excluded.card,'$.people') IS NOT NULL)))",
+             (excluded.detailed=media.detailed AND (excluded.gone>=media.gone OR (excluded.detailed=1 AND json_type(media.card,'$.people') IS NULL AND json_type(excluded.card,'$.people') IS NOT NULL)))",
         )
         .bind(id)
         .bind(title)
@@ -258,30 +286,64 @@ pub async fn suggestions() -> Vec<Value> {
         .collect()
 }
 
-pub async fn fill_details() {
+// Keep attempted IDs across restarts. A failed provider lookup must yield its
+// place to older films. A few places are reserved for household ratings.
+pub async fn fill_details(house: &SqlitePool) {
     let Some(db) = DB.get() else { return };
     if crate::cinema::secret("REQUEST_TMDB_TOKEN").is_err() {
         return;
     }
-    let ids:Vec<String>=sqlx::query_scalar("SELECT id FROM media WHERE detailed=0 AND gone>unixepoch() AND id LIKE 'tmdb:%' ORDER BY gone DESC LIMIT 80")
- .fetch_all(db).await.unwrap_or_default();
-    if ids.is_empty() {
-        return;
-    }
-    let offset = (crate::known::now() as usize / 900 * 6) % ids.len();
-    for key in ids.iter().cycle().skip(offset).take(ids.len().min(6)) {
-        let mut parts = key.split(':').skip(1);
-        if let (Some(kind), Some(id)) = (parts.next(), parts.next().and_then(|n| n.parse().ok()))
-            && let Ok(v) = crate::titles::facts(kind, id).await
-            && let Some(imdb) = v["imdb"].as_str()
-        {
-            let _ = crate::titles::ratings(
-                axum::extract::Path(imdb.to_owned()),
-                crate::known::Newest(false),
-            )
-            .await;
+    let rated: Vec<String> = sqlx::query_scalar(
+        "SELECT 'tmdb:movie:'||tmdb FROM movie_ratings ORDER BY updated DESC LIMIT 5000",
+    )
+    .fetch_all(house)
+    .await
+    .unwrap_or_default();
+    let mut ids: Vec<String> = sqlx::query_scalar(
+        "SELECT r.value FROM json_each(?) r LEFT JOIN enrichment e ON e.id=r.value
+        LEFT JOIN media m ON m.id=r.value
+        WHERE e.checked IS NULL OR e.checked<unixepoch()-CASE WHEN m.detailed THEN 2592000 ELSE 86400 END ORDER BY e.checked,r.key LIMIT 3",
+    )
+    .bind(json!(rated).to_string())
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    let rest:Vec<String>=sqlx::query_scalar("SELECT m.id FROM media m LEFT JOIN enrichment e ON m.id=e.id
+        WHERE m.gone>unixepoch() AND m.id GLOB 'tmdb:*'
+        AND (e.checked IS NULL OR e.checked<unixepoch()-CASE WHEN m.detailed THEN 2592000 ELSE 86400 END)
+        ORDER BY e.checked,m.detailed,m.rowid LIMIT 15").fetch_all(db).await.unwrap_or_default();
+    for id in rest {
+        if !ids.contains(&id) {
+            ids.push(id)
         }
     }
+    for key in ids.into_iter().take(12) {
+        let mut parts = key.split(':').skip(1);
+        let (Some(kind @ ("movie" | "tv")), Some(id)) = (
+            parts.next(),
+            parts.next().and_then(|s| s.parse::<u64>().ok()),
+        ) else {
+            continue;
+        };
+        let _ = sqlx::query("INSERT OR REPLACE INTO enrichment VALUES(?,unixepoch())")
+            .bind(&key)
+            .execute(db)
+            .await;
+        if let Ok(v) = crate::titles::facts(kind, id).await {
+            // Cache hits need indexing too, including records from earlier versions.
+            if let Some(card) = detail(&format!("{kind}/{id}"), &v) {
+                let _ = save(db, vec![(card, crate::known::now() + 180 * 86400, true)]).await;
+            }
+            if let Some(imdb) = v["imdb"].as_str() {
+                let _ = crate::titles::ratings(
+                    axum::extract::Path(imdb.to_owned()),
+                    crate::known::Newest(false),
+                )
+                .await;
+            }
+        }
+    }
+    let _ = tidy(db).await;
 }
 /// Use compact cards for browsing thousands of films. Load plots and full
 /// credits through the existing detail route only when a title is opened.
@@ -309,6 +371,35 @@ pub async fn save_films(cards: Vec<Value>) -> Result<(), StatusCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn corrections_keep_art_and_remakes_separate() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        schema(&db).await.unwrap();
+        let time = crate::known::now() + 3600;
+        let old = json!({"kind":"movie","tmdb":"0099","id":"other","title":"Wrong","poster":"art","minutes":112});
+        let fixed=detail("movie/99",&json!({"card":{"title":"Fixed","poster":null},"original":"Rêve","facts":{"studio":"Sunrise"},"crew":[{"id":1,"name":"Jules","jobs":"Writer"}]})).unwrap();
+        let remake = json!({"kind":"movie","tmdb":"100","title":"Fixed","year":2010});
+        save(
+            &db,
+            vec![
+                (old, time, false),
+                (fixed, time, true),
+                (remake, time, false),
+            ],
+        )
+        .await
+        .unwrap();
+        assert!(lookup(&db, "wrong").await.unwrap().is_empty());
+        assert_eq!(lookup(&db, "fixed").await.unwrap().len(), 2);
+        let hits = lookup(&db, "reve sun jul").await.unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["poster"], "art");
+        assert_eq!(hits[0]["minutes"], 112);
+    }
     #[tokio::test]
     async fn accent_prefix_updates_and_expiry() {
         let db = sqlx::sqlite::SqlitePoolOptions::new()

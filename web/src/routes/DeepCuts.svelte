@@ -1,6 +1,8 @@
 <script module lang="ts">
-  import {build,defaults,imports,levels,mergeFilms,type Movie,type Film,type Catalogue} from './deepCuts';
+  import {build,precompute,programme,defaults,imports,levels,mergeFilms,type Movie,type Film,type Catalogue} from './deepCuts';
   // Preserve the exact result set when returning from a title.
+  type Director={id:number;name:string};
+  let lastDirector:Director|undefined,works:Film[]=[];
   let snapshot:Catalogue|undefined, options=defaults(),source:Film|undefined,extra:Film[]=[],special:Film[]=[];
 </script>
 <script lang="ts">
@@ -14,12 +16,15 @@
   let {takeSeed,inventory,advice,couch,enrich,open,saved,broken,learned }:{takeSeed:()=>Movie|undefined;inventory:Movie[];advice:Movie[];couch:boolean;enrich:(i:Movie)=>Movie;open:(i:Movie)=>void;saved:Movie[];broken:Set<string>;learned:(ids:string[])=>void}=$props();
   let f=$state({...options}), data=$state.raw<Catalogue>(snapshot??{films:[],played:[],visits:[]});
   let seed=$state.raw(source),related=$state.raw(extra),collection=$state.raw(special);
+  let director=$state.raw(lastDirector),directed=$state.raw(works), directorId=$state(0);
+  let search=$state(''),hits=$state.raw<Film[]>([]),searchStatus=$state('');
+  let mode=$state<'pair'|'roulette'>(),turn=$state(0);
   let loading=$state(!snapshot),updating=$state(false),syncing=$state(false),busy=$state(false);
   let notice=$state(''),offline=$state(false),historyError=$state(false);
   let term=$state(''),pending=$state<number[]>([]),list=$state(''),lists=$state.raw<{name:string;path:string}[]>([]);
   const languages=new Intl.DisplayNames(['en'],{type:'language'}),countries=new Intl.DisplayNames(['en'],{type:'region'});
   const today=Math.floor(Date.now()/86400000);
-  const pool=$derived(mergeFilms([forYou.ratings,[...forYou.cards.values()],inventory,advice,collection,related,data.films,seed?[seed]:[]]).map(i=>{
+  const pool=$derived(mergeFilms([forYou.ratings,[...forYou.cards.values()],inventory,advice,collection,related,directed,data.films,seed?[seed]:[]]).map(i=>{
     const match=enrich(i);
     return {...i,link:broken.has(i.tmdb)?undefined:match.link,watched:i.watched||match.watched};
   }));
@@ -28,8 +33,60 @@
   const seeds=$derived([...(seed?[seed]:[]),...pool.filter(i=>(forYou.scores.get(identity(i))??0)>=8).slice(0,6),
     ...pool.filter(i=>!forYou.scores.has(identity(i))&&(marks[identity(i)]==='more'||saved.some(m=>m.kind==='movie'&&m.tmdb===i.tmdb))),
     ...pool.filter(i=>played.has(i.tmdb)&&!forYou.scores.has(identity(i))).slice(0,6)].filter(hidden.visible).slice(0,12));
-  const choices=$derived(pool.filter(i=>hidden.visible(i)&&marks[identity(i)]!=='more'&&i.tmdb!==seed?.tmdb));
-  const result=$derived(build(choices,seeds,played,data.visits,f,today,forYou.ratings.filter(hidden.visible)));
+  const credits=$derived.by(()=>{
+    const names=new Map<number,string>();
+    for(const film of [...seeds,...pool])for(const [id,name,job] of film.people??[])
+      if(id&&name&&job?.split(', ').includes('Director'))names.set(id,name);
+    return names;
+  });
+  const favourites=$derived.by(()=>{
+    const counts=new Map<number,number>();
+    for(const item of seeds)for(const [id,,job] of item.people??[]){
+      if(job?.split(', ').includes('Director'))counts.set(id,(counts.get(id)??0)+1);
+    }
+    return [...counts].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([id])=>id);
+  });
+  const directors=$derived([...credits].sort((a,b)=>a[1].localeCompare(b[1])));
+  const workIds=$derived(new Set(directed.map(i=>i.tmdb)));
+  const choices=$derived(pool.filter(i=>hidden.visible(i)&&marks[identity(i)]!=='more'&&i.tmdb!==seed?.tmdb&&(!director||workIds.has(i.tmdb))));
+  const scores=$derived(precompute(pool,seeds,forYou.ratings.filter(hidden.visible)));
+  const result=$derived(build(choices,seeds,played,data.visits,f,today,scores,!!director));
+  const picks=$derived(mode?programme(result.ranked,mode,turn):undefined);
+  function deal(next:'pair'|'roulette'){
+    turn=mode===next?turn+1:0;
+    mode=next;
+  }
+  async function filmography(id:number){
+    const name=credits.get(id);
+    if(!name||busy)return;
+    busy=true;notice='';mode=undefined;
+    try{
+      const films=await api<Film[]>('deep/director/'+id);
+      if(!Array.isArray(films))throw Error();
+      directed=films;director={id,name};directorId=id;
+    }catch{
+      directed=pool.filter(i=>i.people?.some(([n,,job])=>n===id&&job?.split(', ').includes('Director')));
+      director={id,name};notice='Showing local directing credits only.';
+    }finally{busy=false}
+  }
+  $effect(()=>{
+    const q=search.trim();
+    hits=[];searchStatus='';
+    if(q.length<2)return;
+    const controller=new AbortController();
+    searchStatus='Searching…';
+    const timer=setTimeout(async()=>{
+      try{
+        const response=await appFetch('/api/v1/cinema/search?q='+encodeURIComponent(q),{signal:controller.signal});
+        if(!response.ok)throw Error();
+        const films=await response.json() as Film[];
+        if(controller.signal.aborted)return;
+        hits=films.filter(i=>i.kind==='movie'&&hidden.visible(i));
+        searchStatus=hits.length?'':'No local movies found.';
+      }catch{if(!controller.signal.aborted)searchStatus='Local search unavailable.'}
+    },180);
+    return ()=>{clearTimeout(timer);controller.abort()};
+  });
   const availableLanguages=$derived([...new Set(pool.flatMap(i=>i.language&&/^[a-z]{2}$/.test(i.language)?[i.language]:[]))].sort());
   const availableCountries=$derived([...new Set(pool.flatMap(i=>i.countries??[]).filter(c=>/^[A-Z]{2}$/.test(c)))].sort());
   const matches=$derived(term.trim().length>1?pool.filter(i=>hidden.visible(i)&&i.title.toLowerCase().includes(term.trim().toLowerCase())).slice(0,8):[]);
@@ -70,7 +127,7 @@
     }catch{notice='Couldn’t save that change. Try again.'}finally{busy=false}
   }
   async function deeper(i:Film){
-    seed=i;related=[];term='';notice='';busy=true;
+    director=undefined;directed=[];mode=undefined;seed=i;related=[];term='';notice='';busy=true;
     window.scrollTo({top:0});
     try{const next=await api<{seed:Film;films:Film[]}>('deep/like/'+i.tmdb);
       seed=next.seed;related=next.films;
@@ -101,7 +158,7 @@
     if(!snapshot)void refresh().then(more);
     void history();
     void api<{configured:boolean;lists:typeof lists}>('curated').then(d=>{if(d.configured)lists=d.lists}).catch(()=>{});
-    return ()=>{snapshot=data;options={...f};source=seed;extra=related;special=collection};
+    return ()=>{lastDirector=director;works=directed;snapshot=data;options={...f};source=seed;extra=related;special=collection};
   });
 </script>
 <section class="cuts">
@@ -121,11 +178,38 @@
     </div>
   </header>
   <div class="tools">
+    <div class="filters">
+      <label>Search catalogue<input type="search" maxlength="120" placeholder="Title, person or studio" bind:value={search}/></label>
+      <label>Director filmographies<select bind:value={directorId}>
+        <option value={0}>Choose a director</option>
+        {#each directors as [id,name]}<option value={id}>{name}</option>{/each}
+      </select></label>
+      <button class="fnoutline" disabled={busy||!directorId} onclick={()=>filmography(directorId)}>Show films</button>
+    </div>
+    {#if searchStatus}<div role="status">{searchStatus}</div>{/if}
+    {#if hits.length}<div class="matches">
+      {#each hits as film}<button onclick={()=>open(enrich(film))}>{film.title} {film.year??''}</button>{/each}
+    </div>{/if}
+    {#if favourites.length&&!director}
+      <div class="filters">
+        {#each favourites as id}<button class="fnoutline" disabled={busy} onclick={()=>filmography(id)}>More by {credits.get(id)}</button>{/each}
+      </div>
+    {/if}
+    {#if director}
+      <div class="filters"><strong>Directed by {director.name} · {result.total} matching films</strong>
+        <button class="fnoutline" onclick={()=>{director=undefined;directed=[];directorId=0;notice=''}}>All directors</button>
+      </div>
+    {/if}
     <div class="chips">
       <label><input type="checkbox" bind:checked={f.unwatched}/>Never watched</label>
       <label><input type="checkbox" bind:checked={f.novel}/>Never recommended</label>
       <label><input type="checkbox" bind:checked={f.ready}/>Ready now</label>
       <label><input type="checkbox" bind:checked={f.short}/>Under 2 hours</label>
+    </div>
+    <div class="filters">
+      <button class="fnoutline" onclick={()=>deal('pair')}>{mode==='pair'?'Another double feature':'Double feature'}</button>
+      <button class="fnoutline" onclick={()=>deal('roulette')}>{mode==='roulette'?'Spin again':'Movie roulette'}</button>
+      {#if mode}<button class="fnoutline" onclick={()=>mode=undefined}>Close picks</button>{/if}
     </div>
     <details>
       <summary><SlidersHorizontal size={18}/> Filters, connections &amp; history</summary>
@@ -155,12 +239,21 @@
       {notice}
     </div>
   </div>
+  {#if picks&&mode}
+    {#if picks.items.length===(mode==='pair'?2:3)}
+      <p class="pairnote" role="status">{picks.note}</p>
+      <Shelf row={{name:mode==='pair'?'Double feature':'Movie roulette',items:picks.items.map(i=>({...i,tag:i.why}))}} {couch} track {open}/>
+    {:else}<p class="pairnote" role="status">{mode==='pair'?'No connected pair here.':'Fewer than three films match.'} Try widening your filters.</p>{/if}
+  {/if}
   {#if !result.rows.length}
     <div class="fninfo" role="status">{loading||updating?'Finding films…':!pool.length?'Connect TMDB or browse some movies to start your catalogue.':'No films match this combination.'}
       {#if pool.length}<button onclick={()=>f=defaults()}>Reset filters</button>{/if}</div>
   {/if}
   {#each result.rows as row (row.name)}
-    <Shelf row={{name:row.name,items:row.items.map(i=>({...i,tag:[i.year,i.rating?Number(i.rating).toFixed(1)+' ★':'',i.link?'Ready':'',i.tag].filter(Boolean).join(' · ')}))}} {couch} track {open}/>
+    {@const visible=row.items.filter(i=>!picks||picks.items.length!==(mode==='pair'?2:3)||!picks.items.some(p=>p.tmdb===i.tmdb))}
+    {#if visible.length}
+    <Shelf row={{name:row.name,items:visible.map(i=>({...i,tag:[i.year,i.rating?Number(i.rating).toFixed(1)+' ★':'',i.link?'Ready':'',i.tag].filter(Boolean).join(' · ')}))}} {couch} track {open}/>
+    {/if}
   {/each}
 </section>
 <style>
@@ -173,6 +266,11 @@
   .readout strong{font-size:1.35rem}.readout span{opacity:.8}
   .dial{width:100%;accent-color:var(--hot);height:42px;margin:0;cursor:pointer}
   .ends{margin-bottom:1rem}
+  .pairnote{margin:1rem var(--pad);color:var(--hot);font-weight:700}
+  .filters button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .matches{display:grid;max-height:18rem;overflow:auto;margin-bottom:1rem}
+  .matches button{text-align:left;background:transparent;color:inherit;border:0;border-bottom:1px solid #fff3;min-height:44px;cursor:pointer}
+  .matches button:hover{color:var(--hot)}
   .tools{margin:0 var(--pad) 2rem}
   .chips,.filters{display:flex;flex-wrap:wrap;gap:.55rem;align-items:end;margin-bottom:.75rem}
   .chips label{border:1px solid #fff5;padding:.65rem;cursor:pointer;display:flex;gap:.45rem;align-items:center;min-height:44px}
