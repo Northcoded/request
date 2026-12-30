@@ -19,7 +19,15 @@ class ForYou<T> {
       if(!r.ok)throw Error();
       const data=await r.json();
       if(!Array.isArray(data?.lists))throw Error();
-      this.lists=data.lists;this.cards=new Map(Object.entries(data.cards));
+      // The app knows a book by its name and author, the server by a number.
+      const own=new Map<string,string>(), cards=new Map<string,T>();
+      for(const [key,card] of Object.entries(data.cards)){
+        const mine=key.startsWith('book:')?entry(card as Item).key:key;
+        if(mine!==key)own.set(key,mine);
+        cards.set(mine,card as T);
+      }
+      this.lists=own.size?data.lists.map((l:List)=>({...l,picks:l.picks.map(([k,n])=>[own.get(k)??k,n])})):data.lists;
+      this.cards=cards;
       if(!this.busy)this.taste=data.taste;
       this.error='';
     }catch{this.error='The lists couldn’t be loaded.'}

@@ -25,6 +25,20 @@
 
 Settings → What For you reads has a switch for every list and blog, and one per group. A source that is off is not read and doesn't count. `REQUEST_BLOGS_URL` points all blogs at a loopback stand-in for tests, and only works without sign-in on loopback.
 
+## Digging through archives
+
+Some sites keep years of lists. When nothing else is due, Request turns one page every few seconds until it has them all: a few lists, then another page of links. Sites take turns. This runs in the background for hours or days, stops with the server and carries on where it was.
+
+- **Year-End Lists**: movies, shows and books for every year since 2011. Each list there counts as its own voice.
+- **DigitalDreamDoor**: its movie and TV lists, up to 500 titles each.
+- **Taste of Cinema**: its film lists, including lists spread over several pages.
+
+Pages for this year and last are read again each week. Books are matched on Open Library by exact title and author, one a second, and need a cover.
+
+What it learns shows up in three places. **Best of the year** ranks films, shows and books by how many lists agree. **The movies everyone lists** gathers what keeps turning up. A title on many lists also moves up everywhere on the page, and says how many. Settings shows how far the digging has come.
+
+One-page lists sit in `src/recommended.json` with a `page`: Empire, Rotten Tomatoes, Rolling Stone, Time, America Magazine and the Canadian group. Rolling Stone and Time only put half of their hundred on the page itself. CBC's 50 greatest films by Canadians is written down in the file, because its page has no years. IMDb asks programs to stay away and Letterboxd turns them away.
+
 ## What decides the order
 
 `web/src/routes/foryou.ts` adds up: genres, directors and authors the household watched or liked, how many lists have a title, its place on them, its TMDB rating, and a little chance that changes every day. Titles someone has browsed before move down. Watched, saved and hidden titles are left out.
@@ -33,7 +47,7 @@ Settings → What For you reads has a switch for every list and blog, and one pe
 
 ## Data
 
-Migrations 0034 and 0035 add eight tables to the household database. Only titles, years and order are kept from a list. `GET /api/v1/cinema/for-you` returns the lists, their cards and what was said. `POST` takes `{key, title, verdict}` with `more`, `seen` or null.
+Migrations 0034 to 0036 add nine tables to the household database. Only titles, years and order are kept from a list. `GET /api/v1/cinema/for-you` returns the lists, their cards and what was said. `POST` takes `{key, title, verdict}` with `more`, `seen` or null.
 
 ## Acceptance
 

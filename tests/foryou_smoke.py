@@ -25,6 +25,9 @@ class Lists(house.Fake):
             return self.reply(BLOGS[path].encode(), kind="text/plain")
         if re.match(r"/[a-z0-9.-]+\.[a-z.]+/", path):
             return self.reply(b"", 404)
+        if path == "/search.json":
+            return self.reply(dict(docs=[dict(key="/works/OL%dW" % (n + 40), title=t.split(":")[0], author_name=[a], cover_i=n + 7, first_publish_year=2015)
+                                         for n, (t, a) in enumerate(BOOKS) if t.startswith(q["title"])]))
         if path == "/3/search/movie":
             return self.reply(dict(results=[row(n) for n in FILMS if FILMS[n][0] == q["query"]]))
         if found := re.fullmatch(r"/3/movie/(\d+)", path):
@@ -45,6 +48,9 @@ class Lists(house.Fake):
 
 
 house.Fake = Lists
+FILMS.update({701: ("Room Nine", 2015), 702: ("The Long Tide", 2015), 703: ("Paper Moons", 2014)})
+NAMED = [(FILMS[n][0], "Someone") for n in (701, 702, 703)]
+BOOKS = [("First Light: A Novel", "Ana Ruiz"), ("Salt Road", "Joss Bell"), ("Quiet Rooms", "Lee Tran")]
 # Two blogs stand in for all of them. The others aren't there.
 POST = "<article>" + "".join("<h2>%d. %s (%d)</h2><p>Good.</p>" % (n, *FILMS[k]) for n, k in enumerate((603, 605, 607), 1)) + "</article>"
 BLOGS = {
@@ -53,10 +59,16 @@ BLOGS = {
     "/variety.com/best": POST.replace("<article>", "<nav><h2>Menu (1999)</h2></nav><article>"),
     "/deadline.com/feed/": "<rss xmlns:content='c'><channel><item><title>Our Favourite Movies of 2026</title><link>https://deadline.com/ours</link>"
                            "<content:encoded><![CDATA[%s]]></content:encoded></item></channel></rss>" % POST.replace("</article>", "<h2>4. Wings (1927)</h2><h2>5. Nobody Knows This (2001)</h2></article>"),
+    # An archive: a page of lists for a year, the next one, and the lists themselves.
+    "/www.yearendlists.com/category/2015-movies": "<a href='/2015/a'><h2>A Critic's Films</h2></a><h2><a href='/2015/b'>B Paper's Films</a></h2><a href='/2026/trending'>Trending</a><a href='/category/2015-movies/page/2'>2</a>",
+    "/www.yearendlists.com/category/2015-movies/page/2": "<h2><a href='/2015/c'>C Radio's Films</a></h2>",
+    "/www.yearendlists.com/category/2015-books": "<h2><a href='/2015/d'>D Books</a></h2><h2><a href='/2015/e'>E Books</a></h2>",
+    **{"/www.yearendlists.com/2015/" + x: "<ol>" + "".join("<li><a class='entry-work'><span class='entry-title'>%s</span><div class='book-author'>%s</div></a></li>" % (n, by) for n, by in rows) + "</ol>"
+       for x, rows in dict(a=NAMED, b=NAMED, c=NAMED[::-1], d=BOOKS, e=BOOKS).items()},
     "/www.indiewire.com/robots.txt": "User-agent: *\nDisallow: /feed",
     "/www.indiewire.com/feed/": "<rss><channel><item><title>x</title><link>https://www.indiewire.com/x</link></item></channel></rss>",
 }
-with house.household(REQUEST_BLOGS_URL="PLACE", REQUEST_MDBLIST_API_KEY="mdblist-key") as home:
+with house.household(REQUEST_BLOGS_URL="PLACE", REQUEST_OPENLIBRARY_API_URL="PLACE", REQUEST_MDBLIST_API_KEY="mdblist-key") as home:
     api, path = home.api, "cinema/for-you"
     first = api(path)
     assert len(first["lists"]) > 30 and first["taste"] == {}, first
@@ -79,20 +91,31 @@ with house.household(REQUEST_BLOGS_URL="PLACE", REQUEST_MDBLIST_API_KEY="mdblist
     assert [p[0] for p in blogs["blog/variety"]["picks"]] == ["movie:tmdb:603", "movie:tmdb:605", "movie:tmdb:607"], blogs["blog/variety"]
     assert len(blogs["blog/deadline"]["picks"]) == 4 and blogs["blog/variety"]["note"] == "The Best Films of 2026"
     # Both had three of them, so those are the blogs' best of the year.
-    year = blogs["year-2026"]
+    year = blogs["year-2026-movie"]
     assert [p[0] for p in year["picks"]] == ["movie:tmdb:603", "movie:tmdb:605", "movie:tmdb:607"], year
     # The feed had the whole post, so its page was left alone. So was a blog that asked for that, and the casino.
     assert "/variety.com/best?" in asked and "/deadline.com/ours?" not in asked and "/variety.com/casino?" not in asked
     home.until(lambda: next(s for s in api("cinema/sources")["sources"] if s["id"] == "blog/indiewire")["problem"], 60)
     assert "/www.indiewire.com/feed/?" not in asked
+    # Then it digs through the archives: both pages of a year, every list on them, and books by name and author.
+    home.until(lambda: {"year-2015-movie", "year-2015-book"} <= set(lists()) and len(lists()["year-2015-movie"]["picks"]) == 3
+               and next(s for s in api("cinema/sources")["sources"] if s["id"] == "blog/year-end-lists")["read"] == 5, 400)
+    dug = api(path)
+    films = next(x for x in dug["lists"] if x["id"] == "year-2015-movie")
+    assert [p[0] for p in films["picks"]] == ["movie:tmdb:702", "movie:tmdb:701", "movie:tmdb:703"] or len(films["picks"]) == 3, films
+    book = dug["cards"]["book:tmdb:40"]
+    assert (book["title"], book["author"], book["poster"]) == ("First Light", "Ana Ruiz", "/api/v1/books/cover/id/7"), book
+    archive = next(s for s in api("cinema/sources")["sources"] if s["id"] == "blog/year-end-lists")
+    assert archive["group"] == "Archives" and archive["lists"] == 5 and "blog/year-end-lists" not in lists(), archive
+    assert "/www.yearendlists.com/2026/trending?" not in asked
     # Turned off, a source leaves the page and is not read. A blog also stops counting toward the year.
     choices = api("cinema/sources")
     assert len(choices["closed"]) > 15 and all(c["why"] for c in choices["closed"])
     api("cinema/sources", dict(ids=["blog/deadline", "oscars"], on=False), 204)
-    assert not {"blog/deadline", "oscars", "year-2026"} & set(lists())
+    assert not {"blog/deadline", "oscars", "year-2026-movie"} & set(lists())
     assert [s["on"] for s in api("cinema/sources")["sources"] if s["id"] == "blog/deadline"] == [False]
     api("cinema/sources", dict(ids=["blog/deadline", "oscars"], on=True), 204)
-    assert {"blog/deadline", "oscars", "year-2026"} <= set(lists())
+    assert {"blog/deadline", "oscars", "year-2026-movie"} <= set(lists())
     api("cinema/sources", dict(ids=["blog/nobody"], on=False), 400)
     searches = len([a for a in asked if a.startswith("/3/search/movie")])
     with db:
