@@ -287,6 +287,12 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator(".fnrail .fntile")).to_have_count(3)
         page.get_by_role("button",name="Video Store",exact=True).click()
         page.locator(".staff-note").first.wait_for()
+        # The sign has a switch.
+        page.get_by_role("heading",name="Video Store").wait_for()
+        page.get_by_role("button",name="Switch the sign off").click()
+        page.get_by_role("button",name="Switch the sign on").click()
+        page.get_by_role("button",name="Switch the sign off").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         # A fresh visit brings different recommendations, while the newest
         # home release stays first. A local match survives online failures.
         page = screen(1366, 800)

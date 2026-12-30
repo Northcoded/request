@@ -104,7 +104,7 @@
 .fnscene.haze{inset:-60px;width:calc(100% + 120px);height:calc(100% + 120px);filter:blur(46px) saturate(1.2) brightness(.6)}
 .fnstage:has(.portrait) .portrait{z-index:1}
 .fn.store{--dim:.15 .045 330}
-.fn.store .fnhero h1{font:900 clamp(54px,9vw,168px)/.82 var(--face);font-stretch:120%;letter-spacing:-.045em;text-transform:uppercase;color:var(--hot);margin:0 0 14px}
+.fn.store .fnhero h1{font:900 clamp(56px,8vw,140px)/.82 var(--face);font-stretch:120%;letter-spacing:-.045em;text-transform:uppercase;color:var(--hot);margin:0 0 14px}
 .fn.store .fnhero p{font-size:clamp(18px,1.5vw,24px);font-weight:600;margin:0 0 18px}
 /* Aisle signs are stamps, and the tapes keep their spines. */
 .fn.store h2{background:var(--hot);color:var(--bg);padding:7px 11px 8px;font-weight:900;font-stretch:84%}

@@ -80,6 +80,7 @@
 <style>
   .aisle{--h:clamp(236px,23vw,330px);--w:calc(var(--h)*.19);position:relative;margin:0 0 clamp(38px,4vw,60px)}
   h2{display:inline-block;margin:0 var(--pad) 4px!important}
+  .aisle .staff-note{width:fit-content;max-width:calc(100% - 2*var(--pad));box-sizing:border-box;margin-left:var(--pad)!important}
   p,.staff-note{display:block;margin:0 var(--pad) 4px;font-size:15px;line-height:1.4;opacity:.82}
   .tapes{display:flex;align-items:flex-end;gap:3px;overflow-x:auto;overflow-y:hidden;padding:26px var(--pad) 0;scrollbar-width:none}
   .tapes::-webkit-scrollbar{display:none}
