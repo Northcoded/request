@@ -988,8 +988,6 @@
   /** Found with more options on: it also says where. */
   const asFound=(b:Book):Shown=>({...asCard(b),tag:[b.author_name.join(", "),b.recording??b.first_publish_year,[providerLabel(b),...(b.engines??[])].join(", "),current(b)?.state].filter(Boolean).join(" · ")});
   const open=(from:Book[])=>(card:Shown)=>{const b=from.find(x=>x.key===card.id);if(b)openPreview(b);};
-  const moodLines:Record<string,string>={Horror:"Leave a light on.",Fantasy:"Bring a cloak.","Science fiction":"The future, now with chapters.",Mystery:"Nobody leaves the room.",
-    Romance:"Enemies first, usually.",History:"It all happened. Mostly.",Biography:"Other people’s lives, out loud.",Thriller:"Just one more chapter."};
   async function browse(name: string, author = "", next=1) {
     const n = ++shelfVersion;
     if(next===1 && (name!==shelfName || author!==shelfAuthor)) shelfBooks=[];
@@ -2360,7 +2358,6 @@
   {#if selected==="Settings"}
     <div class="fn lit desktop" style={mood()}>
       <Banner name="Audiobook settings" art={shelfArt} facts={["Search", "Backups", "Sources"]} back={{label: "Settings", go: () => visit("Settings")}}>
-        <p class="fnline">Where books come from.</p>
         <p>What you choose for searching applies to this browser.{focused ? "" : " Server credentials stay in your stack."}</p>
         <div class="fnactions">
           <button class="fnaction" onclick={loadSettings} disabled={settingsLoading}><RefreshCw size={16}/>Refresh status</button>
@@ -2376,7 +2373,7 @@
       <Banner name={author ? shelfAuthor : shelfName} drawn={author ? undefined : drawn[shelfName]} {art} busy={shelfBusy} back={{label: "Audiobooks", go: toBooks}}
         facts={[visibleWorks.length ? visibleWorks.length + (moreWorks ? "+ books" : visibleWorks.length === 1 ? " book" : " books") : shelfBusy ? "Looking…" : "No books yet", owned.length ? owned.length + " on your shelves" : "", author ? "Open Library" : "Audiobooks"]}>
         {#if author && bio}{#key shelfAuthor}<Blurb text={bio} full/>{/key}
-        {:else}<p class="fnline">{author ? "Everything they wrote, as far as anyone kept count." : moodLines[shelfName] ?? "Pull up a chair."}</p>{/if}
+        {/if}
         {#if author}<div class="fnactions">
           <button class="fnaction" onclick={() => find(shelfAuthor, "all")}><Search size={16}/>Find recordings</button>
           {#if attribution}<a class="fnoutline" href={attribution} target="_blank" rel="noreferrer">Open Library ↗</a>{/if}
@@ -2387,7 +2384,7 @@
         <div class="fnrow missing"><div class="fnheading"><h2>{group.name}</h2></div>
           <div class="fnwords">{#each group.gaps as gap}<button class="fnoutline" onclick={() => find(group.name + " book " + gap, "all")}>Find book {gap}</button>{/each}</div></div>
       {/if}{/each}{/if}
-      {#if shelfBusy && !shelfBooks.length}<div class="fninfo" role="status">Pulling books off the shelf…</div>
+      {#if shelfBusy && !shelfBooks.length}<div class="fninfo" role="status">Loading…</div>
       {:else if shelfError && !moreWorks}<div class="fninfo" role="status">{shelfError} <button onclick={() => browse(shelfName, shelfAuthor)}>Try again</button></div>
       {:else}
         <div class="fnheading"><h2>{author ? "Every book" : "What people are reading"}</h2>
@@ -2410,9 +2407,8 @@
           <Stamp name="Up next" label={now.title} word={now.progress && !now.finished ? Math.round(now.progress * 100) + "% in" : now.finished ? "Finished" : "Up next"} mood="open"/>
         {/if}{/snippet}
         {#if now}
-          <p class="fnline">{now.progress && !now.finished ? "Pick up where you left off." : now.finished ? "Hear it again." : "Ready when you are."}</p>
           <p><strong>{now.title}</strong> by {now.author}{now.reader ? ", read by " + now.reader : ""}.</p>
-        {:else}<p class="fnline">{syncing ? "Opening your library…" : "Your library is ready for its first audiobook."}</p>{/if}
+        {:else}<p class="fnline">{syncing ? "Opening your library…" : "No audiobooks yet."}</p>{/if}
         {#if collection && !collection.progress_available}<p>Listening progress unavailable.</p>{/if}
         {#if syncIssue}<p role="status">{syncIssue}</p>{/if}
         <div class="fnactions">
@@ -2655,11 +2651,10 @@
         marks={empty ? [] : [{value: String(ready.length), name: "Ready"}, ...(going.length ? [{value: String(going.length), name: "On the way"}] : []), ...(stopped.length ? [{value: String(stopped.length), name: "Didn’t make it"}] : []), ...(reels.waiting.length ? [{value: String(waitingRows.length), name: "Waiting"}] : [])]}>
         {#snippet stamp()}<Stamp name="Downloads" label={going[0]?.title?.title ?? (going[0]?.job ? friendlyTitle(going[0].job.title) : "Right now")} word={going.length ? share(going[0]) : latest ? "All done" : loading ? "One moment" : "All quiet"} mood={going.length ? "open" : latest ? "up" : "plain"}/>{/snippet}
         {#if latest}
-          <p class="fnline">{going.length ? "Coming in now." : ready.length ? "Fresh off the press." : "Last one didn’t make it."}</p>
           <p>{#if latest.job}<strong>{friendlyTitle(latest.job.title)}</strong>{latest.job.book_author ? " by " + latest.job.book_author : ""} · {phase(latest.job)}
             {:else if latest.title}<strong>{latest.title.title}</strong>{latest.title.season ? ", season " + latest.title.season : ""}{latest.title.episode ? ", episode " + latest.title.episode : ""} · {latest.title.message || (ready.length ? "Ready to watch" : "Stopped")}{/if}</p>
           {#if going.length > 1}<p>Then {going.slice(1, 4).map(nameOf).join(", ")}{going.length > 4 ? " and " + (going.length - 4) + " more" : ""}.</p>{/if}
-        {:else}<p class="fnline">{loading ? "Looking…" : "Nothing on the way."}</p><p>Movies, shows and books you request turn up here.</p>{/if}
+        {:else}<p class="fnline">{loading ? "Looking…" : "No downloads yet."}</p>{/if}
         <div class="fnactions">
           {#if latest?.group && latest.title?.tmdb && !going.length}<a class="fnaction" href={titleAddress("tv",latest.title.tmdb,latest.title.title)}>View episodes</a>
           {:else if latest?.title?.link && !going.length}<a class="fnaction" href={latest.title.link} target="_blank" rel="noreferrer">Start watching ↗</a>

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Shown = {staff?:string;watched?:boolean;progress?:number;id:string;kind:string;title:string;year?:number;tmdb?:string;poster?:string;backdrop?:string;author?:string;tag?:string;link?:string;/** On its way, and how far along. */going?:boolean;share?:number;
+  export type Shown = {/** Picked by hand for a mood. */pick?:boolean;watched?:boolean;progress?:number;id:string;kind:string;title:string;year?:number;tmdb?:string;poster?:string;backdrop?:string;author?:string;tag?:string;link?:string;/** On its way, and how far along. */going?:boolean;share?:number;
     book?:{author:string;progress:number|null;finished:boolean}};
   /** `wide` shows pictures instead of posters, `ten` puts numbers behind them, `grand` is one of wide cards, `square` is for audiobooks.
    *  `grid` and `covers` show all of it at once. */
@@ -58,14 +58,13 @@
           {#if row.look==='ten'}<i class="fnrank" aria-hidden="true">{n+1}</i>{/if}
           <span class="fnart">{card.title}
             {#if !virtual||active.has(n)}
-            {#if src}{#key src}<img use:arrive srcset={cardSources(src)} sizes={wide?'clamp(235px, 22vw, 440px)':row.look==='grid'?'180px':'clamp(142px, 13vw, 266px)'} src={src} alt="" decoding="async" loading={virtual?'eager':'lazy'} referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{:else if card.staff&&card.tmdb}{#key card.id}<img hidden use:artwork={card} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{/if}
+            {#if src}{#key src}<img use:arrive srcset={cardSources(src)} sizes={wide?'clamp(235px, 22vw, 440px)':row.look==='grid'?'180px':'clamp(142px, 13vw, 266px)'} src={src} alt="" decoding="async" loading={virtual?'eager':'lazy'} referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{:else if card.pick&&card.tmdb}{#key card.id}<img hidden use:artwork={card} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{/if}
             {#if couch&&ages.of(card)}<b class="fnage" title="Common Sense Media: age {ages.of(card)} and up">{ages.of(card)}+</b>{/if}
             <Playback done={card.book?.finished||card.watched} progress={card.book?.progress??card.progress} book={card.kind==='book'}/>
             {/if}
           </span>
           <strong>{card.title}</strong>
           <span>{said(card)}</span>
-          {#if row.name==='Staff Picks'&&card.staff}<em class="staff-note">{card.staff}</em>{/if}
         </button>
       {/if}
     {/each}

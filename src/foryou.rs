@@ -643,7 +643,7 @@ pub async fn feed(State(db): State<SqlitePool>) -> Result<Json<Value>, StatusCod
             .collect();
         if all.len() > 9 {
             lists.push(json!({"id":format!("most-{kind}"),"name":format!("The {what} everyone lists"),"short":"On the most lists","group":"Best of",
-                "note":"They keep turning up, whoever makes the list.","total":all.len(),"picks":some(&all, if all.len() > SENT { day * SENT % all.len() } else { 0 }, SENT)}));
+                "note":"","total":all.len(),"picks":some(&all, if all.len() > SENT { day * SENT % all.len() } else { 0 }, SENT)}));
         }
     }
     for s in sources().iter().filter(|s| !off.contains(&s.id)) {

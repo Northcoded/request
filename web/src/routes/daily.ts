@@ -60,7 +60,7 @@ export function connections<T extends Card>(pool:T[],make:(card:Shown)=>T){
     const book=pool.find(i=>i.kind==='book'&&normal(i.title)===normal(title)&&normal(i.author||i.book?.author||'')===normal(author));
     if(!book)return [];
     const kind=id<0?'tv':'movie',tmdb=String(Math.abs(id));
-    const screen=pool.find(i=>i.kind===kind&&i.tmdb===tmdb)??make({kind,tmdb,title:film,id:'tmdb:'+kind+':'+tmdb,staff:'Based on the book by '+author});
+    const screen=pool.find(i=>i.kind===kind&&i.tmdb===tmdb)??make({kind,tmdb,title:film,id:'tmdb:'+kind+':'+tmdb,pick:true});
     return [{book,screen}];
   });
 }
@@ -87,23 +87,22 @@ export function dailyRows<T extends Card>(pool:T[],positive:Set<string>,hidden:S
   const films=items.filter(i=>i.kind==='movie');
   const month=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1)).toISOString().slice(0,7);
   const unseen=(i:T)=>!seen.has(identity(i));
-  const rows:{name:string;items:T[];note:string}[]=[];
-  function add(name:string,note:string,list:T[]){
-    if(list.length)rows.push({name,note,items:list.slice(0,18)});
+  const rows:{name:string;items:T[]}[]=[];
+  function add(name:string,list:T[]){
+    if(list.length)rows.push({name,items:list.slice(0,18)});
   }
-  add('You missed these last month','First home releases you haven’t browsed.',
+  add('You missed these last month',
     films.filter(i=>i.home?.startsWith(month)&&unseen(i)));
-  add('Recently available in 4K','Added to Jellyfin in the last 30 days.',
+  add('Recently available in 4K',
     uhd.flatMap(k=>items.filter(i=>identity(i)===k)));
-  add('Great movies nobody’s watching','At least 7.5 on TMDB with 20 to 999 votes.',
+  add('Great movies nobody’s watching',
     films.filter(i=>Number(i.rating)>=7.5&&Number(i.votes)>=20&&Number(i.votes)<1000));
-  add('One-season wonders','One complete season, start to finish.',
+  add('One-season wonders',
     items.filter(i=>i.kind==='tv'&&i.ended&&i.seasons===1));
-  add('Critics hated it, audiences loved it','Under 50% from critics and at least 7 on TMDB.',
+  add('Critics hated it, audiences loved it',
     films.filter(i=>i.critics!=null&&i.critics<50&&Number(i.rating)>=7&&Number(i.votes)>=100));
-  add('Under 90 minutes and worth it','At least 7 on TMDB.',
+  add('Under 90 minutes and worth it',
     films.filter(i=>i.minutes&&i.minutes<90&&Number(i.rating)>=7));
-  if([...weight.values()].some(v=>v>0))add('Something completely outside your usual taste',
-    'Try a different genre.',items.filter(i=>unseen(i)&&tags(i).length&&tags(i).every(g=>!weight.has(g))));
+  if([...weight.values()].some(v=>v>0))add('Something completely outside your usual taste',items.filter(i=>unseen(i)&&tags(i).length&&tags(i).every(g=>!weight.has(g))));
   return rows;
 }
