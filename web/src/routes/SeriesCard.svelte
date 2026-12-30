@@ -8,7 +8,7 @@
   const page=$derived(titleAddress('tv',show.tmdb!,show.title));
   const sub=$derived(reels.waiting.find(t=>t.subscription&&t.tmdb===show.tmdb));
   const sorted=$derived([...rows].sort((a,b)=>(a.season??0)-(b.season??0)||(a.episode??0)-(b.episode??0)));
-  let dialog:HTMLDialogElement;
+  let dialog:HTMLDialogElement, open=$state(false);
   let poster=$state<string>();
   $effect(()=>{
     const tmdb=show.tmdb;
@@ -25,8 +25,8 @@
 <a class="name" href={page}>{show.title}</a>
 <small>{contents(rows)}</small>
 {#if sub}<small>Subscribed{sub.last?' · Next '+sub.last:''}</small>{/if}
-<button aria-label={'Manage '+show.title} onclick={()=>dialog.showModal()}>Manage</button>
-<dialog bind:this={dialog} aria-label={show.title}>
+<button aria-label={'Manage '+show.title} onclick={()=>{open=true;dialog.showModal()}}>Manage</button>
+<dialog bind:this={dialog} aria-label={show.title} onclose={()=>open=false}>
   <header><strong>{show.title}</strong><button onclick={()=>dialog.close()}>Close</button></header>
   <div>
     <button disabled={!!reels.busy||rows.every(t=>t.kept)} onclick={()=>reels.manageReady(rows,'keep')}>Keep all</button>
@@ -40,7 +40,7 @@
       <button disabled={!!reels.busy} onclick={()=>reels.clear(t)}>Done watching</button>
     </div>
   {/each}
-  <p role="status">{reels.said}</p>
+  {#if open}<p role="status">{reels.said}</p>{/if}
 </dialog>
 <style>
   dialog{margin:auto;padding:0 18px;width:min(95vw,36rem);height:fit-content;max-height:80dvh;color:#fff9eb;background:#191613;border:1px solid #ffffff50}
