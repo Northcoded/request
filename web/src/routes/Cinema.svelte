@@ -378,7 +378,8 @@ import { cachedArt } from './shelfWindow';
   });
   // What is popular, and the books, count as lists of their own next to the ones Request reads.
   const advice=$derived.by(()=>{
-    if(!advising&&tab!=='Home')return [];
+    // The page is built ahead of time. Picks from before the lists are in would be the wrong ones, with buttons that don't work yet.
+    if(!forYou.known||!advising&&tab!=='Home')return [];
     const cards=new Map<string,Item>([...forYou.cards].map(([k,v])=>[k,v as Item]));
     const own=([['Trending this week',[...movies.filter(i=>i.votes).slice(0,20),...shows.filter(i=>i.votes).slice(0,20)]],['Trending audiobook',fresh],
       ['New audiobook this year',newBooks],['Modern favourite',staff],['A classic',classics]] as [string,Item[]][]).map(([short,items])=>({id:short,name:short,short,group:'Now',note:'',total:items.length,
