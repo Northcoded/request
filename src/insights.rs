@@ -124,7 +124,7 @@ pub async fn pass(db: &SqlitePool) -> u64 {
     }
     let _ = tokio::time::timeout(
         std::time::Duration::from_secs(120),
-        crate::local::fill_details(),
+        crate::local::fill_details(db),
     )
     .await;
     let _ = tokio::time::timeout(
