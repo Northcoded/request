@@ -159,7 +159,7 @@ with household(REQUEST_WATCHED_SECONDS=2, REQUEST_LOST_SECONDS=2, REQUEST_TORBOX
     # Nobody knows who sits in front of the TV, so everyone hears.
     until(lambda: mine.inbox and other.inbox, 5)
     assert mine.titles() == other.titles() == ["Restless Film is back"], mine.inbox
-    assert mine.inbox[0]["body"].startswith("TorBox had let it go") and mine.inbox[0]["play"] == shelf(6)["link"], mine.inbox
+    assert mine.inbox[0]["body"] == "Request found another copy. Press play to try it." and mine.inbox[0]["play"] == shelf(6)["link"], mine.inbox
 
     # What someone has finished isn't searched for again. It only waits to be cleared out.
     ask(7)
