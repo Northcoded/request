@@ -13,6 +13,7 @@ mod debrid;
 mod discovery;
 mod engines;
 mod explore;
+mod foryou;
 mod gallery;
 mod hidden;
 mod insights;
@@ -218,6 +219,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/cinema/insights",
             get(insights::feed).post(insights::seen),
         )
+        .route(
+            "/api/v1/cinema/for-you",
+            get(foryou::feed).post(foryou::say),
+        )
         .route("/api/v1/cinema/playback-health", get(insights::health))
         .route("/api/v1/hidden", get(hidden::list).post(hidden::change))
         .route(
@@ -365,6 +370,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/audiobooks/{page}/{name}",
                 "/video-store",
                 "/explore",
+                "/for-you",
                 "/my-list",
                 "/settings",
                 "/library",

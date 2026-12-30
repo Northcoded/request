@@ -4,7 +4,7 @@
   let interactive=$state(false);
   onMount(()=>{interactive=true});
   // The same menu on every screen, so audiobooks never feel like another app. On a phone it sits under the thumb.
-  import { AudioLines, CassetteTape, Compass, Clapperboard, Download, Headphones, Heart, House, Search, Settings, Tv } from 'lucide-svelte';
+  import { AudioLines, CassetteTape, Compass, Clapperboard, Download, Headphones, Heart, House, Search, Settings, Sparkles, Tv } from 'lucide-svelte';
   let {current,go,search,leave}:{current:string;go:(tab:string)=>void;search:()=>void;leave:(to:string)=>void}=$props();
   const tabs=[{name:'Home',icon:House},{name:'Movies',icon:Clapperboard},{name:'TV Shows',short:'TV',icon:Tv},{name:'Audiobooks',short:'Books',icon:Headphones},{name:'Video Store',short:'Store',icon:CassetteTape}];
 </script>
@@ -14,6 +14,7 @@
     <button aria-label={name} aria-current={current===name?'page':undefined} onclick={()=>go(name)}><Icon aria-hidden="true"/><span data-short={short}><span>{name}</span></span>{#if current===name}<i class="fntabmark"></i>{/if}</button>
   {/each}</div>
   <div class="fntools">
+    <button class="explore-link" aria-label="For you" title="For you" aria-current={current==='For you'?'page':undefined} onclick={()=>go('For you')}><Sparkles/><span>For you</span></button>
     <button class="explore-link" aria-label="Explore" title="Explore" aria-current={current==='Explore'?'page':undefined} onclick={()=>go('Explore')}><Compass/><span>Explore</span></button>
     <button aria-label="Search everything" onclick={search}><Search/></button>
     <button aria-label="My list" aria-current={current==='My list'?'page':undefined} onclick={()=>go('My list')}><Heart/></button>
