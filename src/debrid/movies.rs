@@ -870,8 +870,8 @@ impl TorBox {
             blind(x)
                 .cmp(&blind(y))
                 .then_with(|| b.level().cmp(&a.level()))
-                .then_with(|| score(y).cmp(&score(x)))
                 .then((x.kind() == Kind::Usenet).cmp(&(y.kind() == Kind::Usenet)))
+                .then_with(|| score(y).cmp(&score(x)))
                 .then(b.cmp(a))
         });
         Ok((
