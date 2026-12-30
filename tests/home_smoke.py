@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             b.querySelector('svg').getBoundingClientRect().width >= 28 &&
             b.scrollWidth <= b.clientWidth)""")
         menu.get_by_role("button", name="Audiobooks", exact=True).wait_for()
-        assert page.locator(".fnheading button:visible").count() == 0, "A thumb needs no arrows"
+        assert page.locator(".fnheading .fnslide:visible").count() == 0, "A thumb needs no arrows"
 
         # Sliding on turns to the next title, and the app takes its colour. Only the one in front can be pressed.
         colour = lambda: page.locator(".fn").first.evaluate("e => getComputedStyle(e).getPropertyValue('--hue')")
@@ -321,15 +321,53 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         def tiles(name):
             return page.locator('.fnrail[data-row="'+name+'"] .fntile')
         expect(tiles("New at home").nth(1)).to_have_attribute("data-id","tmdb:movie:42")
-        for name in ("Picked for you","You missed these last month","Recently available in 4K",
+        tiles("New at home").first.scroll_into_view_if_needed()
+        page.wait_for_timeout(1600)
+        assert "movie:tmdb:40" in tracked and "movie:tmdb:45" not in tracked,tracked
+        page.get_by_label("Maximum runtime").wait_for()
+        # The daily shelves live on For you.
+        assert page.get_by_role("heading",name="One-season wonders").count()==0
+        page.goto("/for-you",wait_until="domcontentloaded")
+        for name in ("More for you","You missed these last month","Recently available in 4K",
                      "One-season wonders","Critics hated it, audiences loved it","Books better than the movie",
                      "Great movies nobody’s watching","Under 90 minutes and worth it",
                      "Something completely outside your usual taste","From page to screen"):
             expect(tiles(name).first).to_be_attached()
         page.locator('.fnrail[data-row^="Today"]').first.wait_for(state="attached")
-        tiles("New at home").first.scroll_into_view_if_needed()
-        page.wait_for_timeout(1600)
-        assert "movie:tmdb:40" in tracked and "movie:tmdb:45" not in tracked,tracked
+        # Lists bring titles, a title on more of them comes first, and what someone says about one counts right away.
+        said=[]
+        rows=[("oscars","Best Picture winners","Best of",[90,91,92,93]),("ebert","Roger Ebert’s film of the year","Critics",[90,94,95]),
+              ("director-x","Directed by Someone","Directors",[90,96,97,98]),("director-y","Directed by Another","Directors",[99,100,101])]
+        def advice(r):
+            if r.request.method=="POST":
+                said.append(r.request.post_data_json)
+                return r.fulfill(status=204)
+            r.fulfill(json=dict(taste={},cards={"movie:tmdb:%d"%n:card(n,genreIds=[18]) for n in range(90,102)},
+                lists=[dict(id=i,name=n,short=n,group=g,note="",total=len(p),fresh=1,picks=[["movie:tmdb:%d"%k,at] for at,k in enumerate(p)]) for i,n,g,p in rows]))
+        page.route("**/api/v1/cinema/for-you",advice)
+        page.goto("/for-you",wait_until="domcontentloaded")
+        slide=page.locator(".slide.live")
+        slide.get_by_text("On 3 lists").wait_for()
+        assert slide.get_attribute("aria-label")=="Film 90"
+        slide.get_by_role("button",name="Seen it").click()
+        expect(page.locator('.slide[aria-label="Film 90"]')).to_have_count(0)
+        assert said==[dict(key="movie:tmdb:90",title="Film 90 (2090)",verdict="seen")],said
+        page.locator(".slide.live").get_by_role("button",name="More like this").click()
+        expect(page.locator(".slide.live").get_by_role("button",name="More like this")).to_have_attribute("aria-pressed","true")
+        page.get_by_role("radio",name="Directors").check(force=True)
+        page.wait_for_url("**/for-you?lists=Directors")
+        expect(tiles("Directed by Another")).to_have_count(3)
+        expect(tiles("Best Picture winners")).to_have_count(0)
+        page.reload(wait_until="domcontentloaded")
+        expect(tiles("Directed by Another")).to_have_count(3)
+        page.get_by_role("radio",name="TV shows").check(force=True)
+        page.wait_for_url("**/for-you?type=tv&lists=Directors")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.goto("/",wait_until="domcontentloaded")
+        tiles("For you").first.wait_for()
+        page.get_by_role("button",name="See all").click()
+        page.wait_for_url("**/for-you")
+        page.goto("/",wait_until="domcontentloaded")
         page.get_by_label("Maximum runtime").select_option(label="Up to 60 min")
         surprise=page.get_by_role("button",name="Surprise me",exact=True)
         expect(surprise).to_be_disabled()

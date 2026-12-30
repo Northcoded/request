@@ -83,7 +83,6 @@ export function dailyRows<T extends Card>(pool:T[],positive:Set<string>,hidden:S
     const amount=hidden.has(key)?-3:positive.has(key)?2:0;
     if(amount)for(const tag of tags(i))weight.set(tag,(weight.get(tag)??0)+amount);
   }
-  const score=(i:T)=>tags(i).reduce((sum,g)=>sum+(weight.get(g)??0),0);
   const items=pool.filter(i=>!hidden.has(identity(i))&&!positive.has(identity(i))&&i.poster);
   const films=items.filter(i=>i.kind==='movie');
   const month=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1)).toISOString().slice(0,7);
@@ -92,8 +91,6 @@ export function dailyRows<T extends Card>(pool:T[],positive:Set<string>,hidden:S
   function add(name:string,note:string,list:T[]){
     if(list.length)rows.push({name,note,items:list.slice(0,18)});
   }
-  add('Picked for you','Based on household viewing, listening and subscriptions.',
-    items.filter(i=>score(i)>0).sort((a,b)=>Number(unseen(b))-Number(unseen(a))||score(b)-score(a)));
   add('You missed these last month','First home releases you haven’t browsed.',
     films.filter(i=>i.home?.startsWith(month)&&unseen(i)));
   add('Recently available in 4K','Added to Jellyfin in the last 30 days.',

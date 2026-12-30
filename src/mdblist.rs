@@ -271,20 +271,24 @@ pub async fn curated(
     }
     token()?;
     tell(&format!("curated/{key}"), newest, move || async move {
-        let data = ask(
-            &format!("lists/{key}/items/"),
-            &[
-                ("append_to_response", "poster"),
-                ("limit", "80"),
-                ("unified", "true"),
-            ],
-            None,
-        )
-        .await?
-        .ok_or(StatusCode::NOT_FOUND)?;
-        Ok((picks(&data), Span::within(DAY, WEEK)))
+        Ok((collection(&key).await?, Span::within(DAY, WEEK)))
     })
     .await
+}
+/// What is on one of the lists above.
+pub(crate) async fn collection(key: &str) -> Result<Value, StatusCode> {
+    let data = ask(
+        &format!("lists/{key}/items/"),
+        &[
+            ("append_to_response", "poster"),
+            ("limit", "80"),
+            ("unified", "true"),
+        ],
+        None,
+    )
+    .await?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(picks(&data))
 }
 
 /// Every title of one world, in the order they came out.

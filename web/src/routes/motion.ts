@@ -7,7 +7,7 @@ export type Move = 'in' | 'out' | 'next' | 'prev' | 'rise';
 type Target = () => HTMLElement | null | undefined;
 type Transition = { ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void>; skipTransition: () => void };
 
-const tabs = ['Home', 'Movies', 'TV Shows', 'Audiobooks', 'Video Store', 'Explore'];
+const tabs = ['Home', 'Movies', 'TV Shows', 'Audiobooks', 'Video Store', 'For you', 'Explore'];
 export function along(from: string, to: string): Move {
   const a = tabs.indexOf(from), b = tabs.indexOf(to);
   return a < 0 || b < 0 || a === b ? 'rise' : b > a ? 'next' : 'prev';

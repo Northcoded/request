@@ -28,6 +28,10 @@ import { cachedArt } from './shelfWindow';
   import Connections from './Connections.svelte';
   import PlayLink from './PlayLink.svelte';
   import {mixes} from './explore';
+  import {recommend} from './foryou';
+  import {forYou} from './foryou.svelte';
+  import Verdict from './Verdict.svelte';
+  import Chips from './Chips.svelte';
   import {credits,inCategory,type Category} from './categories';
   import TitlePage from './TitlePage.svelte';
   import Trailer from './Trailer.svelte';
@@ -201,7 +205,8 @@ import { cachedArt } from './shelfWindow';
   const posters=$derived([...library,...movies,...shows,...tapes].filter(hidden.visible).map(i=>i.poster).filter((p):p is string=>!!p).slice(0,28));
   let formats=$state<string[]>([]),topic=$state('');
   const exploring=$derived(tab==='Explore');
-  const moods=$derived(exploring||tab==='Home'||tab==='Video Store'?mixes(unique(inventory,2000),enrich).map(r=>({...r,items:r.items.filter(hidden.visible)})).filter(r=>r.items.length):[]);
+  const advising=$derived(tab==='For you');
+  const moods=$derived(exploring||advising||tab==='Video Store'?mixes(unique(inventory,2000),enrich).map(r=>({...r,items:r.items.filter(hidden.visible)})).filter(r=>r.items.length):[]);
   let categories=$state.raw<Category[]>([]),lists=$state.raw<Category[]>([]),selectionRows=$state.raw<Item[]>([]);
   let listStatus=$state(''),fetchStatus=$state(''),attempt=$state(0);
   const directory=$derived([...lists,...categories]);
@@ -287,7 +292,7 @@ import { cachedArt } from './shelfWindow';
   });
   let filled=$state.raw<Record<string,Filled>>({});
   let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,Item[]>>({}), turned=$state<Record<string,number>>({});
-  const list=$derived(tab==='Home'?'home':reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
+  const list=$derived(tab==='Home'?'home':advising?'advice':reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
   // What someone is listening to belongs up front, so Home and Audiobooks wait a moment for that too.
   const choosing=$derived(arriving||(!focused&&!store&&!!list&&(!listed[list]||(tab==='Home'||reading)&&!hear.known&&!listed.late)));
   // The same film has one ID from TMDB and another once it is found in Jellyfin.
@@ -315,13 +320,13 @@ import { cachedArt } from './shelfWindow';
     ['Trending',fresh],['New this year',newBooks],['A classic',turnBy(classics,dayNo())]],bookPool);
   const deck=$derived.by(()=>{
     if(focused||store||exploring||choosing||tab==='Settings')return [];
-    const picks=pinned[slot]??(tab==='Home'?varied():reading?spoken():five(fit||tab==='My list'?pool:rotate('banner/'+slot,pool,who)));
+    const picks=pinned[slot]??(tab==='Home'?varied():advising?advice.filter(pictured).slice(0,5):reading?spoken():five(fit||tab==='My list'?pool:rotate('banner/'+slot,pool,who)));
     // It stays when a newer list no longer has it.
-    return picks.filter(hidden.visible).map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
+    return picks.filter(i=>hidden.visible(i)&&!(advising&&forYou.taste[identity(i)]==='seen')).map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
   });
   $effect(()=>{
     const now=deck, place=slot;
-    if(now.length&&!fit&&tab!=='My list')rememberShelf('banner/'+place,now.map(who));
+    if(now.length&&!fit&&tab!=='My list'&&!advising)rememberShelf('banner/'+place,now.map(who));
     if(now.length&&untrack(()=>turned[place])>=now.length)turned[place]=0;
     if(now.length&&!untrack(()=>pinned[place]))pinned={...untrack(()=>pinned),[place]:now};
   });
@@ -365,16 +370,49 @@ import { cachedArt } from './shelfWindow';
     const broken=new Set(watching.filter(w=>w.lost||w.state==='repairing').map(w=>(w.kind==='movie'?'movie':'tv')+':tmdb:'+w.tmdb));
     return combined.filter(i=>i.link&&!i.watched&&!i.book?.finished&&hidden.visible(i)&&!broken.has(identity(i)));
   });
-  const personalized=$derived.by(()=>{
+  const likes=$derived.by(()=>{
     const likes=new Set([...library.filter(i=>i.watched||i.progress),...audio.filter(i=>i.book?.finished||i.book?.progress),...subscriptions].map(identity));
     for(const key of watchedKeys)likes.add(key);
     for(const w of watching)if(w.watched&&w.tmdb)likes.add((w.kind==='movie'?'movie':'tv')+':tmdb:'+w.tmdb);
+    return likes;
+  });
+  // What is popular, and the books, count as lists of their own next to the ones Request reads.
+  const advice=$derived.by(()=>{
+    // The page is built ahead of time. Picks from before the lists are in would be the wrong ones, with buttons that don't work yet.
+    if(!forYou.known||!advising&&tab!=='Home')return [];
+    const cards=new Map<string,Item>([...forYou.cards].map(([k,v])=>[k,v as Item]));
+    const own=([['Trending this week',[...movies.filter(i=>i.votes).slice(0,20),...shows.filter(i=>i.votes).slice(0,20)]],['Trending audiobook',fresh],
+      ['New audiobook this year',newBooks],['Modern favourite',staff],['A classic',classics]] as [string,Item[]][]).map(([short,items])=>({id:short,name:short,short,group:'Now',note:'',total:items.length,
+        picks:items.map((i,n)=>{const k=identity(i);if(!cards.has(k))cards.set(k,i);return [k,n] as [string,number]})}));
+    const known=new Set([...forYou.with('seen'),...audio.map(identity),...watchlist.map(identity)]);
+    return recommend(cards,[...forYou.lists,...own],combined,{likes,more:forYou.with('more'),hidden:hidden.keys,known,seen:previously},dayNo()).map(i=>({...enrich(i),tag:i.tag,why:i.why,worth:i.worth,on:i.on}));
+  });
+  let adviceKind=$state(''), adviceGroup=$state(''), moreLists=$state(false);
+  const advised=$derived(advice.filter(i=>!adviceKind||i.kind===adviceKind));
+  const adviceGroups=$derived([...new Set(forYou.lists.filter(l=>l.picks.length).map(l=>l.group))]);
+  /** The lists themselves, the ones that suit this household best first. */
+  const listRows=$derived.by(()=>{
+    if(!advising)return [];
+    const rows=forYou.lists.filter(l=>l.picks.length&&(!adviceGroup||l.group===adviceGroup)).map(l=>{
+      const items=advised.filter(i=>i.on.includes(l.id));
+      const best=items.slice(0,5);
+      return {group:l.group,worth:best.reduce((n,i)=>n+i.worth,0)/(best.length||1),row:{name:l.name,note:l.note||undefined,items:items.map(i=>({...i,tag:undefined}))}};
+    }).filter(r=>r.row.items.length>2);
+    if(adviceGroup==='Decades')return rows.map(r=>r.row);
+    rows.sort((a,b)=>b.worth-a.worth);
+    if(adviceGroup)return rows.map(r=>r.row);
+    // One from each corner is enough to start with.
+    const had=new Set<string>();
+    return rows.filter(r=>!had.has(r.group)&&had.add(r.group)).map(r=>r.row);
+  });
+  const personalized=$derived.by(()=>{
+    if(!advising||adviceGroup)return [];
     const rows=dailyRows(combined,likes,hidden.keys,previously,uhd,visitDate);
     const daily=moods[Math.floor(visitDate.getTime()/86400000)%moods.length];
     if(daily)rows.splice(1,0,{...daily,name:'Today · '+daily.name});
     rows.push({name:'Books better than the movie',note:'Our picks. Decide for yourself.',items:pairs.filter(p=>p.screen.kind==='movie').map(p=>p.book)});
     rows.push({name:'From page to screen',note:'Original books and their adaptations.',items:pairs.flatMap(p=>[p.book,p.screen])});
-    return rows;
+    return adviceKind?rows.map(r=>({...r,items:r.items.filter(i=>i.kind===adviceKind)})):rows;
   });
   const shelves=$derived.by(()=>{
     let rows:Line[]=[];
@@ -397,6 +435,11 @@ import { cachedArt } from './shelfWindow';
         ...(info?.related.length?[{name:'More like '+focused.title,items:info.related.map(enrich),look:'wide' as const}]
           :detailing?[]:[{name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,look:focused.kind==='book'?undefined:'wide' as const}])];
     } else if(exploring)rows=exploreRows;
+    else if(advising){
+      const front=new Set(adviceKind||adviceGroup?[]:deck.map(identity));
+      rows=[...(adviceGroup?[]:[{name:adviceKind==='book'?'Audiobooks for you':adviceKind==='tv'?'Shows for you':adviceKind?'Movies for you':'More for you',items:advised.filter(i=>!front.has(identity(i))).slice(0,24)}]),
+        ...(moreLists||!adviceGroup?listRows:listRows.slice(0,6)),...personalized];
+    }
     else if(store)rows=[];
     else if(reading)rows=[{name:'Continue listening',items:listening,look:'square',own:true},
       {name:'On your shelves',items:audio.slice(0,30),look:'square',own:true,more:{label:'All '+audio.length,go:()=>leave('Library')}},
@@ -421,9 +464,10 @@ import { cachedArt } from './shelfWindow';
       {name:'Continue listening',items:listening,look:'square'},
       {name:'My list',items:watchlist.slice(0,30)},
       {name:'New in Jellyfin',items:library.slice(0,30),look:'wide'},
+      {name:'For you',note:'From lists worth trusting and what you watch here.',items:advice.slice(0,18),more:{label:'See all',go:()=>switchTo('For you')}},
       ...extra('at-home','grand'),
       {name:'Shows everyone’s watching',items:shows.slice(0,30),look:'wide'},
-      {name:'Trending audiobooks',items:fresh},...personalized,
+      {name:'Trending audiobooks',items:fresh},
       // Without Jellyfin or a list there would be little to see.
       ...(library.length||watchlist.length?[]:[{name:'Movies to explore',items:movies}])];
     else rows=[
@@ -579,7 +623,7 @@ import { cachedArt } from './shelfWindow';
     settled=false;arriving=!!place.kind;
     focused=undefined;trail=[];
     tab=place.kind?(place.kind==='tv'?'TV Shows':'Movies'):place.tab??'Home';
-    age=place.age??0;
+    age=place.age??0;adviceKind=place.type??'';adviceGroup=place.lists??'';
     query=place.query??'';showSearch=!!query;top();
     if(place.kind&&place.tmdb){
       const {kind,tmdb}=place;
@@ -776,6 +820,9 @@ import { cachedArt } from './shelfWindow';
     return ()=>{clearTimeout(localTimer);clearTimeout(timer);clearTimeout(timeout);ctrl.abort()};
   });
   let heard:Promise<unknown>|undefined;
+  onMount(()=>void forYou.load());
+  // The banner opens with the best of all lists, so it waits a moment for them.
+  $effect(()=>{if(forYou.known&&(forYou.cards.size||!loading))inList('advice')});
   onMount(()=>{
     heard=fetchBooks('trending').then(rows=>popular=rows).catch(()=>{}).finally(()=>inList('books'));
     void load();
@@ -985,7 +1032,7 @@ import { cachedArt } from './shelfWindow';
   // The address says what is on screen, so a refresh, a bookmark or a shared link comes back to it.
   const address=$derived(focused&&canDetail(focused)
     ?titleAddress(focused.kind,focused.tmdb!,focused.title,focused.kind==='tv'&&(info?.season_list?.length??0)>1?season:undefined)
-    :tabAddress(tab,query.trim(),aged));
+    :tabAddress(tab,query.trim(),aged,advising?{type:adviceKind,lists:adviceGroup}:undefined));
   $effect(()=>{heading=focused?.title??(query.trim()?'Search':tab)});
   $effect(()=>{
     const next=address;
@@ -1325,6 +1372,7 @@ import { cachedArt } from './shelfWindow';
       <button class="fnoutline fnplus" aria-pressed={kept} aria-label={kept?'Saved':'My list'} title={kept?'On your list':'Add to My list'} onclick={()=>toggle(i)}>{#if kept}<Check/>{:else}<Plus/>{/if}</button>
     {/if}
   </div>
+  {#if advising}<Verdict item={i}/>{/if}
 {/snippet}
 <div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!query.trim()} class:scrolled class:sliding style="--tone:{tone.shade};--l:{mood.l};--s:{mood.s};--hue:{mood.h}">
   <TopBar current={tab} go={switchTo} search={goSearch} {leave}/>
@@ -1412,6 +1460,11 @@ import { cachedArt } from './shelfWindow';
       </div>
     </div>
   {/if}
+  {#if advising&&!focused&&!query.trim()&&!arriving}<div class="sift">
+    <Chips label="Kind" bind:value={adviceKind} options={[{value:'',name:'Everything'},{value:'movie',name:'Movies'},{value:'tv',name:'TV shows'},{value:'book',name:'Audiobooks'}]}/>
+    {#if adviceGroups.length&&adviceKind!=='book'}<Chips label="Lists" bind:value={()=>adviceGroup,v=>{adviceGroup=v;moreLists=false}} options={[{value:'',name:'All lists'},...adviceGroups.map(value=>({value,name:value}))]}/>{/if}
+    {#if forYou.known&&!forYou.cards.size}<div class="fninfo" role="status">{forYou.error||(hasTmdb?'Request is reading the lists for the first time. That takes a few minutes.':'Connect TMDB in Settings to read the lists.')} <button onclick={()=>forYou.load()}>Look again</button></div>{/if}
+  </div>{/if}
   {#if couch&&!focused&&!query.trim()&&(tab==='Movies'||tab==='TV Shows')}
     <Couch bind:age/>
     {#if unfit}<div class="fninfo" role="status">Ages come from Common Sense Media through MDBList, and MDBList isn’t answering. <button onclick={()=>retry++}>Try again</button></div>
@@ -1428,7 +1481,7 @@ import { cachedArt } from './shelfWindow';
   {/if}
   {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {snapshot} {unavailable} refresh={()=>revision++} waiting={!!finale(focused)||!!mine(focused)} {review} {couch} open={detail}/>{/if}
   {#if subject&&focused&&info&&!query.trim()}{#key subject}<Connections {info} item={focused} open={detail} {couch}/>{/key}{/if}
-  {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} track={rotates(row)||(!focused&&!query.trim()&&tab==='Home'&&personalized.some(r=>r.name===row.name))} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
+  {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} track={rotates(row)||(!focused&&!query.trim()&&(advising||tab==='Home'&&row.name==='For you'))} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
   {#if movieRequests&&!focused&&!query.trim()&&!aged&&(tab==='Home'||tab==='TV Shows')}
     <Television rows={visibleWatching} home={tab==='Home'}/>
   {/if}
@@ -1444,6 +1497,7 @@ import { cachedArt } from './shelfWindow';
       <div class="fnrail">{#each {length:9} as _,k (k)}<span class="fntile"><span class="fnart" style="animation-delay:{k*90}ms"></span></span>{/each}</div>
     </div>{/each}
   {/if}
+  {#if advising&&adviceGroup&&!moreLists&&listRows.length>6&&!focused&&!query.trim()}<div class="fninfo"><button class="fnoutline" onclick={()=>moreLists=true}>Show {listRows.length-6} more</button></div>{/if}
   {#if more&&(tab==='Movies'||tab==='TV Shows')&&!focused&&!query.trim()}<div class="fninfo"><button disabled={paging} onclick={nextPage}>Load more from Jellyfin</button></div>{/if}
   {#if hasTmdb}<div class="fncredit"><img width="86" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" referrerpolicy="no-referrer"/> <span>This product uses the TMDB API but is not endorsed or certified by TMDB.{lent}</span></div>{/if}
 </div>
