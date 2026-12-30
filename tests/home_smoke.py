@@ -194,6 +194,20 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button", name="Movies", exact=True).click()
         page.get_by_role("heading", name="Movies to explore").wait_for()
         assert page.locator(".fnrail.ten").count() == 0
+        # A season pack and a single episode occupy one slot, even beside a movie with the same ID.
+        page = screen(**phone)
+        parts = [dict(READY[0], kind="season", title="Our Show", id=n, season=n, episode=2 if n==2 else None, subject=f"tv:50:{n}") for n in (1,2)]
+        home(page, kept=[*parts, READY[0]])
+        page.goto("/", wait_until="domcontentloaded")
+        expect(page.locator(".fnrail[data-row='Ready to watch'] .fntile")).to_have_count(2)
+        page.goto("/downloads", wait_until="domcontentloaded")
+        wall = page.locator(".readywall")
+        expect(wall.locator("li")).to_have_count(2)
+        wall.get_by_text("1 season · 1 episode").wait_for()
+        wall.get_by_role("button",name="Manage Our Show").click()
+        panel = page.get_by_role("dialog",name="Our Show")
+        expect(panel.get_by_role("button",name="Keep",exact=True)).to_have_count(2)
+        panel.get_by_role("button",name="Close").click()
         # Explore combines formats, follows connections and fetches only a selected list.
         page = screen(360, 800, **phone)
         home(page, library=[card(12, progress=.4), card(13, watched=True)])

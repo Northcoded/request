@@ -67,10 +67,11 @@ export class Reels {
     this.snapshot = snapshot;
     $effect(() => {
       if (!open()) return;
-      let timer: ReturnType<typeof setTimeout>, over = false;
+      let timer: ReturnType<typeof setTimeout>, over = false, quiet = 0;
       const again = async () => {
-        if (document.visibilityState === 'visible') await this.load();
-        if (!over) timer = setTimeout(again, this.going.length ? 4000 : 20000);
+        // With nothing on the way, every fifth turn is enough. A retry can start something in between.
+        if (document.visibilityState === 'visible' && (quiet++ % 5 === 0 || this.going.length)) await this.load();
+        if (!over) timer = setTimeout(again, 4000);
       };
       const seen = () => { if (document.visibilityState === 'visible') void this.load(); };
       void again();
@@ -93,7 +94,7 @@ export class Reels {
   }
   /** Says what the server said, or the given words when it said nothing. */
   async #post(t: Title, path: string, good = '', body?: object) {
-    if (this.busy) return;
+    if (this.busy) return false;
     this.busy = t.key;
     this.said = '';
     try {
@@ -103,8 +104,17 @@ export class Reels {
       this.said = r.ok ? (said ? t.title + ': ' + said : good)
         : said ?? (r.status === 423 ? 'Another title is being checked. Try again shortly.' : 'That didn’t work. Try again shortly.');
       await this.load();
-    } catch { this.said = 'The connection was interrupted. Try again.'; }
-    this.busy = '';
+      return r.ok;
+    } catch { this.said = 'The connection was interrupted. Try again.'; return false; }
+    finally { this.busy = ''; }
+  }
+  async manageReady(rows:Title[], action:'keep'|'done'){
+    const targets=rows.filter(t=>t.home&&t.state==='ready'&&t.kind==='tv'&&(action==='done'||!t.kept));
+    if(!targets.length||this.busy)return;
+    if(action==='done'&&!window.confirm('Remove all '+targets.length+' ready entries for '+targets[0].title+' from Jellyfin? Your subscription will stay active if you have one.'))return;
+    for(const t of targets){
+      if(!await this.#post(t,'watching/'+t.home+'/'+action))break;
+    }
   }
   /** Once more: a request that stopped, or a title TorBox let go of. */
   again = (t: Title) => this.#post(t, t.key.startsWith('ask') ? 'asks/' + t.id + '/again' : 'watching/' + t.home + '/again');
