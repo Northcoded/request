@@ -10,6 +10,6 @@
   }
 </script>
 <button class="fnoutline" disabled={hidden.busy} onclick={change} title="Hide from discovery on all household devices. Restore in Settings.">
-  {#if shown}<EyeOff size={18}/> Don’t show again{:else}<Undo2 size={18}/> Undo hide{/if}
+  {#if shown}<EyeOff size={18}/> Hide{:else}<Undo2 size={18}/> Unhide{/if}
 </button>
 {#if error}<small role="alert">{error}</small>{/if}

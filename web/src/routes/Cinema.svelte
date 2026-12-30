@@ -1325,11 +1325,9 @@ import { cachedArt } from './shelfWindow';
         {@const kept=keys(i).some(k=>saved[k])}
         <button class="fnoutline" aria-pressed={kept} onclick={()=>toggle(i)}>{#if kept}<Check/> Saved{:else}<Plus/> My list{/if}</button>
       {/if}
+      {#if w&&!asked?.busy&&!other&&plays(w)}<button class="fnoutline" aria-pressed={!!w.kept} disabled={clearing} onclick={()=>hold(i,w)}><Pin fill={w.kept?'currentColor':'none'}/> {w.kept?'Kept':'Keep'}</button>{/if}
       <HideTitle item={i}/>
-      {#if w&&!asked?.busy&&!other}
-        {#if plays(w)}<button class="fnoutline" aria-pressed={!!w.kept} disabled={clearing} onclick={()=>hold(i,w)}><Pin fill={w.kept?'currentColor':'none'}/> {w.kept?'Kept':'Keep'}</button>{/if}
-        <button class="fnoutline" disabled={clearing} onclick={()=>done(i,w)}><Trash2/> {clearing?'Working…':w.lost?'Clear it out':'Done watching'}</button>
-      {/if}
+      {#if w&&!asked?.busy&&!other}<button class="fnoutline" disabled={clearing} aria-label={clearing||w.lost?undefined:'Done watching'} onclick={()=>done(i,w)}><Trash2/> <span>{#if clearing}Working…{:else if w.lost}Clear it out{:else}Done<span class="fnlong">{' watching'}</span>{/if}</span></button>{/if}
     </div>
   </div>
   {#if sub}

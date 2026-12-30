@@ -49,7 +49,7 @@ def home(page, asks=(), kept=(), listed=(), library=(), films=14, shows=12):
             return route.fulfill(json=dict(items=[] if "match_only" in route.request.url else list(library), total=len(library), next_page=None))
         if path.startswith("cinema/title/"):
             kind, n = path.split("/")[2:4]
-            return route.fulfill(json=dict(tagline="Line %s." % n, minutes=100, seasons=2 if kind == "tv" else None, genres=["Comedy"], certificate="PG", makers=["Maker %s" % n], cast=[], related=[], crew=[],
+            return route.fulfill(json=dict(tagline="Line %s." % n, minutes=100, seasons=2 if kind == "tv" else None, genres=["Comedy"], certificate="PG", makers=["Maker %s" % n], cast=[], related=[], crew=[], keywords=[dict(id=k, name="a longer keyword %d" % k) for k in range(1, 8)],
                                            trailer=None, imdb="tt%07d" % int(n), score=7.0, votes=10, logo=None, facts=dict(studio="Studio", country="Canada"), season_list=[], card=card(int(n), kind)))
         if path.startswith("cinema/ratings/"):
             return route.fulfill(json=dict(imdb=7.4, imdb_votes=5, critics=91, metacritic=64, letterboxd=3.6, awards=None))
@@ -255,10 +255,14 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         filters.get_by_role("button",name="Find matches").click()
         page.locator('.fnrail[data-row="Your mix"] .fntile').first.click()
         assert len(mixes)==1 and "year=1980" in mixes[0] and "minutes=99" in mixes[0] and "27%2C35" in mixes[0]
+        # Each keeps room for its own name, also on a phone.
+        links=page.get_by_role("region",name="Connections").get_by_role("button")
+        links.nth(7).wait_for()
+        assert links.evaluate_all("all=>all.length>7&&all.every(b=>b.scrollWidth<=b.clientWidth&&b.clientHeight>=40)"), links.evaluate_all("all=>all.map(b=>[b.innerText,b.scrollWidth,b.clientWidth])")
         page.get_by_role("button",name="2010s Comedy").click()
         page.get_by_text("No other titles found.").wait_for()
-        page.get_by_role("button",name="Don’t show again").click()
-        page.get_by_role("button",name="Undo hide").wait_for()
+        page.get_by_role("button",name="Hide",exact=True).click()
+        page.get_by_role("button",name="Unhide").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         page.goto("/explore",wait_until="domcontentloaded")
         filters.locator("summary").click()
@@ -271,13 +275,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.goto("/explore",wait_until="domcontentloaded")
         mood.select_option(label="Space is a terrible workplace")
         page.get_by_text("Project Hail Mary",exact=True).first.click()
-        page.get_by_role("button",name="Don’t show again").click()
-        page.get_by_role("button",name="Undo hide").wait_for()
+        page.get_by_role("button",name="Hide",exact=True).click()
+        page.get_by_role("button",name="Unhide").wait_for()
         page.get_by_role("button",name="Close preview").click()
         expect(page.locator(".fnrail .fntile")).to_have_count(4)
         page.locator('.fntile[data-id="tmdb:tv:63639"]').first.click()
-        page.get_by_role("button",name="Don’t show again").click()
-        page.get_by_role("button",name="Undo hide").wait_for()
+        page.get_by_role("button",name="Hide",exact=True).click()
+        page.get_by_role("button",name="Unhide").wait_for()
         page.goto("/explore",wait_until="domcontentloaded")
         mood.select_option(label="Space is a terrible workplace")
         expect(page.locator(".fnrail .fntile")).to_have_count(3)

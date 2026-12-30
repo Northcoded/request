@@ -251,3 +251,10 @@
 @media(max-width:345px){.fn .fntools button{width:40px;min-width:40px}}
 .fnsmall{flex-wrap:wrap}.fn .fnactions .fnsmall .fnoutline{white-space:normal;line-height:1.2;min-width:68px}
 .sift{margin-bottom:clamp(20px,2.4vw,34px)}
+/* On a phone the small actions share one row evenly, however many there are. */
+@media(max-width:619px){
+  .fnsmall{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin:6px -6px -6px}
+  .fn .fnactions .fnsmall .fnoutline{min-width:0;padding:6px 0;font-size:14px}
+  .fnsmall .fnlong{display:none}
+  .fnsmall>small{grid-row:2;grid-column:1/span 5}
+}

@@ -18,7 +18,7 @@ Open the compass or visit `/explore`. Select multiple formats to show their unio
 
 ## Household preferences
 
-Choose **Don’t show again** on a movie, show or book to hide it from discovery across devices. Settings → Hidden titles restores it. Other devices refresh when the page opens or becomes visible. Deliberate searches, saved lists and download management remain accessible. Hiding leaves files, requests and subscriptions untouched.
+Choose **Hide** on a movie, show or book to hide it from discovery across devices. Settings → Hidden titles restores it. Other devices refresh when the page opens or becomes visible. Deliberate searches, saved lists and download management remain accessible. Hiding leaves files, requests and subscriptions untouched.
 
 The hidden list shares the household database. Migration 0031 stores a display label and a media-specific key. Video prefers TMDB IDs, then IMDb or the local ID. Books use normalized title and author. Different identifiers, alternate titles or inconsistent author credits can require another hide. A provider outage does not prevent browsing.
 
