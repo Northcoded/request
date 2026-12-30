@@ -49,6 +49,7 @@ import { cachedArt } from './shelfWindow';
   import Deck from './Deck.svelte';
   import Slide from './Slide.svelte';
   import Aisle from './Aisle.svelte';
+  import Neon from './Neon.svelte';
   import Moods from './Moods.svelte';
   import Shelf, { type Row } from './Shelf.svelte';
   import Disc from './Disc.svelte';
@@ -1426,7 +1427,7 @@ import { cachedArt } from './shelfWindow';
     <div class="fnhero shop">
       <div class="fnstage"><img class="fnscene" src="/friday-night.webp" alt=""/></div>
       <div class="fncopy">
-        <h1>Video Store</h1>
+        <Neon/>
         <p>Open late. No rewind fees.</p>
         {#if tapes.length}<button class="fnaction" onclick={()=>detail(tapes[Math.floor(Math.random()*tapes.length)])}><Shuffle size={18}/> Random rental</button>
         {:else}<p>{loading?'Stocking the shelves…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
