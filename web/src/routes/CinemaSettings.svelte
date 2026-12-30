@@ -39,8 +39,8 @@
     {#if checks.length}<Stamp name="Status" label="Right now" word={bad?(bad===1?'1 problem':bad+' problems'):'All good'} mood={bad?'down':'up'}/>
     {:else}<Stamp name="Status" label="Right now" word={problem?'No answer':'Checking'} mood={problem?'down':'open'}/>{/if}
   {/snippet}
-  <p class="fnline">{first?first.name+' needs a hand.':checks.length?'Everything’s connected.':'Checking your setup…'}</p>
-  <p>{first?first.message:'Every service Request talks to, and whether it’s answering.'}</p>
+  <p class="fnline">{first?first.name+' needs attention.':checks.length?'Everything’s connected.':'Checking your setup…'}</p>
+  {#if first}<p>{first.message}</p>{/if}
   {#if problem}<p role="alert">{problem}</p>{/if}
   <div class="fnactions">
     <button class="fnaction" onclick={check} disabled={busy}><RefreshCw size={16}/> {busy?'Checking…':'Check again'}</button>

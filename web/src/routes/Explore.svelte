@@ -4,7 +4,7 @@
   import type {Category} from './categories';
   import {Shuffle} from 'lucide-svelte';
   import type {Discovery} from './explore';
-  let {applied=$bindable(),mixStatus,categories,lists,listStatus,fetchStatus,retry,rows,formats=$bindable(),topic=$bindable(),visible}:{applied:Filters;mixStatus:string;categories:Category[];lists:Category[];listStatus:string;fetchStatus:string;retry:()=>void;rows:{name:string;note:string;items:Discovery[]}[];formats:string[];topic:string;visible:number}=$props();
+  let {applied=$bindable(),mixStatus,categories,lists,listStatus,fetchStatus,retry,rows,formats=$bindable(),topic=$bindable(),visible}:{applied:Filters;mixStatus:string;categories:Category[];lists:Category[];listStatus:string;fetchStatus:string;retry:()=>void;rows:{name:string;items:Discovery[]}[];formats:string[];topic:string;visible:number}=$props();
   let search=$state('');
   let expanded=$state(false);
   let group=$state('Standard Genres'),limit=$state(60);
@@ -29,7 +29,6 @@
 </script>
 <section aria-label="Explore filters">
   <div class="heading"><h1>Explore</h1><button class="random" onclick={shuffle} disabled={!matches.length}><Shuffle size={18}/> Surprise me</button></div>
-  <p>Pick a mood. Mix movies, shows and audiobooks.</p>
   <div class="filters">
     <button aria-pressed={!formats.length} onclick={()=>formats=[]}>All media</button>
     {#each choices as [key,label]}
@@ -68,7 +67,6 @@
     {:else if !visible}<p>No matches in the loaded catalogue for these filters. {#if formats.length}<button onclick={()=>formats=[]}>Show all media</button>{/if}</p>{/if}
   {:else if !visible}<p>No titles in this mix. <button onclick={()=>formats=[]}>Show all media</button></p>
   {:else if current}
-    <p>{current.note}</p>
     {#each related as link}<button class="thread" onclick={()=>topic=link.name}>{link.via} → {link.name}</button>{/each}
     <button class="thread" onclick={()=>topic=''}>All moods</button>
   {/if}
@@ -85,7 +83,7 @@
   .directory button{justify-content:space-between;text-align:left}
   .directory small{color:var(--hot)}
   .heading,.filters{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
-  .heading{justify-content:space-between}
+  .heading{justify-content:space-between;margin-bottom:14px}
   section h1{font:900 clamp(42px,7vw,108px)/1 var(--face);letter-spacing:-.045em;text-transform:uppercase;color:var(--hot);margin:0}
   p{font-size:clamp(16px,1.5vw,21px);margin:12px 0 22px}
   section button,select{border:1px solid #ffffff64;padding:8px 14px;min-height:46px;font-weight:700;color:var(--ink);background:var(--bg);cursor:pointer}

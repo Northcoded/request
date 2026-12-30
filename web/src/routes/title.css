@@ -237,8 +237,6 @@
 .fn.reading .fnrail.ten{gap:clamp(12px,1.2vw,22px)}
 .fn.store .fntile:not(.grand) .fnart{border:2px solid #403c40;border-left:12px solid #211e24;border-radius:4px 7px 7px 4px;box-shadow:-4px 3px #0b090b,0 8px 12px #0007}
 .fn.store .fntile:not(.grand) .fnart:after{content:"VHS";position:absolute;bottom:8px;right:8px;letter-spacing:.08em;color:#16121a;background:#f5e7c9;font:900 12px/1 var(--face);padding:4px 6px;border:1px solid #231b1b;box-shadow:0 0 0 1px #fff9}
-.fn.store .staff-note{display:block;margin:10px 3px 7px;background:#ffe4a4;color:#291e24;padding:12px;font:italic 700 15px/1.28 Georgia,serif;transform:rotate(-1deg);box-shadow:2px 3px #0006}
-.fn.store .fntile:has(.staff-note)>span:not(.fnart){font-size:13px;opacity:.8}
 .fn .fntools button{min-height:44px;min-width:44px}
 .fn .fntools svg,.fn .fnheading button svg{width:24px;height:24px;stroke-width:2}
 .fn .fntools .explore-link{font-weight:750}

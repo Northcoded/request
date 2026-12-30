@@ -110,7 +110,7 @@ async fn at_home() -> Result<(Value, Span), StatusCode> {
     }
     out.sort_by(|a, b| b.0.cmp(&a.0));
     let items: Vec<_> = out.into_iter().map(|(_, card)| card).take(LONG).collect();
-    let found = json!({"name":"New at home","note":"Straight from the cinema. No sticky floors.","items":items});
+    let found = json!({"name":"New at home","items":items});
     Ok((found, Span::of(4 * HOUR)))
 }
 
@@ -146,7 +146,7 @@ async fn loved(first: i64, name: String) -> Result<(Value, Span), StatusCode> {
     // Equal ones stay in order of fame.
     liked.sort_by(|a, b| b.0.total_cmp(&a.0));
     let items: Vec<_> = liked.into_iter().map(|(_, card)| card).take(LONG).collect();
-    let found = json!({"name":format!("Letterboxd’s best of the {name}"),"note":"Another decade every day.","items":items});
+    let found = json!({"name":format!("Letterboxd’s best of the {name}"),"items":items});
     Ok((found, Span::within(6 * DAY, WEEK)))
 }
 
@@ -172,8 +172,8 @@ fn days_with_night() -> i64 {
         .map_or(0, |d| (d.as_secs() as i64 - 9 * 3600) / 86_400)
 }
 
-/// Shelves to choose from by age: a name, a line, a TMDB list and how many of its pages.
-fn aisle(kind: &str, little: bool) -> Vec<(&'static str, &'static str, String, u32)> {
+/// Shelves to choose from by age: a name, a TMDB list and how many of its pages.
+fn aisle(kind: &str, little: bool) -> Vec<(&'static str, String, u32)> {
     let now = days(&today()).unwrap_or(0);
     // Family and animation. Older children get everything, and their age sorts it out.
     let base = match (kind, little) {
@@ -189,19 +189,16 @@ fn aisle(kind: &str, little: bool) -> Vec<(&'static str, &'static str, String, u
         return vec![
             (
                 "Popular right now",
-                "",
                 one("sort_by=popularity.desc&vote_count.gte=20".into()),
                 5,
             ),
             (
                 "Crowd pleasers",
-                "The whole couch agrees.",
                 one("sort_by=vote_count.desc".into()),
                 6,
             ),
             (
                 "New shows",
-                "",
                 one(format!(
                     "sort_by=popularity.desc&vote_count.gte=5&first_air_date.gte={}",
                     date(now - 730)
@@ -210,7 +207,6 @@ fn aisle(kind: &str, little: bool) -> Vec<(&'static str, &'static str, String, u
             ),
             (
                 "The ones you grew up with",
-                "Yes, the theme song still holds up.",
                 one("sort_by=vote_count.desc&first_air_date.gte=1980-01-01&first_air_date.lte=2004-12-31".into()),
                 5,
             ),
@@ -219,7 +215,6 @@ fn aisle(kind: &str, little: bool) -> Vec<(&'static str, &'static str, String, u
     vec![
         (
             "New at home",
-            "Straight from the cinema. No sticky floors.",
             one(format!(
                 "sort_by=popularity.desc&region=US&with_release_type=4|5&primary_release_date.gte={}&release_date.lte={}",
                 date(now - 500),
@@ -229,19 +224,16 @@ fn aisle(kind: &str, little: bool) -> Vec<(&'static str, &'static str, String, u
         ),
         (
             "Crowd pleasers",
-            "The whole couch agrees.",
             one("sort_by=vote_count.desc".into()),
             7,
         ),
         (
             "Done before bedtime",
-            "85 minutes at most.",
             one("sort_by=vote_count.desc&with_runtime.gte=40&with_runtime.lte=85".into()),
             5,
         ),
         (
             "The ones you grew up with",
-            "Rewinding is no longer required.",
             one("sort_by=vote_count.desc&primary_release_date.gte=1980-01-01&primary_release_date.lte=2003-12-31".into()),
             6,
         ),
@@ -268,12 +260,12 @@ pub async fn fitting(
     let key = format!("aisle/{kind}/{}", if little { "little" } else { "older" });
     let pool = tell(&key, newest, move || async move {
         let aisle = aisle(kind, little);
-        let lists: Vec<_> = aisle.iter().map(|a| (a.2.clone(), a.3)).collect();
+        let lists: Vec<_> = aisle.iter().map(|a| (a.1.clone(), a.2)).collect();
         let rows: Vec<_> = read(&lists, kind)
             .await?
             .into_iter()
             .zip(aisle)
-            .map(|(items, (name, note, ..))| json!({"name":name,"note":note,"items":items}))
+            .map(|(items, (name, ..))| json!({"name":name,"items":items}))
             .collect();
         Ok((json!(rows), Span::of(DAY)))
     })
@@ -303,7 +295,7 @@ pub async fn fitting(
             (items.len() > 3).then(|| {
                 seen.extend(items.iter().map(|i| i.0));
                 let items: Vec<_> = items.into_iter().map(|i| i.1).collect();
-                json!({"name":row["name"],"note":row["note"],"items":items})
+                json!({"name":row["name"],"items":items})
             })
         })
         .collect();
@@ -325,18 +317,18 @@ mod tests {
     }
     #[test]
     fn little_ones_get_family_films() {
-        for (_, _, path, pages) in aisle("movie", true) {
+        for (_, path, pages) in aisle("movie", true) {
             assert!(path.contains("certification.lte=PG&with_genres=10751|16") && pages < 9);
         }
         assert!(
             aisle("movie", false)
                 .iter()
-                .all(|a| a.2.contains("lte=PG-13&"))
+                .all(|a| a.1.contains("lte=PG-13&"))
         );
         assert!(
             aisle("tv", true)
                 .iter()
-                .all(|a| a.2.starts_with("discover/tv?with_genres=10762|"))
+                .all(|a| a.1.starts_with("discover/tv?with_genres=10762|"))
         );
     }
 }

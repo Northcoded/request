@@ -286,7 +286,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         mood.select_option(label="Space is a terrible workplace")
         expect(page.locator(".fnrail .fntile")).to_have_count(3)
         page.get_by_role("button",name="Video Store",exact=True).click()
-        page.locator(".staff-note").first.wait_for()
+        page.locator(".aisle").first.wait_for()
         # The sign has a switch.
         page.get_by_role("heading",name="Video Store").wait_for()
         page.get_by_role("button",name="Switch the sign off").click()

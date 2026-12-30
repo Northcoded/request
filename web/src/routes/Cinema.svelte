@@ -72,7 +72,7 @@ import { cachedArt } from './shelfWindow';
   import './motion.css';
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
-  type Item = {home?:string;votes?:number;critics?:number;seasons?:number;ended?:boolean;staff?:string;progress?:number;watched?:boolean;language?:string;countries?:string[];id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;/** Words from the book itself. */line?:string;going?:boolean;share?:number;season?:number};
+  type Item = {home?:string;votes?:number;critics?:number;seasons?:number;ended?:boolean;pick?:boolean;progress?:number;watched?:boolean;language?:string;countries?:string[];id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;/** Words from the book itself. */line?:string;going?:boolean;share?:number;season?:number};
   /** A book someone put on My list, and what the audiobook pages can be asked for. */
   type Saved = {id:string;title:string;author:string;year?:number;poster?:string};
   type Hear = {/** What is in Audiobookshelf is known, or it can't be. */known:boolean;akin?:{title:string;ids:string[]};saved:Saved[];lines:Record<string,string>;genre:(name:string)=>void};
@@ -335,7 +335,7 @@ import { cachedArt } from './shelfWindow';
   const inList=(name:string)=>{if(!listed[name])listed={...listed,[name]:true}};
   const short=(i:Item)=>!!i.minutes&&i.minutes<90;
   type Line=Row<Item>&{/** Someone's own, rather than something to discover. */own?:boolean};
-  const extra=(name:string,look?:Line['look']):Line[]=>filled[name]?[{name:filled[name].name,note:filled[name].note,items:filled[name].items.map(enrich),look}]:[];
+  const extra=(name:string,look?:Line['look']):Line[]=>filled[name]?[{name:filled[name].name,items:filled[name].items.map(enrich),look}]:[];
   // Ten are a top ten. With fewer, they simply join the rest.
   const best=(shelf:string,kind:string)=>{const all=(online[shelf]||[]).filter(i=>i.kind===kind);return all.length<10?[]:all.slice(0,10).map(enrich)};
   const tenMovies=$derived(best('movies','movie')), tenShows=$derived(best('series','tv'));
@@ -397,7 +397,7 @@ import { cachedArt } from './shelfWindow';
     const rows=forYou.lists.filter(l=>l.picks.length&&(!adviceGroup||l.group===adviceGroup)).map(l=>{
       const items=advised.filter(i=>i.on.includes(l.id));
       const best=items.slice(0,5);
-      return {group:l.group,worth:best.reduce((n,i)=>n+i.worth,0)/(best.length||1),row:{name:l.name,note:l.note||undefined,items:items.map(i=>({...i,tag:undefined}))}};
+      return {group:l.group,worth:best.reduce((n,i)=>n+i.worth,0)/(best.length||1),row:{name:l.name,items:items.map(i=>({...i,tag:undefined}))}};
     }).filter(r=>r.row.items.length>2);
     if(['Decades','Best of the year'].includes(adviceGroup))return rows.map(r=>r.row);
     rows.sort((a,b)=>b.worth-a.worth);
@@ -411,8 +411,8 @@ import { cachedArt } from './shelfWindow';
     const rows=dailyRows(combined,likes,hidden.keys,previously,uhd,visitDate);
     const daily=moods[Math.floor(visitDate.getTime()/86400000)%moods.length];
     if(daily)rows.splice(1,0,{...daily,name:'Today · '+daily.name});
-    rows.push({name:'Books better than the movie',note:'Our picks. Decide for yourself.',items:pairs.filter(p=>p.screen.kind==='movie').map(p=>p.book)});
-    rows.push({name:'From page to screen',note:'Original books and their adaptations.',items:pairs.flatMap(p=>[p.book,p.screen])});
+    rows.push({name:'Books better than the movie',items:pairs.filter(p=>p.screen.kind==='movie').map(p=>p.book)});
+    rows.push({name:'From page to screen',items:pairs.flatMap(p=>[p.book,p.screen])});
     return adviceKind?rows.map(r=>({...r,items:r.items.filter(i=>i.kind===adviceKind)})):rows;
   });
   const shelves=$derived.by(()=>{
@@ -449,15 +449,15 @@ import { cachedArt } from './shelfWindow';
       {name:'Perfect for a long drive',items:audio.filter(i=>(i.minutes||0)>300&&!i.book?.finished),look:'square'},
       {name:'Classics worth revisiting',items:classics}];
     else if(aged&&(fit||unfit))rows=[{name:aisle==='tv'?'Series in Jellyfin':'In Jellyfin',items:fitting,look:'wide'},
-      ...(fit?.rows??[]).map((r,n)=>({name:r.name,note:r.note,items:r.items.map(enrich),look:n===1?'grand' as const:undefined}))];
-    else if(tab==='TV Shows')rows=[{name:'Subscriptions',note:'New episodes as they air.',items:subscriptions,look:'wide'},
-      {name:'Waiting for the finale',note:'Request gets these once they’re finished.',items:finales,look:'wide'},
+      ...(fit?.rows??[]).map((r,n)=>({name:r.name,items:r.items.map(enrich),look:n===1?'grand' as const:undefined}))];
+    else if(tab==='TV Shows')rows=[{name:'Subscriptions',items:subscriptions,look:'wide'},
+      {name:'Waiting for the finale',items:finales,look:'wide'},
       {name:'Top 10 shows this week',items:tenShows,look:'ten'},
       {name:'Series in Jellyfin',items:library.filter(i=>i.kind==='tv'),look:'wide'},
       {name:'A little mystery',items:shows.filter(i=>i.genreIds?.includes(9648)||i.genres?.includes('Mystery')),look:'grand'},
       {name:'Series to explore',items:besides(shows,tenShows)}];
     else if(tab==='Settings')rows=[];
-    else if(tab==='My list') rows=[{name:'On the list',note:'The same on every phone in the house.',items:watchlist,look:'grid'}];
+    else if(tab==='My list') rows=[{name:'On the list',items:watchlist,look:'grid'}];
     // Home starts with what is going on in this house. The other tabs are there to look around.
     else if(tab==='Home')rows=[
       {name:'On the way',items:coming,look:'grand',own:true},
@@ -465,20 +465,20 @@ import { cachedArt } from './shelfWindow';
       {name:'Continue listening',items:listening,look:'square'},
       {name:'My list',items:watchlist.slice(0,30)},
       {name:'New in Jellyfin',items:library.slice(0,30),look:'wide'},
-      {name:'For you',note:'From lists worth trusting and what you watch here.',items:advice.slice(0,18),more:{label:'See all',go:()=>switchTo('For you')}},
+      {name:'For you',items:advice.slice(0,18),more:{label:'See all',go:()=>switchTo('For you')}},
       ...extra('at-home','grand'),
       {name:'Shows everyone’s watching',items:shows.slice(0,30),look:'wide'},
       {name:'Trending audiobooks',items:fresh},
       // Without Jellyfin or a list there would be little to see.
       ...(library.length||watchlist.length?[]:[{name:'Movies to explore',items:movies}])];
     else rows=[
-      {name:'Waiting until they’re out',note:'Request gets these as soon as there’s a good copy.',items:premieres,look:'wide'},
+      {name:'Waiting until they’re out',items:premieres,look:'wide'},
       {name:'Top 10 this week',items:tenMovies,look:'ten'},
       {name:'In Jellyfin',items:library.filter(i=>i.kind==='movie'),look:'wide'},
       ...extra('at-home'),
       ...extra('letterboxd','grand'),
-      {name:'Late Night Comedies',note:'One more before bed.',items:comedies},
-      {name:'Classic cinema',note:'Before 1961. Bring your own intermission.',items:vintage,look:'wide'},
+      {name:'Late Night Comedies',items:comedies},
+      {name:'Classic cinema',items:vintage,look:'wide'},
       {name:'Under 90 minutes',items:movies.filter(short)},
       {name:'Movies to explore',items:besides(movies,tenMovies)}];
     const names=new Set<string>();
@@ -495,17 +495,17 @@ import { cachedArt } from './shelfWindow';
   // The Video Store sorts its tapes by aisle. Each stands in one, and what is left fills the back wall.
   const signs:[string,number[],string[]][]=[['Laughs',[35],['Comedy']],['Things that go bump',[27],['Horror']],['Little hands',[10751,16],['Family','Animation']],['Space, mostly',[878],['Science Fiction']],
     ['Explosions',[28],['Action']],['Whodunit',[9648,80],['Mystery','Crime']],['Bring tissues',[10749,18],['Romance','Drama']]];
-  const aisles=$derived.by(():{name:string;note?:string;items:Item[]}[]=>{
+  const aisles=$derived.by(():{name:string;items:Item[]}[]=>{
     if(!store||focused||query.trim())return [];
     const films=moods.map(m=>({...m,items:m.items.filter(i=>i.kind==='movie')}));
-    const left=new Map([...films.flatMap(m=>m.items),...tapes].filter(i=>i.kind==='movie').map(i=>[who(i),i] as const)), take=(name:string,from:Item[],least=4,note='')=>{
+    const left=new Map([...films.flatMap(m=>m.items),...tapes].filter(i=>i.kind==='movie').map(i=>[who(i),i] as const)), take=(name:string,from:Item[],least=4)=>{
       const items=from.filter(i=>left.has(who(i))).slice(0,24);
       if(items.length<least)return [];
       for(const i of items)left.delete(who(i));
-      return [{name,note,items}];
+      return [{name,items}];
     };
-    return [...take('Staff picks',films.flatMap(m=>m.items.filter(i=>i.staff).slice(0,1)),1),
-      ...films.filter((_,n)=>[0,1,2,4,8].includes(n)).flatMap(m=>take(m.name,m.items,6,m.note)),...take('From the vault',vintage),
+    return [...take('Staff picks',films.flatMap(m=>m.items.filter(i=>i.pick).slice(0,1)),1),
+      ...films.filter((_,n)=>[0,1,2,4,8].includes(n)).flatMap(m=>take(m.name,m.items,6)),...take('From the vault',vintage),
       ...signs.flatMap(([name,ids,names])=>take(name,[...left.values()].filter(i=>i.genreIds?.some(g=>ids.includes(g))||i.genres?.some(g=>names.includes(g))))),
       ...(left.size?[{name:'The back wall',items:[...left.values()].slice(0,60)}]:[])];
   });
@@ -1428,9 +1428,8 @@ import { cachedArt } from './shelfWindow';
       <div class="fnstage"><img class="fnscene" src="/friday-night.webp" alt=""/></div>
       <div class="fncopy">
         <Neon/>
-        <p>Open late. No rewind fees.</p>
         {#if tapes.length}<button class="fnaction" onclick={()=>detail(tapes[Math.floor(Math.random()*tapes.length)])}><Shuffle size={18}/> Random rental</button>
-        {:else}<p>{loading?'Stocking the shelves…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
+        {:else}<p>{loading?'Loading…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
       </div>
     </div>
   {:else if deck.length}
@@ -1452,8 +1451,8 @@ import { cachedArt } from './shelfWindow';
           <h1 class="fnunseen">{tab}</h1>
           <div class="fnsoon" role="status" aria-label="Loading"><i></i><i></i><i></i></div>
         {:else}
-          <h1><span>{tab==='My list'?'My list':tab==='Home'?'Open late.':tab}</span></h1>
-          <p>{tab==='My list'?'Save movies and shows for later. Everyone at home sees the same list.':loading?'Finding tonight’s picks…':'Connect TMDB or Jellyfin for movie and series discovery.'}</p>
+          <h1><span>{tab==='My list'?'My list':tab}</span></h1>
+          <p>{tab==='My list'?'Save movies and shows for later. Everyone at home sees the same list.':loading?'Loading…':'Connect TMDB or Jellyfin for movie and series discovery.'}</p>
           <button class="fnaction" onclick={goSearch}><Search size={18}/> Search titles</button>
         {/if}
       </div>

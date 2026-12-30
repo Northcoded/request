@@ -26,11 +26,10 @@
     {#each qualities as q (q.label)}
       <label class="tile" class:on={usual===q.label}>
         <input type="radio" name="usual" value={q.label} checked={usual===q.label} disabled={busy&&!usual} onchange={()=>talk(q.label)}/>
-        {#if usual===q.label}<em class="state ok">First choice</em>{/if}<strong>{q.name}</strong><span>{q.about}</span>
+        {#if usual===q.label}<em class="state ok">First choice</em>{/if}<strong>{q.name}</strong>
       </label>
     {/each}
   </div>
-  <p class="chosen">{qualities.find(q=>q.label===usual)?.about??''}</p>
   {#if problem}<p role="alert">{problem}</p>{/if}
 </fieldset>
 <style>
@@ -43,16 +42,13 @@
   label:hover{background:#ffffff1a}
   label.on{background:#ffffff1f}
   label:has(:focus-visible){outline:2px solid var(--hot);outline-offset:2px}
-  .chosen{display:none}
-  /* On a phone the three stand side by side, and one line says what the choice means. */
+  /* On a phone the three stand side by side. */
   @media(max-width:619px){
     .tiles{grid-template-columns:repeat(3,1fr);gap:8px}
     label{padding:18px 6px 19px;place-items:center;text-align:center;box-shadow:inset 0 0 0 2px #ffffff26}
     label strong{font-size:clamp(25px,8vw,34px)!important}
     label.on{background:var(--ink);color:var(--bg);box-shadow:none}
     label em{position:absolute;width:1px;height:1px;padding:0!important;overflow:hidden;clip-path:inset(50%)}
-    label span{display:none!important}
-    .chosen{display:block;margin:12px 0 0}
   }
   input{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 </style>

@@ -1,9 +1,9 @@
 <script lang="ts" module>
   /** Sharpest first. The labels are the server's. */
   export const qualities=[
-    {label:'2160p',name:'4K',about:'The sharpest picture. Big files.'},
-    {label:'1080p',name:'1080p',about:'Looks great on any TV.'},
-    {label:'720p',name:'720p',about:'Small files for slow internet.'}
+    {label:'2160p',name:'4K'},
+    {label:'1080p',name:'1080p'},
+    {label:'720p',name:'720p'}
   ] as const;
   /** What people call it, or nothing when the copy never said. */
   export const called=(label?:string|null)=>qualities.find(q=>q.label===label)?.name;
@@ -40,7 +40,7 @@
       {#each qualities as q (q.label)}
         <label class:on={q.label===value}>
           <input type="radio" name={id+'q'} value={q.label} checked={q.label===value} onchange={()=>choose(q.label)} onclick={e=>{if(e.detail>0)setTimeout(()=>open=false,160)}}/>
-          <b>{q.name}</b><span>{known(q.label)?.wait&&q.label!==value?'TorBox has to download this one first.':q.about}</span>{#if size(q.label)}<em>{size(q.label)}</em>{/if}
+          <b>{q.name}</b>{#if known(q.label)?.wait&&q.label!==value}<span>TorBox has to download this one first.</span>{/if}{#if size(q.label)}<em>{size(q.label)}</em>{/if}
         </label>
       {/each}
       {#if note}<p>{note}</p>{/if}
