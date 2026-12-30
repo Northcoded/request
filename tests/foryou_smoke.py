@@ -21,6 +21,10 @@ class Lists(house.Fake):
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         path = url.path
         asked.append(path + "?" + q.get("query", ""))
+        if path in BLOGS:
+            return self.reply(BLOGS[path].encode(), kind="text/plain")
+        if re.match(r"/[a-z0-9.-]+\.[a-z.]+/", path):
+            return self.reply(b"", 404)
         if path == "/3/search/movie":
             return self.reply(dict(results=[row(n) for n in FILMS if FILMS[n][0] == q["query"]]))
         if found := re.fullmatch(r"/3/movie/(\d+)", path):
@@ -41,7 +45,18 @@ class Lists(house.Fake):
 
 
 house.Fake = Lists
-with house.household(REQUEST_MDBLIST_API_KEY="mdblist-key") as home:
+# Two blogs stand in for all of them. The others aren't there.
+POST = "<article>" + "".join("<h2>%d. %s (%d)</h2><p>Good.</p>" % (n, *FILMS[k]) for n, k in enumerate((603, 605, 607), 1)) + "</article>"
+BLOGS = {
+    "/variety.com/feed/": "<rss><channel><item><title>The Best Films of 2026</title><link>https://variety.com/best</link></item>"
+                          "<item><title>The Best Casinos of 2026</title><link>https://variety.com/casino</link></item></channel></rss>",
+    "/variety.com/best": POST.replace("<article>", "<nav><h2>Menu (1999)</h2></nav><article>"),
+    "/deadline.com/feed/": "<rss xmlns:content='c'><channel><item><title>Our Favourite Movies of 2026</title><link>https://deadline.com/ours</link>"
+                           "<content:encoded><![CDATA[%s]]></content:encoded></item></channel></rss>" % POST.replace("</article>", "<h2>4. Wings (1927)</h2><h2>5. Nobody Knows This (2001)</h2></article>"),
+    "/www.indiewire.com/robots.txt": "User-agent: *\nDisallow: /feed",
+    "/www.indiewire.com/feed/": "<rss><channel><item><title>x</title><link>https://www.indiewire.com/x</link></item></channel></rss>",
+}
+with house.household(REQUEST_BLOGS_URL="PLACE", REQUEST_MDBLIST_API_KEY="mdblist-key") as home:
     api, path = home.api, "cinema/for-you"
     first = api(path)
     assert len(first["lists"]) > 30 and first["taste"] == {}, first
@@ -59,7 +74,26 @@ with house.household(REQUEST_MDBLIST_API_KEY="mdblist-key") as home:
 
     # Everything has been read, so nothing is asked again until tomorrow. A match is remembered.
     db = sqlite3.connect(home.data / "request.db", timeout=20)
-    home.until(lambda: db.execute("SELECT count(*) FROM recommendation_sources").fetchone()[0] == len(now), 240)
+    home.until(lambda: {"blog/variety", "blog/deadline"} <= set(lists()), 240)
+    blogs = lists()
+    assert [p[0] for p in blogs["blog/variety"]["picks"]] == ["movie:tmdb:603", "movie:tmdb:605", "movie:tmdb:607"], blogs["blog/variety"]
+    assert len(blogs["blog/deadline"]["picks"]) == 4 and blogs["blog/variety"]["note"] == "The Best Films of 2026"
+    # Both had three of them, so those are the blogs' best of the year.
+    year = blogs["year-2026"]
+    assert [p[0] for p in year["picks"]] == ["movie:tmdb:603", "movie:tmdb:605", "movie:tmdb:607"], year
+    # The feed had the whole post, so its page was left alone. So was a blog that asked for that, and the casino.
+    assert "/variety.com/best?" in asked and "/deadline.com/ours?" not in asked and "/variety.com/casino?" not in asked
+    home.until(lambda: next(s for s in api("cinema/sources")["sources"] if s["id"] == "blog/indiewire")["problem"], 60)
+    assert "/www.indiewire.com/feed/?" not in asked
+    # Turned off, a source leaves the page and is not read. A blog also stops counting toward the year.
+    choices = api("cinema/sources")
+    assert len(choices["closed"]) > 15 and all(c["why"] for c in choices["closed"])
+    api("cinema/sources", dict(ids=["blog/deadline", "oscars"], on=False), 204)
+    assert not {"blog/deadline", "oscars", "year-2026"} & set(lists())
+    assert [s["on"] for s in api("cinema/sources")["sources"] if s["id"] == "blog/deadline"] == [False]
+    api("cinema/sources", dict(ids=["blog/deadline", "oscars"], on=True), 204)
+    assert {"blog/deadline", "oscars", "year-2026"} <= set(lists())
+    api("cinema/sources", dict(ids=["blog/nobody"], on=False), 400)
     searches = len([a for a in asked if a.startswith("/3/search/movie")])
     with db:
         db.execute("UPDATE recommendation_sources SET checked=0 WHERE id='tarantino-inspired'")

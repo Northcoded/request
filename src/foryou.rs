@@ -3,6 +3,7 @@
 //!
 //! Only titles, years and their order are kept from a list. Every title comes from TMDB.
 use crate::{
+    blogs::{self, Blog},
     cinema::{listed, secret, tmdb_titles},
     known::now,
     mdblist,
@@ -12,7 +13,11 @@ use axum::{Json, extract::State, http::StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
-use std::{collections::HashMap, sync::OnceLock, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+    time::Duration,
+};
 
 const ERROR: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 const DAY: i64 = 86_400;
@@ -126,6 +131,97 @@ async fn matched(db: &SqlitePool, title: &str, year: u16) -> Result<Option<i64>,
     Ok(id)
 }
 
+/// A title by its exact name, for lists found on the web. Something nobody has seen is more likely a
+/// heading that happens to be a title too.
+pub(crate) async fn exact(
+    db: &SqlitePool,
+    kind: &str,
+    title: &str,
+    year: i64,
+) -> Result<Option<i64>, StatusCode> {
+    let name = format!("{kind}!{}/{year}", plain(title));
+    let known: Option<(Option<i64>, i64)> =
+        sqlx::query_as("SELECT tmdb,at FROM recommendation_matches WHERE name=?")
+            .bind(&name)
+            .fetch_optional(db)
+            .await
+            .map_err(|_| ERROR)?;
+    if let Some((id, at)) = known
+        && (id.is_some() || at > now() - 30 * DAY)
+    {
+        return Ok(id);
+    }
+    tokio::time::sleep(PAUSE).await;
+    let data = listed(&format!("search/{kind}"), &[("query", title)]).await?;
+    let id = same(&data, kind, title, year);
+    sqlx::query("INSERT INTO recommendation_matches VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET tmdb=excluded.tmdb,at=excluded.at")
+        .bind(name).bind(id).bind(now()).execute(db).await.map_err(|_| ERROR)?;
+    Ok(id)
+}
+fn same(data: &Value, kind: &str, title: &str, year: i64) -> Option<i64> {
+    let name = plain(title);
+    let fields = if kind == "tv" {
+        ["name", "original_name", "first_air_date"]
+    } else {
+        ["title", "original_title", "release_date"]
+    };
+    list(&data["results"])
+        .filter(|r| r["adult"] != true && r["poster_path"].is_string())
+        .filter(|r| r["vote_count"].as_i64().unwrap_or(0) >= 20)
+        .filter(|r| {
+            fields[..2]
+                .iter()
+                .any(|f| r[*f].as_str().is_some_and(|t| plain(t) == name))
+        })
+        .filter_map(|r| {
+            let out: i64 = r[fields[2]].as_str()?.get(..4)?.parse().ok()?;
+            // A show on this year's list may have started long ago.
+            let fits = if kind == "tv" {
+                out <= year + 1
+            } else {
+                (out - year).abs() < 2
+            };
+            fits.then_some((r["vote_count"].as_i64()?, r["id"].as_i64()?))
+        })
+        .max()
+        .map(|m| m.1)
+}
+/// Has a card ready for a title.
+pub(crate) async fn fill(db: &SqlitePool, kind: &str, id: i64) -> Result<bool, StatusCode> {
+    let at: Option<i64> =
+        sqlx::query_scalar("SELECT at FROM recommendation_cards WHERE kind=? AND tmdb=?")
+            .bind(kind)
+            .bind(id)
+            .fetch_optional(db)
+            .await
+            .map_err(|_| ERROR)?;
+    if at.is_some_and(|at| at > now() - 90 * DAY) {
+        return Ok(true);
+    }
+    tokio::time::sleep(PAUSE).await;
+    match card(kind, id).await {
+        Ok(Some(card)) => {
+            put(db, kind, id, card).await?;
+            Ok(true)
+        }
+        // One page that won't open doesn't spoil a list.
+        _ => Ok(at.is_some()),
+    }
+}
+async fn put(db: &SqlitePool, kind: &str, id: i64, mut card: Value) -> Result<(), StatusCode> {
+    // A shelf needs the first lines only.
+    if let Some(text) = card["overview"].as_str().filter(|t| t.len() > 300) {
+        let short: String = text.chars().take(280).collect();
+        card["overview"] = json!(format!(
+            "{}…",
+            short.rsplit_once(' ').map_or(&*short, |s| s.0)
+        ));
+    }
+    sqlx::query("INSERT INTO recommendation_cards VALUES(?,?,?,?) ON CONFLICT(kind,tmdb) DO UPDATE SET card=json_patch(card,excluded.card),at=excluded.at")
+        .bind(kind).bind(id).bind(card.to_string()).bind(now()).execute(db).await.map_err(|_| ERROR)?;
+    Ok(())
+}
+
 /// Films by one director that enough people have rated, best first, and what they average.
 fn directed(credits: &Value) -> (Vec<Value>, Option<f64>) {
     let mut seen = std::collections::HashSet::new();
@@ -215,37 +311,13 @@ async fn refresh(db: &SqlitePool, source: &Source) -> Result<(), StatusCode> {
     }
     let mut kept = Vec::new();
     for (kind, id, ready) in got.titles {
-        let at: Option<i64> =
-            sqlx::query_scalar("SELECT at FROM recommendation_cards WHERE kind=? AND tmdb=?")
-                .bind(&kind)
-                .bind(id)
-                .fetch_optional(db)
-                .await
-                .map_err(|_| ERROR)?;
-        let fresh = match ready {
-            Some(card) => Some(card),
-            None if at.is_some_and(|at| at > now() - 90 * DAY) => None,
+        match ready {
+            Some(card) => put(db, &kind, id, card).await?,
             None => {
-                tokio::time::sleep(PAUSE).await;
-                match card(&kind, id).await {
-                    Ok(Some(card)) => Some(card),
-                    // One page that won't open doesn't spoil a list.
-                    _ if at.is_some() => None,
-                    _ => continue,
+                if !fill(db, &kind, id).await? {
+                    continue;
                 }
             }
-        };
-        if let Some(mut card) = fresh {
-            // A shelf needs the first lines only.
-            if let Some(text) = card["overview"].as_str().filter(|t| t.len() > 300) {
-                let short: String = text.chars().take(280).collect();
-                card["overview"] = json!(format!(
-                    "{}…",
-                    short.rsplit_once(' ').map_or(&*short, |s| s.0)
-                ));
-            }
-            sqlx::query("INSERT INTO recommendation_cards VALUES(?,?,?,?) ON CONFLICT(kind,tmdb) DO UPDATE SET card=json_patch(card,excluded.card),at=excluded.at")
-                .bind(&kind).bind(id).bind(card.to_string()).bind(now()).execute(db).await.map_err(|_| ERROR)?;
         }
         kept.push(json!([kind, id]));
     }
@@ -265,14 +337,30 @@ async fn refresh(db: &SqlitePool, source: &Source) -> Result<(), StatusCode> {
     tx.commit().await.map_err(|_| ERROR)
 }
 
-/// Reads the list that has waited longest, and says when to come back. A list is asked again a day
-/// later. After trouble that is an hour, and what it said before stays up.
+enum Next {
+    List(&'static Source),
+    Blog(&'static Blog),
+}
+async fn off(db: &SqlitePool) -> Result<HashSet<String>, StatusCode> {
+    sqlx::query_scalar("SELECT source FROM recommendation_off")
+        .fetch_all(db)
+        .await
+        .map(|v: Vec<String>| v.into_iter().collect())
+        .map_err(|_| ERROR)
+}
+fn key(blog: &Blog) -> String {
+    format!("blog/{}", blog.id)
+}
+/// Reads the source that has waited longest, and says when to come back. Each is asked again a day
+/// later. After trouble that is an hour, or a day for a blog, and what it said before stays up. One
+/// that is turned off is left alone.
 pub async fn pass(db: &SqlitePool) -> u64 {
     if secret("REQUEST_TMDB_TOKEN").is_err()
         || std::env::var("REQUEST_ENABLE_CINEMA").as_deref() != Ok("true")
     {
         return 600;
     }
+    let Ok(off) = off(db).await else { return 60 };
     let checked: HashMap<String, i64> =
         sqlx::query_as("SELECT id,checked FROM recommendation_sources")
             .fetch_all(db)
@@ -280,31 +368,55 @@ pub async fn pass(db: &SqlitePool) -> u64 {
             .unwrap_or_default()
             .into_iter()
             .collect();
-    let due = |s: &&Source| checked.get(&s.id).is_none_or(|at| *at <= now() - DAY);
-    let next = sources()
+    let lists = sources()
         .iter()
         .filter(|s| s.ready())
-        .filter(due)
-        .min_by_key(|s| checked.get(&s.id).copied().unwrap_or(0));
-    let Some(source) = next else {
+        .map(|s| (s.id.clone(), Next::List(s)));
+    let blogs = blogs::all()
+        .iter()
+        .filter(|b| b.feed.is_some())
+        .map(|b| (key(b), Next::Blog(b)));
+    // The lists come first the first time, so there is something to see soon.
+    let next = lists
+        .chain(blogs)
+        .filter(|(id, _)| !off.contains(id))
+        .filter(|(id, _)| checked.get(id).is_none_or(|at| *at <= now() - DAY))
+        .min_by_key(|(id, _)| checked.get(id).copied().unwrap_or(0));
+    let Some((id, next)) = next else {
         // MDBList asks that nothing of theirs is kept for longer than a week.
         for s in sources().iter().filter(|s| s.path.is_some()) {
             let _ = sqlx::query("DELETE FROM recommendation_picks WHERE source=? AND (SELECT fresh FROM recommendation_sources WHERE id=source)<?")
                 .bind(&s.id).bind(now() - 7 * DAY).execute(db).await;
         }
-        let _ = sqlx::query("DELETE FROM recommendation_cards WHERE NOT EXISTS (SELECT 1 FROM recommendation_picks p WHERE p.kind=recommendation_cards.kind AND p.tmdb=recommendation_cards.tmdb)")
+        let _ = sqlx::query("DELETE FROM recommendation_cards WHERE NOT EXISTS (SELECT 1 FROM recommendation_picks p WHERE p.kind=recommendation_cards.kind AND p.tmdb=recommendation_cards.tmdb)
+            AND NOT EXISTS (SELECT 1 FROM blog_picks b WHERE b.kind=recommendation_cards.kind AND b.tmdb=recommendation_cards.tmdb)")
             .execute(db).await;
         return 600;
     };
-    if let Err(e) = refresh(db, source).await {
+    let (done, again) = match next {
+        Next::List(source) => (refresh(db, source).await, 3600),
+        Next::Blog(blog) => {
+            let work = tokio::time::timeout(Duration::from_secs(480), blogs::visit(db, blog));
+            let done = match work.await {
+                Ok(Ok(note)) => sqlx::query("INSERT INTO recommendation_sources VALUES(?1,?2,?2,?3,NULL) ON CONFLICT(id) DO UPDATE SET checked=?2,fresh=?2,note=?3,problem=NULL")
+                    .bind(&id).bind(now()).bind(note).execute(db).await.map(|_| ()).map_err(|_| ERROR),
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err(StatusCode::GATEWAY_TIMEOUT),
+            };
+            (done, DAY)
+        }
+    };
+    if let Err(e) = done {
         let problem = match e {
             StatusCode::NOT_FOUND => "This list is empty or gone.",
-            StatusCode::TOO_MANY_REQUESTS => "Asked for a break. Request tries again in an hour.",
+            StatusCode::TOO_MANY_REQUESTS => "Asked for a break. Request tries again later.",
             StatusCode::UNAUTHORIZED => "The key was refused.",
-            _ => "Didn’t answer. Request tries again in an hour.",
+            StatusCode::FORBIDDEN => "It turns programs away.",
+            StatusCode::UNPROCESSABLE_ENTITY => "Its feed couldn’t be read.",
+            _ => "Didn’t answer. Request tries again later.",
         };
         let _ = sqlx::query("INSERT INTO recommendation_sources(id,checked,problem) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET checked=?2,problem=?3")
-            .bind(&source.id).bind(now() - DAY + 3600).bind(problem).execute(db).await;
+            .bind(&id).bind(now() - DAY + again).bind(problem).execute(db).await;
     }
     2
 }
@@ -330,18 +442,12 @@ pub async fn feed(State(db): State<SqlitePool>) -> Result<Json<Value>, StatusCod
             .or_default()
             .push((format!("{kind}:tmdb:{id}"), card));
     }
+    let off = off(&db).await?;
     let mut cards = serde_json::Map::new();
     let mut lists = Vec::new();
-    for s in sources() {
-        let known = state.iter().find(|r| r.0 == s.id);
-        let all = picks.remove(&s.id).unwrap_or_default();
-        let turn = if all.len() > SENT {
-            (now() / DAY) as usize * SENT % all.len()
-        } else {
-            0
-        };
-        let keys: Vec<_> = all
-            .iter()
+    // Some of a list, with the place each title has on it.
+    let mut some = |all: &[(String, String)], turn: usize| -> Vec<Value> {
+        all.iter()
             .enumerate()
             .cycle()
             .skip(turn)
@@ -354,14 +460,70 @@ pub async fn feed(State(db): State<SqlitePool>) -> Result<Json<Value>, StatusCod
                 }
                 json!([key, place])
             })
-            .collect();
+            .collect()
+    };
+    let blogs: Vec<_> = blogs::all()
+        .iter()
+        .filter(|b| b.feed.is_some() && !off.contains(&key(b)))
+        .collect();
+    let on = json!(blogs.iter().map(|b| &b.id).collect::<Vec<_>>()).to_string();
+    // What several blogs put on their list of one year. The more of them, the higher.
+    let years: Vec<(i64, String, i64, String, i64)> = sqlx::query_as(
+        "SELECT b.year,p.kind,p.tmdb,c.card,count(DISTINCT b.blog) AS blogs FROM blog_picks p JOIN blog_posts b USING(url) JOIN recommendation_cards c USING(kind,tmdb)
+         WHERE b.year IS NOT NULL AND b.blog IN (SELECT value FROM json_each(?)) GROUP BY b.year,p.kind,p.tmdb HAVING blogs>1 ORDER BY b.year DESC,blogs DESC,avg(p.position) LIMIT 1200",
+    )
+    .bind(&on).fetch_all(&db).await.map_err(|_| ERROR)?;
+    let mut by_year: std::collections::BTreeMap<i64, Vec<(String, String)>> = Default::default();
+    for (year, kind, id, card, _) in years {
+        by_year
+            .entry(year)
+            .or_default()
+            .push((format!("{kind}:tmdb:{id}"), card));
+    }
+    for (year, all) in by_year.iter().rev().filter(|(_, all)| all.len() > 2) {
+        lists.push(json!({"id":format!("year-{year}"),"name":format!("Best of {year}, by the blogs"),"short":format!("Blogs’ best of {year}"),
+            "group":"Best of the year","note":"On at least two blogs’ lists.","total":all.len(),"picks":some(all, 0)}));
+    }
+    for s in sources().iter().filter(|s| !off.contains(&s.id)) {
+        let known = state.iter().find(|r| r.0 == s.id);
+        let all = picks.remove(&s.id).unwrap_or_default();
+        let turn = if all.len() > SENT {
+            (now() / DAY) as usize * SENT % all.len()
+        } else {
+            0
+        };
         lists.push(json!({
             "id":s.id,"name":s.name,"short":s.short,"group":s.group,
             "note":known.and_then(|k|k.2.as_deref()).unwrap_or(&s.note),
-            "total":all.len(),"picks":keys,
+            "total":all.len(),"picks":some(&all, turn),
             "fresh":known.and_then(|k|k.1),"problem":known.and_then(|k|k.3.as_deref()),
             "needs":(!s.ready()).then_some("MDBList"),
         }));
+    }
+    let rows: Vec<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT b.blog,p.kind,p.tmdb,c.card FROM blog_picks p JOIN blog_posts b USING(url) JOIN recommendation_cards c USING(kind,tmdb)
+         WHERE b.blog IN (SELECT value FROM json_each(?)) ORDER BY b.found DESC,b.rowid,p.position",
+    )
+    .bind(&on).fetch_all(&db).await.map_err(|_| ERROR)?;
+    let mut written: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for (blog, kind, id, card) in rows {
+        let (list, key) = (
+            written.entry(blog).or_default(),
+            format!("{kind}:tmdb:{id}"),
+        );
+        if list.len() < SENT && !list.iter().any(|(k, _)| *k == key) {
+            list.push((key, card));
+        }
+    }
+    for b in blogs {
+        let Some(all) = written.get(&b.id) else {
+            continue;
+        };
+        let note = state
+            .iter()
+            .find(|r| r.0 == key(b))
+            .and_then(|k| k.2.as_ref());
+        lists.push(json!({"id":key(b),"name":b.name,"short":b.name,"group":"Blogs","note":note,"total":all.len(),"picks":some(all, 0)}));
     }
     let taste: Vec<(String, String)> =
         sqlx::query_as("SELECT key,verdict FROM taste ORDER BY at DESC LIMIT 5000")
@@ -370,6 +532,82 @@ pub async fn feed(State(db): State<SqlitePool>) -> Result<Json<Value>, StatusCod
             .map_err(|_| ERROR)?;
     let taste: HashMap<_, _> = taste.into_iter().collect();
     Ok(Json(json!({"lists":lists,"cards":cards,"taste":taste})))
+}
+
+/// Everything that can be turned on and off, and how it is doing.
+pub async fn choices(State(db): State<SqlitePool>) -> Result<Json<Value>, StatusCode> {
+    let off = off(&db).await?;
+    let state: Vec<Standing> =
+        sqlx::query_as("SELECT id,fresh,note,problem FROM recommendation_sources")
+            .fetch_all(&db)
+            .await
+            .map_err(|_| ERROR)?;
+    let counts: HashMap<String, i64> = sqlx::query_as(
+        "SELECT source,count(*) FROM recommendation_picks GROUP BY source UNION ALL
+         SELECT 'blog/'||blog,count(DISTINCT kind||tmdb) FROM blog_picks JOIN blog_posts USING(url) GROUP BY blog",
+    )
+    .fetch_all(&db)
+    .await
+    .map_err(|_| ERROR)?
+    .into_iter()
+    .collect();
+    let row = |id: String, name: &str, group: &str, about: Option<&str>, site: Option<&str>| {
+        let known = state.iter().find(|r| r.0 == id);
+        json!({"id":id,"name":name,"group":group,"on":!off.contains(&id),"site":site,"count":counts.get(&id).copied().unwrap_or(0),
+            "about":known.and_then(|k|k.2.as_deref()).or(about),"fresh":known.and_then(|k|k.1),"problem":known.and_then(|k|k.3.as_deref())})
+    };
+    let mut rows: Vec<Value> = sources()
+        .iter()
+        .map(|s| {
+            let mut r = row(s.id.clone(), &s.name, &s.group, Some(&s.note), None);
+            if !s.ready() {
+                r["problem"] = json!("Needs an MDBList key.");
+            }
+            r
+        })
+        .collect();
+    rows.extend(
+        blogs::all()
+            .iter()
+            .filter(|b| b.feed.is_some())
+            .map(|b| row(key(b), &b.name, "Blogs", None, Some(&b.site))),
+    );
+    let closed: Vec<_> = blogs::all()
+        .iter()
+        .filter_map(|b| Some(json!({"name":b.name,"site":b.site,"why":b.why.as_deref()?})))
+        .collect();
+    Ok(Json(json!({"sources":rows,"closed":closed})))
+}
+#[derive(Deserialize)]
+pub struct Switch {
+    ids: Vec<String>,
+    on: bool,
+}
+pub async fn choose(
+    State(db): State<SqlitePool>,
+    Json(switch): Json<Switch>,
+) -> Result<StatusCode, StatusCode> {
+    let known = |id: &String| {
+        sources().iter().any(|s| s.id == *id)
+            || blogs::all()
+                .iter()
+                .any(|b| b.feed.is_some() && key(b) == *id)
+    };
+    if switch.ids.is_empty() || switch.ids.len() > 500 || !switch.ids.iter().all(known) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let ids = json!(switch.ids).to_string();
+    let query = if switch.on {
+        "DELETE FROM recommendation_off WHERE source IN (SELECT value FROM json_each(?))"
+    } else {
+        "INSERT OR IGNORE INTO recommendation_off SELECT value FROM json_each(?)"
+    };
+    sqlx::query(query)
+        .bind(ids)
+        .execute(&db)
+        .await
+        .map_err(|_| ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -416,6 +654,15 @@ mod tests {
             ];
             assert_eq!(ways.iter().filter(|w| **w).count(), 1, "{}", s.id);
         }
+    }
+    #[test]
+    fn a_name_from_the_web_has_to_fit() {
+        let film = |id, title: &str, day: &str, votes| json!({"id":id,"title":title,"name":title,"release_date":day,"first_air_date":day,"vote_count":votes,"poster_path":"/a.jpg"});
+        let data = json!({"results":[film(1, "Really", "2026-01-01", 3), film(2, "Wicker", "2026-01-01", 40), film(3, "The Pitt", "2025-01-09", 900)]});
+        assert_eq!(same(&data, "movie", "really", 2026), None);
+        assert_eq!(same(&data, "movie", "WICKER", 2026), Some(2));
+        assert_eq!(same(&data, "movie", "Wicker", 2020), None);
+        assert_eq!(same(&data, "tv", "The Pitt", 2027), Some(3));
     }
     #[test]
     fn a_remake_is_not_a_match() {

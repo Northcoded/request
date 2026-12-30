@@ -348,7 +348,7 @@ def household(**settings):
                    REQUEST_MDBLIST_API_URL=host + "/", REQUEST_MOVIE_INDEXERS="1", REQUEST_PROWLARR_URL=host, REQUEST_PROWLARR_API_KEY="prowl")
         for name in ("CINEMA", "MOVIE_REQUESTS", "TORBOX", "STREAM_POC"):
             env["REQUEST_ENABLE_" + name] = "true"
-        env.update({k: str(v) for k, v in settings.items()})
+        env.update({k: host + "/" if v == "PLACE" else str(v) for k, v in settings.items()})
         log = open(data / "log", "w+")
         app = subprocess.Popen(["target/debug/request"], env=env, stdout=log, stderr=log)
         home = Home(base, data, app, log)
