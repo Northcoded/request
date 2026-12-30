@@ -14,8 +14,8 @@ export const deviceHeader=():Record<string,string>=>{const id=read(DEVICE);retur
 
 const post=(path:string,body:unknown,keepalive=false)=>appFetch('/api/v1/push'+path,{method:'POST',keepalive,
   headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
-const apple=()=>/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const app=()=>matchMedia('(display-mode: standalone)').matches||(navigator as {standalone?:boolean}).standalone===true;
+export const apple=()=>/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+export const app=()=>matchMedia('(display-mode: standalone)').matches||(navigator as {standalone?:boolean}).standalone===true;
 
 function blocked():PushState|undefined{
   if(!window.isSecureContext)return 'insecure';

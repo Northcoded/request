@@ -52,14 +52,13 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             tab.set_default_timeout(7000)
             tab.on("pageerror", lambda error: errors.append(error))
             tab.goto("http://" + address+"?view=books", wait_until="domcontentloaded")
-            tab.wait_for_function("document.querySelector('input') !== null")
-        assert p.locator("nav button").all_inner_texts()==["For you","Library","Downloads"]
+            tab.locator(".fnrail[data-row='Classics worth revisiting'] .fntile").first.wait_for()
+        # One menu and one search for everything, audiobooks included.
+        assert p.get_by_role("navigation").count()==1 and not p.locator("nav, header, input:visible").count()
         # Exercise the isolated movie panel in a fresh tab before other settings mocks.
         movie_page = ctx.new_page()
         movie_page.set_default_timeout(7000)
         movie_page.on("pageerror", lambda exc: errors.append(exc))
-        movie_page.goto("http://" + address+"?view=books", wait_until="domcontentloaded")
-        movie_page.locator(".bookmark:enabled").wait_for()
         # Explicit opt-in. No real provider requests, keys, or media.
         movie_page.route("**/api/v1/debrid/capabilities", lambda r:r.fulfill(json={"stream_poc":True}))
         movie_page.route("**/api/v1/debrid/transfers", lambda r:r.fulfill(json=[
@@ -75,7 +74,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         movie_page.route("**/api/v1/stream-poc/movies",publish_fixture)
         movie_page.route("**/api/v1/stream-poc/movies/8", lambda r:r.fulfill(json=dict(
             id=8,title="Sample Movie",year=2024,state="available")))
-        movie_page.get_by_role("button",name="Audiobook settings",exact=True).click()
+        movie_page.goto("http://" + address+"/audiobooks/settings", wait_until="domcontentloaded")
         panel=movie_page.locator(".stream-test")
         panel.locator("summary").click()
         panel.get_by_text("Check files",exact=True).click()
@@ -96,38 +95,44 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
             p.set_viewport_size(dict(width=width, height=880))
             assert p.evaluate("document.documentElement.scrollWidth") <= width
         assert p.locator(".fntabs").evaluate("n => getComputedStyle(n).backgroundColor") not in ("rgba(0, 0, 0, 0)", "transparent"), "The phone menu must hide what scrolls under it"
-        p.wait_for_function("document.querySelector('.hero img')?.naturalWidth > 0")
-        assert p.locator('[data-classics] .jacket img').count()==6
-        assert p.locator('[data-modern] .card').count()==6
-        assert "Project Hail Mary" in p.locator('[data-modern]').inner_text()
-        assert p.locator('.hero .fnline').first.inner_text().lower().find("left munich") >= 0
-        p.get_by_role("button", name="Save for later").click()
-        p.locator(".bookmark[aria-pressed=true]").wait_for()
+        p.wait_for_function("document.querySelector('.slide.live .portrait')?.naturalWidth > 0")
+        classics, modern = (p.locator(f".fnrail[data-row='{name}'] .fntile") for name in ("Classics worth revisiting", "Modern favourites"))
+        assert classics.count()==7 and modern.count()==6
+        assert "Project Hail Mary" in modern.first.inner_text()
+        check_cover("[data-row='Classics worth revisiting'] img")
+        # The classic in the banner speaks for itself.
+        assert any(line.startswith("“") for line in p.locator(".slide .fnline").all_text_contents())
+        # A book goes on the same list as a movie, and is still there after a reload.
+        classics.filter(has_text="Dracula").click()
+        p.locator("dialog").get_by_role("button", name="My list", exact=True).click()
+        p.locator("dialog").get_by_role("button", name="Saved", exact=True).wait_for()
         p.reload(wait_until="domcontentloaded")
-        # Wait for hydration and persisted bookmarks before using the SSR navigation.
-        p.locator(".bookmark[aria-pressed=true]").wait_for()
-        p.locator("nav").get_by_role("button", name="Library",exact=True).click()
-        p.locator(".card").filter(has_text="Dracula").wait_for()
-        check_cover(".collection-item .jacket img")
-        p.get_by_role("button", name="Remove bookmark").click()
-        p.locator(".card").first.wait_for(state="hidden")
-        p.locator("nav").get_by_role("button", name="For you", exact=True).click()
-        p.get_by_role("button", name="Next spotlight").click()
-        p.locator("h1").filter(has_text="The Time Machine").wait_for()
-        p.get_by_role("button", name="Previous spotlight").click()
+        # The page arrives drawn already. A tap counts once there are shelves.
+        classics.first.wait_for()
+        p.get_by_role("button", name="My list", exact=True).first.click()
+        listed = p.locator("[data-row='On the list'] .fntile").filter(has_text="Dracula")
+        listed.click()
+        p.locator("dialog").get_by_role("button", name="Saved", exact=True).click()
+        p.locator("dialog").get_by_role("button", name="My list", exact=True).wait_for()
+        p.keyboard.press("Escape")
+        listed.wait_for(state="hidden")
+        # Closing the book steps back through history; let that finish before going anywhere.
+        p.wait_for_function("!history.state || !history.state.book")
+        # Every source has a page of its own, which knows a few titles before anything is asked.
+        p.goto("http://" + address+"/audiobooks/search", wait_until="domcontentloaded")
         p.get_by_label("Search catalog").fill("Moby")
         p.locator(".suggestions").get_by_text("Moby-Dick").wait_for()
-        p.keyboard.press("Escape")
-        p.get_by_label("Search catalog").fill("")
+        p.goto("http://" + address+"/library", wait_until="domcontentloaded")
         p.get_by_label("Watch term").fill("Jo Snow")
         p.get_by_role("button", name="Follow", exact=True).click()
         p.get_by_role("button", name="Unfollow Jo Snow").click()
         p.get_by_role("button", name="Unfollow Jo Snow").wait_for(state="hidden")
-        q.locator("nav").get_by_role("button", name="Downloads").click()
+        q.get_by_role("button", name="Downloads", exact=True).click()
         q.get_by_text("Live", exact=True).wait_for()
-        p.get_by_text('Book details',exact=True).click()
+        p.goto("http://" + address+"/audiobooks", wait_until="domcontentloaded")
+        classics.filter(has_text="Dracula").click()
         p.locator('dialog').get_by_text('Find recordings').click()
-        p.locator('.card').first.click()
+        p.locator('.found .fntile').first.click()
         p.locator('dialog').evaluate('d => Promise.all(d.getAnimations().map(a => a.finished))')
         assert p.locator('dialog').bounding_box()['width'] <= 360
         p.get_by_text('Request recording').click()
@@ -138,7 +143,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         fresh.get_by_text('Manage download',exact=True).click()
         q.get_by_text('Attempt 2',exact=False).first.wait_for()
         p.keyboard.press('Escape')
-        p.locator('nav').get_by_role('button',name='Downloads').click()
+        p.get_by_role('button',name='Downloads',exact=True).click()
         p.get_by_text('Manage download',exact=True).first.click()
         p.get_by_text('Attempt 2',exact=False).first.wait_for()
         p.get_by_text('Timeline').first.click()
@@ -158,16 +163,16 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         ctx.route("**/api/v1/sources**", lambda route: route.fulfill(json=dict(
             enabled=True, results=[dict(key="librivox:342", title="Dracula", engine="audiobook-dl"),
                                    dict(key="librivox:987", title="Another reading", engine="local")])))
-        # Downloads belongs to everything, so the audiobook menu and its search are not on it.
-        assert not p.locator("nav").is_visible()
-        p.get_by_role("button", name="Audiobook library", exact=True).click()
-        p.get_by_role("button", name="Browse books", exact=True).click()
+        # Downloads belongs to everything, so it has no search for books on it.
+        assert not p.get_by_label("Search catalog").count()
+        found = p.locator(".found .fntile")
+        p.goto("http://" + address+"/audiobooks/search?q=Dracula", wait_until="domcontentloaded")
         p.get_by_role("button", name="All sources", exact=True).click()
         p.get_by_text("Open Library unavailable", exact=False).wait_for()
-        p.locator(".card").filter(has_text="audiobook-dl").wait_for()
-        p.locator(".card").filter(has_text="Another reading").wait_for()
-        assert p.locator(".card").count() == 2
-        assert "Bram Stoker" in p.locator(".card").filter(has_text="Dracula").inner_text()
+        found.filter(has_text="audiobook-dl").wait_for()
+        found.filter(has_text="Another reading").wait_for()
+        assert found.count() == 2
+        assert "Bram Stoker" in found.filter(has_text="Dracula").inner_text()
         ctx.route("**/api/v1/explore?*", lambda route: route.fulfill(json=dict(issues=[],hits=[
             dict(title="North",provider="Audible CA",key="asin:B123456789",score=60,reasons=["Exact title"],
                  reader="Rae",author="Jo Snow",series="Ice",position="2",minutes=127,seeds=None)])))
@@ -182,7 +187,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Follow progress in Downloads.", exact=False).wait_for()
         p.route("**/api/v1/integrations",lambda r:r.fulfill(json=[dict(name="qBittorrent",setting="REQUEST_QBIT_URL",configured=True),dict(name="Soulseek",setting="REQUEST_SLSKD_URL",configured=True)]))
         p.route("**/api/v1/integrations/REQUEST_QBIT_URL/test",lambda r:r.fulfill(json=dict(reachable=True,message="Web UI access verified.")))
-        p.get_by_role("button", name="Audiobook settings", exact=True).click()
+        p.goto("http://" + address+"/audiobooks/settings", wait_until="domcontentloaded")
         p.get_by_text("Advanced settings",exact=True).click()
         p.route("**/api/v1/engines",lambda r:r.fulfill(json=[dict(name="slskd",configured=True,reachable=False,message="HTTP 401 · Check SLSKD_API_KEY")]))
         p.get_by_text("Test Soulseek",exact=True).click()
@@ -203,14 +208,12 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_role("checkbox", name="Open Library").uncheck()
         p.get_by_text("Save preferences", exact=True).click()
         p.get_by_text("Saved on this device.", exact=True).wait_for()
-        p.goto("http://" + address+"?view=books", wait_until="domcontentloaded")
-        p.locator(".bookmark:enabled").wait_for()
-        p.get_by_role("button", name="Browse books", exact=True).click()
+        p.goto("http://" + address+"/audiobooks/search", wait_until="domcontentloaded")
         p.get_by_label("Search catalog").fill("Dracula")
         p.get_by_label("Search catalog").press("Enter")
-        p.locator(".card").filter(has_text="Bram Stoker").wait_for()
+        found.filter(has_text="Bram Stoker").wait_for()
         p.get_by_text("Searching…", exact=True).wait_for(state="hidden")
-        p.locator(".card").filter(has_text="Bram Stoker").click()
+        found.filter(has_text="Bram Stoker").click()
         p.get_by_text("Read by Jo", exact=True).wait_for()
         assert p.locator("dialog .libby").get_attribute("href")=="https://libbyapp.com/search/livebrary/search/query-Dracula/page-1"
         assert not p.get_by_role("button", name="Open Library", exact=True).count()
@@ -241,7 +244,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.route("**/api/v1/soulseek**",soul)
         p.route("**/api/v1/books/search**",lambda r:r.fulfill(json=[dict(key="/works/OL1W",title="Dracula",author_name=["Bram Stoker"])]))
         with p.expect_response("**/api/v1/providers"):
-            p.goto("http://" + address + "/audiobooks/find", wait_until="domcontentloaded")
+            p.goto("http://" + address + "/audiobooks/search", wait_until="domcontentloaded")
         p.get_by_label("Search catalog").fill("Dracula")
         p.get_by_label("Search catalog").press("Enter")
         p.get_by_role("button",name="More options").wait_for()
@@ -278,17 +281,19 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("Download via slskd",exact=True).click()
         p.locator("h1").filter(has_text="Downloads").wait_for()
         assert calls==["GET","POST"],calls
-        p.get_by_role("button",name="Audiobook library",exact=True).click()
-        p.get_by_role("button",name="Audiobook settings",exact=True).click()
-        p.get_by_text("Advanced settings",exact=True).click()
-        p.get_by_label("Show other sources").check()
-        p.get_by_text("Save preferences",exact=True).click()
-        p.get_by_role("button",name="Browse books",exact=True).click()
+        def others(on):
+            p.goto("http://" + address + "/audiobooks/settings", wait_until="domcontentloaded")
+            p.get_by_text("Advanced settings",exact=True).click()
+            p.get_by_label("Show other sources").set_checked(on)
+            p.get_by_text("Save preferences",exact=True).click()
+            p.get_by_text("Saved on this device.",exact=True).wait_for()
+        others(True)
+        p.goto("http://" + address + "/audiobooks/search", wait_until="domcontentloaded")
         p.get_by_role("button",name="LibriVox",exact=True).wait_for()
-        p.get_by_role("button",name="Audiobook settings",exact=True).click()
-        p.get_by_text("Advanced settings",exact=True).click()
-        p.get_by_label("Show other sources").uncheck()
-        p.get_by_text("Save preferences",exact=True).click()
+        others(False)
+        with p.expect_response("**/api/v1/providers"):
+            p.goto("http://" + address + "/audiobooks/search", wait_until="domcontentloaded")
+        p.get_by_role("button",name="More options").wait_for()
         p.route("**/api/v1/audiobooks/audiobookbay?*",lambda r:r.fulfill(status=502))
         requests=[]
         p.route("**/api/v1/books/cover/**",lambda r:r.fulfill(path="web/static/covers/alice.webp"))
@@ -337,12 +342,15 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.get_by_text("A story in Derry.").wait_for()
         p.get_by_text("2 hours 2 min").wait_for()
         p.locator("dialog").get_by_text("Stephen King",exact=True).click()
-        p.locator("#browse h2").filter(has_text="Stephen King").wait_for()
+        # Its author has a page, and so has every genre.
+        p.wait_for_url("**/audiobooks/author/Stephen%20King")
+        p.locator("main h1").filter(has_text="Stephen King").wait_for()
         p.get_by_text("Fixture biography",exact=True).wait_for()
-        check_cover("#browse .card img")
-        p.get_by_text("New releases",exact=True).click()
-        p.locator("#browse h2").filter(has_text="First published").wait_for()
-        p.locator("#browse .card").first.click()
+        check_cover("[data-row='Every book'] img")
+        p.locator("main").get_by_role("button",name="Audiobooks",exact=True).click()
+        p.get_by_role("button",name="Horror",exact=True).click()
+        p.wait_for_url("**/audiobooks/genre/horror")
+        p.locator("[data-row='Horror'] .fntile").first.click()
         # Saying no to the permission prompt sends nothing.
         prompts=[]
         def decide(yes):
@@ -356,22 +364,19 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         decide(True)
         p.locator("dialog").get_by_text("Download",exact=True).click()
         p.get_by_role("button",name="View downloads",exact=True).wait_for()
-        p.locator("#browse h2").filter(has_text="First published").wait_for()
+        assert p.url.endswith("/audiobooks/genre/horror")
         assert requests==[dict(title="It",author="Stephen King",bay=True,soul=True,authorized=True)]
         p.route("**/api/v1/library/matches?*",lambda r:r.fulfill(json=[dict(item_id="item",url="https://abs.test/item/item")]))
-        p.get_by_label("Search catalog").fill("It by Stephen King")
-        p.get_by_label("Search catalog").press("Enter")
+        p.goto("http://" + address + "/audiobooks/search?q=It%20by%20Stephen%20King", wait_until="domcontentloaded")
         p.get_by_text("Listen in Audiobookshelf",exact=False).wait_for()
         assert not p.get_by_text("Download",exact=True).count()
-        p.locator("nav").get_by_role("button", name="For you", exact=True).click()
-        p.locator(".hero").get_by_text("Listen in Audiobookshelf", exact=False).wait_for()
         assert len(requests) == 1
+        # A classic downloads from its page too, and the note about it leads to Downloads.
         p.route("**/api/v1/library/matches?*",lambda r:r.fulfill(json=[]))
-        p.get_by_role("button", name="Next spotlight").click()
+        p.goto("http://" + address + "/audiobooks", wait_until="domcontentloaded")
+        classics.filter(has_text="The Time Machine").click()
         decide(True)
-        p.locator(".hero").get_by_role("button", name="Download", exact=True).click()
-        p.get_by_role("button",name="View downloads",exact=True).wait_for()
-        p.locator(".hero").wait_for()
+        p.locator("dialog").get_by_role("button", name="Download", exact=True).click()
         p.get_by_role("button",name="View downloads",exact=True).click()
         p.locator("h1").filter(has_text="Downloads").wait_for()
         assert requests[1] == dict(title="The Time Machine",author="H. G. Wells",bay=True,soul=True,authorized=True)
@@ -392,17 +397,17 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as tool:
         p.route("**/api/v1/books/cover/**", lambda r:
                 r.fulfill(path="web/static/covers/alice.webp"))
         p.evaluate("""localStorage.setItem('request.coverIds.v1', '{"soul:7":42}')""")
-        p.goto("http://" + address+"?view=books", wait_until="domcontentloaded")
-        p.locator(".bookmark:enabled").wait_for()
-        p.locator("nav").get_by_role("button", name="Library",exact=True).click()
-        p.locator(".library-book").nth(1).scroll_into_view_if_needed()
-        p.wait_for_function("""Array.from(document.querySelectorAll('.library-book img'))
+        # Without the library itself, its page shows what Request put there.
+        p.goto("http://" + address+"/library", wait_until="domcontentloaded")
+        added = p.locator("main .readywall li")
+        added.nth(1).scroll_into_view_if_needed()
+        p.wait_for_function("""Array.from(document.querySelectorAll('main .readywall img'))
             .filter(i => i.naturalWidth > 0).length === 2""")
-        assert p.locator(".library-book").count() == 2
-        assert p.locator(".library-book img").first.get_attribute("src") == "/api/v1/activity/11/cover"
-        assert p.locator(".library-book img").last.get_attribute("src") == "/covers/pride-and-prejudice.webp"
+        assert added.count() == 2
+        assert added.first.locator("img").get_attribute("src") == "/api/v1/activity/11/cover"
+        assert added.last.locator("img").get_attribute("src") == "/covers/pride-and-prejudice.webp"
         assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-        p.locator("nav").get_by_role("button", name="Downloads").click()
+        p.get_by_role("button", name="Downloads", exact=True).click()
         p.locator(".thumb img[src='/covers/frankenstein.webp']").wait_for()
         p.locator(".thumb img[src*='/cover/id/42']").wait_for()
         check_cover(".thumb img[src*='/cover/id/42']")

@@ -84,6 +84,8 @@ class Fake(BaseHTTPRequestHandler):
         if fake_cdn.serve(self):
             return
         # Ignore unrelated home-page suggestions.
+        if path.startswith("/3/movie/"):
+            return self.reply({}, 404)  # catalogue enrichment in a TV-only fixture
         if path == "/3/tv/88" or path.startswith(("/3/discover/", "/3/trending/")):
             return self.reply(dict(results=[]))
         # TMDB
@@ -110,7 +112,8 @@ class Fake(BaseHTTPRequestHandler):
                             for e in range(1, 5 if n == 1 else 4)])
             return self.reply(show)
         if path.startswith("/3/tv/77/season/"):
-            return self.reply(dict(episodes=[dict(episode_number=1, name="First night", air_date="2020-01-01", runtime=45, still_path="/a.jpg")]))
+            return self.reply(dict(episodes=[dict(episode_number=1, name="First night", air_date="2020-01-01", runtime=45, still_path="/a.jpg"),
+                dict(episode_number=3, name="Later", air_date="2999-01-01", runtime=45)]))
         # Prowlarr
         if path == "/api/v1/indexer":
             return self.reply([dict(id=1, name="Shows", enable=True, protocol="torrent", supportsSearch=True, capabilities=dict(
@@ -512,6 +515,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         page.reload(wait_until="domcontentloaded")
         guide_link = ui.get_by_role("link",name="Resume · 25%")
         guide_link.wait_for()
+        ui.locator(".ticket").get_by_text("In ",exact=False).first.wait_for()
+        assert ui.get_by_role("region", name="Episodes").get_by_role("progressbar").first.get_attribute("value")=="0.25"
         hero = ui.get_by_role("link", name="Resume Episode 1")
         assert hero.get_attribute("href") == guide_link.get_attribute("href")
         assert hero.get_attribute("href").endswith("2"*32)

@@ -96,3 +96,9 @@ Every ten minutes Request asks Jellyfin what each person has watched. Once a mov
 ## Verify
 
 After both builds, run `python3 tests/shows_smoke.py`. It uses loopback fakes to exercise both buttons, existing episodes, delayed releases, restarts, the next season, playback, cleanup and unsubscribing. Playback through a real TorBox and Jellyfin is still a manual check.
+
+## Late schedule changes
+
+Migration 0032 gives each subscription an independent cursor for older seasons, starting at its first subscribed season. The worker checks one earlier season at a time, including the last season of an ended series. It advances hourly and waits a day after each complete sweep. A failed lookup retries the same season. This leaves normal new-episode scheduling in place.
+
+The audit compares aired episode numbers against Jellyfin, Request files including multi-episode ranges, previous subscription handoffs and pending requests. Newly discovered gaps use the existing episode queue and its search limits. Previously handled episodes stay recorded so an intentional removal does not start another download.

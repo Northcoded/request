@@ -2,10 +2,9 @@
 use crate::push::{self, To};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
-use std::time::Duration;
 
 /// How often to look, in seconds. Tests set it low.
-fn every() -> u64 {
+pub(crate) fn every() -> u64 {
     std::env::var("REQUEST_ALARM_SECONDS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -17,14 +16,11 @@ fn patience() -> i64 {
     if every() < 60 { 2 } else { 1800 }
 }
 
-/// Runs for as long as Request does.
-pub(crate) async fn run(db: SqlitePool) {
-    loop {
-        tokio::time::sleep(Duration::from_secs(every())).await;
-        if crate::debrid::movies::enabled() {
-            look(&db).await;
-        }
+pub(crate) async fn pass(db: &SqlitePool) -> u64 {
+    if crate::debrid::movies::enabled() {
+        look(db).await;
     }
+    every()
 }
 async fn look(db: &SqlitePool) {
     let checks = crate::checks::vital().await;

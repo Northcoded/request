@@ -79,3 +79,19 @@ Using one authorized movie, first verify the file appears as a Movie in Jellyfin
 ## Verification gates
 
 Run `cargo fmt --all -- --check`, `cargo clippy --locked -- -D warnings`, `cargo test --locked`, `cargo build --locked`, all `tests/*_smoke.py`, and `cd web && npm ci && npm run check && npm run build`. The fixture tests require only loopback mock services. CI success does not prove live TorBox or Jellyfin compatibility.
+## Playback checks and replacement
+
+Before Request publishes an available state, it checks the local STRM token, the matching Jellyfin path and a ranged read of the first 1,024 bytes of every distinct source file. Each read has a 15-second deadline. A short response, wrong range or text error page fails the check. A successful range confirms delivery at the start of the file. Codec support, the rest of the file and client playback still depend on the player and server.
+
+On playback, Request tries a fresh signed link before treating a refusal as a source failure. A fresh file URL returning 403, 404, 410 or a successful text error page can trigger the existing replacement queue, including when resuming a dropped connection. Rate limits and general service errors do not request another release. Automatic replacements share the existing limit of six playback requests per hour. When a different release is needed, restart playback after the new copy is ready. Byte positions cannot be transferred between encodes.
+
+The watch-history worker checks up to four older ready links per pass once they are at least an hour old. It can update Jellyfin IDs after a rescan, reject conflicting metadata and flag missing or changed STRM files. These checks do not play the media. An unavailable Jellyfin server or an inconclusive page scan leaves ready links unchanged.
+
+## Verification and lookup
+
+Season preflight checks up to three files concurrently across all seasons.
+A failed check cancels outstanding work for that season. Request remembers
+Jellyfin page locations for up to 50,000 STRM filenames in memory. A page
+hint still requires live validation and a miss falls back to paging. Clients
+can share provider ID pages for 30 seconds. Playback progress and text
+searches bypass that cache.

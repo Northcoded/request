@@ -863,12 +863,15 @@ impl TorBox {
         }
         // Better quality wins. At equal quality a cached torrent plays sooner. A torrent whose
         // contents stay unknown is a last resort.
+        let learned = crate::insights::reliability(db).await;
+        let score = |c: &Choice| learned.get(&c.source).copied().unwrap_or(66);
         choices.sort_by(|(a, x), (b, y)| {
             let blind = |c: &Choice| c.kind() == Kind::Torrent && !c.checked;
             blind(x)
                 .cmp(&blind(y))
                 .then_with(|| b.level().cmp(&a.level()))
                 .then((x.kind() == Kind::Usenet).cmp(&(y.kind() == Kind::Usenet)))
+                .then_with(|| score(y).cmp(&score(x)))
                 .then(b.cmp(a))
         });
         Ok((
@@ -1404,6 +1407,14 @@ async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Valu
             lost::Back::Unsure => problem = Some(stream::Problem::Quiet),
         }
     }
+    if let Some(stream::Problem::Bytes(status)) = problem {
+        let failure = unsent(status);
+        return Err(if status == StatusCode::BAD_GATEWAY {
+            shelf.offer(replaceable(failure)).await
+        } else {
+            failure
+        });
+    }
     if let Some(problem) = problem {
         let mut refusal = refuse(StatusCode::CONFLICT, problem.message(false));
         refusal.gone = gone;
@@ -1417,15 +1428,6 @@ async fn verify(db: &SqlitePool, id: i64, shelf: &Shelf<'_>) -> Result<Json<Valu
     let Some(item) = row["jellyfin_item_id"].as_str() else {
         return Ok(Json(json!({"state":"scanning"})));
     };
-    let (transfer, file): (i64, i64) =
-        sqlx::query_as("SELECT transfer_id,file_id FROM stream_movies WHERE id=?")
-            .bind(id)
-            .fetch_one(db)
-            .await
-            .map_err(|_| DB)?;
-    if let Err(status) = super::relay::reachable(db, transfer, file).await {
-        return Err(shelf.offer(replaceable(unsent(status))).await);
-    }
     Ok(ready(item, stream::probe(item).await)?)
 }
 fn unsent(status: StatusCode) -> Refusal {

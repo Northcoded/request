@@ -43,7 +43,7 @@
   <p role="status">{reels.said}</p>
 </dialog>
 <style>
-  dialog{margin:auto;padding:0 18px;width:min(95vw,36rem);max-height:80dvh;color:#fff9eb;background:#191613;border:1px solid #ffffff50}
+  dialog{margin:auto;padding:0 18px;width:min(95vw,36rem);height:fit-content;max-height:80dvh;color:#fff9eb;background:#191613;border:1px solid #ffffff50}
   dialog::backdrop{background:#000b}
   header,div{display:flex;align-items:center;flex-wrap:wrap;gap:0 14px;border-bottom:1px solid #fff3}
   header{position:sticky;top:0;background:#191613;justify-content:space-between}

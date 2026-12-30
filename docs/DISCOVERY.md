@@ -129,3 +129,42 @@ Cover images use the synced library where possible, then matching catalog artwor
 Use **Settings → Advanced settings → Server connections → Test Soulseek**. Request checks the configured slskd base URL at `/api/v0/server` using the server-side API key. The check does not start a search or download. It shows the status code when access fails and omits upstream response bodies. A successful API response can still report a disconnected Soulseek account.
 
 For HTTP 401 check that Arcane passes the slskd API key into Request. For HTTP 403 check key permissions and any reverse proxy restrictions. For HTTP 404 verify the base URL excludes the API suffix. If the server responds with HTML, check the proxy and base path. Keep the API key out of browser URLs and shared logs.
+
+## Returning to discovery
+
+When a feed has multiple pages, Request supplements page one with a rotating
+page from pages two through eight. New at home checks both popular and
+recent releases every four hours on demand and verifies home release dates.
+
+The browser remembers up to 24 featured IDs per rotating shelf. A new page
+load favours titles that have had less exposure. The newest home release
+stays first. Navigation within the app keeps the same history snapshot.
+Top tens, personal lists and recent library additions retain their order.
+Clearing browser storage resets this history.
+
+## Household picks
+
+Home shows a different themed collection each UTC day. Other shelves appear
+only with qualifying titles. They use the local catalogue and the current
+library. Picks favour genres and authors from watched titles, listening,
+and subscriptions. Hiding a title excludes it and lowers the weight of its
+genres and author when its metadata is available. The outside-your-taste
+row looks for unseen titles with no overlapping preferences. Adaptations
+use editorial book, author and TMDB matches. The book comparisons are staff
+opinions. Surprise me opens a linked title, with optional mood and runtime
+limits. An unknown runtime cannot satisfy a time limit.
+
+Cards that become at least half visible on discovery shelves are sent in
+batches to `POST /api/v1/cinema/insights`. The next page load uses the
+household snapshot from `GET /api/v1/cinema/insights` alongside browser
+rotation. Clearing browser storage resets only the browser portion.
+Impressions affect discovery order without marking anything watched.
+
+Last month's shelf uses the previous UTC calendar month and the earliest
+known digital, disc or broadcast date. It excludes seen and watched titles.
+The 4K shelf tracks Request-managed 2160p copies linked in Jellyfin within
+30 days. Older installations use the creation date for the initial import.
+Critic comparisons need Rotten Tomatoes data from MDBList or OMDb and at
+least 100 TMDB votes. A catalogue worker starts after one minute, then
+checks up to six movie or series entries per pass with a two-minute time
+budget and a fifteen-minute pause. It uses existing provider credentials.

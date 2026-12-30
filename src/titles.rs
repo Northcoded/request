@@ -181,6 +181,8 @@ fn shape(data: &Value, kind: &str) -> Value {
         "tagline":text(&data["tagline"],200),
         "logo":logo(data),
         "crew":crew(data),
+        "keywords":list(&data["keywords"]["keywords"]).chain(list(&data["keywords"]["results"]))
+            .filter_map(|v|Some(json!({"id":v["id"].as_u64()?,"name":text(&v["name"],60)?}))).take(16).collect::<Vec<_>>(),
         "collection":Some(&data["belongs_to_collection"])
             .and_then(|c|Some(json!({"id":c["id"].as_u64()?,"name":text(&c["name"],120)?}))),
         "facts":{
@@ -651,9 +653,9 @@ fn lasts(found: &Value, today: &str) -> Duration {
 }
 async fn about(kind: &str, id: u64, newest: bool) -> Result<Answer, StatusCode> {
     let more = match kind {
-        "movie" => "credits,videos,release_dates,recommendations,images",
+        "movie" => "credits,videos,release_dates,recommendations,images,keywords",
         "tv" => {
-            "aggregate_credits,credits,videos,content_ratings,recommendations,external_ids,images"
+            "aggregate_credits,credits,videos,content_ratings,recommendations,external_ids,images,keywords"
         }
         _ => return Err(StatusCode::NOT_FOUND),
     };

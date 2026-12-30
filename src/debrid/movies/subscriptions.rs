@@ -84,6 +84,7 @@ pub(crate) async fn add(
         0
     };
     tx.commit().await.map_err(|_| DB)?;
+    crate::workers::SCHEDULE.notify_one();
     let message = if count > 0 {
         format!("Subscribed. Also checking {count} earlier seasons for missing copies.")
     } else {
@@ -216,16 +217,16 @@ pub(super) async fn list(db: &SqlitePool) -> Result<Vec<Value>, StatusCode> {
 }
 
 /// Reserve a check before asking TMDB, including when offline. No indexer is contacted here.
-async fn discover(db: &SqlitePool) -> Result<(), sqlx::Error> {
+async fn discover(db: &SqlitePool) -> Result<bool, sqlx::Error> {
     let due: Option<(i64,i64,u32)> = sqlx::query_as(
         "UPDATE show_subscriptions SET next_at=unixepoch()+3600 WHERE id=(
            SELECT id FROM show_subscriptions WHERE next_at<=unixepoch() AND ended=0 ORDER BY next_at,id LIMIT 1)
          RETURNING id,tmdb,season").fetch_optional(db).await?;
     let Some((id, tmdb, season)) = due else {
-        return Ok(());
+        return Ok(false);
     };
     let Ok(schedule) = crate::titles::schedule(tmdb, season).await else {
-        return Ok(());
+        return Ok(true);
     };
     let mut tx = db.begin().await?;
     let updated = sqlx::query(
@@ -258,7 +259,63 @@ async fn discover(db: &SqlitePool) -> Result<(), sqlx::Error> {
             .await?;
         }
     }
-    tx.commit().await
+    tx.commit().await.map(|_| true)
+}
+
+/// Schedule corrections can arrive after a season rolls over or a series ends.
+/// Audit one season per pass. The ledger preserves prior handoffs, cancellations
+/// and intentional removals. Only newly discovered aired episodes enter the queue.
+async fn reconcile(db: &SqlitePool) -> Result<bool, sqlx::Error> {
+    let due: Option<(i64, i64, u32, String)> = sqlx::query_as(
+        "UPDATE show_subscriptions SET audit_at=unixepoch()+3600 WHERE id=(
+         SELECT id FROM show_subscriptions WHERE audit_at<=unixepoch()
+         AND (first_season<season OR ended=1) ORDER BY audit_at,id LIMIT 1)
+         RETURNING id,tmdb,coalesce(audit_season,first_season),name",
+    )
+    .fetch_optional(db)
+    .await?;
+    let Some((id, tmdb, season, name)) = due else {
+        return Ok(false);
+    };
+    let Ok(schedule) = crate::titles::schedule(tmdb, season).await else {
+        return Ok(false);
+    };
+    let Ok(items) = guide::library(tmdb, season, &name).await else {
+        return Ok(false);
+    };
+    let mut missing = schedule.aired;
+    for item in &items {
+        let Some(range) = guide::numbers(item) else {
+            return Ok(false);
+        };
+        for episode in range {
+            missing.remove(&episode);
+        }
+    }
+    let mut tx = db.begin().await?;
+    let updated = sqlx::query(
+        "UPDATE show_subscriptions SET
+          audit_at=unixepoch()+CASE WHEN ?1+1<season+ended THEN 3600 ELSE 86400 END,
+          audit_season=CASE WHEN ?1+1<season+ended THEN ?1+1 ELSE first_season END
+         WHERE id=?2 AND tmdb=?3 AND ?1 BETWEEN first_season AND season+ended-1",
+    )
+    .bind(season)
+    .bind(id)
+    .bind(tmdb)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Ok(false);
+    }
+    let added=sqlx::query(
+        "INSERT OR IGNORE INTO subscription_episodes(subscription,season,episode)
+        SELECT ?1,?2,j.value FROM json_each(?3) j
+        WHERE NOT EXISTS(SELECT 1 FROM stream_seasons s JOIN stream_episodes e ON e.season_id=s.id
+          WHERE s.tmdb=?4 AND s.season=?2 AND s.state!='failed' AND j.value BETWEEN e.first AND e.last)
+        AND NOT EXISTS(SELECT 1 FROM asks WHERE subject='tv:'||?4||':'||?2||':'||j.value)")
+        .bind(id).bind(season).bind(json!(missing).to_string()).bind(tmdb).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(added.rows_affected() > 0)
 }
 
 #[derive(sqlx::FromRow)]
@@ -275,7 +332,7 @@ struct Due {
 }
 /// A non-null time means an episode is still wanted. Null means it was already in Jellyfin,
 /// was handed over to ordinary download tracking, or needs an explicit retry in Downloads.
-async fn acquire(db: &SqlitePool) -> Result<bool, sqlx::Error> {
+async fn acquire(db: &SqlitePool) -> Result<Option<bool>, sqlx::Error> {
     let Some(due) = sqlx::query_as::<_, Due>(
         "SELECT * FROM (SELECT e.subscription,NULL AS request,e.season,e.episode,e.attempts,s.tmdb,s.name,s.device,s.quality,e.next_at FROM subscription_episodes e
          JOIN show_subscriptions s ON s.id=e.subscription WHERE e.next_at<=unixepoch()
@@ -286,7 +343,7 @@ async fn acquire(db: &SqlitePool) -> Result<bool, sqlx::Error> {
     .fetch_optional(db)
     .await?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let show = shows::Show {
         tmdb: due.tmdb,
@@ -300,11 +357,12 @@ async fn acquire(db: &SqlitePool) -> Result<bool, sqlx::Error> {
     let key = show.key();
     let body = show.body();
     let existing: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM titles WHERE (subject=?1 OR subject=?2) AND state='available')
+        "SELECT EXISTS(SELECT 1 FROM stream_seasons s JOIN stream_episodes e ON e.season_id=s.id
+            WHERE (s.subject=?1 OR s.subject=?2) AND s.state='available' AND ?3 BETWEEN e.first AND e.last)
          OR EXISTS(SELECT 1 FROM follows WHERE subject=?1 OR subject=?2)",
     )
     .bind(&key)
-    .bind(format!("tv:{}:{}", due.tmdb, due.season))
+    .bind(format!("tv:{}:{}", due.tmdb, due.season)).bind(due.episode)
     .fetch_one(db)
     .await?;
     let mut searched = !existing;
@@ -349,7 +407,7 @@ async fn acquire(db: &SqlitePool) -> Result<bool, sqlx::Error> {
             sqlx::query("DELETE FROM finales WHERE id=? AND NOT EXISTS(SELECT 1 FROM season_gaps WHERE request=?)").bind(id).bind(id).execute(&mut *tx).await?;
         }
         tx.commit().await?;
-        return Ok(searched);
+        return Ok(Some(searched));
     }
     sqlx::query(
         "UPDATE subscription_episodes SET next_at=unixepoch()+?,attempts=attempts+?
@@ -362,25 +420,36 @@ async fn acquire(db: &SqlitePool) -> Result<bool, sqlx::Error> {
     .bind(due.episode)
     .execute(db)
     .await?;
-    Ok(searched)
+    Ok(Some(searched))
 }
 
-pub(crate) async fn run(db: SqlitePool) {
-    let mut next_search = std::time::Instant::now();
-    loop {
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        if !shows::enabled() {
-            continue;
-        }
-        if discover(&db).await.is_err() {
-            eprintln!("Could not check TV subscription schedules");
-        }
-        if std::time::Instant::now() >= next_search {
-            match acquire(&db).await {
-                Ok(false) => (),
-                Ok(true) => next_search = std::time::Instant::now() + Duration::from_secs(60),
-                Err(_) => eprintln!("Could not update TV subscription progress"),
+pub(crate) async fn pass(db: &SqlitePool, next_search: &mut std::time::Instant) -> u64 {
+    if !shows::enabled() {
+        return 60;
+    }
+    let mut active = discover(db).await.unwrap_or_else(|_| {
+        eprintln!("Could not check TV subscription schedules");
+        true
+    });
+    if !active {
+        active = reconcile(db).await.unwrap_or_else(|_| {
+            eprintln!("Could not reconcile older TV seasons");
+            false
+        });
+    }
+    if std::time::Instant::now() >= *next_search {
+        match acquire(db).await {
+            Ok(None) => (),
+            Ok(Some(false)) => active = true,
+            Ok(Some(true)) => {
+                *next_search = std::time::Instant::now() + Duration::from_secs(60);
+                active = true;
+            }
+            Err(_) => {
+                eprintln!("Could not update TV subscription progress");
+                active = true;
             }
         }
     }
+    if active { 5 } else { 30 }
 }

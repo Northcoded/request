@@ -39,6 +39,8 @@ def home(page, asks=(), kept=(), listed=(), library=(), films=14, shows=12):
 
     def answer(route):
         path = urlsplit(route.request.url).path.removeprefix("/api/v1/")
+        if path == "hidden":
+            return route.continue_()  # exercise the temporary household database
         if route.request.method != "GET":
             return route.fulfill(status=204)
         if path == "asks":
@@ -58,8 +60,9 @@ def home(page, asks=(), kept=(), listed=(), library=(), films=14, shows=12):
 
     page.route("**/api/v1/**", answer)
     page.route("https://**", lambda r: r.abort())
-    page.route("https://image.tmdb.org/**", lambda r: r.fulfill(
-        content_type="image/svg+xml", headers={"Access-Control-Allow-Origin": "*"}, body=SVG % INK.get(r.request.url.split("/")[-1].split(".")[0], "#888")))
+    for pattern in ("https://image.tmdb.org/**", "**/api/v1/art/**"):
+        page.route(pattern, lambda r: r.fulfill(
+            content_type="image/svg+xml", headers={"Access-Control-Allow-Origin": "*"}, body=SVG % INK.get(r.request.url.split("/")[-1].split(".")[0], "#888")))
 
 
 ASK = dict(id=7, subject="movie:30", kind="movie", title="Film 30", poster=None, year=2030, season=None, tmdb="30", quality="1080p",
@@ -205,6 +208,138 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         panel = page.get_by_role("dialog",name="Our Show")
         expect(panel.get_by_role("button",name="Keep",exact=True)).to_have_count(2)
         panel.get_by_role("button",name="Close").click()
+        # Explore combines formats, follows connections and fetches only a selected list.
+        page = screen(360, 800, **phone)
+        home(page, library=[card(12, progress=.4), card(13, watched=True)])
+        calls=[]
+        def curated(route):
+            calls.append(route.request.url)
+            if route.request.url.endswith("/curated"):
+                return route.fulfill(json=dict(configured=True, lists=[
+                    dict(group="Standard Genres", name="Comedy", path="test/comedy")]))
+            return route.fulfill(json=[card(12),card(13),card(14)])
+        page.route("**/api/v1/cinema/curated**", curated)
+        page.goto("/explore", wait_until="domcontentloaded")
+        mood=page.get_by_role("combobox",name="Choose a mood")
+        mood.select_option(label="Space is a terrible workplace")
+        filters=page.get_by_role("region",name="Explore filters")
+        filters.get_by_role("button",name="Audiobooks",exact=True).click()
+        expect(page.locator(".fnrail .fntile")).to_have_count(1)
+        page.get_by_text("Project Hail Mary",exact=True).first.wait_for()
+        filters.get_by_role("button",name="Movies",exact=True).click()
+        expect(page.locator(".fnrail .fntile")).to_have_count(4)
+        filters.get_by_role("button",name="All media").click()
+        filters.get_by_role("button",name="Alien →").click()
+        expect(mood).to_have_value("Absolutely do not open that door")
+        filters.locator("summary").click()
+        filters.get_by_role("searchbox").fill("7687")
+        filters.get_by_role("button",name="Film Noir 7687").click()
+        page.locator('.fnrail[data-row="Film Noir"] .fntile').first.wait_for()
+        assert all(url.endswith("/curated") for url in calls)
+        filters.locator("summary").click()
+        filters.get_by_role("combobox",name="MDBList collection").select_option(label="Comedy")
+        expect(page.locator('.fnrail[data-row="Comedy"] .fntile')).to_have_count(3)
+        page.get_by_text("✓ Watched",exact=True).first.wait_for()
+        assert page.get_by_role("progressbar",name="Playback progress").first.get_attribute("value")=="0.4"
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        mixes=[]
+        def match(route):
+            mixes.append(route.request.url)
+            route.fulfill(json=[card(12,year=1985,genreIds=[35,27])])
+        page.route("**/api/v1/cinema/explore/**",match)
+        filters.get_by_role("button",name="Build a mix").click()
+        for genre in ("Horror","Comedy"):
+            filters.get_by_role("button",name=genre,exact=True).click()
+        filters.get_by_label("Released").select_option(label="1980s")
+        filters.get_by_label("Time available").select_option(label="Under 100 min")
+        filters.get_by_role("button",name="Find matches").click()
+        page.locator('.fnrail[data-row="Your mix"] .fntile').first.click()
+        assert len(mixes)==1 and "year=1980" in mixes[0] and "minutes=99" in mixes[0] and "27%2C35" in mixes[0]
+        page.get_by_role("button",name="2010s Comedy").click()
+        page.get_by_text("No other titles found.").wait_for()
+        page.get_by_role("button",name="Don’t show again").click()
+        page.get_by_role("button",name="Undo hide").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.goto("/explore",wait_until="domcontentloaded")
+        filters.locator("summary").click()
+        filters.get_by_role("combobox",name="MDBList collection").select_option(label="Comedy")
+        expect(page.locator('.fnrail[data-row="Comedy"] .fntile')).to_have_count(2)
+        page.goto("/settings",wait_until="domcontentloaded")
+        page.get_by_text("Hidden titles (1)").click()
+        page.get_by_role("button",name="Restore Film 12").click()
+        page.get_by_text("Hidden titles (0)").wait_for()
+        page.goto("/explore",wait_until="domcontentloaded")
+        mood.select_option(label="Space is a terrible workplace")
+        page.get_by_text("Project Hail Mary",exact=True).first.click()
+        page.get_by_role("button",name="Don’t show again").click()
+        page.get_by_role("button",name="Undo hide").wait_for()
+        page.get_by_role("button",name="Close preview").click()
+        expect(page.locator(".fnrail .fntile")).to_have_count(4)
+        page.locator('.fntile[data-id="tmdb:tv:63639"]').first.click()
+        page.get_by_role("button",name="Don’t show again").click()
+        page.get_by_role("button",name="Undo hide").wait_for()
+        page.goto("/explore",wait_until="domcontentloaded")
+        mood.select_option(label="Space is a terrible workplace")
+        expect(page.locator(".fnrail .fntile")).to_have_count(3)
+        page.get_by_role("button",name="Video Store",exact=True).click()
+        page.locator(".staff-note").first.wait_for()
+        # A fresh visit brings different recommendations, while the newest
+        # home release stays first. A local match survives online failures.
+        page = screen(1366, 800)
+        home(page, shows=24)
+        page.goto("/", wait_until="domcontentloaded")
+        news = page.locator('.fnrail[data-row="New at home"] .fntile')
+        expect(news).to_have_count(6)
+        expect(news.first).to_have_attribute("data-id", "tmdb:movie:40")
+        previous = news.nth(1).get_attribute("data-id")
+        page.wait_for_function("localStorage.getItem('request.discovery.v1')?.includes('New at home')")
+        page.reload(wait_until="domcontentloaded")
+        expect(news.first).to_have_attribute("data-id", "tmdb:movie:40")
+        expect(news.nth(1)).not_to_have_attribute("data-id", previous)
+        page.route("**/api/v1/cinema/search?*", lambda r: r.fulfill(json=[card(799)]))
+        page.get_by_role("button",name="Search everything").first.click()
+        page.get_by_label("Find a title").fill("cinematographer")
+        expect(page.locator('.fntile[data-id="tmdb:movie:799"]')).to_have_count(1)
+        page.wait_for_timeout(550)
+        expect(page.locator('.fntile[data-id="tmdb:movie:799"]')).to_have_count(1)
+        # The household has watched comedy. A new browser inherits impressions
+        # but the ranking, ready-only surprise and explicit searches stay independent.
+        from datetime import date, timedelta
+        last = (date.today().replace(day=1)-timedelta(days=1)).isoformat()
+        page = screen(390,844)
+        home(page, library=[card(7,watched=True),card(8,link="http://jellyfin.test/8",minutes=75)])
+        tracked = []
+        def signals(r):
+            if r.request.method=="POST":
+                tracked.extend(r.request.post_data_json)
+                return r.fulfill(status=204)
+            r.fulfill(json=dict(seen=["movie:tmdb:41"],uhd=["movie:tmdb:8"],cards=[
+                card(1,rating=8,votes=250,critics=25,minutes=85,home=last),
+                card(2,genreIds=[27]),card(20,"tv",seasons=1,ended=True)]))
+        page.route("**/api/v1/cinema/insights",signals)
+        page.goto("/",wait_until="domcontentloaded")
+        def tiles(name):
+            return page.locator('.fnrail[data-row="'+name+'"] .fntile')
+        expect(tiles("New at home").nth(1)).to_have_attribute("data-id","tmdb:movie:42")
+        for name in ("Picked for you","You missed these last month","Recently available in 4K",
+                     "One-season wonders","Critics hated it, audiences loved it","Books better than the movie",
+                     "Great movies nobody’s watching","Under 90 minutes and worth it",
+                     "Something completely outside your usual taste","From page to screen"):
+            expect(tiles(name).first).to_be_attached()
+        page.locator('.fnrail[data-row^="Today"]').first.wait_for(state="attached")
+        tiles("New at home").first.scroll_into_view_if_needed()
+        page.wait_for_timeout(1600)
+        assert "movie:tmdb:40" in tracked and "movie:tmdb:45" not in tracked,tracked
+        page.get_by_label("Maximum runtime").select_option(label="Up to 60 min")
+        surprise=page.get_by_role("button",name="Surprise me",exact=True)
+        expect(surprise).to_be_disabled()
+        page.get_by_label("Maximum runtime").select_option(label="Up to 90 min")
+        page.get_by_label("Mood",exact=True).select_option(label="Lighthearted")
+        surprise.click()
+        page.wait_for_url("**/movie/8/film-8")
+        page.route("**/api/v1/cinema/playback-health",lambda r:r.fulfill(json=dict(linked=1,issues=[["Show 20","Missing episode",1,3]])))
+        page.goto("/settings",wait_until="domcontentloaded")
+        page.get_by_text("Show 20 S1 E3").wait_for()
         assert not errors, errors
         browser.close()
     finally:

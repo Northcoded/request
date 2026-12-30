@@ -6,25 +6,36 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
     if !enabled() {
         return Ok(Json(vec![]));
     }
-    let titles = Title::all(&db).await?;
+    let titles =
+        sqlx::query_as::<_, Title>("SELECT * FROM titles ORDER BY at DESC,id DESC LIMIT 1000")
+            .fetch_all(&db)
+            .await
+            .map_err(|_| DB)?;
     let finales = finale::list(&db).await?;
     let subscriptions = subscriptions::list(&db).await?;
     let premieres = premiere::list(&db).await?;
     let offered = watched::offered(&db).await?;
-    // Only for what someone just finished, so this stays quick.
-    let mut after = HashMap::new();
-    for t in titles
+    // Rule out owned and pending seasons in one read before asking for metadata.
+    let candidates: Vec<_> = titles
         .iter()
         .filter(|t| offered.contains(&(t.kind.clone(), t.id)))
-    {
-        if let Some(next) = following(&db, t).await {
-            after.insert(t.subject.clone(), next);
+        .filter_map(candidate)
+        .collect();
+    let mut after = HashMap::new();
+    let mut shows = HashMap::new();
+    for (tmdb, season) in available(&db, &candidates).await.unwrap_or_default() {
+        if let std::collections::hash_map::Entry::Vacant(entry) = shows.entry(tmdb) {
+            entry.insert(crate::titles::facts("tv", tmdb as u64).await.ok());
+        }
+        if let Some(show) = &shows[&tmdb]
+            && let Some(next) = next_in(show, tmdb, season)
+        {
+            after.insert((tmdb, season), next);
         }
     }
     Ok(Json(
         titles
             .into_iter()
-            .take(1000)
             .map(|t| {
                 let watched = offered.contains(&(t.kind.clone(), t.id));
                 let art = t
@@ -34,13 +45,14 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Value>
                 let link = t
                     .item
                     .as_ref()
+                    .filter(|_| t.state == "available")
                     .and_then(|id| ready(id, true).ok())
                     .map(|Json(v)| v["link"].clone());
                 let mut row = json!({"kind":t.kind,"id":t.id,"title":t.name,"state":t.state,
                     "tmdb":t.tmdb.map(|n| n.to_string()),"subject":t.subject,"watched":watched,
                     "art":art,"link":link,"at":t.at,"kept":t.kept,"quality":t.quality,
                     "lost":t.lost.then(|| json!({"why":t.why}))});
-                if let Some(next) = after.get(&t.subject) {
+                if watched && let Some(next) = candidate(&t).and_then(|key| after.get(&key)) {
                     row["next"] = json!({"season":next.season,"finished":next.finished});
                 }
                 if let Some(season) = t.season {
@@ -66,36 +78,50 @@ pub(super) struct Next {
     /// Every episode is out.
     finished: bool,
 }
-/// None when there is no next season yet, or when it is already here or on its way.
-pub(super) async fn following(db: &SqlitePool, title: &Title) -> Option<Next> {
-    if title.episode.is_some() {
+fn candidate(t: &Title) -> Option<(i64, u32)> {
+    if t.episode.is_some() || t.tmdb? <= 0 {
         return None;
     }
-    let (tmdb, season) = (title.tmdb?, title.season? + 1);
-    let show = crate::titles::facts("tv", u64::try_from(tmdb).ok()?)
-        .await
-        .ok()?;
+    Some((t.tmdb?, u32::try_from(t.season?).ok()?.checked_add(1)?))
+}
+
+async fn available(db: &SqlitePool, pairs: &[(i64, u32)]) -> Result<Vec<(i64, u32)>, sqlx::Error> {
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as(
+        "WITH wanted(show_id,n) AS (
+            SELECT DISTINCT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?)
+        )
+        SELECT show_id,n FROM wanted w
+        WHERE NOT EXISTS(SELECT 1 FROM asks WHERE state='working' AND
+          (subject='tv:'||w.show_id||':'||w.n OR subject LIKE 'tv:'||w.show_id||':'||w.n||':%'))
+        AND NOT EXISTS(SELECT 1 FROM finales WHERE tmdb=w.show_id AND season=w.n)
+        AND NOT EXISTS(SELECT 1 FROM show_subscriptions WHERE tmdb=w.show_id AND first_season<=w.n)
+        AND NOT EXISTS(SELECT 1 FROM stream_seasons WHERE tmdb=w.show_id AND season=w.n
+          AND state NOT IN ('removed','failed'))",
+    )
+    .bind(json!(pairs).to_string())
+    .fetch_all(db)
+    .await
+}
+fn next_in(show: &Value, tmdb: i64, season: u32) -> Option<Next> {
     let found = show["season_list"]
         .as_array()?
         .iter()
-        .find(|s| s["season"].as_i64() == Some(season))?;
-    let taken: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM asks WHERE (subject=?1 OR subject LIKE ?1||':%') AND state='working')
-         OR EXISTS(SELECT 1 FROM finales WHERE tmdb=?2 AND season=?3)
-         OR EXISTS(SELECT 1 FROM show_subscriptions WHERE tmdb=?2 AND first_season<=?3)
-         OR EXISTS(SELECT 1 FROM titles WHERE tmdb=?2 AND season=?3)",
-    )
-    .bind(format!("tv:{tmdb}:{season}"))
-    .bind(tmdb)
-    .bind(season)
-    .fetch_one(db)
-    .await
-    .ok()?;
-    (!taken).then_some(Next {
+        .find(|s| s["season"].as_u64() == Some(u64::from(season)))?;
+    Some(Next {
         tmdb,
-        season: u32::try_from(season).ok()?,
+        season,
         finished: found["finished"] == true,
     })
+}
+/// Recheck when acting, even if Home already showed the button.
+pub(super) async fn following(db: &SqlitePool, title: &Title) -> Option<Next> {
+    let (tmdb, season) = candidate(title)?;
+    let show = crate::titles::facts("tv", tmdb as u64).await.ok()?;
+    available(db, &[(tmdb, season)]).await.ok()?.first()?;
+    next_in(&show, tmdb, season)
 }
 /// Clears a season out and gets the one after it, or waits for that one's finale.
 pub(crate) async fn next(
@@ -203,4 +229,27 @@ pub(crate) async fn finish(
         }
     };
     Ok(Json(json!({"message":message})))
+}
+
+#[tokio::test]
+async fn batch_excludes_pending_or_present_seasons() {
+    let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE asks(subject TEXT,state TEXT);
+        CREATE TABLE finales(tmdb INTEGER,season INTEGER);
+        CREATE TABLE show_subscriptions(tmdb INTEGER,first_season INTEGER);
+        CREATE TABLE stream_seasons(tmdb INTEGER,season INTEGER,state TEXT);
+        INSERT INTO asks VALUES('tv:7:2:1','working'),('tv:7:3','working'),('tv:7:4','stopped');
+        INSERT INTO finales VALUES(7,5);
+        INSERT INTO show_subscriptions VALUES(7,8);
+        INSERT INTO stream_seasons VALUES(7,6,'available'),(7,7,'removed');",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let mut candidates: Vec<_> = (1..=10).map(|season| (7, season)).collect();
+    candidates.extend([(7, 4), (8, 2)]);
+    let mut found = available(&db, &candidates).await.unwrap();
+    found.sort();
+    assert_eq!(found, vec![(7, 1), (7, 4), (7, 7), (8, 2)]);
 }

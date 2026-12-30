@@ -75,6 +75,7 @@ pub(super) async fn check(db: &SqlitePool) {
         .max(1);
     NEXT.store(now + every, Ordering::Relaxed);
     mend(db).await;
+    synchronize(db).await;
     let Ok(all) = titles(db).await else { return };
     // An answer with gaps says nothing, so everything stays as it was.
     let mut data: HashMap<String, stream::Known> = HashMap::new();
@@ -143,6 +144,22 @@ async fn introduce(db: &SqlitePool, all: &[Title], data: &HashMap<String, stream
             .bind(title.id.1)
             .execute(db)
             .await;
+        }
+    }
+}
+/// Rotate through older ready links without playing anything or renewing TorBox files.
+async fn synchronize(db: &SqlitePool) {
+    let due:Vec<(String,i64)>=sqlx::query_as(
+        "SELECT kind,id FROM (SELECT 'movie' kind,id,updated_at FROM stream_movies WHERE state='available'
+         UNION ALL SELECT 'season',id,updated_at FROM stream_seasons WHERE state='available') t
+         WHERE updated_at<unixepoch()-3600 AND NOT EXISTS (SELECT 1 FROM lost l WHERE l.kind=t.kind AND l.title_id=t.id)
+         ORDER BY updated_at,kind,id LIMIT 4")
+        .fetch_all(db).await.unwrap_or_default();
+    for (kind, id) in due {
+        if kind == "movie" {
+            let _ = stream::inspect(db, id, true).await;
+        } else if shows::enabled() {
+            let _ = stream::seasons::inspect(db, id, true).await;
         }
     }
 }

@@ -157,9 +157,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.keyboard.press("Escape")
         assert ui.get_by_role("heading", name="New this year").is_visible() and not page.locator("main").is_visible()
-        click("Browse audiobooks →")
-        page.locator("main").wait_for()
+        # A genre has a page of its own, under the same menu, and the way back leads to where one was.
+        click("Horror")
+        page.locator("main").get_by_role("heading", name="Horror", exact=True).wait_for()
+        assert urlsplit(page.url).path == "/audiobooks/genre/horror"
         assert ui.get_by_role("button", name="Audiobooks", exact=True).get_attribute("aria-current") == "page"
+        page.locator("main .fntile").filter(has_text="Modern fixture").first.wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator("main").get_by_role("button", name="Audiobooks", exact=True).click()
+        page.wait_for_url("**/audiobooks")
+        ui.get_by_role("heading", name="In the mood for").wait_for()
         click("Movies")
         ui.locator(".fntile").filter(has_text="Friday special").first.click()
         click("Set up cached movie")
@@ -168,6 +175,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         assert panel.get_by_label("Movie title").input_value()=="Friday special"
         # Settings stays in the new design, and the phone's Back button returns from the audiobook side.
         click("Settings")
+        ui.locator("details summary").filter(has_text="working").first.click()
         ui.get_by_text("Connected.", exact=True).first.wait_for()
         ui.get_by_text("Needs attention").first.wait_for()
         assert not page.locator("main").is_visible()

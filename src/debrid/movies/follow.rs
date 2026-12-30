@@ -324,39 +324,83 @@ type Follow = (
     i64,
     Option<String>,
 );
-/// Runs for as long as Request does.
-pub(crate) async fn run(db: SqlitePool) {
-    loop {
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        books(&db).await;
-        if !super::enabled() {
-            continue;
-        }
-        finale::check(&db).await;
-        premiere::check(&db).await;
-        watched::check(&db).await;
-        // Often at first, then once a minute for a long Usenet download.
-        let due: Vec<Follow> = sqlx::query_as(
-            "SELECT id,kind,subject,body,name,device,misses,unixepoch()-created_at,back FROM follows
+/// Restore requests interrupted between accepting the job and handing it to
+/// the poller. Never replay a new search, quality switch or cancellation.
+pub(crate) async fn recover(db: &SqlitePool) -> Result<(), sqlx::Error> {
+    if !super::enabled() {
+        return Ok(());
+    }
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE follows SET page_at=0,checked_at=0")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT OR IGNORE INTO follows(kind,subject,body,name,page_at,checked_at,created_at)
+        SELECT a.kind,a.subject,json_set(a.body,'$.poll',json('true'),'$.next',json('false'),'$.switch',json('false')),a.title,0,0,a.created_at
+        FROM asks a WHERE a.state='working' AND json_valid(a.body)
+        AND (a.kind='movie' OR ?)
+        AND NOT EXISTS(SELECT 1 FROM lost l WHERE l.subject=a.subject)
+        AND (EXISTS(SELECT 1 FROM titles t WHERE t.subject=a.subject)
+         OR EXISTS(SELECT 1 FROM movie_choices c WHERE c.state='used' AND
+           (CASE WHEN c.release_year=0 THEN c.title_key ELSE 'movie:'||c.title_key||':'||c.release_year END)=a.subject))")
+        .bind(shows::enabled()).execute(&mut *tx).await?;
+    tx.commit().await
+}
+/// One batch, followed by a five-second pause.
+pub(crate) async fn pass(db: &SqlitePool) -> u64 {
+    books(db).await;
+    if !super::enabled() {
+        return 5;
+    }
+    // The three checks touch shared title state. Keep their order while
+    // unrelated download verification proceeds independently.
+    let maintenance = async {
+        finale::check(db).await;
+        premiere::check(db).await;
+        watched::check(db).await;
+    };
+    tokio::join!(maintenance, check_due(db));
+    5
+}
+async fn check_due(db: &SqlitePool) {
+    let due: Vec<Follow> = sqlx::query_as(
+        "SELECT id,kind,subject,body,name,device,misses,unixepoch()-created_at,back FROM follows
              WHERE page_at<unixepoch()-?1
              AND checked_at<=unixepoch()-CASE WHEN created_at>unixepoch()-600 THEN 10 ELSE 60 END
              ORDER BY checked_at LIMIT 10",
-        )
-        .bind(AWAY)
-        .fetch_all(&db)
-        .await
-        .unwrap_or_default();
-        for follow in due {
-            check(&db, follow).await;
+    )
+    .bind(AWAY)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    // Let other jobs finish even if one panics. Propagate the failure to the
+    // supervisor after draining the batch, so it can apply backoff.
+    let mut group = tokio::task::JoinSet::new();
+    let mut failed = false;
+    for follow in due {
+        if group.len() >= 3 {
+            failed |= matches!(group.join_next().await, Some(Err(_)));
         }
+        let pool = db.clone();
+        group.spawn(async move { check(&pool, follow).await });
     }
+    while let Some(result) = group.join_next().await {
+        failed |= result.is_err();
+    }
+    assert!(!failed, "background request check panicked");
 }
 async fn check(db: &SqlitePool, follow: Follow) {
     let (id, kind, key, raw, name, device, misses, age, back) = follow;
-    let _ = sqlx::query("UPDATE follows SET checked_at=unixepoch() WHERE id=?")
-        .bind(id)
-        .execute(db)
-        .await;
+    if !sqlx::query(
+        "UPDATE follows SET checked_at=unixepoch() WHERE id=? AND page_at<unixepoch()-?",
+    )
+    .bind(id)
+    .bind(AWAY)
+    .execute(db)
+    .await
+    .is_ok_and(|r| r.rows_affected() == 1)
+    {
+        return;
+    }
     let body: Value = serde_json::from_str(&raw).unwrap_or_default();
     asks::begin(db, &key, &kind, &body, &name, false).await;
     let state = State(db.clone());

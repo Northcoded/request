@@ -5,6 +5,7 @@
   import { ahead } from './motion';
   // Under the banner: the episodes, the cast, the rest of the series.
   import TitleReview from './TitleReview.svelte';
+  import Playback from "./Playback.svelte";
   import TitleCast from './TitleCast.svelte';
   import TitleSaga from './TitleSaga.svelte';
   import { episodesAt, follow, runtime, type Card, type Episode, type Info, type Review } from './titles';
@@ -17,7 +18,15 @@
     return id?follow(episodesAt(id,n),e=>episodes=e,()=>episodes=[]):undefined;
   });
 
-  const today=localDay();
+  let today=$state(localDay());
+  $effect(()=>{
+    const clock=setInterval(()=>today=localDay(),60000);
+    return ()=>clearInterval(clock);
+  });
+  function countdown(date:string){
+    const days=Math.round((Date.parse(date)-Date.parse(today))/86400000);
+    return days===1?'Tomorrow':days>0?'In '+days+' days':'';
+  }
   let busy=$state(0), notice=$state('');
   $effect(()=>{if(item.tmdb&&season)notice=''});
   async function get(n:number,row?:Entry){
@@ -58,12 +67,19 @@
         {@const row=snapshot?.episodes[e.number]}
         {@const future=!e.date||e.date>today}
         <li>
-          <span class="pic">{#if e.still}<img src={e.still} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={x=>x.currentTarget.setAttribute('hidden','')}/>{/if}</span>
+          <span class="pic">
+            <span class="ticket"><span>S{season} / E{e.number}</span>
+              <em>{future&&!row?.link?(e.date?day(e.date):'To be announced'):'Episode '+e.number}</em>
+              {#if future&&e.date&&!row?.link}<span>{countdown(e.date)}</span>{/if}
+            </span>
+            {#if e.still}<img src={e.still} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={x=>x.currentTarget.setAttribute('hidden','')}/>{/if}
+            <Playback done={row?.state==='watched'} progress={row?.progress}/>
+          </span>
           <strong>{e.number}. {e.name??'Episode '+e.number}</strong>
           <small>{[day(e.date),e.minutes?runtime(e.minutes):''].filter(Boolean).join(' · ')}</small>
           {#if row?.link}
             <a href={row.link} target="_blank" rel="noreferrer">{status(row)}{row.progress?' · '+Math.round(row.progress*100)+'%':''} ↗</a>
-          {:else if future}<b>{e.date?'Airs '+day(e.date):'Date pending'}</b>
+          {:else if future}<b>{e.date?(e.still?countdown(e.date):'Upcoming'):'Date pending'}</b>
           {:else if row}
             {#if row.state==='failed'||row.state==='lost'}
               <button disabled={!!busy} onclick={()=>get(e.number,row)}>{row.other?'Try another copy':'Try again'}</button>
@@ -99,8 +115,10 @@
   /* Episodes: one row to swipe. */
   .nights{list-style:none;margin:0;padding:0 var(--pad) 8px;display:grid;grid-auto-flow:column;grid-auto-columns:clamp(222px,18.5vw,330px);gap:18px;overflow-x:auto;scroll-padding:var(--pad);scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:#9995 transparent}
   .nights li{min-width:0;scroll-snap-align:start}
-  .pic{display:block;aspect-ratio:16/9;overflow:hidden;background:#ffffff12;margin-bottom:10px}
-  .pic img{width:100%;height:100%;object-fit:cover}
+  .pic{position:relative;display:block;aspect-ratio:16/9;overflow:hidden;background:#ffffff12;margin-bottom:10px}
+  .ticket{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:6%;font:800 13px/1 var(--face);letter-spacing:.08em;text-transform:uppercase;background:repeating-linear-gradient(128deg,transparent 0 10px,#ffffff05 10px 12px),linear-gradient(115deg,var(--bg),color-mix(in srgb,var(--hot) 26%,var(--bg)));border:1px solid color-mix(in srgb,var(--hot) 36%,transparent)}
+  .ticket em{font:900 clamp(22px,1.8vw,32px)/1 var(--face);color:var(--hot);letter-spacing:-.03em}
+  .pic img{position:relative;width:100%;height:100%;object-fit:cover}
   .nights strong{display:block;line-height:1.35}
   .nights small{display:block;font:500 13px/1.6 var(--face)!important;color:inherit!important;letter-spacing:0!important;text-transform:none!important;opacity:.72}
   .alert{margin:10px var(--pad)}

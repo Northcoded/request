@@ -108,12 +108,18 @@ with household(REQUEST_WATCHED_SECONDS=1, REQUEST_ALARM_SECONDS=1, REQUEST_LOST_
     assert shelf(78, "season")
 
     # ---- Something broke ----
+    health=api("health")
+    assert health["database"] and {w["name"] for w in health["workers"]} == {
+        "requests","subscriptions","alerts","repairs","catalogue"}
+    assert all(w["restarts"] == 0 for w in health["workers"]), health
     assert [c["message"] for c in api("checks") if c["name"] == "Prowlarr"] == ["Connected. All 1 of your indexers are ready."]
     def alarms(p):
         return [m["title"] for m in p.inbox if m["tag"] == "alarm"]
     assert not alarms(mine)
     down.add("jellyfin")
     until(lambda: alarms(mine))
+    degraded=api("health")
+    assert degraded["status"]=="degraded" and "Jellyfin" in degraded["degradedServices"], degraded
     assert alarms(mine) == alarms(other) == ["Jellyfin is not working"], alarms(mine)
     assert "reach Jellyfin" in mine.inbox[-1]["body"] or "unexpected answer" in mine.inbox[-1]["body"], mine.inbox[-1]
     assert mine.inbox[-1]["url"] == "/settings"
@@ -122,6 +128,7 @@ with household(REQUEST_WATCHED_SECONDS=1, REQUEST_ALARM_SECONDS=1, REQUEST_LOST_
     assert alarms(mine)[1] == "TorBox is not working"
     down.clear()
     until(lambda: len(alarms(mine)) == 3)
+    assert not api("health")["degradedServices"]
     assert alarms(mine)[2] == "TorBox and Jellyfin are working again", alarms(mine)
     # Someone who wants to hear everything spares the others.
     api("push", other.subscription(house.place["host"], everything=True))
