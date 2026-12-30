@@ -3,15 +3,17 @@
   import { Smartphone, UserRound } from "lucide-svelte";
   import { whoami, type Person } from "./session";
   import Notifications from "./Notifications.svelte";
+  import { apple, app } from "./push";
   type Prompt = Event & {prompt(): Promise<void>};
   let install = $state<Prompt>();
-  let secure = $state(false), installed = $state(false);
+  let secure = $state(false), installed = $state(false), ios = $state(false);
   let { shown }: {shown:boolean} = $props();
   let person = $state<Person | null>(null);
   onMount(() => {
     void whoami().then(found => person=found).catch(() => {});
     secure = window.isSecureContext;
-    installed = matchMedia("(display-mode: standalone)").matches;
+    ios = apple();
+    installed = app();
     const prompt = (event:Event) => {event.preventDefault(); install=event as Prompt;};
     const done = () => {installed=true;install=undefined;};
     window.addEventListener("beforeinstallprompt",prompt);
@@ -35,7 +37,7 @@
     <Smartphone size={20}/>
     <div><strong>{installed ? "Request is installed" : "Home screen"}</strong>
       <small>{!secure ? "Open Request over HTTPS for app installation and system alerts." :
-      installed ? "Running in app mode." : "Use your browser’s Install app or Add to Home Screen option."}</small></div>
+      installed ? "Running in app mode." : ios ? "On an iPhone or iPad, tap Share, then Add to Home Screen." : "Use your browser’s Install app or Add to Home Screen option."}</small></div>
     {#if install && !installed}<button class="soft" onclick={async()=>{await install?.prompt(); install=undefined;}}>Install</button>{/if}
   </div>
   {#if shown}<Notifications/>{/if}
