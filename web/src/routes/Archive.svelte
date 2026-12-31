@@ -1,20 +1,38 @@
 <script lang="ts">
-  // The Internet Archive: shelves to walk past, and a search through all of it.
+  // The Internet Archive: shelves to walk past, a dial to pick a year, and a search through all of it.
   import { onMount } from 'svelte';
-  import { Search } from 'lucide-svelte';
+  import { Minus, Plus, Search } from 'lucide-svelte';
   import Banner from './Banner.svelte';
   import Chips from './Chips.svelte';
   import Shelf from './Shelf.svelte';
   import { follow, once } from './titles';
-  import { saves, searchAt, shelvesAt, type Find, type Results, type Shelf as Row } from './archive.svelte';
+  import { dayAt, places, saves, searchAt, shelvesAt, yearAt, type Find, type Results, type Shelf as Row } from './archive.svelte';
   let {q=$bindable(''),kind=$bindable(''),open,back}:{q?:string;kind?:string;open:(i:Find)=>void;back:()=>void}=$props();
-  let rows=$state.raw<Row[]>([]), problem=$state(false), tries=$state(0), typed=$state(q);
+  let rows=$state.raw<Row[]>([]), day=$state.raw<Row[]>([]), problem=$state(false), tries=$state(0), typed=$state(q);
   let found=$state.raw<Results>(), page=$state(1), busy=$state(false), failed=$state(false);
   onMount(()=>void saves.load());
-  $effect(()=>{void tries;problem=false;return follow(shelvesAt,v=>rows=v,()=>problem=true)});
+  // Searching and browsing are sorted differently, so each has its own names for `kind`.
+  const looking=$derived(!!q.trim()), SEARCH=['taped','video','radio','audio'];
+  const year=$derived(/^\d{4}$/.test(kind)?Number(kind):0);
+  const sort=$derived(SEARCH.includes(kind)?kind:''), group=$derived(kind&&!SEARCH.includes(kind)&&!year?kind:'movies');
+  let dialled=$state(1994), settling:ReturnType<typeof setTimeout>|undefined;
+  $effect(()=>{if(year)dialled=year});
+  function dial(to:number){
+    dialled=Math.min(2009,Math.max(1950,to));
+    clearTimeout(settling);
+    // Not a search for every year on the way.
+    settling=setTimeout(()=>{if(year)kind=String(dialled)},450);
+  }
+  $effect(()=>{
+    void tries;
+    if(looking)return;
+    rows=[];problem=false;
+    return follow(year?yearAt(year):shelvesAt(group),v=>rows=v,()=>problem=true);
+  });
+  $effect(()=>{if(!looking)return follow(dayAt(new Date()),v=>day=v,()=>{})});
   $effect(()=>{typed=q});
   $effect(()=>{
-    const words=q.trim(), only=kind;
+    const words=q.trim(), only=sort;
     void tries;
     found=undefined;page=1;failed=false;
     if(!words)return;
@@ -25,26 +43,28 @@
   });
   async function further(){
     busy=true;
-    const words=q.trim(), only=kind;
+    const words=q.trim(), only=sort;
     try{
       const next=await once(searchAt(words,only,page+1));
-      if(words!==q.trim()||only!==kind||!found)return;
+      if(words!==q.trim()||only!==sort||!found)return;
       const had=new Set(found.items.map(i=>i.id));
       found={...next,items:[...found.items,...next.items.filter(i=>!had.has(i.id))]};page++;
     }catch{failed=true}finally{busy=false}
   }
-  const art=$derived(rows.filter(r=>r.taped).flatMap(r=>r.items.map(i=>i.poster!)).slice(0,24));
+  const picture=(item:string)=>'https://archive.org/services/img/'+item;
+  const art=$derived(rows.flatMap(r=>r.items.slice(0,8).map(i=>i.poster!)).slice(0,24));
   const line=(i:Find)=>({...i,tag:[i.sound?'Audio':'Video',i.sound?'':i.year,i.rights].filter(Boolean).join(' · ')});
-  const kept=$derived(saves.items.map((s):Find=>({id:'archive:'+s.item,kind:'archive',title:s.title,year:s.year??undefined,poster:'https://archive.org/services/img/'+s.item,tag:'Saved'})));
+  const stopped=$derived(places.all.map((p):Find=>({id:'archive:'+p.item,kind:'archive',title:p.title,poster:picture(p.item),tag:Math.max(1,Math.round((p.of-p.at)/60))+' min left'})));
+  const kept=$derived(saves.items.map((s):Find=>({id:'archive:'+s.item,kind:'archive',title:s.title,year:s.year??undefined,poster:picture(s.item),tag:'Saved'})));
 </script>
-<Banner name="Internet Archive" {art} facts={['Taped off TV','Films','Cartoons','Radio']} back={{label:'Video Store',go:back}}>
-  <form role="search" onsubmit={e=>{e.preventDefault();q=typed.trim()}}>
+<Banner name="Internet Archive" {art} facts={['Taped off TV','Films','Radio','Concerts']} back={{label:'Video Store',go:back}}>
+  <form role="search" onsubmit={e=>{e.preventDefault();q=typed.trim();if(q&&!SEARCH.includes(kind))kind=''}}>
     <input type="search" bind:value={typed} maxlength="120" aria-label="Search the Internet Archive" placeholder="A movie, a show, a host" oninput={()=>{if(!typed.trim())q=''}}/>
     <button class="fnaction" aria-label="Search"><Search size={18}/></button>
   </form>
 </Banner>
-<Chips label="Kind" bind:value={kind} options={[{value:'',name:'Everything'},{value:'taped',name:'Taped off TV'},{value:'video',name:'Video'},{value:'radio',name:'Radio'},{value:'audio',name:'Audio'}]}/>
-{#if q.trim()}
+{#if looking}
+  <Chips label="Kind" bind:value={()=>sort,v=>kind=v} options={[{value:'',name:'Everything'},{value:'taped',name:'Taped off TV'},{value:'video',name:'Video'},{value:'radio',name:'Radio'},{value:'audio',name:'Audio'}]}/>
   {#if failed}<div class="fninfo" role="status">The Archive didn’t answer. <button onclick={()=>tries++}>Try again</button></div>
   {:else if !found}<div class="fninfo" role="status">Searching the Archive…</div>
   {:else if !found.items.length}<div class="fninfo" role="status">Nothing by that name in the Archive.</div>{/if}
@@ -53,16 +73,33 @@
     {#if found.more}<div class="fninfo"><button class="fnoutline" disabled={busy} onclick={further}>{busy?'Loading…':'Show more'}</button></div>{/if}
   {/if}
 {:else}
+  <Chips label="Section" bind:value={()=>year?'year':group==='movies'?'':group,v=>kind=v==='year'?String(dialled):v} options={[{value:'',name:'Movie nights'},{value:'tv',name:'TV'},{value:'kids',name:'Kids'},{value:'year',name:'By year'},{value:'films',name:'Films'},{value:'sound',name:'Radio and music'}]}/>
+  {#if year}<div class="dial">
+    <button aria-label="A year earlier" disabled={dialled<=1950} onclick={()=>dial(dialled-1)}><Minus/></button>
+    <strong aria-live="polite">{dialled}</strong>
+    <button aria-label="A year later" disabled={dialled>=2009} onclick={()=>dial(dialled+1)}><Plus/></button>
+    <input type="range" min="1950" max="2009" value={dialled} aria-label="Year" oninput={e=>dial(e.currentTarget.valueAsNumber)}/>
+  </div>{/if}
   {#if problem&&!rows.length}<div class="fninfo" role="status">The Archive didn’t answer. <button onclick={()=>tries++}>Try again</button></div>
-  {:else if !rows.length}<div class="fninfo" role="status">Opening the Archive…</div>{/if}
-  {#if kept.length&&!kind}<Shelf row={{name:'Saved',items:kept}} {open}/>{/if}
-  {#each rows.filter(r=>!kind||(kind==='taped'?r.taped:kind==='video'?!r.items[0].sound:r.items[0].sound)) as row (row.name)}
+  {:else if !rows.length}<div class="fninfo" role="status">{year?'Looking through '+year+'…':'Opening the Archive…'}</div>{/if}
+  {#if !year&&group==='movies'}
+    {#if stopped.length}<Shelf row={{name:'Keep watching',items:stopped}} {open}/>{/if}
+    {#if kept.length}<Shelf row={{name:'Saved',items:kept}} {open}/>{/if}
+    {#each day as row (row.name)}<Shelf row={{name:'Taped on '+new Date().toLocaleDateString([],{month:'long',day:'numeric'}),items:row.items.map(line),look:'wide'}} {open}/>{/each}
+  {/if}
+  {#each rows as row (group+year+row.name)}
     <Shelf row={{name:row.name,items:row.items.map(line),look:row.items[0].sound?'square':'wide'}} {open}/>
   {/each}
 {/if}
 <style>
   form{display:flex!important;flex-flow:row!important;gap:8px;width:100%!important;max-width:560px!important;margin:0!important;padding:0!important;border:0!important;background:none!important}
-  input{flex:1!important;width:auto!important;margin:0!important;min-width:0;min-height:50px;box-sizing:border-box;padding:0 15px;border:2px solid #ffffff4d;border-radius:0;background:#0d0a08b3;color:inherit;font:600 17px/1 var(--face);appearance:none}
-  input:focus-visible{outline:0;border-color:var(--hot)}
+  form input{flex:1!important;width:auto!important;margin:0!important;min-width:0;min-height:50px;box-sizing:border-box;padding:0 15px;border:2px solid #ffffff4d;border-radius:0;background:#0d0a08b3;color:inherit;font:600 17px/1 var(--face);appearance:none}
+  form input:focus-visible{outline:0;border-color:var(--hot)}
   form button{flex:none!important;min-width:54px;padding:0!important}
+  .dial{display:grid;grid-template-columns:48px auto 48px;justify-content:start;align-items:center;gap:6px 14px;margin:20px var(--pad) 26px;max-width:520px}
+  .dial strong{font:900 clamp(74px,12vw,150px)/.8 var(--face);font-stretch:112%;letter-spacing:-.05em;font-variant-numeric:lining-nums tabular-nums;color:var(--hot)}
+  .dial button{display:grid;place-items:center;width:48px;height:48px;padding:0;border:2px solid #ffffff4d;background:none;color:inherit;cursor:pointer}
+  .dial button:hover{border-color:var(--hot)}
+  .dial button:focus-visible,.dial input:focus-visible{outline:2px solid var(--hot);outline-offset:3px}
+  .dial input{grid-column:1/-1;width:100%;height:44px;margin:0;padding:0;border:0;background:none;accent-color:var(--hot)}
 </style>

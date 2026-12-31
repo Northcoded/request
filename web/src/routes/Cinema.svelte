@@ -513,7 +513,7 @@ import { cachedArt } from './shelfWindow';
     ['Explosions',[28],['Action']],['Whodunit',[9648,80],['Mystery','Crime']],['Bring tissues',[10749,18],['Romance','Drama']]];
   // What people taped off TV stands in the store too.
   let taped=$state.raw<Tapes[]>([]);
-  $effect(()=>{if(store)return follow(shelvesAt,rows=>taped=rows.filter(r=>r.taped),()=>{})});
+  $effect(()=>{if(store)return follow(shelvesAt('movies'),rows=>taped=rows.filter(r=>r.taped),()=>{})});
   const aisles=$derived.by(():{name:string;items:Item[]}[]=>{
     if(!store||focused||query.trim())return [];
     const films=moods.map(m=>({...m,items:m.items.filter(i=>i.kind==='movie')}));
@@ -1415,7 +1415,7 @@ import { cachedArt } from './shelfWindow';
   {:else if tab==='Settings'&&!focused}
     <CinemaSettings more={()=>leave('Settings')} art={posters} requests={movieRequests}/>
   {:else if focused?.kind==='archive'}
-    {#key focused.id}<ArchiveItem item={focused as Find} {back}/>{/key}
+    {#key focused.id}<ArchiveItem item={focused as Find} {back} open={detail}/>{/key}
   {:else if archiving&&!focused}
     <Archive bind:q={archiveQuery} bind:kind={archiveKind} open={detail} back={()=>switchTo('Video Store')}/>
   {:else if focused&&spotlight}
@@ -1529,7 +1529,7 @@ import { cachedArt } from './shelfWindow';
       {/if}
     </div>
   {/if}
-  {#if subject&&focused?.kind==='movie'&&info&&!query.trim()}{#key subject}<Taped film={{title:info.card?.title??focused.title,year:info.card?.year??focused.year,tmdb:focused.tmdb}} open={detail}/>{/key}{/if}
+  {#if subject&&focused&&info&&!query.trim()}{#key subject}<Taped show={focused.kind==='tv'} film={{title:info.card?.title??focused.title,year:info.card?.year??focused.year,tmdb:focused.tmdb}} open={detail}/>{/key}{/if}
   {#if subject&&focused&&info&&!query.trim()}{#key subject}<Connections {info} item={focused} open={detail} {couch}/>{/key}{/if}
   {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} track={rotates(row)||(!focused&&!query.trim()&&(advising||tab==='Home'&&row.name==='For you'))} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
   {#if movieRequests&&!focused&&!query.trim()&&!aged&&(tab==='Home'||tab==='TV Shows')}
