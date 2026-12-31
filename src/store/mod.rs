@@ -11,7 +11,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sim::{AISLES, EXTRAS, FRIEND, Film, GOALS, Report, Skill, Store, aisle_of, level};
+use sim::{AISLES, DECOR, EXTRAS, FRIEND, Film, GOALS, Report, Skill, Store, aisle_of, level};
 use sqlx::SqlitePool;
 use std::{
     collections::{HashMap, HashSet},
@@ -20,10 +20,13 @@ use std::{
 use tokio::sync::Mutex;
 
 const ERROR: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
-/// Seconds of real time in a store hour. A store day is an hour long.
-const HOUR: i64 = 150;
+/// Seconds of real time in a store hour while it is open, and at night. A store day is an hour long.
+const OPEN: i64 = 285;
+const NIGHT: i64 = 15;
 /// A store nobody has looked at for longer than this was closed for the rest of the time.
-const AWAY: i64 = 14 * 86_400 / HOUR;
+const AWAY: i64 = 14 * 86_400;
+/// Between two people who want to be told what to watch.
+const NEXT: i64 = 45;
 const FIRST: usize = 40;
 const SHOWN: usize = 120;
 
@@ -214,21 +217,30 @@ async fn keep(db: &SqlitePool, s: &Store, at: i64) -> Result<(), StatusCode> {
         .map_err(|_| ERROR)?;
     Ok(())
 }
-/// How many hours it missed, and where its clock stands after them.
-fn missed(at: i64, now: i64) -> (i64, i64) {
-    let hours = ((now - at) / HOUR).max(0);
-    if hours > AWAY {
-        (AWAY, now)
+/// How long the hour that starts after this many lasts.
+fn lasts(hour: i64) -> i64 {
+    if hour.rem_euclid(sim::DAY) >= sim::OPENS {
+        OPEN
     } else {
-        (hours, at + hours * HOUR)
+        NIGHT
     }
+}
+/// How many hours it missed, and where its clock stands after them.
+fn missed(hour: i64, at: i64, now: i64) -> (i64, i64) {
+    let start = at.max(now - AWAY);
+    let (mut hours, mut clock) = (0, start);
+    while clock + lasts(hour + hours) <= now {
+        clock += lasts(hour + hours);
+        hours += 1;
+    }
+    (hours, if hours > 0 { clock } else { at })
 }
 /// The store as it is this minute. The caller holds the lock.
 async fn current(db: &SqlitePool, all: &Catalog) -> Result<Option<(Store, i64)>, StatusCode> {
     let Some((mut s, at)) = kept(db).await? else {
         return Ok(None);
     };
-    let (hours, at) = missed(at, now());
+    let (hours, at) = missed(s.hour, at, now());
     if hours > 0 {
         s.this_year = this_year();
         at_home(db, &mut s).await?;
@@ -236,6 +248,12 @@ async fn current(db: &SqlitePool, all: &Catalog) -> Result<Option<(Store, i64)>,
             s.tick(&all.pool);
         }
         keep(db, &s, at).await?;
+    }
+    if s.ask.is_none() && now() - s.asked_at >= NEXT {
+        s.wonder();
+        if s.ask.is_some() {
+            keep(db, &s, at).await?;
+        }
     }
     Ok(Some((s, at)))
 }
@@ -274,8 +292,8 @@ fn whole(all: &Catalog, s: &Store, at: i64) -> Value {
     let clubs = &s.league.clubs;
     let tapes: Vec<_> = s.tapes.iter().map(|t| json!({
         "id":t.film.id,"title":t.film.title,"year":t.film.year,"poster":t.film.poster,"aisle":aisle_of(&t.film.genres),"demand":t.appeal,"cult":t.cult,
-        "home":t.home(),"binned":t.binned,"due":t.due,"wear":(t.wear*100.0).round(),"rented":t.rented,"week":t.week,"last":t.last_week,"earned":t.earned,
-        "worth":t.worth(),"pick":t.pick,"seen":t.seen,"window":s.window_films.contains(&t.film.id)})).collect();
+        "home":t.home(),"binned":t.bin>0,"out":t.outs.len()+t.bin,"wear":(t.wear*100.0).round(),"rented":t.rented,"week":t.week,"last":t.last_week,"earned":t.earned,
+        "worth":t.worth(),"pick":t.pick,"seen":t.seen,"fame":t.fame,"window":s.window_films.contains(&t.film.id)})).collect();
     let regulars: Vec<_> = s.regulars.iter().map(|r| json!({"name":r.name,"loves":r.loves,"bond":r.bond.round(),"friend":r.bond>=FRIEND,"visits":r.visits,"last":r.last})).collect();
     let wishes: Vec<_> = s
         .wishes
@@ -303,7 +321,7 @@ fn whole(all: &Catalog, s: &Store, at: i64) -> Value {
         .collect();
     let aisles: Vec<_> = AISLES.iter().map(|a| a.0).collect();
     let mut v = json!({
-        "open":true,"name":s.name,"hour":s.hour,"next":(at+HOUR-now()).clamp(1,HOUR),"tick":HOUR,"lit":s.is_open(),"cash":s.cash,"rep":s.rep.round(),
+        "open":true,"name":s.name,"hour":s.hour,"next":(at+lasts(s.hour)-now()).clamp(1,OPEN),"tick":lasts(s.hour),"lit":s.is_open(),"cash":s.cash,"rep":s.rep.round(),
         "level":level,"xp":xp,"need":need,"points":s.me.points(),
         "skills":{"taste":s.me.taste,"haggle":s.me.haggle,"charm":s.me.charm,"hustle":s.me.hustle},
         "aisles":aisles,"tapes":tapes,"space":s.space(),"staff":s.staff,"applicants":s.applicants,"jobs":s.jobs(),"regulars":regulars,"wishes":wishes,
@@ -319,8 +337,35 @@ fn whole(all: &Catalog, s: &Store, at: i64) -> Value {
         "week":week,"weeks":s.weeks,"mail":s.mail,"ticker":s.ticker,"trophies":s.trophies,"goals":goals,
         "busy":s.hour<s.buzz_until,"quiet":s.hour<s.slump_until,"shift":s.can_shift(),
     });
-    if let (Some(v), Value::Object(more)) = (v.as_object_mut(), more) {
-        v.extend(more);
+    let decor: Vec<_> = DECOR
+        .iter()
+        .map(|(kind, id, name, price)| {
+            let own = *price == 0 || s.look.owned.contains(&format!("{kind}:{id}"));
+            json!({"kind":kind,"id":id,"name":name,"price":price,"own":own})
+        })
+        .collect();
+    // How it is going stays a secret until the week is over, all but the count.
+    let mine = s.mine.as_ref().map(|m| {
+        json!({"id":m.film.id,"title":m.film.title,"year":m.film.year,"poster":m.film.poster,"rented":m.rented,"until":m.since+sim::WEEK})
+    });
+    let ask = s.ask.as_ref().map(|a| {
+        let options: Vec<_> = a
+            .options
+            .iter()
+            .filter_map(|id| s.tapes.iter().find(|t| t.film.id == *id))
+            .map(|t| json!({"id":t.film.id,"title":t.film.title,"poster":t.film.poster}))
+            .collect();
+        json!({"id":a.id,"who":a.who,"loves":a.loves,"mood":a.mood,"options":options})
+    });
+    let floor = json!({
+        "mine":mine,"canBring":s.can_bring(),"brought":s.brought,"craze":s.craze.filter(|c| c.1 > s.hour).map(|c| c.0),"ask":ask,"visits":s.visits,
+        "look":{"walls":s.look.walls,"carpet":s.look.carpet,"sign":s.look.sign,"posters":s.look.posters,
+            "things":s.look.owned.iter().filter_map(|o| o.strip_prefix("thing:")).collect::<Vec<_>>()},"decor":decor,
+    });
+    for part in [more, floor] {
+        if let (Some(v), Value::Object(part)) = (v.as_object_mut(), part) {
+            v.extend(part);
+        }
     }
     v
 }
@@ -382,20 +427,192 @@ pub async fn market(
     ))
 }
 
+/// A film as the app knows it, for one that is on no list.
+#[derive(Deserialize)]
+pub struct Known {
+    id: i64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    year: i64,
+    poster: Option<String>,
+    #[serde(default)]
+    genres: Vec<i64>,
+}
+impl Known {
+    fn film(self) -> Option<Film> {
+        let title = self.title.trim();
+        let fine = self.id > 0
+            && (1..=200).contains(&title.chars().count())
+            && !title.chars().any(char::is_control)
+            && (1870..2100).contains(&self.year)
+            && self.genres.len() <= 12;
+        fine.then(|| Film {
+            id: self.id,
+            title: title.into(),
+            year: self.year,
+            // Only TMDB's own pictures. Anything else gets a printed cover.
+            poster: self.poster.filter(|p| {
+                p.strip_prefix("https://image.tmdb.org/t/p/w500/")
+                    .is_some_and(|f| {
+                        f.len() < 90
+                            && f.chars()
+                                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+                    })
+            }),
+            genres: self.genres,
+            ..Film::default()
+        })
+    }
+}
+/// The film itself, what someone at home gave it, and whether they have seen it.
+async fn at_home_film(
+    db: &SqlitePool,
+    all: &Catalog,
+    known: Known,
+) -> Result<(Film, Option<i64>, bool), StatusCode> {
+    let id = known.id;
+    let halves: Option<i64> = sqlx::query_scalar("SELECT halves FROM movie_ratings WHERE tmdb=?")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .map_err(|_| ERROR)?;
+    let seen: Option<i64> = sqlx::query_scalar("SELECT 1 FROM film_history WHERE tmdb=?")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .map_err(|_| ERROR)?;
+    let film = all
+        .films
+        .get(&id)
+        .cloned()
+        .or_else(|| known.film())
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    Ok((film, halves, seen.is_some()))
+}
+#[derive(Deserialize)]
+pub struct Shelf {
+    films: Vec<Known>,
+}
+/// What someone could bring in: what the app has at home, and everything rated, watched or saved. Each with a hunch.
+pub async fn could_bring(
+    State(db): State<SqlitePool>,
+    Json(home): Json<Shelf>,
+) -> Result<Json<Value>, StatusCode> {
+    if home.films.len() > 2000 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let all = catalog(&db).await?;
+    let _one = ONE.lock().await;
+    let Some((s, _)) = current(&db, &all).await? else {
+        return Err(StatusCode::CONFLICT);
+    };
+    type Rated = (i64, i64, String, Option<i64>, Option<String>, String);
+    let rated: Vec<Rated> =
+        sqlx::query_as("SELECT tmdb,halves,title,year,poster,genres FROM movie_ratings ORDER BY halves DESC,updated DESC")
+            .fetch_all(&db)
+            .await
+            .map_err(|_| ERROR)?;
+    let seen: Vec<i64> = sqlx::query_scalar("SELECT tmdb FROM film_history ORDER BY played DESC")
+        .fetch_all(&db)
+        .await
+        .map_err(|_| ERROR)?;
+    let seen_set: HashSet<i64> = seen.iter().copied().collect();
+    let stars: HashMap<i64, i64> = rated.iter().map(|r| (r.0, r.1)).collect();
+    let mut had: HashSet<i64> = s.brought.iter().map(|p| p.id).collect();
+    let mut films: Vec<Film> = Vec::new();
+    let known = rated
+        .into_iter()
+        .map(|(id, _, title, year, poster, genres)| Known {
+            id,
+            title,
+            year: year.unwrap_or_default(),
+            poster,
+            genres: serde_json::from_str(&genres).unwrap_or_default(),
+        })
+        .chain(home.films);
+    for k in known {
+        if had.insert(k.id)
+            && let Some(f) = all.films.get(&k.id).cloned().or_else(|| k.film())
+        {
+            films.push(f);
+        }
+    }
+    films.extend(
+        seen.into_iter()
+            .filter(|id| had.insert(*id))
+            .filter_map(|id| all.films.get(&id).cloned()),
+    );
+    let films: Vec<_> = films
+        .iter()
+        .take(600)
+        .map(|f| {
+            let halves = stars.get(&f.id).copied();
+            let seen = seen_set.contains(&f.id);
+            json!({"id":f.id,"title":f.title,"year":f.year,"poster":f.poster,"genres":f.genres,"aisle":aisle_of(&f.genres),"lists":f.lists,
+                "halves":halves,"seen":seen,"hunch":s.hunch(f, halves, seen)})
+        })
+        .collect();
+    Ok(Json(json!({ "films": films })))
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "lowercase")]
 pub enum Do {
-    Open { name: String, list: String },
-    Buy { id: i64 },
-    Sell { id: i64 },
-    Window { list: Option<String> },
-    Price { new: i64, old: i64 },
-    Hire { id: u32 },
-    Fire { id: u32 },
-    Skill { skill: Skill },
-    Extra { id: String },
-    Answer { id: u32, choice: usize },
-    Shift { served: u32, lost: u32, earned: i64 },
+    Open {
+        name: String,
+        list: String,
+    },
+    Buy {
+        id: i64,
+    },
+    Sell {
+        id: i64,
+    },
+    Window {
+        list: Option<String>,
+    },
+    Price {
+        new: i64,
+        old: i64,
+    },
+    Hire {
+        id: u32,
+    },
+    Fire {
+        id: u32,
+    },
+    Skill {
+        skill: Skill,
+    },
+    Extra {
+        id: String,
+    },
+    Answer {
+        id: u32,
+        choice: usize,
+    },
+    Bring {
+        #[serde(flatten)]
+        film: Known,
+    },
+    Recommend {
+        ask: u32,
+        id: i64,
+    },
+    Decorate {
+        kind: String,
+        name: String,
+    },
+    Hang {
+        frame: usize,
+        id: i64,
+    },
+    Shift {
+        served: u32,
+        lost: u32,
+        earned: i64,
+    },
 }
 fn no(why: &str) -> Response {
     (StatusCode::CONFLICT, Json(json!({"message":why}))).into_response()
@@ -498,6 +715,31 @@ pub async fn manage(
         Do::Skill { skill } => s.train(skill),
         Do::Extra { id } => s.extra(&id),
         Do::Answer { id, choice } => s.answer(id, choice),
+        Do::Bring { film } => {
+            if !s.can_bring() {
+                return Ok(no("One film a week. The stand is taken."));
+            }
+            let (f, halves, seen) = at_home_film(&db, &all, film).await?;
+            s.bring(f, halves, seen)
+        }
+        Do::Recommend { ask, id } => match s.advise(ask, id) {
+            Some(fit) => {
+                s.asked_at = now();
+                s.goals();
+                keep(&db, &s, at).await?;
+                let mut v = whole(&all, &s, at);
+                v["fit"] = json!(fit);
+                return Ok(Json(v).into_response());
+            }
+            None => return Ok(no("They already left.")),
+        },
+        Do::Decorate { kind, name } => {
+            if !s.decorate(&kind, &name) {
+                return Ok(no("There isn’t enough money for that."));
+            }
+            true
+        }
+        Do::Hang { frame, id } => s.hang(frame, id),
         Do::Shift {
             served,
             lost,
@@ -517,10 +759,13 @@ mod tests {
     use super::*;
     #[test]
     fn it_catches_up_and_forgives_long_absences() {
-        assert_eq!(missed(1000, 1000 + HOUR - 1), (0, 1000));
-        assert_eq!(missed(1000, 1000 + 3 * HOUR + 9), (3, 1000 + 3 * HOUR));
-        assert_eq!(missed(5000, 1000), (0, 5000));
+        // It opens at noon, twelve hours in.
+        assert_eq!(missed(12, 1000, 1000 + OPEN - 1), (0, 1000));
+        assert_eq!(missed(12, 1000, 1000 + 3 * OPEN + 9), (3, 1000 + 3 * OPEN));
+        assert_eq!(missed(0, 1000, 1000 + 3600), (24, 4600), "A day is an hour");
+        assert_eq!(missed(12, 5000, 1000), (0, 5000));
         let far = 1000 + 400 * 86_400;
-        assert_eq!(missed(1000, far), (AWAY, far));
+        let (hours, at) = missed(0, 1000, far);
+        assert!((14 * 24 * 24 - 24..=14 * 24 * 24 + 24).contains(&hours) && far - at < OPEN);
     }
 }

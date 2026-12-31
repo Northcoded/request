@@ -2,7 +2,7 @@ import { appFetch } from './session';
 
 /** The household's own video store, as the server keeps it. It runs there, whether anyone looks or not. */
 export type Film = {id:number;title:string;year:number;poster:string|null;aisle:number;lists:number;on:string[];low:number;high:number;price:number;deal:boolean;owned:boolean};
-export type Tape = {id:number;title:string;year:number;poster:string|null;aisle:number;demand:number;cult:number;home:boolean;binned:boolean;due:number|null;wear:number;rented:number;week:number;last:number;earned:number;worth:number;pick:boolean;seen:boolean;window:boolean};
+export type Tape = {id:number;title:string;year:number;poster:string|null;aisle:number;demand:number;cult:number;/** At least one copy is in. */home:boolean;binned:boolean;/** Of three. */out:number;wear:number;rented:number;week:number;last:number;earned:number;worth:number;pick:boolean;seen:boolean;window:boolean};
 export type Worker = {id:number;name:string;speed:number;charm:number;care:number;loves:number;wage:number;mood:number};
 export type Mail = {id:number;hour:number;from:string;title:string;text:string;choices:{text:string;cash:number;after:string}[];chosen:number|null;until:number};
 export type Week = {week:number;rentals:number;takings:number;costs:number;turned:number;rival:string;theirs:number};
@@ -13,7 +13,15 @@ export type Running = {open:true;name:string;hour:number;next:number;tick:number
   tapes:Tape[];space:number;staff:Worker[];applicants:Worker[];jobs:number;regulars:{name:string;loves:number;bond:number;friend:boolean;visits:number;last:string}[];wishes:{who:string;until:number;film:Film}[];
   window:string|null;windowName:string;windowSince:number;prices:[number,number];rent:number;wages:number;extras:{id:string;name:string;what:string;price:number;have:number;more:boolean}[];
   league:{name:string;tier:number;season:number;round:number;rounds:number;rival:string;table:Row[]};week:Week;weeks:Week[];mail:Mail[];ticker:[number,string][];trophies:string[];
-  goals:{what:string;xp:number;done:boolean}[];busy:boolean;quiet:boolean;shift:boolean};
+  goals:{what:string;xp:number;done:boolean}[];busy:boolean;quiet:boolean;shift:boolean;
+  mine:{id:number;title:string;year:number;poster:string|null;rented:number;until:number}|null;canBring:boolean;brought:{id:number;title:string;poster:string|null;verdict:Verdict;rented:number;week:number}[];craze:number|null;
+  ask:{id:number;who:string;loves:number;mood:Mood;options:{id:number;title:string;poster:string|null}[]}|null;visits:{who:string;id:number}[];
+  look:{walls:string;carpet:string;sign:string;posters:number[];things:string[]};decor:Decor[]};
+export type Mood = 'old'|'new'|'loved'|'odd';
+export type Decor = {kind:'walls'|'carpet'|'sign'|'thing';id:string;name:string;price:number;own:boolean};
+export type Verdict = 'smash'|'hit'|'steady'|'flop';
+export type Bring = {id:number;title:string;year:number;poster:string|null;genres:number[];aisle:number;lists:number;halves:number|null;seen:boolean;hunch:string};
+export type Known = {id:number;title:string;year?:number;poster?:string;genres?:number[]};
 type View = Running|{open:false;lists:List[]};
 export type Market = {name:string|null;films:Film[];lists:List[]};
 
@@ -66,11 +74,18 @@ class Shop {
     try{
       const r=await appFetch('/api/v1/store',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(what)});
       const d=await r.json().catch(()=>undefined);
-      if(r.ok){this.#take(d);return true}
+      if(r.ok){this.fit=d.fit??0;this.#take(d);return true}
       this.error=d?.message??'That didn’t work. Try again.';
     }catch{this.error='The store can’t be reached right now.'}
     finally{this.busy=false}
     return false;
+  }
+  /** The last answer to a customer: three when it was just right. */
+  fit=0;
+  async bringable(films:Known[]):Promise<Bring[]>{
+    const r=await appFetch('/api/v1/store/bring',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({films})});
+    if(!r.ok)throw new Error();
+    return (await r.json()).films;
   }
   async market(list='',q=''):Promise<Market>{
     const r=await appFetch('/api/v1/store/market?'+new URLSearchParams({...(list?{list}:{}),...(q?{q}:{})}));

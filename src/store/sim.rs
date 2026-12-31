@@ -104,10 +104,10 @@ pub(super) struct Tape {
     pub film: Film,
     pub appeal: u8,
     pub cult: u8,
-    /// When it is due back. Nothing while it is in the store.
-    pub due: Option<i64>,
-    /// Back, but still in the bin.
-    pub binned: bool,
+    /// When each copy that is out is due back.
+    pub outs: Vec<i64>,
+    /// Copies that are back, but still in the bin.
+    pub bin: usize,
     pub wear: f64,
     pub rented: u32,
     pub week: u32,
@@ -118,10 +118,14 @@ pub(super) struct Tape {
     /// Someone at home rated it highly, or has watched it.
     pub pick: bool,
     pub seen: bool,
+    /// What it earned on the stand by the counter.
+    pub fame: u8,
 }
+/// How many of each film stand on the shelf.
+pub(super) const COPIES: usize = 3;
 impl Tape {
     pub fn home(&self) -> bool {
-        self.due.is_none() && !self.binned
+        self.outs.len() + self.bin < COPIES
     }
     pub fn worth(&self) -> i64 {
         ((self.paid.max(6) as f64) * 0.55 * (1.0 - self.wear * 0.7)).round() as i64
@@ -221,6 +225,105 @@ pub(super) struct Choice {
     pub does: String,
     pub about: i64,
 }
+/// The film someone brought in this week. It has the stand by the counter to itself.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Mine {
+    pub film: Film,
+    /// How it will go down, from 0 to 1. Nobody knows this until the week is over.
+    pub luck: f64,
+    pub since: i64,
+    /// When each copy that is out comes back.
+    pub out: Vec<i64>,
+    pub rented: u32,
+    /// Everything that left the store meanwhile.
+    pub all: u32,
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Verdict {
+    Smash,
+    Hit,
+    #[default]
+    Steady,
+    Flop,
+}
+/// How a film someone brought in turned out.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Past {
+    pub id: i64,
+    pub title: String,
+    pub poster: Option<String>,
+    pub verdict: Verdict,
+    pub rented: u32,
+    pub week: i64,
+}
+/// Someone on the floor who wants to be told what to watch.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Ask {
+    pub id: u32,
+    pub who: String,
+    pub loves: usize,
+    /// "old", "new", "loved" or "odd".
+    pub mood: String,
+    pub options: Vec<i64>,
+}
+/// Somebody who left with a tape in the last hour, for whoever is watching.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Visit {
+    pub who: String,
+    pub id: i64,
+}
+/// Paint, carpet, lights, posters and things to put in the room.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Look {
+    pub walls: String,
+    pub carpet: String,
+    pub sign: String,
+    pub posters: Vec<i64>,
+    pub owned: Vec<String>,
+}
+pub(super) const FRAMES: usize = 6;
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            walls: "midnight".into(),
+            carpet: "checker".into(),
+            sign: "candy".into(),
+            posters: vec![0; FRAMES],
+            owned: Vec::new(),
+        }
+    }
+}
+/// What it is for, its name, what it is called and what it costs. The first of each kind is there from the start.
+pub(super) const DECOR: [(&str, &str, &str, i64); 21] = [
+    ("walls", "midnight", "Midnight blue", 0),
+    ("walls", "teal", "Teal", 60),
+    ("walls", "berry", "Berry", 60),
+    ("walls", "mustard", "Mustard", 60),
+    ("walls", "forest", "Forest", 60),
+    ("walls", "brick", "Brick red", 60),
+    ("carpet", "checker", "Checkerboard", 0),
+    ("carpet", "arcade", "Arcade carpet", 90),
+    ("carpet", "stars", "Night sky", 90),
+    ("carpet", "waves", "Waves", 90),
+    ("carpet", "plain", "Red carpet", 40),
+    ("sign", "candy", "Pink and amber", 0),
+    ("sign", "ice", "Ice blue and white", 80),
+    ("sign", "slime", "Green and violet", 80),
+    ("sign", "fire", "Red and orange", 80),
+    ("thing", "arcade", "Arcade cabinet", 240),
+    ("thing", "couch", "Couch", 130),
+    ("thing", "plants", "Plants", 50),
+    ("thing", "gumball", "Gumball machine", 70),
+    ("thing", "lights", "String lights", 90),
+    ("thing", "cutout", "Cardboard hero", 110),
+];
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Skill {
@@ -340,6 +443,18 @@ pub(super) struct Store {
     /// What this household has already been given experience for.
     pub credited_seen: u32,
     pub credited_rated: u32,
+    pub mine: Option<Mine>,
+    pub brought: Vec<Past>,
+    /// The week someone last brought a film, counted from one.
+    pub brought_week: i64,
+    /// An aisle everyone is on about, and until when.
+    pub craze: Option<(usize, i64)>,
+    pub ask: Option<Ask>,
+    /// In real time, so there is always someone to talk to.
+    pub asked_at: i64,
+    pub advised: (i64, u32),
+    pub visits: Vec<Visit>,
+    pub look: Look,
 }
 
 #[rustfmt::skip]
@@ -367,9 +482,20 @@ const RIVALS: [&str; 40] = [
     "Final Reel", "Wide Shot", "Cold Open", "Post Credits",
 ];
 
+fn suits(f: &Film, mood: &str) -> bool {
+    match mood {
+        "old" => f.year < 1988,
+        "new" => f.year >= 2012,
+        "loved" => f.lists >= 6,
+        "odd" => f.lists <= 1,
+        _ => false,
+    }
+}
 /// Things worth doing, and what they teach.
-pub(super) const GOALS: [(&str, &str, i64); 12] = [
+pub(super) const GOALS: [(&str, &str, i64); 15] = [
     ("open", "Open a store", 20),
+    ("brought", "Bring in a film of your own", 30),
+    ("advice", "Find somebody exactly the right film", 30),
     ("wish", "Get a film a regular asked for", 40),
     ("hire", "Hire someone", 30),
     ("shift", "Work a shift behind the counter", 40),
@@ -378,6 +504,7 @@ pub(super) const GOALS: [(&str, &str, i64); 12] = [
     ("worn", "Wear a tape out", 40),
     ("friend", "Make a friend of a regular", 60),
     ("loved", "Be known all over town", 100),
+    ("smash", "Bring in a smash", 120),
     ("up", "Go up a league", 120),
     ("week1000", "Rent out 1,000 tapes in a week", 200),
     ("top", "Win the National League", 400),
@@ -498,6 +625,8 @@ impl Store {
     fn reached(&self, goal: &str) -> bool {
         match goal {
             "open" => true,
+            "brought" => self.brought_week > 0,
+            "smash" => self.brought.iter().any(|p| p.verdict == Verdict::Smash),
             "hire" => !self.staff.is_empty(),
             "shift" => self.last_shift >= 0,
             "tapes100" => self.tapes.len() >= 100,
@@ -625,13 +754,22 @@ impl Store {
     // ---- An hour ----
     pub fn tick(&mut self, pool: &[Film]) {
         self.hour += 1;
+        self.visits.clear();
         let clock = self.hour.rem_euclid(DAY);
         self.returns();
         if clock >= OPENS {
             self.visitors(clock);
         }
         if clock == 0 {
+            self.ask = None;
             self.night(pool);
+        }
+        if self
+            .mine
+            .as_ref()
+            .is_some_and(|m| self.hour >= m.since + WEEK)
+        {
+            self.verdict();
         }
         self.goals();
         if self.hour % WEEK == 0 {
@@ -643,17 +781,20 @@ impl Store {
         let sharp = self.has("computer");
         let mut late = Vec::new();
         for n in 0..self.tapes.len() {
-            if self.tapes[n].due.is_some_and(|d| d <= hour) {
+            for k in (0..self.tapes[n].outs.len()).rev() {
+                if self.tapes[n].outs[k] > hour {
+                    continue;
+                }
                 // Now and then somebody forgets.
                 if self.roll() < 0.05 {
-                    self.tapes[n].due = Some(hour + DAY);
+                    self.tapes[n].outs[k] = hour + DAY;
                     if sharp || self.roll() < 0.6 {
                         late.push(self.tapes[n].film.title.clone());
                     }
                     continue;
                 }
-                self.tapes[n].due = None;
-                self.tapes[n].binned = true;
+                self.tapes[n].outs.swap_remove(k);
+                self.tapes[n].bin += 1;
             }
         }
         for title in late {
@@ -662,7 +803,7 @@ impl Store {
             self.say(format!("{title} is late. $2 more."));
         }
         // Somebody has to rewind them.
-        let mut hands = 2.0
+        let mut hands = 4.0
             + self
                 .staff
                 .iter()
@@ -676,10 +817,9 @@ impl Store {
             if hands == 0 {
                 break;
             }
-            if t.binned {
-                t.binned = false;
-                hands -= 1;
-            }
+            let done = t.bin.min(hands);
+            t.bin -= done;
+            hands -= done;
         }
     }
     /// How much someone who loves an aisle wants this tape.
@@ -698,6 +838,13 @@ impl Store {
         }
         if self.hour - t.since < 7 * DAY {
             p += 10.0;
+        }
+        p += f64::from(t.fame);
+        if let Some((aisle, until)) = self.craze
+            && self.hour < until
+            && aisle == aisle_of(&t.film.genres)
+        {
+            p += 14.0;
         }
         // Everybody has seen it by now.
         p - t.wear * 26.0 - f64::from(t.week.min(12)) * 2.2
@@ -732,16 +879,310 @@ impl Store {
         }
         let back = self.hour + 9 + (self.roll() * 26.0) as i64;
         let t = &mut self.tapes[n];
-        t.due = Some(back);
+        t.outs.push(back);
         t.rented += 1;
         t.week += 1;
         t.earned += paid;
-        t.wear = (t.wear + 0.006).min(1.0);
+        t.wear = (t.wear + 0.002).min(1.0);
         let title = t.film.title.clone();
         self.cash += paid;
         self.this_week.rentals += 1;
         self.this_week.takings += paid;
+        let id = self.tapes[n].film.id;
+        self.went(who, id, &title);
+    }
+    fn went(&mut self, who: &str, id: i64, title: &str) {
+        if let Some(m) = &mut self.mine {
+            m.all += 1;
+        }
+        self.visits.push(Visit {
+            who: who.into(),
+            id,
+        });
         self.say(format!("{who} rented {title}"));
+    }
+    /// Some take what stands by the counter.
+    fn stand(&mut self, loves: usize, who: &str) -> bool {
+        let (hour, chance, copies) = (self.hour, self.roll(), 6 + self.league.tier * 5);
+        let price = self.price_new;
+        let Some(m) = &mut self.mine else {
+            return false;
+        };
+        m.out.retain(|due| *due > hour);
+        let fits = if aisle_of(&m.film.genres) == loves {
+            1.9
+        } else {
+            0.85
+        };
+        if m.out.len() >= copies || chance > m.luck * 0.17 * fits {
+            return false;
+        }
+        m.out.push(hour + 20);
+        m.rented += 1;
+        let (id, title) = (m.film.id, m.film.title.clone());
+        self.cash += price;
+        self.this_week.rentals += 1;
+        self.this_week.takings += price;
+        self.went(who, id, &title);
+        true
+    }
+    pub fn can_bring(&self) -> bool {
+        self.mine.is_none() && self.brought_week <= self.week()
+    }
+    /// How sure a film is, from what anyone can see: its lists, and what the regulars like.
+    fn odds(&self, film: &Film, halves: Option<i64>, seen: bool) -> (f64, f64) {
+        let known = f64::from(film.lists.min(8));
+        let love = match halves {
+            Some(h) if h >= 10 => 0.2,
+            Some(h) if h >= 8 => 0.13,
+            Some(h) if h >= 6 => 0.05,
+            Some(_) => -0.1,
+            None if seen => 0.05,
+            None => 0.0,
+        };
+        let fans = self
+            .regulars
+            .iter()
+            .filter(|r| r.loves == aisle_of(&film.genres))
+            .count()
+            .min(3) as f64;
+        (
+            0.3 + love + fans * 0.05 + known * 0.012,
+            0.26 + (8.0 - known) * 0.045,
+        )
+    }
+    /// What to expect of it, in one word.
+    pub fn hunch(&self, film: &Film, halves: Option<i64>, seen: bool) -> &'static str {
+        let (middle, spread) = self.odds(film, halves, seen);
+        match (middle, spread) {
+            (_, s) if s > 0.5 => "Long shot",
+            (m, _) if m >= 0.5 => "Good bet",
+            (m, _) if m < 0.3 => "Hard sell",
+            _ => "Could go either way",
+        }
+    }
+    pub fn bring(&mut self, film: Film, halves: Option<i64>, seen: bool) -> bool {
+        if !self.can_bring() {
+            return false;
+        }
+        let (middle, spread) = self.odds(&film, halves, seen);
+        // Two rolls, so the ends are rarer than the middle.
+        let swing = self.roll() + self.roll() - 1.0;
+        self.say(format!("{} went on the stand", film.title));
+        self.brought_week = self.week() + 1;
+        self.mine = Some(Mine {
+            luck: (middle + swing * spread).clamp(0.02, 1.0),
+            film,
+            since: self.hour,
+            ..Mine::default()
+        });
+        true
+    }
+    fn verdict(&mut self) {
+        let Some(m) = self.mine.take() else { return };
+        let share = f64::from(m.rented) / f64::from(m.all.max(1));
+        let verdict = match share {
+            s if s > 0.135 => Verdict::Smash,
+            s if s > 0.092 => Verdict::Hit,
+            s if s > 0.052 => Verdict::Steady,
+            _ => Verdict::Flop,
+        };
+        let (title, aisle) = (m.film.title.clone(), aisle_of(&m.film.genres));
+        let rival = self.league.clubs[self.rival()].name.clone();
+        let went = format!("It went out {} times.", m.rented);
+        let (fame, head, text) = match verdict {
+            Verdict::Smash => {
+                self.renown(6.0);
+                self.learn(150);
+                self.craze = Some((aisle, self.hour + 10 * DAY));
+                self.buzz_until = self.buzz_until.max(self.hour) + 3 * DAY;
+                (
+                    24,
+                    format!("{title} is a smash"),
+                    format!(
+                        "{went} People ask for it by name, and for anything else from {}.",
+                        AISLES[aisle].0.to_lowercase()
+                    ),
+                )
+            }
+            Verdict::Hit => {
+                self.renown(3.0);
+                self.learn(70);
+                (
+                    14,
+                    format!("{title} is a hit"),
+                    format!("{went} It keeps a good spot on the shelf."),
+                )
+            }
+            Verdict::Steady => {
+                self.learn(25);
+                (4, format!("{title} did fine"), went)
+            }
+            Verdict::Flop => {
+                self.learn(10);
+                (
+                    0,
+                    format!("{title} flopped"),
+                    format!("{went} {rival} put a sign in the window: “We don’t have it either.”"),
+                )
+            }
+        };
+        self.post("By the counter", &head, &text, vec![]);
+        self.brought.push(Past {
+            id: m.film.id,
+            title,
+            poster: m.film.poster.clone(),
+            verdict,
+            rented: m.rented,
+            week: self.week(),
+        });
+        if self.brought.len() > 60 {
+            self.brought.remove(0);
+        }
+        let id = m.film.id;
+        if self.tapes.iter().all(|t| t.film.id != id) {
+            self.shelve(m.film, 0);
+        }
+        if let Some(t) = self.tapes.iter_mut().find(|t| t.film.id == id) {
+            t.fame = t.fame.max(fame);
+        }
+    }
+    /// How well a tape answers what somebody asked for. Three is just right.
+    fn answers_to(&self, id: i64, loves: usize, mood: &str) -> u8 {
+        let Some(t) = self.tapes.iter().find(|t| t.film.id == id) else {
+            return 0;
+        };
+        let aisle = if aisle_of(&t.film.genres) == loves {
+            2
+        } else {
+            0
+        };
+        aisle + u8::from(suits(&t.film, mood))
+    }
+    /// Somebody comes up to you. There is always one right answer, and two that aren't.
+    pub fn wonder(&mut self) {
+        if self.ask.is_some() || !self.is_open() {
+            return;
+        }
+        let here: Vec<Film> = self
+            .tapes
+            .iter()
+            .filter(|t| t.home())
+            .map(|t| t.film.clone())
+            .collect();
+        if here.len() < 6 {
+            return;
+        }
+        for _ in 0..12 {
+            let right = here[self.below(here.len())].clone();
+            let loves = aisle_of(&right.genres);
+            let moods: Vec<&str> = ["old", "new", "loved", "odd"]
+                .into_iter()
+                .filter(|m| suits(&right, m))
+                .collect();
+            if moods.is_empty() {
+                continue;
+            }
+            let mood = moods[self.below(moods.len())];
+            let mut others: Vec<i64> = here
+                .iter()
+                .filter(|f| f.id != right.id && self.answers_to(f.id, loves, mood) < 3)
+                .map(|f| f.id)
+                .collect();
+            if others.len() < 2 {
+                continue;
+            }
+            // One that nearly fits makes it a question.
+            others.sort_by_key(|id| std::cmp::Reverse(self.answers_to(*id, loves, mood)));
+            let near = others[self.below(others.len().min(4))];
+            others.retain(|id| *id != near);
+            let other = others[self.below(others.len())];
+            let mut options = vec![near, other];
+            let at = self.below(3);
+            options.insert(at, right.id);
+            let regular = self.roll() < 0.35 && self.regulars.iter().any(|r| r.loves == loves);
+            let who = if regular {
+                self.regulars
+                    .iter()
+                    .find(|r| r.loves == loves)
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default()
+            } else {
+                self.name()
+            };
+            self.ask = Some(Ask {
+                id: self.id(),
+                who,
+                loves,
+                mood: mood.into(),
+                options,
+            });
+            return;
+        }
+    }
+    /// Three when it was just right, down to nothing.
+    pub fn advise(&mut self, ask: u32, id: i64) -> Option<u8> {
+        let a = self
+            .ask
+            .clone()
+            .filter(|a| a.id == ask && a.options.contains(&id))?;
+        let n = self
+            .tapes
+            .iter()
+            .position(|t| t.film.id == id && t.home())?;
+        let fit = self.answers_to(id, a.loves, &a.mood);
+        self.ask = None;
+        let day = self.day();
+        if self.advised.0 != day {
+            self.advised = (day, 0);
+        }
+        self.advised.1 += 1;
+        // After a dozen a day it is only nice to do.
+        let fresh = self.advised.1 <= 12;
+        if fit > 0 {
+            self.rent_out(n, &a.who);
+        }
+        if fresh {
+            self.renown([-0.8, 0.0, 0.4, 1.2][usize::from(fit)]);
+            self.learn([1, 3, 6, 14][usize::from(fit)]);
+        }
+        if fit == 3 {
+            self.reach("advice");
+            if let Some(r) = self.regulars.iter_mut().find(|r| r.name == a.who) {
+                r.bond = (r.bond + 8.0).min(100.0);
+            }
+        }
+        Some(fit)
+    }
+    pub fn decorate(&mut self, kind: &str, name: &str) -> bool {
+        let Some(d) = DECOR.iter().find(|d| d.0 == kind && d.1 == name) else {
+            return false;
+        };
+        let key = format!("{kind}:{name}");
+        if d.3 > 0 && !self.look.owned.contains(&key) {
+            if self.cash < d.3 {
+                return false;
+            }
+            self.cash -= d.3;
+            self.this_week.costs += d.3;
+            self.look.owned.push(key);
+            self.renown(if kind == "thing" { 2.0 } else { 1.0 });
+        }
+        match kind {
+            "walls" => self.look.walls = name.into(),
+            "carpet" => self.look.carpet = name.into(),
+            "sign" => self.look.sign = name.into(),
+            _ => {}
+        }
+        true
+    }
+    pub fn hang(&mut self, frame: usize, id: i64) -> bool {
+        if frame >= FRAMES || id != 0 && self.tapes.iter().all(|t| t.film.id != id) {
+            return false;
+        }
+        self.look.posters.resize(FRAMES, 0);
+        self.look.posters[frame] = id;
+        true
     }
     fn fussy(&self, t: &Tape) -> f64 {
         let price = if self.is_new(t) {
@@ -798,6 +1239,11 @@ impl Store {
                 continue;
             }
             let loves = self.taste();
+            let who = FIRST[self.below(FIRST.len())];
+            if self.stand(loves, who) {
+                self.renown(0.035 + kind * 0.05 - self.rep * 0.0009);
+                continue;
+            }
             let Some(n) = self.best(loves) else {
                 self.this_week.turned += 1;
                 self.renown(-0.12);
@@ -808,7 +1254,6 @@ impl Store {
                 self.renown(-0.05);
                 continue;
             }
-            let who = FIRST[self.below(FIRST.len())];
             self.rent_out(n, who);
             self.renown(0.035 + kind * 0.05 - self.rep * 0.0009);
         }
@@ -1048,7 +1493,7 @@ impl Store {
                 ],
             ),
             1 => {
-                if let Some(t) = self.tapes.iter().find(|t| t.due.is_some()).cloned() {
+                if let Some(t) = self.tapes.iter().find(|t| !t.outs.is_empty()).cloned() {
                     let mut forgive = c(
                         "Let it go",
                         0,
@@ -1500,7 +1945,7 @@ impl Store {
         let Some(n) = self
             .tapes
             .iter()
-            .position(|t| t.film.id == id && t.due.is_none())
+            .position(|t| t.film.id == id && t.outs.is_empty())
         else {
             return false;
         };
@@ -1625,6 +2070,10 @@ mod tests {
                 break;
             }
         }
+        if s.can_bring() {
+            let f = pool[s.below(pool.len())].clone();
+            s.bring(f, Some(8), true);
+        }
         for w in s.wishes.clone() {
             if s.cash > 120 {
                 s.buy(w.film);
@@ -1716,6 +2165,91 @@ mod tests {
             assert!(run.rep > left.rep && run.tapes.len() > left.tapes.len());
             assert!(run.league.clubs.len() == CLUBS && run.league.season == 2);
         }
+    }
+    #[test]
+    fn films_brought_in_can_smash_or_flop() {
+        let pool = films(700);
+        let mut count = HashMap::new();
+        for seed in 1..60 {
+            let mut s = Store::open(
+                "T",
+                seed * 7919,
+                2026,
+                pool.iter().step_by(17).take(40).cloned().collect(),
+            );
+            // An odd one someone loves, and one every list has.
+            let film = pool[(seed as usize * 31) % 700].clone();
+            let kind = if film.lists >= 7 {
+                "known"
+            } else if film.lists <= 1 {
+                "odd"
+            } else {
+                "some"
+            };
+            assert!(s.bring(film.clone(), Some(9), true) && !s.bring(film.clone(), None, false));
+            for _ in 0..WEEK {
+                s.tick(&pool);
+            }
+            assert!(
+                s.mine.is_none() && s.can_bring() && s.tapes.iter().any(|t| t.film.id == film.id)
+            );
+            *count
+                .entry(format!("{kind} {:?}", s.brought[0].verdict))
+                .or_insert(0) += 1;
+        }
+        println!("verdicts: {count:?}");
+        let all = |v: &str| {
+            count
+                .iter()
+                .filter(|c| c.0.ends_with(v))
+                .map(|c| c.1)
+                .sum::<i32>()
+        };
+        assert!(all("Smash") >= 2 && all("Flop") >= 4 && all("Hit") > all("Smash"));
+    }
+    #[test]
+    fn someone_asks_and_one_answer_is_right() {
+        let pool = films(700);
+        let mut s = Store::open(
+            "T",
+            21,
+            2026,
+            pool.iter().step_by(17).take(40).cloned().collect(),
+        );
+        s.wonder();
+        assert!(s.ask.is_none(), "Nobody is there before noon");
+        s.hour = 38;
+        for n in 0..20 {
+            s.hour += 24 * i64::from(n % 4 == 0);
+            for t in &mut s.tapes {
+                t.outs.clear();
+            }
+            s.wonder();
+            let a = s.ask.clone().unwrap();
+            let fits: Vec<u8> = a
+                .options
+                .iter()
+                .map(|id| s.answers_to(*id, a.loves, &a.mood))
+                .collect();
+            assert_eq!(
+                fits.iter().filter(|f| **f == 3).count(),
+                1,
+                "{a:?} {fits:?}"
+            );
+            assert!(s.advise(a.id, 0).is_none() && s.advise(a.id + 1, a.options[0]).is_none());
+            let right = a.options[fits.iter().position(|f| *f == 3).unwrap()];
+            assert_eq!(s.advise(a.id, right), Some(3));
+            assert!(s.advise(a.id, right).is_none());
+        }
+        s.cash = 100;
+        assert!(s.decorate("walls", "teal") && s.cash == 40 && s.look.walls == "teal");
+        assert!(
+            s.decorate("walls", "midnight") && s.decorate("walls", "teal") && s.cash == 40,
+            "Paint is bought once"
+        );
+        assert!(!s.decorate("thing", "arcade") && !s.decorate("walls", "gold"));
+        let id = s.tapes[0].film.id;
+        assert!(s.hang(5, id) && !s.hang(6, id) && !s.hang(0, 9999) && s.look.posters[5] == id);
     }
     #[test]
     fn a_long_life_stays_sane() {

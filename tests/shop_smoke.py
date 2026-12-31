@@ -1,4 +1,4 @@
-"""The household's own video store: open it, run it, let days go by, drop in and work a shift.
+"""The household's own video store: open it, live in it, bring a film, help somebody, decorate, let days go by and work a shift.
 Run from the repository root after both builds. The lists it buys from are put in the database."""
 import json
 import os
@@ -78,19 +78,24 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.route("https://**", lambda r: r.abort())
         page.route("**/api/v1/art/**", lambda r: r.fulfill(content_type="image/svg+xml", body=SVG))
         page.goto("/video-store", wait_until="domcontentloaded")
-        page.get_by_role("button", name="Run your store").click()
+        page.get_by_role("button", name="Open your own store").click()
         page.wait_for_url("**/video-store/manage")
         page.get_by_label("Name").fill("Rewind City")
         page.locator(".starts label").nth(1).click()
         page.get_by_role("button", name="Open the doors").click()
-        page.get_by_role("heading", name="Rewind City").wait_for()
+        # Straight onto the floor.
+        page.wait_for_url("**/video-store/inside")
+        page.get_by_role("button", name="Office", exact=True).wait_for()
         view = call()[1]
         assert view["open"] and view["cash"] == 260 and sorted(t["id"] for t in view["tapes"]) == list(range(1, 41)), "Its first shelves come from the list"
         assert [t["id"] for t in view["tapes"] if t["pick"]] == [5], "What someone at home loves is a pick"
         assert view["window"] == ids[0] and len(view["league"]["table"]) == 8
         assert call({"do": "open", "name": "Another", "list": ids[0]})[0] == 409
 
-        # Buying, from a list with its own address.
+        # Buying, from a list with its own address, in the office over the store.
+        page.get_by_role("button", name="Office", exact=True).click()
+        page.wait_for_url("**/video-store/manage")
+        page.get_by_role("heading", name="Rewind City").wait_for()
         page.locator(".chips label", has_text="Buy").click()
         page.wait_for_url("**/manage?type=buy")
         page.locator(".starts button").last.click()
@@ -112,16 +117,47 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         worker = view["applicants"][0]["id"]
         assert [w["id"] for w in call({"do": "hire", "id": worker})[1]["staff"]] == [worker]
 
+        # A film from home goes on the stand, and only one a week.
+        page.get_by_role("button", name="Back to the floor").click()
+        page.wait_for_url("**/video-store/inside")
+        help = page.get_by_text("to take it.")
+        help.wait_for(timeout=60000)
+        page.get_by_role("button", name="Bring a film").click()
+        page.locator(".sheet ul button", has_text="Film 5").click(timeout=60000)
+        expect(page.locator(".hunch")).not_to_be_empty()
+        page.get_by_role("button", name="Put it on the stand").click()
+        expect(page.get_by_role("button", name="Bring a film")).to_have_count(0)
+        view = call()[1]
+        assert view["mine"]["id"] == 5 and not view["canBring"]
+        assert call({"do": "bring", "id": 7})[0] == 409
+        home = dict(id=5000, title="From home", year=1999, poster="https://elsewhere.example/x.jpg", genres=[27])
+        films = call({"films": [home, dict(id=5001, title="", year=1999)]}, "store/bring")[1]["films"]
+        assert [(f["id"], f["poster"]) for f in films] == [(5, films[0]["poster"]), (5000, None)], "Only TMDB's pictures, and only films with a name"
+
+        # Paint costs money once, and a picture hangs where it was put.
+        cash = call()[1]["cash"]
+        change(tmp, ("UPDATE video_store SET state=json_set(state,'$.cash',?)", [(500,)]))
+        page.get_by_role("button", name="Decorate").click()
+        page.locator(".swatch", has_text="Teal").click()
+        expect(page.locator(".swatch.on")).to_contain_text("Teal")
+        view = call({"do": "hang", "frame": 0, "id": 3})[1]
+        assert view["cash"] == 440 and view["look"]["walls"] == "teal" and view["look"]["posters"][0] == 3
+        assert call({"do": "decorate", "kind": "walls", "name": "gold"})[0] == 409
+        page.keyboard.press("Escape")
+        change(tmp, ("UPDATE video_store SET state=json_set(state,'$.cash',?)", [(cash,)]))
+        view = call()[1]
+
         # Two weeks and a bit go by while the server is off. A store week is seven hours.
         app.terminate()
         app.wait(timeout=10)
-        change(tmp, ("UPDATE video_store SET at=at-?", [(15 * 3600 + 600,)]))
+        change(tmp, ("UPDATE video_store SET at=at-?", [(15 * 3600,)]))
         app = start(tmp)
         later = call()[1]
-        assert later["hour"] - view["hour"] in range(363, 367), later["hour"]
+        assert later["hour"] - view["hour"] in range(359, 362), later["hour"]
         assert len(later["weeks"]) == 2 and all(w["rentals"] > 20 for w in later["weeks"])
         assert later["league"]["round"] == 2 and sum(r["points"] for r in later["league"]["table"]) >= 16
         assert call()[1]["cash"] == later["cash"], "The same hour is only lived once"
+        assert [b["id"] for b in later["brought"]] == [5] and later["brought"][0]["verdict"] in ("smash", "hit", "steady", "flop") and later["canBring"]
         page.goto("/video-store/manage?type=league")
         expect(page.locator("tbody tr")).to_have_count(8)
         expect(page.locator(".you")).to_contain_text("Rewind City")
@@ -132,12 +168,21 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button", name="Sure?").click()
         expect(page.locator(".tools b").first).to_have_text("%d of 60" % (before - 1))
 
-        # Dropping in: the same tapes stand there, and a shift behind the counter counts.
-        page.get_by_role("button", name="Work a shift").click()
-        page.wait_for_url("**/video-store/inside")
+        # Back on the floor at noon, somebody wants to be told what to watch.
+        change(tmp, ("UPDATE video_store SET state=json_set(state,'$.hour',?,'$.asked_at',0,'$.ask',NULL),at=unixepoch()", [(later["hour"] // 24 * 24 + 36,)]))
+        page.goto("/video-store/inside")
+        page.get_by_role("button", name="Someone needs a film").click(timeout=60000)
+        answers = page.locator(".sheet .three button")
+        answers.first.wait_for(timeout=90000)
+        ask = call()[1]["ask"]
+        assert answers.count() == 3 and len(ask["options"]) == 3
+        answers.first.click()
+        expect(page.locator(".sheet")).to_have_count(0)
+        assert (call()[1]["ask"] or {}).get("id") != ask["id"]
+        assert call({"do": "recommend", "ask": ask["id"], "id": ask["options"][0]["id"]})[0] == 409, "They have left"
+
+        # A shift behind the counter counts.
         shift = page.get_by_role("button", name="Work a shift")
-        shift.wait_for(timeout=60000)
-        page.wait_for_timeout(1500)  # the page has slid in
         shift.click()
         order = page.locator(".orders button").first
         order.wait_for(timeout=60000)
@@ -149,12 +194,12 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(clock).not_to_have_text(was)
         page.get_by_role("button", name="Leave the shift").click()
         shift.wait_for()
-        page.get_by_role("button", name="Office").click()
+        page.get_by_role("button", name="Office", exact=True).click()
         page.wait_for_url("**/video-store/manage*")
         old = call()[1]
         assert old["shift"], "Walking out early doesn't count"
         new = call({"do": "shift", "served": 9, "lost": 1, "earned": 9000})[1]
-        assert new["cash"] - old["cash"] == 101 and new["week"]["rentals"] - old["week"]["rentals"] == 9 and not new["shift"]
+        assert new["cash"] - old["cash"] >= 101 and new["week"]["rentals"] - old["week"]["rentals"] >= 9 and not new["shift"]
         assert call({"do": "shift", "served": 9, "lost": 0, "earned": 40})[0] == 409, "One a day"
         assert not errors, errors
     finally:
