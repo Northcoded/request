@@ -18,8 +18,8 @@ const LEAGUES: [&str; 5] = [
     "National League",
 ];
 /// What a middling rival rents in a week, league by league.
-const LEVEL: [f64; 5] = [105.0, 290.0, 500.0, 720.0, 900.0];
-const RENT: [i64; 5] = [110, 420, 1100, 1900, 2900];
+const LEVEL: [f64; 5] = [175.0, 420.0, 740.0, 1050.0, 1330.0];
+const RENT: [i64; 5] = [240, 800, 1900, 3200, 4800];
 
 /// Aisles, by TMDB's genres. The first that fits is where a tape stands.
 pub(super) const AISLES: [(&str, &[i64]); 9] = [
@@ -730,7 +730,7 @@ impl Store {
         if self.has("popcorn") && self.roll() < 0.34 {
             paid += 2;
         }
-        let back = self.hour + 20 + (self.roll() * 50.0) as i64;
+        let back = self.hour + 9 + (self.roll() * 26.0) as i64;
         let t = &mut self.tapes[n];
         t.due = Some(back);
         t.rented += 1;
@@ -1666,7 +1666,7 @@ mod tests {
     }
     fn live(weeks: i64, seed: u64, keenly: bool) -> Store {
         let pool = films(700);
-        let first: Vec<_> = pool.iter().step_by(23).take(30).cloned().collect();
+        let first: Vec<_> = pool.iter().step_by(17).take(40).cloned().collect();
         let mut s = Store::open("Test Video", seed, 2026, first);
         for _ in 0..weeks * WEEK {
             s.tick(&pool);

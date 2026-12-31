@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button", name="Open the doors").click()
         page.get_by_role("heading", name="Rewind City").wait_for()
         view = call()[1]
-        assert view["open"] and view["cash"] == 260 and sorted(t["id"] for t in view["tapes"]) == list(range(1, 31)), "Its first shelves come from the list"
+        assert view["open"] and view["cash"] == 260 and sorted(t["id"] for t in view["tapes"]) == list(range(1, 41)), "Its first shelves come from the list"
         assert [t["id"] for t in view["tapes"] if t["pick"]] == [5], "What someone at home loves is a pick"
         assert view["window"] == ids[0] and len(view["league"]["table"]) == 8
         assert call({"do": "open", "name": "Another", "list": ids[0]})[0] == 409
@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button", name="Put it in the window").click()
         page.get_by_text("In your window").wait_for()
         view = call()[1]
-        assert view["cash"] == 260 - int(price) and len(view["tapes"]) == 31 and view["window"] == ids[2]
+        assert view["cash"] == 260 - int(price) and len(view["tapes"]) == 41 and view["window"] == ids[2]
         assert call({"do": "buy", "id": int(film)})[0] == 409, "One of each"
         assert call({"do": "buy", "id": 9999})[0] == 404
         assert call({"do": "price", "new": 40, "old": 3})[0] == 400

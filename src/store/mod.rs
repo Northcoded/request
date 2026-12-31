@@ -24,7 +24,7 @@ const ERROR: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 const HOUR: i64 = 150;
 /// A store nobody has looked at for longer than this was closed for the rest of the time.
 const AWAY: i64 = 14 * 86_400 / HOUR;
-const FIRST: usize = 30;
+const FIRST: usize = 40;
 const SHOWN: usize = 120;
 
 /// One store, so one change at a time.
