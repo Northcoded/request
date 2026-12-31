@@ -341,7 +341,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         page.wait_for_function("!document.documentElement.dataset.move")
         tile = ui.locator(".fnrail[data-row='Movies to explore'] .fntile").first
         tile.scroll_into_view_if_needed()
-        page.evaluate("scrollBy({top:60,behavior:'instant'})")
+        # Short of the very bottom, which moves a few pixels while tiles are still arriving.
+        page.evaluate("scrollTo({top:Math.min(scrollY+60,document.documentElement.scrollHeight-innerHeight-40),behavior:'instant'})")
         spot = page.evaluate("Math.round(scrollY)")
         name = tile.locator("strong").inner_text()
         assert spot > 0
