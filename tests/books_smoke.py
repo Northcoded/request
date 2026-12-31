@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         address = "127.0.0.1:%d" % sock.getsockname()[1]
     env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
     here = "http://127.0.0.1:%d/" % fake.server_port
-    env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=tmp, REQUEST_ENABLE_CINEMA="true", REQUEST_TMDB_TOKEN="fixture", REQUEST_GUARDIAN_API_KEY="fixture",
+    env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=tmp, REQUEST_ENABLE_CINEMA="true", REQUEST_ENABLE_ARCHIVE="false", REQUEST_TMDB_TOKEN="fixture", REQUEST_GUARDIAN_API_KEY="fixture",
                **{"REQUEST_%s_API_URL" % x: here for x in ("AUDIBLE", "OPENLIBRARY", "WIKIDATA", "TMDB", "GUARDIAN")})
     app = subprocess.Popen(["target/debug/request"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

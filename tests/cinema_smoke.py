@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, ThreadingHTT
         addr = "127.0.0.1:%d" % sock.getsockname()[1]
     env = {k:v for k,v in os.environ.items() if not k.startswith("REQUEST_")}
     env.update(REQUEST_BIND=addr, REQUEST_AUTH="off", REQUEST_DATA_DIR=tmp,
-               REQUEST_ENABLE_CINEMA="true", REQUEST_JELLYFIN_API_KEY="fixture-secret",
+               REQUEST_ENABLE_CINEMA="true", REQUEST_ENABLE_ARCHIVE="false", REQUEST_JELLYFIN_API_KEY="fixture-secret",
                REQUEST_JELLYFIN_URL="http://127.0.0.1:%d" % jf.server_port)
     app = subprocess.Popen(["target/debug/request"], env=env)
     try:

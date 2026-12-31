@@ -1,0 +1,156 @@
+"""The Internet Archive: shelves, search, a film as it was on TV, playing it, and saving it to Jellyfin.
+Run from the repository root after both builds. archive.org is a stand-in on this computer."""
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+import house
+
+GB = 10**9
+asked, quiet = [], set()
+
+
+def row(name, title, size=2 * GB, **more):
+    return dict(dict(identifier=name, title=title, mediatype="movies", item_size=size), **more)
+
+
+TAPES = [
+    row("jaws-abc", "ABC Sunday Night Movie Jaws (July 20, 1986) woc,", year=1986),
+    row("jaws-3", "1995 | Jaws III | USA Movie | Full Movie with Commercials | USA"),
+    row("jaws-dvd", "Jaws (1975) DVD"),
+    row("jaws-ads", "Jaws On TNT Commercial Breaks 1997"),
+]
+FILES = [dict(name="Jaws tape.mpg", format="MPEG2", size=str(22 * GB), length="9223.5"),
+         dict(name="Jaws tape.mp4", format="h.264", original="Jaws tape.mpg", size=str(GB), length="9223.5", height="480"),
+         dict(name="Extra.avi", format="Cinepack", size="90000000", length="61")]
+
+
+class Archive(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        asked.append((url.path, query.get("q", ""), self.headers["User-Agent"]))
+        if "all" in quiet:
+            return self.reply({}, 503)
+        if url.path == "/advancedsearch.php":
+            q = query["q"]
+            if "dinner a movie" in q and "twitchstreams" in q:
+                docs = [row("rocky", "Dinner & A Movie: Rocky III w/ Randy Savage (WOC)", rights="<b>Ask</b> first"), row("bits", "Dinner and a Movie bumpers")]
+            elif "oldtimeradio AND mediatype:audio" in q:
+                docs = [row("suspense", "Suspense - Single Episodes", mediatype="audio", licenseurl="http://creativecommons.org/licenses/by-nc-nd/3.0/")]
+            elif 'title:("jaws")' in q:
+                docs = TAPES
+            elif "title:(rocky AND iii)" in q:
+                docs = [row("rocky", "Dinner & A Movie: Rocky III w/ Randy Savage (WOC)")]
+            else:
+                docs = []
+            return self.reply(dict(response=dict(numFound=len(docs), docs=docs)))
+        if url.path == "/metadata/jaws-abc":
+            return self.reply(dict(metadata=dict(TAPES[0], date="1986-07-20", description="<div>Off <b>Channel 7</b></div><script>alert(1)</script>"), files=FILES))
+        self.reply({}, 200 if url.path.startswith("/metadata/") else 404)
+
+    def reply(self, value, status=200):
+        body = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+house.movie(578, "Jaws")
+house.MOVIES[578]["release_date"] = "1975-06-20"
+with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() as pw:
+    there.daemon_threads = True
+    threading.Thread(target=there.serve_forever, daemon=True).start()
+    with house.household(REQUEST_ARCHIVE_URL="http://127.0.0.1:%d/" % there.server_port, REQUEST_ENABLE_ARCHIVE="true") as home:
+        browser = pw.chromium.launch(channel="chromium")
+        page = browser.new_page(viewport=dict(width=390, height=844), base_url=home.base)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("https://**", lambda r: r.abort())
+        snug = "document.documentElement.scrollWidth<=innerWidth"
+
+        # The tapes stand in the store, under the film's own name. Bumpers don't.
+        page.goto("/video-store", wait_until="domcontentloaded")
+        aisle = page.get_by_role("region", name="Dinner and a Movie")
+        expect(aisle.locator(".tape")).to_have_count(1)
+        aisle.get_by_role("button", name="Rocky III").wait_for()
+        page.get_by_role("button", name="Internet Archive").click()
+        page.wait_for_url("**/archive")
+        page.locator('.fnrail[data-row="Old-time radio"] .fntile').get_by_text("Audio · CC BY-NC-ND").wait_for()
+        assert page.evaluate(snug)
+
+        # Searching is part of the address.
+        page.get_by_role("searchbox", name="Search the Internet Archive").fill("Rocky III")
+        page.get_by_role("searchbox", name="Search the Internet Archive").press("Enter")
+        page.get_by_role("heading", name="1 result").wait_for()
+        page.wait_for_url("**/archive?q=Rocky%20III")
+        page.reload(wait_until="domcontentloaded")
+        page.get_by_role("heading", name="1 result").wait_for()
+
+        # Only this film, as it was on TV: no sequel, no disc, no ad breaks.
+        page.goto("/movie/578/jaws", wait_until="domcontentloaded")
+        tapes = page.locator('.fnrail[data-row="Taped off TV"] .fntile')
+        expect(tapes).to_have_count(1, timeout=9000)
+        tapes.click()
+        page.wait_for_url("**/archive/jaws-abc")
+        page.get_by_text("Off Channel 7").wait_for()
+        assert "alert(1)" not in page.content()
+        page.get_by_text("No rights listed").first.wait_for()
+        assert page.evaluate(snug)
+
+        # It plays from archive.org, in the copy a browser understands.
+        page.get_by_role("button", name="Watch").click()
+        expect(page.locator("video")).to_have_attribute("src", "https://archive.org/download/jaws-abc/Jaws%20tape.mp4")
+
+        # Saving it writes one small file with that address, in a folder of its own.
+        page.get_by_role("button", name="Save to Jellyfin").click()
+        expect(page.get_by_label("Title")).to_have_value("Jaws")
+        expect(page.get_by_label("Year")).to_have_value("1975")
+        page.get_by_role("button", name="Save", exact=True).click()
+        page.get_by_role("button", name="Saved. Remove?").wait_for()
+        saved, = house.place["movies"].rglob("*.strm")
+        assert saved.name == "Jaws (1975).strm" and saved.parent.name.startswith("Jaws (1975) [tmdbid-578] [Archive-"), saved
+        assert saved.read_text() == "https://archive.org/download/jaws-abc/Jaws%20tape.mp4\n"
+        # Asking twice changes nothing.
+        pick = dict(item="jaws-abc", file="Jaws tape.mp4", title="Jaws", year=1975)
+        assert home.api("archive/saved", pick)["item"] == "jaws-abc"
+        assert len(list(house.place["movies"].rglob("*.strm"))) == 1
+        # Only files the Archive lists, and nothing that leads elsewhere.
+        for bad, code in ((dict(file="../../etc/passwd"), 404), (dict(item="../x"), 400), (dict(title="../x"), 400), (dict(item="nobody"), 404)):
+            home.api("archive/saved", dict(pick, **bad), code)
+
+        # A file someone changed is theirs now.
+        text = saved.read_text()
+        saved.write_text("https://example.com/mine\n")
+        page.get_by_role("button", name="Saved. Remove?").click()
+        page.get_by_text("That couldn’t be removed.").wait_for()
+        assert saved.exists()
+        saved.write_text(text)
+        page.get_by_role("button", name="Saved. Remove?").click()
+        page.get_by_role("button", name="Save to Jellyfin").wait_for()
+        assert not saved.exists() and not saved.parent.exists() and house.place["movies"].exists()
+
+        # Back leads to the film again.
+        page.get_by_role("button", name="Back", exact=True).click()
+        page.wait_for_url("**/movie/578/**")
+
+        # When archive.org is busy, it is left alone for a minute.
+        quiet.add("all")
+        page.goto("/archive?q=something%20else", wait_until="domcontentloaded")
+        page.get_by_text("The Archive didn’t answer.").wait_for()
+        before = len(asked)
+        page.get_by_role("button", name="Try again").click()
+        page.get_by_text("The Archive didn’t answer.").wait_for()
+        assert len(asked) == before, asked[before:]
+        assert all("github.com/Northcoded/request" in who for _, _, who in asked)
+        assert not errors, errors
+        browser.close()
+print("archive: passed")
