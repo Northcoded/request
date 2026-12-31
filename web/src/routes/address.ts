@@ -11,7 +11,7 @@ export type Place = { tab?: string; query?: string; kind?: 'movie' | 'tv'; tmdb?
 
 const tabs: Record<string, string> = {
   Home: '/', Movies: '/movies', 'TV Shows': '/tv-shows', Audiobooks: '/audiobooks',
-  Explore:'/explore', 'For you': '/for-you', 'Video Store': '/video-store', Archive: '/archive', 'My list': '/my-list', Settings: '/settings',
+  Explore:'/explore', 'For you': '/for-you', 'Video Store': '/video-store', 'Walk in': '/video-store/inside', Archive: '/archive', 'My list': '/my-list', Settings: '/settings',
 };
 // The pages outside the main screen.
 const away: Record<string, string> = {

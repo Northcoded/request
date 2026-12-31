@@ -403,6 +403,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/audiobooks/{page}",
                 "/audiobooks/{page}/{name}",
                 "/video-store",
+                "/video-store/inside",
                 "/explore",
                 "/for-you",
                 "/archive",

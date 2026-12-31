@@ -46,3 +46,12 @@ export function cardSources(url:string){
   const widths=match[1]==='w500'?[185,342,500]:[300,780,1280];
   return widths.map(w=>(cachedArt(url)??url).replace('/'+match[1]+'/', '/w'+w+'/')+' '+w+'w').join(', ');
 }
+
+/** Same-origin versions of the covers, so they can be painted on a box. */
+export function printable(url?:string,size='w185'){
+  const film=/^(?:https:\/\/image\.tmdb\.org\/t\/p|\/api\/v1\/art)\/w500\/([\w-]{1,80}\.(?:jpg|png|webp))$/.exec(url??'');
+  if(film)return '/api/v1/art/'+size+'/'+film[1];
+  const tape=/^https:\/\/archive\.org\/services\/img\/([\w.-]{1,120})$/.exec(url??'');
+  if(tape)return '/api/v1/art/tape/'+tape[1]+'.jpg';
+  return url?.startsWith('/')?url:undefined;
+}
