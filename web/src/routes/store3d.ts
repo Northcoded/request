@@ -6,8 +6,10 @@ import {
   Sprite, SpriteMaterial, SRGBColorSpace, type Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three';
 import { printable } from './shelfWindow';
-import { HIGH, matter, RACK, shared, TUBES } from './light3d';
-import { dyed, figure, fused, type Figure } from './figure3d';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { DEEP, HIGH, matter, RACK, shared, TUBES, WIDE } from './light3d';
+import { lens } from './lens3d';
+import { cast, dyed, figure, fused, outline, type Cast, type Figure } from './figure3d';
 
 export type Stock = {id:string;title:string;year?:number;poster?:string};
 export type Aisle = {name:string;items:Stock[]};
@@ -17,7 +19,7 @@ export type Look = {walls:string;carpet:string;sign:string;things:string[]};
 /** Where somebody goes: a tape, the counter, the stand, or just somewhere. */
 export type Where = {tape:number}|{till:number}|{stand:true}|{x:number;z:number;look?:number};
 
-const WIDE=10.4, DEEP=26, EYE=1.6, COLS=12, ROWS=5, STEP=.297, PITCH=.452, BOX:[number,number,number]=[.268,.402,.055], UNIT=COLS*STEP+.1, FLOOR0=.17;
+const EYE=1.6, COLS=12, ROWS=5, STEP=.297, PITCH=.452, BOX:[number,number,number]=[.268,.402,.055], UNIT=COLS*STEP+.1, FLOOR0=.17;
 /** Which row fills up first: eye level, then the ones around it. */
 const FIRST=[3,2,4,1,0], UNITS=[3.35,-.45,-4.25,-8.05], FACES=2;
 const HUES=[330,22,265,190,350,45,155,290,210,8];
@@ -70,7 +72,7 @@ function pasted(c:CanvasRenderingContext2D,img:HTMLImageElement,x:number,y:numbe
 type Side = {aisle:number;x:number;z:number;/** Which way it faces, turning from the door. */turn:number;n:[number,number];right:[number,number];wall:boolean};
 type Place = {at:Vector3;along:number};
 type Slot = {aisle:number;at:Vector3;turn:Quaternion;side:Side;along:number;/** Every copy of it, and the number of the first. */stands:Place[];first:number};
-type Guest = Figure&{id:number;path:[number,number][];leaving:boolean;look?:number;bubble?:Sprite;step:number;after?:()=>void;box?:Mesh;blob:Mesh;pace:number;nod:number};
+type Guest = Figure&{id:number;path:[number,number][];leaving:boolean;look?:number;bubble?:Sprite;step:number;after?:()=>void;box?:Mesh;blob:Mesh;pace:number;nod:number;reach:number};
 
 /** Little squares, speckles and everything else a floor is made of. */
 function flooring(c:CanvasRenderingContext2D,kind:string){
@@ -101,11 +103,12 @@ function flooring(c:CanvasRenderingContext2D,kind:string){
 }
 
 export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Target)=>void;moved?:()=>void},from?:View,still=false,name='Video Store',look0:Partial<Look>={}){
-  const gl=new WebGLRenderer({canvas,antialias:devicePixelRatio<2.5,powerPreference:'high-performance'});
+  const gl=new WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});
   // Every pixel is worked out in full, so past a point more of them only cost battery.
   let sharp=2;gl.setPixelRatio(Math.min(devicePixelRatio,1.75));
   gl.toneMapping=ACESFilmicToneMapping;gl.toneMappingExposure=1.12;
   const scene=new Scene();scene.background=shared.night.value;
+  let film:ReturnType<typeof lens>|undefined=lens(gl);
   const eye=new PerspectiveCamera(70,1,.05,60);eye.layers.enable(1);
   const trash:{dispose:()=>void}[]=[];
   const keep=<T extends {dispose:()=>void}>(x:T)=>{trash.push(x);return x};
@@ -124,7 +127,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   }));
   ceiling.wrapS=ceiling.wrapT=RepeatWrapping;
   put3(new PlaneGeometry(WIDE,DEEP).rotateX(Math.PI/2),keep(matter({map:ceiling,repeat:[WIDE/.75,DEEP/.75],gloss:0})),0,HIGH);
-  const wall=keep(matter({gloss:.12,rough:.5})), band=keep(matter({gloss:.5,rough:.2}));
+  const wall=keep(matter({gloss:.16,rough:.5,of:'plaster'})), band=keep(matter({gloss:.5,rough:.2}));
   put3(fused([new PlaneGeometry(DEEP,HIGH).rotateY(Math.PI/2).translate(-WIDE/2,HIGH/2,0),new PlaneGeometry(DEEP,HIGH).rotateY(-Math.PI/2).translate(WIDE/2,HIGH/2,0),new PlaneGeometry(WIDE,HIGH).translate(0,HIGH/2,-DEEP/2)]),wall);
   put3(fused([new BoxGeometry(.03,.16,DEEP).translate(-WIDE/2+.02,2.72,0),new BoxGeometry(.03,.16,DEEP).translate(WIDE/2-.02,2.72,0),new BoxGeometry(WIDE,.16,.03).translate(0,2.72,-DEEP/2+.02)]),band);
   put3(boxes([[.03,.12,DEEP,-WIDE/2+.02,.06,0,'#14121a'],[.03,.12,DEEP,WIDE/2-.02,.06,0,'#14121a'],[WIDE,.12,.03,0,.06,-DEEP/2+.02,'#14121a']]),dull);
@@ -138,14 +141,36 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   put3(boxes(TUBES.flatMap(([x,z,,w])=>[[.3,.03,w*2+.1,x,HIGH-.02,z,'#d9d6cc'],[.025,.09,w*2+.1,x-.15,HIGH-.05,z,'#c9c6bc'],[.025,.09,w*2+.1,x+.15,HIGH-.05,z,'#c9c6bc']] as Part[])),dull);
 
   // The street outside.
-  const street=keep(sheet(2048,512,c=>{
-    const g=c.createLinearGradient(0,0,0,512);g.addColorStop(0,'#03040c');g.addColorStop(.7,'#0b1024');g.addColorStop(1,'#05060d');c.fillStyle=g;c.fillRect(0,0,2048,512);
-    let n=9;const roll=()=>(n=(n*16807)%2147483647)/2147483647;
-    for(let k=0;k<110;k++){const r=6+roll()*24, x=roll()*2048, y=210+roll()*200, l=c.createRadialGradient(x,y,0,x,y,r);l.addColorStop(0,['#ffb45ccc','#ff4d57cc','#a9c8ffcc'][k%3]);l.addColorStop(.6,['#ffb45c55','#ff4d5755','#a9c8ff55'][k%3]);l.addColorStop(1,'#0000');c.fillStyle=l;c.fillRect(x-r,y-r,r*2,r*2)}
+  const street=keep(sheet(2048,650,c=>{
+    let n=9;const roll=()=>(n=(n*16807)%2147483647)/2147483647, G=430;
+    const g=c.createLinearGradient(0,0,0,G);g.addColorStop(0,'#070a1c');g.addColorStop(1,'#2a2440');c.fillStyle=g;c.fillRect(0,0,2048,G);
+    // The other side of the road.
+    for(let x=0;x<2048;){
+      const w=150+roll()*190, h=190+roll()*170, y=G-h;c.fillStyle=`hsl(${225+roll()*40} 24% ${7+roll()*5}%)`;c.fillRect(x,y,w,h);
+      for(let a=y+22;a<G-105;a+=38)for(let b=x+16;b<x+w-26;b+=36){const on=roll();c.fillStyle=on<.3?`hsl(${36+roll()*14} 80% ${46+roll()*18}%)`:'#0b0d18';c.fillRect(b,a,17,23)}
+      const lit=roll()<.7, hue=[330,190,22,48,140][Math.floor(roll()*5)];
+      c.fillStyle=lit?`hsl(${hue} 60% 72%)`:'#10121f';c.fillRect(x+10,G-76,w-20,62);c.fillStyle='#0a0b14';for(let b=x+10;b<x+w-20;b+=48)c.fillRect(b,G-76,5,62);
+      if(lit){c.shadowColor=`hsl(${hue} 95% 60%)`;c.shadowBlur=26;c.fillStyle=`hsl(${hue} 95% 66%)`;c.fillRect(x+22,G-101,w-44,15);c.fillRect(x+22,G-101,w-44,15);c.shadowBlur=0}
+      x+=w+3;
+    }
+    // Wet asphalt keeps the lights.
+    const r=c.createLinearGradient(0,G,0,650);r.addColorStop(0,'#15162a');r.addColorStop(1,'#07080f');c.fillStyle=r;c.fillRect(0,G,2048,220);
+    c.save();c.globalAlpha=.42;c.translate(0,G*2);c.scale(1,-1);c.filter='blur(5px)';c.drawImage(c.canvas,0,G-190,2048,190,0,G-190,2048,190);c.restore();
+    c.fillStyle='#8a8790';c.fillRect(0,G+2,2048,6);
+    for(const [x,ink] of [[250,'#5a1f26'],[930,'#20384f'],[1540,'#3b3b40']] as const){
+      c.fillStyle='#0006';c.beginPath();c.ellipse(x+165,G+66,190,16,0,0,7);c.fill();
+      c.fillStyle=ink;c.beginPath();c.moveTo(x,G+56);c.lineTo(x+4,G+14);c.quadraticCurveTo(x+40,G+4,x+78,G);c.quadraticCurveTo(x+112,G-38,x+150,G-40);c.lineTo(x+214,G-38);c.quadraticCurveTo(x+250,G-30,x+276,G+2);c.quadraticCurveTo(x+324,G+8,x+330,G+24);c.lineTo(x+330,G+56);c.fill();
+      c.fillStyle='#8fa6c933';c.beginPath();c.moveTo(x+92,G);c.lineTo(x+120,G-30);c.lineTo(x+172,G-31);c.lineTo(x+172,G);c.fill();c.beginPath();c.moveTo(x+180,G);c.lineTo(x+180,G-31);c.lineTo(x+210,G-30);c.lineTo(x+256,G);c.fill();
+      c.fillStyle='#08080b';for(const w of [66,262]){c.beginPath();c.arc(x+w,G+54,25,0,7);c.fill()}c.fillStyle='#77787f';for(const w of [66,262]){c.beginPath();c.arc(x+w,G+54,12,0,7);c.fill()}
+      c.fillStyle='#ff3a3a';c.fillRect(x+1,G+20,8,12);c.fillStyle='#ffeec2';c.fillRect(x+320,G+20,10,11);
+    }
+    for(const x of [120,780,1400,1980]){const l=c.createRadialGradient(x,120,0,x,120,190);l.addColorStop(0,'#ffd79a');l.addColorStop(.09,'#ffbf6b99');l.addColorStop(1,'#ffb45c00');c.fillStyle='#14151c';c.fillRect(x-4,120,8,G-80);c.fillStyle=l;c.fillRect(x-190,0,380,320)}
     // Rain on the glass.
-    for(let k=0;k<900;k++){c.fillStyle=`rgba(190,210,255,${roll()*.16})`;const x=roll()*2048,y=roll()*512;c.fillRect(x,y,1+roll()*1.6,2+roll()*11)}
+    for(let k=0;k<1500;k++){c.fillStyle=`rgba(205,220,255,${.04+roll()*.17})`;const x=roll()*2048,y=roll()*650;c.fillRect(x,y,1+roll()*1.8,2+roll()*12)}
+    // What it says on the window, from behind.
+    c.save();c.translate(1690,190);c.scale(-1,1);c.font='900 84px Archivo, sans-serif';c.textAlign='center';c.fillStyle='#ffe9c4d9';c.fillText('Open late',0,0);c.font='800 40px Archivo, sans-serif';c.fillText('Noon to midnight',0,54);c.restore();
   }));
-  put3(new PlaneGeometry(WIDE,HIGH).rotateY(Math.PI),keep(matter({map:street,lit:.62})),0,HIGH/2,DEEP/2-.02);
+  put3(new PlaneGeometry(WIDE,HIGH).rotateY(Math.PI),keep(matter({map:street,lit:.8})),0,HIGH/2,DEEP/2-.02);
   put3(boxes([...[-5.1,-3.4,-1.75,1.75,3.4,5.1].map(x=>[.09,HIGH,.12,x,HIGH/2,DEEP/2-.07,'#24262c'] as Part),[WIDE,.5,.16,0,.25,DEEP/2-.08,'#24262c'],[WIDE,.1,.12,0,2.55,DEEP/2-.07,'#24262c'],
     [.08,2.5,.13,-.98,1.25,DEEP/2-.08,'#a7a9ad'],[.08,2.5,.13,.98,1.25,DEEP/2-.08,'#a7a9ad'],[.05,2.5,.13,0,1.25,DEEP/2-.08,'#a7a9ad'],[1.9,.12,.14,0,1.05,DEEP/2-.1,'#c9cbd0'],[1.7,.012,1.1,0,.006,DEEP/2-.75,'#17161a']]),glossy);
 
@@ -155,7 +180,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     const s=new Sprite(keep(new SpriteMaterial({map:halo,color,blending:AdditiveBlending,transparent:true,opacity:power,depthWrite:false})));
     s.position.set(x,y,z);s.scale.set(w,h,1);s.layers.set(1);scene.add(s);return s;
   };
-  for(const [x,z,p] of TUBES)glow(x,HIGH-.12,z,2.1,.8,p*.26);
+  for(const [x,z,p] of TUBES)glow(x,HIGH-.12,z,2.1,.8,p*.12);
   let paper!:CanvasRenderingContext2D;
   const neon=keep(sheet(1024,256,c=>{paper=c}));
   function bend(){
@@ -175,9 +200,9 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     });
     neon.needsUpdate=true;
   }
-  const gas=keep(new MeshBasicMaterial({map:neon,transparent:true,depthWrite:false,toneMapped:false,color:new Color(1.25,1.25,1.25)}));
+  const gas=keep(new MeshBasicMaterial({map:neon,transparent:true,depthWrite:false,color:new Color(1.55,1.55,1.55)}));
   const sign=put3(new PlaneGeometry(6,1.5),gas,0,2.84,5.95), behind=put3(new PlaneGeometry(6,1.5),gas,0,2.84,5.92,Math.PI);
-  const shine=[glow(-1,2.84,5.9,3.4,1.9,.3),glow(1,2.84,5.9,3.4,1.9,.3)];
+  const shine=[glow(-1,2.84,5.9,3.4,1.9,.14),glow(1,2.84,5.9,3.4,1.9,.14)];
   put3(boxes([[.012,.35,.012,-1.2,3.13,5.94,'#111'],[.012,.35,.012,1.2,3.13,5.94,'#111']]),dull);
 
   // ---- Shelves ----
@@ -200,9 +225,17 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     const flat=s.n[0]===0, box=(w:number,h:number,d:number,along:number,y:number,off:number,color:string,shade=1):Part=>{const p=on3(s,along,y,off);return [flat?w:d,h,flat?d:w,p.x,p.y,p.z,color,shade]};
     wood.push(box(UNIT+.1,RACK.top,.03,0,RACK.top/2,-.315,'#191a20',.34),box(UNIT+.1,FLOOR0-.02,.3,0,FLOOR0/2-.01,-.16,'#0f1014',.8),box(UNIT+.1,.045,.33,0,RACK.top-.02,-.165,'#33353d'));
     for(const e of [-1,1])wood.push(box(.045,RACK.top,.32,e*(UNIT/2+.03),RACK.top/2,-.16,'#2a2c34',.8));
-    for(let r=0;r<ROWS;r++){wood.push(box(UNIT,.022,.31,0,board(r),-.165,'#3a3c45',.55));lips.push(box(UNIT,.042,.012,0,board(r)-.004,-.004,'#d8d3c4'))}
+    for(let r=0;r<ROWS;r++){wood.push(box(UNIT,.022,.31,0,board(r),-.165,'#3a3c45',.55));lips.push(box(UNIT,.042,.012,0,board(r)-.004,-.004,'#7d786b'))}
   }
   put3(boxes(wood),dull);put3(boxes(lips),glossy);
+  // Little cards along the shelves: a price here, a sticker there.
+  {
+    const cards=keep(sheet(256,64,c=>{(['#fff3cf','#ffffff','#ffd24d','#ff6b8f'] as const).forEach((q,k)=>{c.fillStyle=q;c.fillRect(k*64,0,64,64);words(c,['$3','$3','New','$4'][k],k*64+7,8,52,48,'#241a1c',1)})}));
+    const spot:Matrix4[]=[], cell:number[]=[];let n=7;const roll=()=>(n=(n*16807)%2147483647)/2147483647;
+    for(const s of sides)for(let r=0;r<ROWS;r++)for(let k=0;k<7;k++)if(roll()<.62){spot.push(new Matrix4().compose(on3(s,(k-3)*.5+(roll()-.5)*.22,board(r)-.003,.004),new Quaternion().setFromAxisAngle(new Vector3(0,1,0),s.turn).multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),(roll()-.5)*.05)),new Vector3(1,1,1)));cell.push(Math.floor(roll()**1.7*4)/4,0)}
+    const g=keep(new PlaneGeometry(.062,.039));g.setAttribute('cell',new InstancedBufferAttribute(new Float32Array(cell),2));
+    const all=new InstancedMesh(g,keep(matter({map:cards,cell:[.25,1],gloss:.6})),spot.length);spot.forEach((m,k)=>all.setMatrixAt(k,m));all.frustumCulled=false;scene.add(all);trash.push(all);
+  }
   for(const x of [-RACK.x,RACK.x])shut.push([x-RACK.half,x+RACK.half,RACK.from,RACK.to]);
   shut.push([-WIDE/2,-edge,RACK.from,RACK.to],[edge,WIDE/2,RACK.from,RACK.to],[-3.8,3.8,-DEEP/2,-DEEP/2+.4]);
   const lean=new Quaternion().setFromAxisAngle(new Vector3(1,0,0),-.07), tilt=(s:Side)=>new Quaternion().setFromAxisAngle(new Vector3(0,1,0),s.turn).multiply(lean);
@@ -253,6 +286,11 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
         }
       }
     });
+    const back:Side={aisle:-1,x:WIDE/2-.4,z:9,turn:-Q,n:[-1,0],right:[0,1],wall:true};
+    for(const y of [.515,1.065,1.615])for(let x=-1.86;x<1.8;x+=W+.0015){
+      if(roll()<.02){x+=.1+roll()*.3;continue}
+      at.push(new Matrix4().compose(on3(back,x,y+BOX[1]/2,-roll()*.02),new Quaternion().setFromAxisAngle(new Vector3(0,1,0),-Q),one));const k=Math.floor(roll()*ALONG*HIGHS);cell.push(k%ALONG/ALONG,1-(Math.floor(k/ALONG)+1)/HIGHS);dim.push(.6+roll()*.3);
+    }
     const plane=keep(new PlaneGeometry(W,BOX[1]*.97));plane.setAttribute('cell',new InstancedBufferAttribute(new Float32Array(cell),2));
     const pack=new InstancedMesh(plane,keep(matter({map:spines,cell:[1/ALONG,1/HIGHS],cover:true,gloss:.7,rough:.12})),at.length), g=new Color();
     at.forEach((mm,k)=>{pack.setMatrixAt(k,mm);pack.setColorAt(k,g.setScalar(dim[k]))});
@@ -338,14 +376,21 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
 
   // ---- The counter ----
   const TILL=2.55;
-  put3(boxes([[.6,.98,4,TILL,.49,9,'#3b2a22'],[.02,.7,3.8,TILL-.31,.5,9,'#5a3c2c'],[.03,.05,4,TILL-.31,.2,9,'#c9902f'],[.03,.05,4,TILL-.31,.82,9,'#c9902f'],
-    // The register.
-    [.34,.16,.4,TILL+.02,1.13,8.75,'#c9c2b2'],[.12,.2,.34,TILL-.06,1.3,8.75,'#c9c2b2'],[.2,.02,.3,TILL+.12,1.22,8.75,'#3a3a40'],
-    // The computer, seen from behind by everyone else.
-    [.4,.36,.42,TILL-.02,1.26,10.4,'#cfc6ae'],[.3,.05,.36,TILL,1.06,10.4,'#bdb49c'],[.16,.02,.42,TILL+.2,1.06,10.4,'#d8d0ba'],
-    [.05,2.2,.05,WIDE/2-.42,1.1,7.1,'#2b2d34'],[.05,2.2,.05,WIDE/2-.42,1.1,10.9,'#2b2d34'],...[.5,1.05,1.6,2.15].map(y=>[.4,.03,3.85,WIDE/2-.24,y,9,'#2b2d34'] as Part)]),dull);
+  put3(new BoxGeometry(.6,.98,4),keep(matter({color:'#7a4a2c',gloss:.7,rough:.16,of:'wood'})),TILL,.49,9);
+  put3(boxes([[.03,.05,4,TILL-.31,.2,9,'#c9902f'],[.03,.05,4,TILL-.31,.82,9,'#c9902f'],
+    [.05,2.2,.05,WIDE/2-.42,1.1,7.1,'#2b2d34'],[.05,2.2,.05,WIDE/2-.42,1.1,10.9,'#2b2d34'],...[.5,1.05,1.6,2.15].map(y=>[.4,.03,3.85,WIDE/2-.24,y,9,'#2b2d34'] as Part),[.02,1.7,3.85,WIDE/2-.2,1.35,9,'#101117',.5]]),dull);
   put3(boxes([[.72,.05,4.12,TILL,1.02,9,'#1b1b20']]),glossy);
-  put3(new PlaneGeometry(.3,.24),keep(matter({color:'#59e0a0',lit:.9})),TILL+.185,1.27,10.4,Q);
+  // The register, and the computer, which everyone else sees from behind.
+  const soap=(w:number,h:number,d:number,x:number,y:number,z:number,color:string,r=.02,shade=1)=>dyed(new RoundedBoxGeometry(w,h,d,3,r).translate(x,y,z),color,shade), knobs:BufferGeometry[]=[];
+  for(let a=0;a<4;a++)for(let b=0;b<6;b++)knobs.push(soap(.026,.014,.034,TILL+.07+a*.036,1.238-a*.012,8.63+b*.046,b>4?'#7c2a2a':a%3?'#6e695d':'#38393f',.004));
+  for(let b=0;b<14;b++)for(let a=0;a<4;a++)knobs.push(soap(.02,.01,.02,TILL+.17+a*.024,1.075,10.24+b*.024,'#6b6656',.003));
+  put3(fused([soap(.38,.14,.42,TILL+.03,1.115,8.75,'#26272d'),soap(.19,.1,.36,TILL+.1,1.2,8.75,'#2e3037',.025),soap(.09,.16,.24,TILL-.07,1.3,8.75,'#26272d'),soap(.012,.07,.19,TILL-.12,1.32,8.75,'#0c1512',.005),soap(.01,.035,.12,TILL+.225,1.09,8.75,'#80807c',.004),
+    soap(.3,.34,.4,TILL+.02,1.28,10.4,'#7d7663',.03),soap(.2,.27,.3,TILL-.18,1.27,10.4,'#6c6655',.05,.85),soap(.34,.06,.42,TILL-.02,1.07,10.4,'#6f6957'),soap(.14,.022,.42,TILL+.2,1.062,10.4,'#8a836e',.008),
+    ...[0,1,2,3,4].map(k=>soap(.01,.012,.2,TILL-.281,1.2+k*.034,10.4,'#2c2a24',.004)),...knobs]),glossy);
+  {
+    const t=keep(sheet(256,200,c=>{c.fillStyle='#03150d';c.fillRect(0,0,256,200);c.font='700 17px monospace';c.fillStyle='#5dffac';['RENTALS',' ','1  CHECK OUT','2  RETURNS','3  LATE FEES','4  LEAGUE',' ','READY _'].forEach((l,k)=>c.fillText(l,18,30+k*21))}));
+    put3(new PlaneGeometry(.31,.245),keep(matter({map:t,lit:1.5})),TILL+.1735,1.29,10.4,Q);
+  }
   shut.push([TILL-.34,TILL+.34,7,11],[WIDE/2-.45,WIDE/2,7,11]);
   const computer=put3(new BoxGeometry(.7,.7,.8),keep(new MeshBasicMaterial({visible:false})),TILL,1.3,10.4);computer.userData={kind:'computer'};
   const machine=put3(boxes([[.34,.17,.44,0,0,0,'#1a1a1f'],[.26,.02,.3,.01,.095,0,'#3a3a42'],[.01,.03,.2,.172,.03,0,'#d9d2c0']]),glossy,TILL+.04,1.135,7.65);machine.userData={kind:'rewinder'};
@@ -354,6 +399,18 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     const t=keep(sheet(512,128,c=>{c.fillStyle=paper;c.fillRect(0,0,512,128);words(c,text,24,24,464,90,ink,1)}));
     return put3(new PlaneGeometry(w,w/4),keep(matter({map:t,gloss:.5})),x,y,z,turn);
   };
+  // What gathers on a counter.
+  put3(fused([...[0,1,2,3].map(k=>dyed(new RoundedBoxGeometry(.19,.028,.105,2,.006).rotateY(.2+k*.17%.4).translate(TILL+.02,1.062+k*.029,8.2),['#17171b','#3a1420','#17171b','#14283a'][k])),
+    dyed(new CylinderGeometry(.045,.038,.1,18).translate(TILL+.2,1.095,9.35),'#d8d2c4'),dyed(new CylinderGeometry(.038,.038,.004,18).translate(TILL+.2,1.14,9.35),'#2a160c'),
+    dyed(new SphereGeometry(.05,16,8,0,6.3,0,1.57).translate(TILL-.18,1.05,8.45),'#d6a24a'),dyed(new CylinderGeometry(.008,.008,.02,8).translate(TILL-.18,1.108,8.45),'#eee'),
+    dyed(new BoxGeometry(.26,.012,.2).rotateY(.12).translate(TILL-.06,1.051,9.75),'#e9e4d6'),dyed(new CylinderGeometry(.004,.004,.15,6).rotateZ(1.57).rotateY(.6).translate(TILL-.06,1.062,9.75),'#1d3f8a')]),glossy);
+  // Sweets by the till.
+  put3(boxes([[.3,.03,.5,TILL-.14,1.06,9.95,'#2b2d34'],...Array.from({length:12},(_,k)=>[.075,.05,.1,TILL-.23+k%3*.09,1.1,9.77+Math.floor(k/3)*.12,['#d43a3a','#e8b52f','#3a8a5a','#7a3fa0'][Math.floor(k/3)]] as Part)]),glossy);
+  // The way out, a vent and an eye in the ceiling.
+  put3(new BoxGeometry(.5,.2,.05),keep(matter({color:'#0c1a12'})),1.6,2.82,DEEP/2-.2);
+  {const t=keep(sheet(256,96,c=>{c.fillStyle='#06281a';c.fillRect(0,0,256,96);words(c,'Exit',62,12,140,76,'#4dffa0',1)}));put3(new PlaneGeometry(.47,.176),keep(matter({map:t,lit:1.7})),1.6,2.82,DEEP/2-.23,Math.PI)}
+  put3(boxes([[1.1,.02,.55,-1.9,HIGH-.012,1.8,'#8f8d86'],...Array.from({length:9},(_,k)=>[1,.012,.02,-1.9,HIGH-.028,1.57+k*.056,'#5b5a56'] as Part),[1.1,.02,.55,1.9,HIGH-.012,-6,'#8f8d86'],...Array.from({length:9},(_,k)=>[1,.012,.02,1.9,HIGH-.028,-6.23+k*.056,'#5b5a56'] as Part)]),dull);
+  put3(new SphereGeometry(.11,18,10,0,6.3,1.57,1.57),keep(matter({color:'#0a0a0d',gloss:2,rough:.03})),0,HIGH-.01,7.4);
   tag('Rewinder',TILL+.345,.88,7.65,.42,Q);tag('Please rewind',TILL-.325,.64,9,1.15,-Q);
   const bin=put3(boxes([[.8,1.02,.62,0,.51,0,'#8c1f2b'],[.62,.09,.03,0,.86,-.31,'#0b0b0e',.4],[.84,.05,.66,0,1.03,0,'#5e141d']]),glossy,-2.7,0,12.1);bin.userData={kind:'bin'};
   tag('Returns',-2.7,.6,11.78,.62,Math.PI);
@@ -371,7 +428,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   // ---- The film somebody brought in ----
   const STAND:[number,number]=[-1.62,7.35];
   const stand=new Group();stand.position.set(STAND[0],0,STAND[1]);stand.rotation.y=.24;scene.add(stand);
-  put3(boxes([[.62,.92,.46,0,.46,0,'#17181d'],[.66,.04,.5,0,.94,0,'#c9902f'],[.05,.75,.03,0,1.3,-.14,'#2a2c34'],[.62,.9,.03,0,1.42,-.12,'#101116']]),glossy,0,0,0,0,stand);
+  put3(boxes([[.62,.92,.46,0,.46,0,'#17181d'],[.66,.04,.5,0,.94,0,'#c9902f'],[.62,.98,.035,0,1.42,-.125,'#101116'],[.5,.7,.006,0,1.42,-.146,'#8c1f2b'],[.36,.05,.008,0,1.62,-.148,'#ffb24d'],[.36,.05,.008,0,1.22,-.148,'#ffb24d'],[.64,.05,.48,0,.04,0,'#c9902f'],[.5,.6,.006,0,.5,.232,'#26272f']]),glossy,0,0,0,0,stand);
   let standInk!:CanvasRenderingContext2D, toldInk!:CanvasRenderingContext2D;
   const standArt=keep(sheet(512,768,c=>{standInk=c})), told=keep(sheet(512,160,c=>{toldInk=c}));
   put3(new PlaneGeometry(.54,.81),keep(matter({map:standArt,gloss:1.4,rough:.04})),0,1.42,-.1,0,stand);
@@ -398,6 +455,14 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   function tag2(g:Object3D,text:string,x:number,y:number,z:number,w:number){const t=keep(sheet(512,170,c=>{c.fillStyle='#ffd24d';c.fillRect(0,0,512,170);words(c,text,22,26,470,130,'#7c0f1c',2)}));put3(new PlaneGeometry(w,w/3),keep(matter({map:t,lit:1.2})),x,y,z,0,g)}
   {
     const g=thing([[1.9,.26,.8,0,.26,0,'#7a2f22'],[1.9,.5,.2,0,.6,-.32,'#6b281d'],[.2,.36,.8,-.88,.46,0,'#6b281d'],[.2,.36,.8,.88,.46,0,'#6b281d'],[.72,.12,.6,-.37,.44,.05,'#8a3a2b'],[.72,.12,.6,.37,.44,.05,'#8a3a2b'],[1,.04,.45,0,.4,1,'#2a1a12'],[.05,.38,.05,-.42,.19,.85,'#2a1a12'],[.05,.38,.05,.42,.19,.85,'#2a1a12'],[.05,.38,.05,-.42,.19,1.15,'#2a1a12'],[.05,.38,.05,.42,.19,1.15,'#2a1a12']],dull);
+    g.clear();const hide2=keep(matter({color:'#7d2f22',gloss:.75,rough:.22,of:'plaster'})), legs2:Part[]=[];
+    const pad=(w:number,h:number,d:number,x:number,y:number,z:number,r=.07)=>put3(new RoundedBoxGeometry(w,h,d,4,r),hide2,x,y,z,0,g);
+    pad(1.94,.24,.8,0,.24,.02);pad(1.9,.56,.24,0,.62,-.33,.1);pad(.24,.4,.82,-.93,.44,.02,.1);pad(.24,.4,.82,.93,.44,.02,.1);pad(.8,.17,.62,-.4,.43,.07);pad(.8,.17,.62,.4,.43,.07);pad(.76,.38,.16,-.4,.7,-.17,.075);pad(.76,.38,.16,.4,.7,-.17,.075);
+    for(const x of [-.85,.85])for(const z of [-.3,.34])legs2.push([.06,.12,.06,x,.06,z,'#1a100b']);
+    for(const x of [-.42,.42])for(const z of [.86,1.14])legs2.push([.045,.38,.045,x,.19,z,'#1a100b']);
+    // Something to read.
+    legs2.push([.22,.012,.29,-.2,.432,1,'#c9b27a'],[.21,.01,.28,-.15,.443,.98,'#a33b3b'],[.2,.012,.27,.24,.432,1.03,'#2f5f6b']);
+    put3(boxes(legs2),dull,0,0,0,0,g);put3(new RoundedBoxGeometry(1.04,.045,.5,2,.02),keep(matter({color:'#5b3a22',gloss:.9,rough:.1,of:'wood'})),0,.405,1,0,g);
     g.position.set(-4.72,0,8.2);g.rotation.y=Q;things.couch=[g];
   }
   {
@@ -417,8 +482,10 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   {
     const g=new Group();g.visible=false;scene.add(g);const bulbs:BufferGeometry[]=[], wire:number[]=[];
     for(let l=0;l<4;l++)for(let k=0;k<=18;k++){const t=k/18, x=-WIDE/2+WIDE*t, y=3.12-.34*Math.sin(Math.PI*((t*3)%1)), z=6.7+l*1.55;wire.push(x,y,z);if(k%18)bulbs.push(dyed(new SphereGeometry(.034,8,6).translate(x,y-.04,z),['#ffb24d','#ff5c7a','#6fd3ff','#8dff9a'][(k+l)%4]))}
-    const warm=keep(matter({lit:1.9,paint:true}));put3(fused(bulbs),warm,0,0,0,0,g);
-    const cord=keep(new BufferGeometry());cord.setAttribute('position',new BufferAttribute(new Float32Array(wire),3));things.lights=[g];
+    const warm=keep(matter({lit:3.4,paint:true}));put3(fused(bulbs),warm,0,0,0,0,g);
+    const cords:BufferGeometry[]=[], from=new Vector3(), to=new Vector3();
+    for(let k=0;k+5<wire.length;k+=3){if(wire[k+2]!==wire[k+5])continue;from.set(wire[k],wire[k+1],wire[k+2]);to.set(wire[k+3],wire[k+4],wire[k+5]);const d=to.clone().sub(from), c=new CylinderGeometry(.004,.004,d.length(),4);c.applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0,1,0),d.normalize()));cords.push(dyed(c.translate((from.x+to.x)/2,(from.y+to.y)/2,from.z),'#0d120e'))}
+    put3(fused(cords),dull,0,0,0,0,g);things.lights=[g];
   }
   {
     // Nobody in particular, in a long coat.
@@ -457,7 +524,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   }
 
   // ---- Walking ----
-  const at=new Vector2(from?.x??0,from?.z??11.1);let yaw=from?.yaw??0, pitch=from?.pitch??0, speed=2.5;
+  const at=new Vector2(from?.x??0,from?.z??11.1);let yaw=from?.yaw??0, pitch=from?.pitch??(canvas.clientWidth<canvas.clientHeight?-.13:0), speed=2.5;
   const R=.24, half=WIDE/2-.3, deep=DEEP/2-.35;
   const free=(x:number,z:number)=>Math.abs(x)<half&&Math.abs(z)<deep&&!shut.some(([a,b,c,d])=>x>a-R&&x<b+R&&z>c-R&&z<d+R);
   const CELL=.3, GX=Math.ceil(WIDE/CELL), GZ=Math.ceil(DEEP/CELL);
@@ -474,6 +541,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     if(floorWas!==look.carpet){flooring((tiles.image as HTMLCanvasElement).getContext('2d')!,look.carpet);tiles.needsUpdate=true}
     for(const [k,all] of Object.entries(things))for(const o of all)o.visible=look.things.includes(k);
     shut.length=fixed;for(const k of look.things)if(solids[k])shut.push(...solids[k]);
+    shared.stands.value.forEach((v,k)=>{const s=shut[k];if(s)v.set(...s);else v.set(99,99,99,99)});
     walkable=Array.from({length:GX*GZ},(_,c)=>free(...middle(c)));
     bend();
   }
@@ -514,17 +582,21 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   const angle=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a));
 
   // ---- People ----
+  /** From this number on, people are here to talk. */
+  const ONSTAGE=9_000_000;
   const guests=new Map<number,Guest>(), DOOR:[number,number]=[0,12.5];
   const spotAt=(n:number):[number,number]=>[1.72,7.75+n*.86];
   const soft=keep(new MeshBasicMaterial({map:halo,color:'#000',transparent:true,opacity:.95,depthWrite:false,toneMapped:false})), disc=keep(new PlaneGeometry(1.05,.95).rotateX(-Math.PI/2));
-  const skinned=keep(matter({paint:true,shade:true,gloss:.18,rough:.5}));
+  const skinned=keep(matter({paint:true,shade:true,gloss:.9,rough:.1})), touchable=keep(outline()), unseen=keep(new MeshBasicMaterial({visible:false}));
+  let troupe:Cast|undefined;
+  void cast().then(c=>{if(!alive)return;troupe=c;for(const g of [...c.bodies,...c.heads])keep(g);for(const g of guests.values())g.ready(c)},()=>{/* The store does without them. */});
   function enter(id:number,o:{staff?:boolean;at?:[number,number]}={}){
     if(guests.has(id))return;
-    const f=figure(Math.abs(id),skinned,o.staff), start=o.at??DOOR;
+    const f=figure(Math.abs(id),o.staff), start=o.at??DOOR;
     f.body.position.set(start[0],0,start[1]);f.body.rotation.y=o.at?0:0;
     const blob=new Mesh(disc,soft);blob.position.y=.012;blob.layers.set(1);blob.renderOrder=1;
-    f.body.traverse(q=>{q.userData={kind:'guest',n:id}});f.body.add(blob);scene.add(f.body);
-    guests.set(id,{...f,id,path:[],leaving:false,step:id*1.7,blob,pace:1.15+Math.abs(id)%5*.09,nod:0});
+    const feel=new Mesh(touchable,unseen);feel.userData={kind:'guest',n:id};f.body.add(feel,blob);scene.add(f.body);if(troupe)f.ready(troupe);
+    guests.set(id,{...f,id,path:[],leaving:false,step:id*1.7,blob,pace:1.05+Math.abs(id)%5*.07,nod:0,reach:0});
   }
   const spotOf=(w:Where):[number,number,number|undefined]=>{
     if('tape' in w){const s=slots[w.tape];return [s.side.x+s.side.right[0]*s.along+s.side.n[0]*.62,s.side.z+s.side.right[1]*s.along+s.side.n[1]*.62,s.side.turn]}
@@ -539,13 +611,13 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     if(!g.path.length)g.path=[[g.body.position.x,g.body.position.z]];
   }
   function person(id:number,spot:number){enter(id);const g=guests.get(id)!;g.pace=1.9;send(id,{till:spot})}
-  function remove(g:Guest){scene.remove(g.body);for(const q of g.geometry)q.dispose();if(g.bubble){g.bubble.material.map?.dispose();g.bubble.material.dispose()}guests.delete(g.id)}
+  function remove(g:Guest){scene.remove(g.body);g.free();if(g.bubble){g.bubble.material.map?.dispose();g.bubble.material.dispose()}guests.delete(g.id)}
   /** What somebody has in their hand. */
   function carry(id:number,color?:string){
     const g=guests.get(id);if(!g)return;
-    if(g.box){g.arms[1].remove(g.box);g.box=undefined}
+    if(g.box){g.hand.remove(g.box);g.box=undefined}
     if(!color)return;
-    const b=new Mesh(heldBox,skinned);b.position.set(-.03,-.56,-.06);b.rotation.set(.3,.35,0);g.arms[1].add(b);g.box=b;
+    const b=new Mesh(heldBox,skinned);b.raycast=()=>{};b.position.set(-.035,-.02,-.02);b.rotation.set(1.25,1.35,0);g.hand.add(b);g.box=b;
   }
   const heldBox=keep(dyed(new BoxGeometry(.19,.29,.035),'#20222c'));
   /** What someone says or wants, over their head. */
@@ -553,7 +625,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     const g=guests.get(id);if(!g)return;
     if(g.bubble){g.body.remove(g.bubble);g.bubble.material.map?.dispose();g.bubble.material.dispose();g.bubble=undefined}
     if(!draw)return;
-    const t=sheet(w,h,draw), s=new Sprite(new SpriteMaterial({map:t,depthTest:false,transparent:true,toneMapped:false}));
+    const t=sheet(w,h,draw), s=new Sprite(new SpriteMaterial({map:t,depthTest:false,transparent:true}));
     s.scale.set(.46*w/256,.46*h/256,1);s.position.y=1.86+.23*h/256;s.userData={kind:'guest',n:id};s.renderOrder=5;s.layers.set(1);g.body.add(s);g.bubble=s;
   }
   const slip=(c:CanvasRenderingContext2D,w:number,h:number)=>{c.fillStyle='#fff6ea';c.fillRect(8,8,w-16,h-46);c.beginPath();c.moveTo(w/2-20,h-40);c.lineTo(w/2,h-4);c.lineTo(w/2+20,h-40);c.fill()};
@@ -586,7 +658,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   // ---- One tape in hand ----
   const hand=new Group();scene.add(hand);hand.visible=false;hand.traverse(o=>o.layers.set(1));
   const heldCase=new Mesh(keep(new BoxGeometry(...BOX)),keep(matter({color:'#17131c',gloss:1})));heldCase.layers.set(1);hand.add(heldCase);
-  const heldInk=keep(new MeshBasicMaterial({color:'#f2efe9',toneMapped:false})), heldCover=new Mesh(keep(new PlaneGeometry(BOX[0]*.985,BOX[1]*.985)),heldInk);
+  const heldInk=keep(new MeshBasicMaterial({color:new Color(1.35,1.33,1.3)})), heldCover=new Mesh(keep(new PlaneGeometry(BOX[0]*.985,BOX[1]*.985)),heldInk);
   heldCover.position.z=BOX[2]/2+.0015;heldCover.layers.set(1);hand.add(heldCover);
   let held=-1, pulled=0, away=false;const fromAt=new Vector3(), fromTurn=new Quaternion(), toAt=new Vector3(), toTurn=new Quaternion();
   async function hold(n:number){
@@ -657,7 +729,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     // A tall screen sees more of the shelves up and down, so it isn't a keyhole.
     eye.fov=w<h?Math.min(82,2*Math.atan(Math.tan(.47)/(w/h))*57.3):64;eye.updateProjectionMatrix();
     const wide=w<h?.46:.6;sign.scale.setScalar(wide);behind.scale.setScalar(wide);
-    const k=gl.getPixelRatio(), low=sharp>1?.5:.3;ground.setSize(Math.max(64,Math.round(w*k*low)),Math.max(64,Math.round(h*k*low)));vinyl.uniforms.screen.value.set(w*k,h*k);
+    const k=gl.getPixelRatio(), low=sharp>1?.5:.3;ground.setSize(Math.max(64,Math.round(w*k*low)),Math.max(64,Math.round(h*k*low)));vinyl.uniforms.screen.value.set(Math.floor(w*k),Math.floor(h*k));film?.size(Math.floor(w*k),Math.floor(h*k));
   };
   const watch=new ResizeObserver(size);watch.observe(canvas);size();
 
@@ -669,13 +741,14 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     const g=keep(new BufferGeometry()), n=still?0:150, p=new Float32Array(n*3);for(let k=0;k<n;k++){p[k*3]=(Math.random()-.5)*WIDE;p[k*3+1]=Math.random()*HIGH;p[k*3+2]=(Math.random()-.5)*DEEP}
     g.setAttribute('position',new BufferAttribute(p,3));const m2=new Points(g,keep(new PointsMaterial({map:halo,color:'#cfe0ff',size:.022,transparent:true,opacity:.4,depthWrite:false,blending:AdditiveBlending})));m2.layers.set(1);m2.frustumCulled=false;scene.add(m2);return m2;
   })();
+  const began=performance.now();
   function draw(now:number){
     frame=requestAnimationFrame(draw);
-    const dt=Math.min(.1,(now-last)/1000);last=now;
-    fps+=(1/Math.max(dt,.001)-fps)*.03;
+    const spent=(now-last)/1000, dt=Math.min(.1,spent);last=now;
+    fps+=(1/Math.max(spent,.001)-fps)*Math.min(.5,Math.max(.03,spent*1.5));
     // A phone that can't keep up gets fewer pixels, and then a floor without reflections.
-    slow=fps<34?slow+dt:0;
-    if(sharp&&slow>2.5&&now>5000){sharp--;slow=0;fps=60;gl.setPixelRatio(sharp?1.15:.9);if(!sharp)vinyl.uniforms.wet.value=0;size()}
+    slow=fps<34?slow+Math.min(1,spent):0;
+    if(sharp&&slow>2.5&&now-began>4000){sharp--;slow=0;fps=60;gl.setPixelRatio(Math.min(devicePixelRatio,1.75)*(sharp?.75:.6));if(!sharp){vinyl.uniforms.wet.value=0;film?.dispose();film=undefined}size()}
     each?.(dt);
     if(keys.has('ArrowLeft'))yaw+=dt*1.9;
     if(keys.has('ArrowRight'))yaw-=dt*1.9;
@@ -711,13 +784,16 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
         if(d<=step){g.path.shift();if(!g.path.length&&!g.leaving){g.nod=0;const f=g.after;g.after=undefined;f?.()}}
         else if(!near){p.x+=dx/d*step;p.z+=dz/d*step;going=true}
         if(d>.02)g.body.rotation.y+=angle(Math.atan2(-dx,-dz)-g.body.rotation.y)*Math.min(1,dt*7);
-        g.step+=dt*(going?g.pace*5.6:0);
+        g.step+=dt*(going?g.pace*4.5:0);
       }else if(g.leaving){remove(g);continue}
       else g.body.rotation.y+=angle((g.look??Math.atan2(p.x-at.x,p.z-at.y))-g.body.rotation.y)*Math.min(1,dt*4);
-      const swing=going?Math.sin(g.step)*.52:0;
-      g.legs[0].rotation.x=swing;g.legs[1].rotation.x=-swing;
-      g.arms[0].rotation.x=-swing*.7+(still?0:Math.sin(now/1100+g.id)*.03);g.arms[1].rotation.x=g.box?1.05:swing*.7;
-      p.y=going?Math.abs(Math.cos(g.step))*.018:0;g.blob.position.y=.012-p.y;
+      // At a shelf a hand goes up to it now and then.
+      const reaching=!going&&!g.box&&g.look!==undefined&&g.id<ONSTAGE&&Math.sin(now/1700+g.id*2.1)>.1?1:0;g.reach+=(reaching-g.reach)*Math.min(1,dt*3);
+      const near=Math.hypot(at.x-p.x,at.y-p.z)<4.5;
+      g.pose({going,step:g.step,now,eyes:near&&(!g.look||g.id>=ONSTAGE)?eye.position:undefined,carry:!!g.box,reach:g.reach,still});
+      p.y=0;
+      // Nobody is seen from the inside.
+      g.body.visible=Math.hypot(at.x-p.x,at.y-p.z)>.48;
     }
     if(held>=0){
       pulled=Math.max(0,Math.min(1,pulled+(away?-dt:dt)*(still?99:2.4)));
@@ -733,7 +809,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     if(!still){
       // One tube at the back has been meaning to go for weeks.
       const bad=Math.sin(now/97)*Math.sin(now/31)>.55&&Math.sin(now/2600)>.2?.35:1;shared.tubes.value[4].z=TUBES[4][2]*bad;
-      const hum2=.29+Math.sin(now/1300)*.03+(Math.sin(now/53)>.985?-.12:0);shine[0].material.opacity=shine[1].material.opacity=hum2;
+      const hum2=.14+Math.sin(now/1300)*.015+(Math.sin(now/53)>.985?-.06:0);shine[0].material.opacity=shine[1].material.opacity=hum2;
       dust.position.set(Math.sin(now/9000)*.4,Math.sin(now/7000)*.15,Math.cos(now/11000)*.4);
     }
     if(stale.size&&now-sent>420){sent=now;const t=stale.values().next().value!;stale.delete(t);t.needsUpdate=true}
@@ -749,7 +825,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
       under.matrixWorld.multiplyMatrices(flip,eye.matrixWorld);under.matrixWorldInverse.multiplyMatrices(eye.matrixWorldInverse,flip);
       gl.setRenderTarget(ground);gl.clear();gl.render(scene,under);gl.setRenderTarget(null);
     }
-    gl.render(scene,eye);
+    if(film)film.render(scene,eye);else gl.render(scene,eye);
   }
   const sway=new Quaternion(), up=new Vector3(0,1,0);let winding=false;
   // Once right away, so the first tap already knows where everything is.
@@ -798,7 +874,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
       canvas.removeEventListener('pointerdown',pressed);canvas.removeEventListener('pointermove',dragged);canvas.removeEventListener('pointerup',lifted);canvas.removeEventListener('pointercancel',dropped);
       removeEventListener('keydown',typed);removeEventListener('keyup',let_go);removeEventListener('blur',blurred);
       for(const g of [...guests.values()])remove(g);
-      heldInk.map?.dispose();for(const t of trash)t.dispose();cases.dispose();for(const c of covers)c.mesh.dispose();gl.dispose();
+      heldInk.map?.dispose();for(const t of trash)t.dispose();film?.dispose();cases.dispose();for(const c of covers)c.mesh.dispose();gl.dispose();
     },
   };
 }

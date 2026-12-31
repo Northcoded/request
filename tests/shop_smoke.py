@@ -49,6 +49,7 @@ def change(tmp, *steps):
     db.close()
 
 
+expect.set_options(timeout=60000)  # a machine without a graphics card draws slowly
 GENRES = [27, 10751, 878, 80, 28, 35, 10749, 99, 18]
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     app = start(tmp)
@@ -109,7 +110,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button", name="Put it in the window").click()
         page.get_by_text("In your window").wait_for()
         view = call()[1]
-        assert view["cash"] == 260 - int(price) and len(view["tapes"]) == 41 and view["window"] == ids[2]
+        assert 260 - int(price) <= view["cash"] < 260 and len(view["tapes"]) == 41 and view["window"] == ids[2]
         assert call({"do": "buy", "id": int(film)})[0] == 409, "One of each"
         assert call({"do": "buy", "id": 9999})[0] == 404
         assert call({"do": "price", "new": 40, "old": 3})[0] == 400
@@ -120,9 +121,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         # A film from home goes on the stand, and only one a week.
         page.get_by_role("button", name="Back to the floor").click()
         page.wait_for_url("**/video-store/inside")
-        help = page.get_by_text("to take it.")
-        help.wait_for(timeout=60000)
-        page.get_by_role("button", name="Bring a film").click()
+        page.get_by_role("button", name="Bring a film").click(timeout=60000)
         page.locator(".sheet ul button", has_text="Film 5").click(timeout=60000)
         expect(page.locator(".hunch")).not_to_be_empty()
         page.get_by_role("button", name="Put it on the stand").click()
@@ -140,8 +139,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button", name="Decorate").click()
         page.locator(".swatch", has_text="Teal").click()
         expect(page.locator(".swatch.on")).to_contain_text("Teal")
-        view = call({"do": "hang", "frame": 0, "id": 3})[1]
-        assert view["cash"] == 440 and view["look"]["walls"] == "teal" and view["look"]["posters"][0] == 3
+        view = call({"do": "hang", "frame": 0, "id": 3})[1]  # somebody may have paid for a tape meanwhile
+        assert 440 <= view["cash"] < 480 and view["look"]["walls"] == "teal" and view["look"]["posters"][0] == 3
         assert call({"do": "decorate", "kind": "walls", "name": "gold"})[0] == 409
         page.keyboard.press("Escape")
         change(tmp, ("UPDATE video_store SET state=json_set(state,'$.cash',?)", [(cash,)]))

@@ -48,7 +48,8 @@ pub(crate) async fn add(
             "Stop waiting for the finale first to get episodes as they air.",
         ));
     }
-    let mut tx = db.begin().await.map_err(|_| DB)?;
+    // It reads before it writes, and nobody may save anything in between.
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.map_err(|_| DB)?;
     let new: bool =
         sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM show_subscriptions WHERE tmdb=?)")
             .bind(input.tmdb)
@@ -158,7 +159,7 @@ pub(crate) async fn all(
         }
     }
     let _lock = turn().await?;
-    let mut tx = db.begin().await.map_err(|_| DB)?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.map_err(|_| DB)?;
     let count = queue(
         &mut tx,
         input.tmdb,

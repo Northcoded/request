@@ -83,6 +83,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("https://**", lambda r: r.abort())
+        # A scene without its picture hides itself, so those have one.
+        page.route("**/*.thumbs/*", lambda r: r.fulfill(content_type="image/svg+xml", body="<svg xmlns='http://www.w3.org/2000/svg' width='4' height='3'/>"))
         snug = "document.documentElement.scrollWidth<=innerWidth"
 
         # The tapes stand in the store, under the film's own name. Bumpers don't.
