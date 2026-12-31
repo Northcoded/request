@@ -9,7 +9,7 @@
 <div class="verdict" role="group" aria-label={'What you think of '+item.title}>
   <button aria-pressed={said==='more'} disabled={busy} onclick={()=>forYou.say(item,'more')}><ThumbsUp size={17}/> More like this</button>
   <button disabled={busy} onclick={()=>forYou.say(item,'seen')}><Eye size={17}/> Seen it</button>
-  <button disabled={busy} title="Hides it everywhere. Bring it back in Settings." onclick={()=>forYou.never(item)}><ThumbsDown size={17}/> Not for me</button>
+  <button disabled={busy} title={forYou.viewer===1?'Hides it everywhere. Bring it back in Settings.':'Skip for this profile. Undo in Feedback.'} onclick={()=>forYou.never(item)}><ThumbsDown size={17}/> Not for me</button>
 </div>
 {#if forYou.error||hidden.error}<small role="alert">{forYou.error||hidden.error}</small>{/if}
 <style>

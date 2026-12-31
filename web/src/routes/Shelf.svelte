@@ -55,18 +55,26 @@
       {:else}
         {@const src=wide?card.backdrop||card.poster:card.poster}
         <button class="fntile" data-id={card.id} onclick={()=>open(card)} onpointerenter={()=>near(card)} onpointerleave={away} onfocus={()=>near(card)}>
+          {#if virtual&&!active.has(n)}
+            <span class="placeholder">{card.title}</span>
+          {:else}
           {#if row.look==='ten'}<i class="fnrank" aria-hidden="true">{n+1}</i>{/if}
           <span class="fnart">{card.title}
-            {#if !virtual||active.has(n)}
             {#if src}{#key src}<img use:arrive srcset={cardSources(src)} sizes={wide?'clamp(235px, 22vw, 440px)':row.look==='grid'?'180px':'clamp(142px, 13vw, 266px)'} src={src} alt="" decoding="async" loading={virtual?'eager':'lazy'} referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{:else if card.pick&&card.tmdb}{#key card.id}<img hidden use:artwork={card} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{/if}
             {#if couch&&ages.of(card)}<b class="fnage" title="Common Sense Media: age {ages.of(card)} and up">{ages.of(card)}+</b>{/if}
             <Playback done={card.book?.finished||card.watched} progress={card.book?.progress??card.progress} book={card.kind==='book'}/>
-            {/if}
           </span>
           <strong>{card.title}</strong>
           <span>{said(card)}</span>
+          {/if}
         </button>
       {/if}
     {/each}
   </div>
 </div>
+<style>
+  .fntile>span.placeholder{display:block;line-height:20px;padding-bottom:18px;font-weight:700}
+  .placeholder:before{content:'';display:block;aspect-ratio:2/3;margin-bottom:10px;background:var(--bg)}
+  .land .placeholder:before{aspect-ratio:16/9}
+  .square .placeholder:before{aspect-ratio:1}
+</style>

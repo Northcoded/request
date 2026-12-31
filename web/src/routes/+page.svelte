@@ -92,6 +92,7 @@
   import BookSide from "./BookSide.svelte";
   import Blurb from "./Blurb.svelte";
   import TitleBill from "./TitleBill.svelte";
+  import MovieStars from "./MovieStars.svelte";
   import TitleReview from "./TitleReview.svelte";
   import Discovery from "./Discovery.svelte";
   import Moods, { drawn } from "./Moods.svelte";
@@ -1925,6 +1926,9 @@
   const known = new Known(() => preview ? {title: preview.title, author: preview.author_name[0] ?? "", work: preview.key,
     readers: preview.ratings_average && preview.ratings_count ? {value: Math.round(preview.ratings_average * 10) / 10, count: preview.ratings_count} : null} : undefined);
   function bookClosed() {
+    if(dialog.open)return;
+    // The exit animation can outlive navigation. Retire its controls immediately.
+    dialog.inert=true;
     if (bookOnTop) window.history.back();
     // Keep the page while it folds away.
     setTimeout(() => {if (!dialog.open) preview = null;}, 240);
@@ -1942,6 +1946,7 @@
     notice = "";
     preview = book;
     if (!dialog.open) {
+      dialog.inert=false;
       dialog.showModal();
       // The phone's Back button closes the book rather than leaving the page behind it.
       window.history.pushState({...window.history.state,book:true},"");
@@ -2997,6 +3002,7 @@
             {:else}<p>{summaries[book.key]?.error ?? (summaries[book.key] ? "No description available." : "Loading description…")}</p>
               {#if summaries[book.key]?.error}<button class="more" onclick={() => loadSummary(book)}>Retry description</button>{/if}{/if}
             {#if known.review}<TitleReview review={known.review}/>{/if}
+            {#key book.key}<MovieStars item={{id:book.key,kind:'book',title:book.title,author:book.author_name[0],year:book.first_publish_year??undefined,poster:cover||undefined}}/>{/key}
             <div class="fnactions">
               {#if local}
                 <a class="fnaction" href={local.url} target="_blank" rel="noreferrer">{local.progress && !local.finished ? "Resume" : "Listen"} in Audiobookshelf ↗</a>

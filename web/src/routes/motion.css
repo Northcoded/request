@@ -61,10 +61,8 @@ dialog.bookpage[open]::backdrop{opacity:1}
   @keyframes sweeping{from{translate:-110%}to{translate:275%}}
   .fnblank .fnart{animation:breathe 1.6s ease-in-out infinite alternate}
   @keyframes breathe{from{opacity:.45}}
-  @supports(animation-timeline:view()){
-    .fnrow{animation:into-view linear both;animation-timeline:view();animation-range:entry 0% entry 45%}
-    @keyframes into-view{from{opacity:.2;translate:0 34px}}
-  }
+  /* Preserve rail geometry for Back without painting offscreen posters. */
+  .fnrow .fnart{contain:layout paint}
   /* Sliding from one title to the next, the picture follows a little behind the words. */
   @supports(animation-timeline:view()){
     .slides>.fnhero{view-timeline:--slide inline}
