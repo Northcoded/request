@@ -4,7 +4,7 @@
   /** `wide` shows pictures instead of posters, `ten` puts numbers behind them, `grand` is one of wide cards, `square` is for audiobooks.
    *  `grid` and `covers` show all of it at once. */
   export type Look = 'wide'|'ten'|'grand'|'square'|'grid'|'covers';
-  export type Row<T extends Shown = Shown> = {name:string;items:T[];note?:string;look?:Look;/** Where the rest is. */more?:{label:string;go:()=>void}};
+  export type Row<T extends Shown = Shown> = {name:string;items:T[];note?:string;look?:Look;/** Where the rest is. */more?:{label:string;go:()=>void;/** Does something here, rather than leading somewhere. */on?:boolean}};
 </script>
 <script lang="ts" generics="T extends Shown">
   // One shelf. Not all of them look alike, and one or two titles share the full width, so there is never a hole.
@@ -43,7 +43,7 @@
 <div class="fnrow" class:turning>
   {#if !bare}<div class="fnheading">
     <h2>{row.name}</h2>{#if row.note}<span>{row.note}</span>{/if}
-    {#if row.more}<button class="fnall" onclick={row.more.go}>{row.more.label}<ChevronRight size={17} strokeWidth={2.6}/></button>{/if}
+    {#if row.more}<button class="fnall" aria-pressed={row.more.on} onclick={row.more.go}>{row.more.label}{#if row.more.on==null}<ChevronRight size={17} strokeWidth={2.6}/>{/if}</button>{/if}
     {#if !all}
       <button class="fnslide" aria-label={'Previous '+row.name} onclick={()=>move(-1)}><ChevronLeft/></button>
       <button class="fnslide" aria-label={'Next '+row.name} onclick={()=>move(1)}><ChevronRight/></button>

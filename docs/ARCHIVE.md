@@ -11,6 +11,7 @@ It is on whenever [cinema](FRIDAY-NIGHT.md) is. `REQUEST_ENABLE_ARCHIVE=false` t
 * **By year.** A dial from 1950 to 2009 shows what was taped that year. The front page has tapes made on today's date.
 * **Taped off TV.** Movies and shows both have it. For a film, the recording must carry the film's exact name, words that say it was on TV, and no sequel number or older year. A tape with an unusual title can be missed.
 * **Search.** All of the Archive's video and audio, by relevance.
+* **Following.** **Follow this search**, or **Follow** on a shelf. Twice a day Request asks for uploads since then, shows them under **New since you followed** and notifies the device that followed. A search finds only what carries the words in its title. Nothing is saved by itself.
 * **Scenes.** The Archive's stills jump to their moment. Request keeps where someone stopped in that browser, for the last 30 items.
 * **Playing.** The browser plays the file straight from archive.org, so the Archive sees the address of whoever is watching.
 * **Full films.** Only from the Archive's `feature_films` and `silent_films` collections, by exact name and within a year of the release. Copies people uploaded elsewhere turn up in a search.
@@ -29,7 +30,7 @@ Each item shows the rights its uploader listed, or "No rights listed". Request d
 
 Two requests at a time to `archive.org`. After a 429 or 503 it asks nothing for a minute. Shelves and items are kept for a day, and the tapes of a film for a week.
 
-Films need the settings of [cached movies](FRIDAY-NIGHT.md): `REQUEST_ENABLE_STREAM_POC`, `REQUEST_STREAM_MOVIES_DIR`, `REQUEST_JELLYFIN_MOVIES_PATH` and Jellyfin's address and key. Episodes need the two for [TV](TV-SEASONS.md). To stream, Jellyfin must be able to reach archive.org. Migration 0039 adds `archive_saves`, and 0042 what copies and episodes need.
+Films need the settings of [cached movies](FRIDAY-NIGHT.md): `REQUEST_ENABLE_STREAM_POC`, `REQUEST_STREAM_MOVIES_DIR`, `REQUEST_JELLYFIN_MOVIES_PATH` and Jellyfin's address and key. Episodes need the two for [TV](TV-SEASONS.md). To stream, Jellyfin must be able to reach archive.org. Migration 0039 adds `archive_saves`, 0042 what copies and episodes need, and 0044 `archive_follows` and `archive_finds`.
 
 ## Checked with
 

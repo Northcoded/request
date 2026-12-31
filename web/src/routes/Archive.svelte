@@ -1,17 +1,17 @@
 <script lang="ts">
   // The Internet Archive: shelves to walk past, a dial to pick a year, and a search through all of it.
   import { onMount } from 'svelte';
-  import { Minus, Plus, Search } from 'lucide-svelte';
+  import { Bell, BellRing, Minus, Plus, Search, X } from 'lucide-svelte';
   import Banner from './Banner.svelte';
   import Chips from './Chips.svelte';
   import Featured from './Featured.svelte';
   import Shelf from './Shelf.svelte';
   import { follow, once } from './titles';
-  import { dayAt, places, progress, saves, searchAt, shelvesAt, yearAt, type Find, type Results, type Shelf as Row } from './archive.svelte';
+  import { dayAt, follows, places, progress, saves, searchAt, shelvesAt, yearAt, type Find, type Results, type Shelf as Row } from './archive.svelte';
   let {q=$bindable(''),kind=$bindable(''),open,back}:{q?:string;kind?:string;open:(i:Find)=>void;back:()=>void}=$props();
   let rows=$state.raw<Row[]>([]), day=$state.raw<Row[]>([]), problem=$state(false), tries=$state(0), typed=$state(q);
   let found=$state.raw<Results>(), page=$state(1), busy=$state(false), failed=$state(false);
-  onMount(()=>saves.follow());
+  onMount(()=>{void follows.load();return saves.follow()});
   // Searching and browsing are sorted differently, so each has its own names for `kind`.
   const looking=$derived(!!q.trim()), SEARCH=['taped','video','radio','audio'];
   const year=$derived(/^\d{4}$/.test(kind)?Number(kind):0);
@@ -70,6 +70,8 @@
 </Banner>
 {#if looking}
   <Chips label="Kind" bind:value={()=>sort,v=>kind=v} options={[{value:'',name:'Everything'},{value:'taped',name:'Taped off TV'},{value:'video',name:'Video'},{value:'radio',name:'Radio'},{value:'audio',name:'Audio'}]}/>
+  <button class="fnoutline follow" aria-pressed={!!follows.of(q,sort)} disabled={follows.busy} onclick={()=>follows.toggle(q,sort)}>{#if follows.of(q,sort)}<BellRing size={17}/> Following{:else}<Bell size={17}/> Follow this search{/if}</button>
+  {#if follows.error}<div class="fninfo" role="alert">{follows.error}</div>{/if}
   {#if failed}<div class="fninfo" role="status">The Archive didn’t answer. <button onclick={()=>tries++}>Try again</button></div>
   {:else if !found}<div class="fninfo" role="status">Searching the Archive…</div>
   {:else if !found.items.length}<div class="fninfo" role="status">Nothing by that name in the Archive.</div>{/if}
@@ -89,12 +91,15 @@
   {:else if !rows.length}<div class="fninfo" role="status">{year?'Looking through '+year+'…':'Opening the Archive…'}</div>{/if}
   {#if !year&&group==='movies'}
     <Featured {open}/>
+    {#if follows.finds.length}<Shelf row={{name:'New since you followed',items:follows.finds.map(line),look:'wide'}} {open}/>{/if}
+    {#if follows.all.length}<section class="followed" aria-label="Following"><h2>Following</h2><ul>{#each follows.all as f (f.id)}<li>
+      <button onclick={()=>{if(f.kind!=='shelf'){q=f.q;kind=f.kind}}} disabled={f.kind==='shelf'}>{f.q}</button><button aria-label={'Stop following '+f.q} disabled={follows.busy} onclick={()=>follows.toggle(f.q,f.kind)}><X size={16}/></button></li>{/each}</ul></section>{/if}
     {#if stopped.length}<Shelf row={{name:'Keep watching',items:stopped}} {open}/>{/if}
     {#if kept.length}<Shelf row={{name:'Saved',items:kept}} {open}/>{/if}
     {#each day as row (row.name)}<Shelf row={{name:'Taped on '+new Date().toLocaleDateString([],{month:'long',day:'numeric'}),items:row.items.map(line),look:'wide'}} {open}/>{/each}
   {/if}
   {#each rows as row (group+year+row.name)}
-    <Shelf row={{name:row.name,items:row.items.map(line),look:row.items[0].sound?'square':'wide'}} {open}/>
+    <Shelf row={{name:row.name,items:row.items.map(line),look:row.items[0].sound?'square':'wide',...(year?{}:{more:{label:follows.of(row.name,'shelf')?'Following':'Follow',on:!!follows.of(row.name,'shelf'),go:()=>follows.toggle(row.name,'shelf')}})}} {open}/>
   {/each}
 {/if}
 <style>
@@ -102,6 +107,16 @@
   form input{flex:1!important;width:auto!important;margin:0!important;min-width:0;min-height:50px;box-sizing:border-box;padding:0 15px;border:2px solid #ffffff4d;border-radius:0;background:#0d0a08b3;color:inherit;font:600 17px/1 var(--face);appearance:none}
   form input:focus-visible{outline:0;border-color:var(--hot)}
   form button{flex:none!important;min-width:54px;padding:0!important}
+  .follow{margin:10px var(--pad) 4px}
+  .followed{margin:0 var(--pad) 34px}
+  .followed h2{margin:0 0 12px}
+  .followed ul{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0}
+  .followed li{display:flex;border:2px solid #ffffff4d}
+  .followed button{all:unset;box-sizing:border-box;display:grid;place-items:center;min-height:42px;padding:0 13px;font-size:15px;font-weight:700;cursor:pointer}
+  .followed button+button{padding:0 11px;border-left:2px solid #ffffff4d}
+  .followed button:disabled{cursor:default}
+  .followed button:not(:disabled):hover{color:var(--hot)}
+  .followed button:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
   .dial{display:grid;grid-template-columns:48px auto 48px;justify-content:start;align-items:center;gap:6px 14px;margin:20px var(--pad) 26px;max-width:520px}
   .dial strong{font:900 clamp(74px,12vw,150px)/.8 var(--face);font-stretch:112%;letter-spacing:-.05em;font-variant-numeric:lining-nums tabular-nums;color:var(--hot)}
   .dial button{display:grid;place-items:center;width:48px;height:48px;padding:0;border:2px solid #ffffff4d;background:none;color:inherit;cursor:pointer}

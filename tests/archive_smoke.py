@@ -2,6 +2,7 @@
 Run from the repository root after both builds. archive.org is a stand-in on this computer."""
 import hashlib
 import json
+import sqlite3
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +18,8 @@ asked, quiet = [], set()
 EPISODES = {"UFO.%02d.mp4" % n: bytes([n]) * 400_000 for n in (1, 2, 3)}
 ranges, cut, wrong, hold = [], {"UFO.01.mp4"}, set(), threading.Event()
 hold.set()
+# Uploaded since someone followed the search.
+fresh = []
 
 
 def row(name, title, size=2 * GB, **more):
@@ -47,6 +50,10 @@ class Archive(BaseHTTPRequestHandler):
             return self.reply({}, 503)
         if url.path == "/advancedsearch.php":
             q = query["q"]
+            if "publicdate:[" in q:
+                assert " TO 2099-12-31]" in q and ("title:(rocky AND iii)" in q or "dinner and a movie" in q), q
+                docs = fresh if "rocky" in q else []
+                return self.reply(dict(response=dict(numFound=len(docs), docs=docs)))
             if "dinner a movie" in q and "twitchstreams" in q:
                 docs = [row("rocky", "Dinner & A Movie: Rocky III w/ Randy Savage (WOC)", rights="<b>Ask</b> first"), row("bits", "Dinner and a Movie bumpers")]
             elif "oldtimeradio AND mediatype:audio" in q:
@@ -139,6 +146,38 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
         page.wait_for_url("**/archive?q=Rocky%20III")
         page.reload(wait_until="domcontentloaded")
         page.get_by_role("heading", name="1 result").wait_for()
+
+        # Following it brings what is uploaded later, and tells the phone that asked.
+        page.get_by_role("button", name="Follow this search").click()
+        page.get_by_role("button", name="Following", exact=True).wait_for()
+        home.api("archive/follows", dict(q="Rocky III"), 201)
+        assert [(f["q"], f["kind"]) for f in home.api("archive/follows")["follows"]] == [("Rocky III", "")]
+        for bad in (dict(q="..."), dict(q="x", kind="nope"), dict(q="No such shelf", kind="shelf")):
+            home.api("archive/follows", bad, 400)
+        fresh.append(row("rocky-new", "Rocky III on TNT (1996, WOC)", year=1996))
+
+        def look():
+            with sqlite3.connect(next(home.data.glob("*.db")), timeout=20) as db:
+                db.execute("UPDATE archive_follows SET due=0")
+            for _ in range(100):
+                if home.api("archive/follows")["finds"]:
+                    return
+                time.sleep(.2)
+            raise AssertionError(home.log_text()[-900:])
+
+        look()
+        page.goto("/archive", wait_until="domcontentloaded")
+        new = page.locator(".fnrow", has=page.get_by_role("heading", name="New since you followed"))
+        new.get_by_role("button", name="Rocky III on TNT").first.wait_for()
+        # A whole shelf can be followed too, and let go of.
+        shelf = page.locator(".fnrow", has=page.get_by_role("heading", name="Dinner and a Movie"))
+        shelf.get_by_role("button", name="Follow", exact=True).click()
+        shelf.get_by_role("button", name="Following", exact=True).wait_for()
+        assert page.evaluate(snug)
+        page.get_by_role("button", name="Stop following Dinner and a Movie").click()
+        page.get_by_role("button", name="Stop following Rocky III").click()
+        page.get_by_role("region", name="Following").wait_for(state="detached")
+        assert home.api("archive/follows") == dict(follows=[], finds=[])
 
         # Only this film, as it was on TV: no sequel, no disc, no ad breaks.
         page.goto("/movie/578/jaws", wait_until="domcontentloaded")
