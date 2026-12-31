@@ -1,7 +1,9 @@
-"""The Internet Archive: shelves, search, a film as it was on TV, playing it, and saving it to Jellyfin.
+"""The Internet Archive: shelves, search, films, playing them, and saving them to Jellyfin as a link or a checked copy.
 Run from the repository root after both builds. archive.org is a stand-in on this computer."""
+import hashlib
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -11,6 +13,10 @@ import house
 
 GB = 10**9
 asked, quiet = [], set()
+# Three episodes to copy: one arrives in two pieces, one never matches its checksum at first.
+EPISODES = {"UFO.%02d.mp4" % n: bytes([n]) * 400_000 for n in (1, 2, 3)}
+ranges, cut, wrong, hold = [], {"UFO.01.mp4"}, set(), threading.Event()
+hold.set()
 
 
 def row(name, title, size=2 * GB, **more):
@@ -52,6 +58,8 @@ class Archive(BaseHTTPRequestHandler):
             elif "NOT identifier:jaws-abc" in q:
                 assert "collection:vhsmovies" in q and '"shark"' in q and '"vhs"' not in q, q
                 docs = [row("alike", "Orca on ABC", year=1987)]
+            elif "feature_films_unsorted" in q:
+                docs = [row("jaws-film", "Jaws (1975) restored"), row("jaws-old", "Jaws", year=1950)] if 'title:("jaws")' in q else []
             elif 'title:("jaws")' in q:
                 docs = TAPES
             elif "title:(rocky AND iii)" in q:
@@ -59,6 +67,24 @@ class Archive(BaseHTTPRequestHandler):
             else:
                 docs = []
             return self.reply(dict(response=dict(numFound=len(docs), docs=docs)))
+        if url.path.startswith("/download/ufo/"):
+            name = url.path.rsplit("/", 1)[1]
+            body, start = EPISODES[name], int(self.headers["Range"][6:-1])
+            ranges.append((name, start))
+            hold.wait(30)
+            self.send_response(206)
+            self.send_header("Content-Length", str(len(body) - start))
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(body) - 1, len(body)))
+            self.end_headers()
+            if name in cut:
+                cut.discard(name)
+                self.wfile.write(body[start:150_000])
+                self.close_connection = True
+                return self.connection.close()
+            return self.wfile.write(b"x" * (len(body) - start) if name in wrong else body[start:])
+        if url.path == "/metadata/ufo":
+            return self.reply(dict(metadata=row("ufo", "UFO The Complete Series"), files=[
+                dict(name=n, format="h.264", size=str(len(b)), length="60", height="480", sha1=hashlib.sha1(b).hexdigest()) for n, b in EPISODES.items()]))
         if url.path == "/metadata/jaws-abc":
             return self.reply(dict(metadata=dict(TAPES[0], date="1986-07-20", subject=["vhs", "shark"], collection=["vhsmovies", "fav-someone"], description="<div>Off <b>Channel 7</b></div><script>alert(1)</script>"), files=FILES))
         self.reply({}, 200 if url.path.startswith("/metadata/") else 404)
@@ -116,6 +142,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
 
         # Only this film, as it was on TV: no sequel, no disc, no ad breaks.
         page.goto("/movie/578/jaws", wait_until="domcontentloaded")
+        page.locator('.fnrow', has=page.get_by_role("heading", name="At the Internet Archive")).get_by_role("button").filter(has_text="Jaws (1975) restored").wait_for()
+        assert [f["id"] for f in home.api("archive/film?title=Jaws&year=1975")] == ["archive:jaws-film"]
         tapes = page.locator('.fnrail[data-row="Taped off TV"] .fntile')
         expect(tapes).to_have_count(1, timeout=9000)
         tapes.click()
@@ -145,14 +173,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
         page.get_by_role("button", name="Save to Jellyfin").click()
         expect(page.get_by_label("Title")).to_have_value("Jaws")
         expect(page.get_by_label("Year")).to_have_value("1975")
+        page.get_by_text("Stream", exact=True).click()
         page.get_by_role("button", name="Save", exact=True).click()
-        page.get_by_role("button", name="Saved. Remove?").wait_for()
+        page.get_by_role("region", name="Saved").get_by_text("Streaming").wait_for()
         saved, = house.place["movies"].rglob("*.strm")
-        assert saved.name == "Jaws (1975).strm" and saved.parent.name.startswith("Jaws (1975) [tmdbid-578] [Archive-"), saved
+        assert saved.name == "Jaws (1975).strm" and saved.parent.name == "Jaws (1975) [tmdbid-578]", saved
         assert saved.read_text() == "https://archive.org/download/jaws-abc/Jaws%20tape.mp4\n"
         # Asking twice changes nothing.
         pick = dict(item="jaws-abc", file="Jaws tape.mp4", title="Jaws", year=1975)
-        assert home.api("archive/saved", pick)["item"] == "jaws-abc"
+        assert home.api("archive/saved", pick)["items"][0]["item"] == "jaws-abc"
         assert len(list(house.place["movies"].rglob("*.strm"))) == 1
         # Only files the Archive lists, and nothing that leads elsewhere.
         for bad, code in ((dict(file="../../etc/passwd"), 404), (dict(item="../x"), 400), (dict(title="../x"), 400), (dict(item="nobody"), 404)):
@@ -161,17 +190,72 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
         # A file someone changed is theirs now.
         text = saved.read_text()
         saved.write_text("https://example.com/mine\n")
-        page.get_by_role("button", name="Saved. Remove?").click()
+        page.get_by_role("button", name="Remove", exact=True).click()
         page.get_by_text("That couldn’t be removed.").wait_for()
         assert saved.exists()
         saved.write_text(text)
-        page.get_by_role("button", name="Saved. Remove?").click()
+        page.get_by_role("button", name="Remove", exact=True).click()
         page.get_by_role("button", name="Save to Jellyfin").wait_for()
         assert not saved.exists() and not saved.parent.exists() and house.place["movies"].exists()
+
+        # A folder that is there already is left alone.
+        theirs = house.place["movies"] / "Jaws (1975)"
+        theirs.mkdir()
+        home.api("archive/saved", pick, 201)
+        kept, = house.place["movies"].rglob("*.strm")
+        assert kept.parent.name.startswith("Jaws (1975) [Archive-") and not list(theirs.iterdir())
+        home.api("archive/saved/%d" % home.api("archive/saved")["items"][0]["id"], code=204, method="DELETE")
+        assert theirs.exists()
 
         # Back leads to the film again.
         page.get_by_role("button", name="Back", exact=True).click()
         page.wait_for_url("**/movie/578/**")
+
+        # A set becomes a season. The copies are checked, and one that broke off goes on where it was.
+        wrong.add("UFO.02.mp4")
+        hold.clear()
+        page.goto("/archive/ufo", wait_until="domcontentloaded")
+        page.get_by_role("button", name="Save to Jellyfin").click()
+        expect(page.get_by_label("Title")).to_have_value("UFO")
+        page.get_by_label("Year").fill("1970")
+        page.get_by_role("button", name="Save 3 episodes · 1 MB").click()
+        held = page.get_by_role("region", name="Saved")
+        held.get_by_text("Downloading · 0%").wait_for()
+        assert page.evaluate(snug) and not list(house.place["shows"].rglob("UFO*"))
+        hold.set()
+
+        def rows():
+            return {i["number"]: i for i in home.api("archive/saved")["items"]}
+
+        def until(ready, seconds=40):
+            for _ in range(seconds * 5):
+                if ready(rows()):
+                    return rows()
+                time.sleep(.2)
+            raise AssertionError((rows(), ranges, home.log_text()[-800:]))
+
+        until(lambda r: r[1]["state"] == "ready" and r[2]["why"])
+        season = house.place["shows"] / "UFO (1970)" / "Season 01"
+        assert (season / "UFO S01E01.mp4").read_bytes() == EPISODES["UFO.01.mp4"]
+        assert ("UFO.01.mp4", 0) in ranges and any(n == "UFO.01.mp4" and at > 0 for n, at in ranges), ranges
+        # What doesn't match never reaches the library.
+        assert not (season / "UFO S01E02.mp4").exists() and "checksum" in rows()[2]["why"]
+        wrong.clear()
+        home.api("archive/saved/%d" % rows()[2]["id"], {}, 202)
+        until(lambda r: all(i["state"] == "ready" for i in r.values()))
+        assert sorted(f.name for f in season.iterdir()) == ["UFO S01E0%d.mp4" % n for n in (1, 2, 3)]
+        held.get_by_text("3 episodes").wait_for(timeout=9000)
+        page.goto("/archive", wait_until="domcontentloaded")
+        page.locator('.fnrow', has=page.get_by_role("heading", name="Saved")).get_by_text("3 episodes").first.wait_for()
+        # A copy that changed since is not Request's to delete.
+        (season / "UFO S01E03.mp4").write_bytes(b"mine")
+        page.goto("/archive/ufo", wait_until="domcontentloaded")
+        page.get_by_role("button", name="Remove all 3").click()
+        page.get_by_text("That couldn’t be removed.").wait_for()
+        assert [f.name for f in season.iterdir()] == ["UFO S01E03.mp4"]
+        for body, code in ((dict(item="ufo", title="UFO", copy=True, episodes=[dict(file="UFO.01.mp4", season=1, number=1)] * 2), 400),
+                           (dict(item="ufo", title="UFO", file="UFO.01.mp4", episodes=[dict(file="UFO.01.mp4", season=1, number=1)]), 400)):
+            home.api("archive/saved", body, code)
 
         # When archive.org is busy, it is left alone for a minute.
         quiet.add("all")

@@ -4,13 +4,14 @@
   import { Minus, Plus, Search } from 'lucide-svelte';
   import Banner from './Banner.svelte';
   import Chips from './Chips.svelte';
+  import Featured from './Featured.svelte';
   import Shelf from './Shelf.svelte';
   import { follow, once } from './titles';
-  import { dayAt, places, saves, searchAt, shelvesAt, yearAt, type Find, type Results, type Shelf as Row } from './archive.svelte';
+  import { dayAt, places, progress, saves, searchAt, shelvesAt, yearAt, type Find, type Results, type Shelf as Row } from './archive.svelte';
   let {q=$bindable(''),kind=$bindable(''),open,back}:{q?:string;kind?:string;open:(i:Find)=>void;back:()=>void}=$props();
   let rows=$state.raw<Row[]>([]), day=$state.raw<Row[]>([]), problem=$state(false), tries=$state(0), typed=$state(q);
   let found=$state.raw<Results>(), page=$state(1), busy=$state(false), failed=$state(false);
-  onMount(()=>void saves.load());
+  onMount(()=>saves.follow());
   // Searching and browsing are sorted differently, so each has its own names for `kind`.
   const looking=$derived(!!q.trim()), SEARCH=['taped','video','radio','audio'];
   const year=$derived(/^\d{4}$/.test(kind)?Number(kind):0);
@@ -55,7 +56,11 @@
   const art=$derived(rows.flatMap(r=>r.items.slice(0,8).map(i=>i.poster!)).slice(0,24));
   const line=(i:Find)=>({...i,tag:[i.sound?'Audio':'Video',i.sound?'':i.year,i.rights].filter(Boolean).join(' · ')});
   const stopped=$derived(places.all.map((p):Find=>({id:'archive:'+p.item,kind:'archive',title:p.title,poster:picture(p.item),tag:Math.max(1,Math.round((p.of-p.at)/60))+' min left'})));
-  const kept=$derived(saves.items.map((s):Find=>({id:'archive:'+s.item,kind:'archive',title:s.title,year:s.year??undefined,poster:picture(s.item),tag:'Saved'})));
+  // A whole season is one tile.
+  const kept=$derived([...new Set(saves.items.map(s=>s.item))].map((item):Find=>{
+    const rows=saves.items.filter(s=>s.item===item), p=progress(rows), s=rows[0];
+    return {id:'archive:'+item,kind:'archive',title:s.title,year:s.year??undefined,poster:picture(item),tag:p.line};
+  }));
 </script>
 <Banner name="Internet Archive" {art} facts={['Taped off TV','Films','Radio','Concerts']} back={{label:'Video Store',go:back}}>
   <form role="search" onsubmit={e=>{e.preventDefault();q=typed.trim();if(q&&!SEARCH.includes(kind))kind=''}}>
@@ -83,6 +88,7 @@
   {#if problem&&!rows.length}<div class="fninfo" role="status">The Archive didn’t answer. <button onclick={()=>tries++}>Try again</button></div>
   {:else if !rows.length}<div class="fninfo" role="status">{year?'Looking through '+year+'…':'Opening the Archive…'}</div>{/if}
   {#if !year&&group==='movies'}
+    <Featured {open}/>
     {#if stopped.length}<Shelf row={{name:'Keep watching',items:stopped}} {open}/>{/if}
     {#if kept.length}<Shelf row={{name:'Saved',items:kept}} {open}/>{/if}
     {#each day as row (row.name)}<Shelf row={{name:'Taped on '+new Date().toLocaleDateString([],{month:'long',day:'numeric'}),items:row.items.map(line),look:'wide'}} {open}/>{/each}

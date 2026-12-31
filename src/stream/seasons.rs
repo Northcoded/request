@@ -13,7 +13,7 @@ pub(crate) fn preflight() -> Result<(), StatusCode> {
     jellyfin()?;
     Ok(())
 }
-fn jellyfin() -> Result<Jellyfin, StatusCode> {
+pub(super) fn jellyfin() -> Result<Jellyfin, StatusCode> {
     Jellyfin::new(mapped("REQUEST_JELLYFIN_SHOWS_PATH")?)
 }
 
@@ -38,7 +38,7 @@ fn plain_file(path: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
 }
 /// Several seasons share the show's folder, so it may exist already. A link never counts.
-fn folder(path: &Path) -> Result<(), StatusCode> {
+pub(super) fn folder(path: &Path) -> Result<(), StatusCode> {
     match fs::create_dir(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && plain_dir(path) => Ok(()),
