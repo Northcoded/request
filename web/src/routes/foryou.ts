@@ -5,7 +5,7 @@ import type {Shown} from './Shelf.svelte';
 
 export type List={id:string;name:string;short:string;group:string;note:string;total:number;/** Which titles, and their place on the list. */picks:[string,number][];problem?:string|null;needs?:string|null};
 type Card=Shown & {genres?:string[];genreIds?:number[];rating?:number;votes?:number;overview?:string;/** How many lists have it, of all that were read. */lists?:number};
-export type Taste={penalty?:(i:Card)=>number;scores?:Map<string,number>;likes:Set<string>;more:Set<string>;/** Not for this household. */hidden:Set<string>;/** Known already, so no use as a recommendation. */known:Set<string>;/** Shown before. */seen:Set<string>};
+export type Taste={boost?:(i:Card)=>number;penalty?:(i:Card)=>number;scores?:Map<string,number>;likes:Set<string>;more:Set<string>;/** Not for this household. */hidden:Set<string>;/** Known already, so no use as a recommendation. */known:Set<string>;/** Shown before. */seen:Set<string>};
 export type Pick<T>=T & {tag?:string;why?:string;worth:number;on:string[]};
 
 const spread=(key:string,day:number)=>{let n=day*2654435761>>>0;for(const c of key)n=Math.imul(n^c.charCodeAt(0),16777619)>>>0;return n/4294967296};
@@ -40,7 +40,7 @@ export function recommend<T extends Card>(cards:Map<string,T>,lists:List[],pool:
     const all=marks(card,lists);
     const fit=all.reduce((n,m)=>n+(weight.get(m)??0)/most,0)/Math.sqrt(all.length||1);
     const everywhere=Number(card.lists)||0;
-    const worth=2*fit-(taste.penalty?.(card)??0)+Math.min(1.6,Math.log2(everywhere+1)*.28)+Math.min(2,.7*(lists.length-1))+1/(1+(place.get(key)??0)/12)
+    const worth=2*fit+(taste.boost?.(card)??0)-(taste.penalty?.(card)??0)+Math.min(1.6,Math.log2(everywhere+1)*.28)+Math.min(2,.7*(lists.length-1))+1/(1+(place.get(key)??0)/12)
       +Math.max(0,Math.min(1,(Number(card.rating)||6.5)-6.5))*.6-(taste.seen.has(key)?1.2:0)+spread(key,day)*1.4;
     const names=[...new Set(lists.map(l=>l.short))];
     // Only when two things match, one of them more than a shared genre would by itself.
@@ -55,7 +55,7 @@ export function recommend<T extends Card>(cards:Map<string,T>,lists:List[],pool:
   while(picks.length&&out.length<60){
     let best=0,top=-Infinity;
     for(let n=0;n<Math.min(picks.length,120);n++){
-      const p=picks[n], score=p.worth-.45*(kinds.get(p.kind)??0)-.3*Math.max(...p.on.map(id=>from.get(id)??0));
+      const p=picks[n], score=p.worth-(p.genreIds?.length ?out.slice(-5).filter(i=>i.genreIds?.[0]===p.genreIds?.[0]).length*.85:0)-.45*(kinds.get(p.kind)??0)-.3*Math.max(...p.on.map(id=>from.get(id)??0));
       if(score>top){top=score;best=n}
     }
     const [p]=picks.splice(best,1);

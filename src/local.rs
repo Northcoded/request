@@ -3,7 +3,7 @@ use axum::{Json, extract::Query, http::StatusCode};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use std::sync::OnceLock;
-static DB: OnceLock<SqlitePool> = OnceLock::new();
+pub(crate) static DB: OnceLock<SqlitePool> = OnceLock::new();
 const BAD: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 
 async fn schema(db: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -13,6 +13,15 @@ async fn schema(db: &SqlitePool) -> Result<(), sqlx::Error> {
     CREATE TABLE IF NOT EXISTS media (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, people TEXT NOT NULL, card TEXT NOT NULL,
       gone INTEGER NOT NULL, detailed INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS film_order ON media(detailed DESC,gone DESC,id) WHERE id GLOB 'tmdb:movie:*';
+    CREATE TABLE IF NOT EXISTS plot_vectors(id TEXT PRIMARY KEY, model TEXT NOT NULL, code TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS plot_delete AFTER DELETE ON media BEGIN
+        DELETE FROM plot_vectors WHERE id=old.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS plot_refresh AFTER UPDATE OF card ON media
+    WHEN json_extract(old.card,'$.overview','$.keywords') IS NOT json_extract(new.card,'$.overview','$.keywords') BEGIN
+        DELETE FROM plot_vectors WHERE id=old.id;
+    END;
     CREATE TABLE IF NOT EXISTS enrichment(id TEXT PRIMARY KEY, checked INTEGER NOT NULL);
     CREATE TRIGGER IF NOT EXISTS enrichment_delete AFTER DELETE ON media BEGIN
         DELETE FROM enrichment WHERE id=old.id;
@@ -352,9 +361,10 @@ pub async fn fill_details(house: &SqlitePool) {
 pub async fn films() -> Vec<Value> {
     let Some(db) = DB.get() else { return vec![] };
     let rows:Vec<String>=sqlx::query_scalar(
-    "SELECT json_remove(card,'$.overview','$.backdrop','$.credits') FROM media WHERE id GLOB 'tmdb:movie:*'
+    "SELECT json_patch(json_remove(card,'$.overview','$.backdrop','$.credits'),json_object('plotCode',v.code))
+     FROM media m LEFT JOIN plot_vectors v ON v.id=m.id AND v.model=? WHERE m.id GLOB 'tmdb:movie:*'
      AND gone>unixepoch() AND json_type(card,'$.poster')='text'
-     ORDER BY detailed DESC,gone DESC,id LIMIT 5000")
+     ORDER BY detailed DESC,gone DESC,m.id LIMIT 5000").bind(crate::discovery::semantic::model())
      .fetch_all(db).await.unwrap_or_default();
     rows.into_iter()
         .filter_map(|s| serde_json::from_str(&s).ok())

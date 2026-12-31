@@ -3,7 +3,7 @@
   import {forYou,keyOf,readViewer,type Profile,type Rated} from './foryou.svelte';
   import {hidden} from './hidden.svelte';
   import {mergeFilms,type Film,type Movie,type Catalogue} from './deepCuts';
-  import {model,together,reasons,localDate} from './taste';
+  import {model,together,reasons,localDate,neighbours,context,discovery,rangeNames,varied} from './taste';
   import {appFetch} from './session';
   import {cachedArt} from './shelfWindow';
   import Chips from './Chips.svelte';
@@ -24,6 +24,8 @@
   const index=$derived(new Map(films.map(i=>[i.tmdb,i])));
   const viewed=$derived(new Set([...forYou.logged,...forYou.with('seen'),...(forYou.viewer===1?[...data.played.map(n=>'movie:tmdb:'+n),...films.filter(i=>i.watched).map(keyOf)]:[])]));
   const mine=$derived(model(films,forYou.films,Object.values(forYou.profile.reasons)));
+  const similar=$derived(neighbours(forYou.films.filter(r=>r.halves>=8).map(r=>index.get(r.tmdb)??r)));
+  let when=$state('Auto');
   const today=localDate();
   const candidates=$derived(films.filter(i=>!forYou.scores.has(keyOf(i))&&!forYou.rejected.has(keyOf(i))&&(!i.year||i.year<=Number(today.slice(0,4)))&&(!i.released||i.released<=today)));
   const deck=$derived.by(()=>{
@@ -44,7 +46,8 @@
     const night=page==='night';
     if(night&&(!partner||!other))return [];
     const marks=(partner===1?forYou.household:(other?.ratings??[])).filter((i):i is Rated & {tmdb:string}=>i.kind==='movie'&&!!i.tmdb);
-    const second=model(films,marks,Object.values(other?.reasons??{}));
+    const second=night?model(films,marks,Object.values(other?.reasons??{})):undefined;
+    const slot=when==='Auto'?context():when;
     const exclude=new Set([...marks.map(keyOf),...(other?.diary??[]).map(d=>keyOf(d.card)),...Object.keys(other?.reasons??{}),...Object.keys(other?.taste??{}).filter(k=>other?.taste[k]==='seen')]);
     if(partner===1){
       for(const n of data.played)exclude.add('movie:tmdb:'+n);
@@ -54,14 +57,16 @@
     for(const i of candidates){
       const k=keyOf(i);
       if(!i.poster||viewed.has(k)||night&&exclude.has(k)||onlyReady&&!ready.has(i.tmdb))continue;
-      const a=mine.predict(i), b=second.predict(i);
-      if(!night&&!a)continue;
+      const a=mine.predict(i), b=second?.predict(i);
+      if(!night&&!a&&(forYou.depth!==4||forYou.films.length<3||!i.votes||!i.rating||i.rating<7))continue;
       const base=Math.min(5,(i.rating||6.5)/2);
-      const score=(night?together(a?.stars??base,b?.stars??base):a!.stars)-mine.penalty(i)-(night?second.penalty(i):0);
-      const tag=night?[a,b].map(n=>n?n.stars.toFixed(1)+' ★':'No estimate').join(' / '):a!.stars.toFixed(1)+' ★ · '+a!.why;
-      picks.push({...i,tag,score,why:night?'Movie night · '+tag:'Estimated from your ratings · '+tag});
+      const match=night?undefined:similar(i);
+      const score=(night?together(a?.stars??base,b?.stars??base):discovery(i,forYou.depth,a?a.stars-mine.mean:.5,slot)+(match?.weight??0)*.55)
+        -mine.penalty(i)-(second?.penalty(i)??0);
+      const tag=night?[a,b].map(n=>n?n.stars.toFixed(1)+' ★':'No estimate').join(' / '):a?a.stars.toFixed(1)+' ★ · '+a.confidence+' · '+(match?'Plot like '+match.source.title:a.why):'Outside your usual taste';
+      picks.push({...i,tag,score,why:night?'Movie night · '+tag:a?'Estimated from your ratings · '+tag:tag});
     }
-    return picks.sort((a,b)=>b.score-a.score).slice(0,36);
+    return varied(picks.sort((a,b)=>b.score-a.score),36);
   });
   let issue=$state(''),waiting=$state(false);
   async function choose(id:number){
@@ -134,7 +139,21 @@
         </select></label>
         <p>Your estimate comes first. We favour films you both might like. Missing estimates use the public score for sorting.</p>
         {#if waiting||issue}<p>{issue||'Finding films…'}</p>{/if}
-      {:else}<p>Estimates use your ratings for similar genres, people, eras and countries. Rate at least three films to start.</p>{/if}
+      {:else}
+        <p>Rate three movies to start. Confidence grows with consistent ratings for similar films. Recent ratings carry more weight.</p>
+        {#if mine.trials}<p>Historical replay · {mine.mae.toFixed(2)} ★ average error across {mine.trials} earlier estimates.</p>{/if}
+        <label>Discovery · {rangeNames[forYou.depth]}
+          <input type="range" min="0" max="4" step="1" aria-label="Discovery level" aria-valuetext={rangeNames[forYou.depth]} bind:value={()=>forYou.depth,v=>forYou.setDepth(v)}/>
+        </label>
+        <label>Viewing time <select bind:value={when}>
+          <option value="Auto">Auto · {context()}</option>
+          {#each ['Any time','Friday night','Sunday afternoon','Late night'] as slot}<option>{slot}</option>{/each}
+        </select></label>
+        <p>Discovery also changes your Home picks on this device. Viewing time adjusts this list only.</p>
+        {#if data.semantic==='enabled'||data.semantic==='offline'}
+          <p>Ollama · {films.filter(i=>i.plotCode).length} movies indexed{data.semantic==='offline'?' · Offline, using saved matches':''}</p>
+        {:else}<p>Using catalogue details. Optional Ollama plot matching is off.</p>{/if}
+      {/if}
       <label><input type="checkbox" bind:checked={onlyReady}/> Ready now</label>
       {#if !predicted.length&&!waiting&&(page==='picks'||partner)}<p>No matching picks yet.</p>{/if}
     {/if}
@@ -142,6 +161,7 @@
   {#if predicted.length}<Shelf row={{name:page==='night'?'Movie night':'Predicted favourites',items:predicted,look:'grid'}} {open}/>{/if}
 </section>
 <style>
+  input[type=range]{width:min(100%,22rem);accent-color:var(--hot);height:44px;vertical-align:middle}
   .inside{margin:1rem var(--pad) 3rem;max-width:960px}
   h2,h3{font:800 clamp(1.7rem,4vw,3.7rem)/1.08 var(--face);letter-spacing:-.04em;margin:1rem 0;overflow-wrap:anywhere}
   h3{font-size:clamp(1.35rem,3vw,2.2rem)}

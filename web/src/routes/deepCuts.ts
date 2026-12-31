@@ -1,11 +1,11 @@
 import type {Shown} from './Shelf.svelte';
 
-export type Movie=Omit<Shown,"book"> & {studio?:string;why?:string;guest?:boolean;theatrical?:boolean;worth?:number;lists?:number;released?:string;genreIds?:number[];genres?:string[];minutes?:number;rating?:number;votes?:number;
+export type Movie=Omit<Shown,"book"> & {plotCode?:string;studio?:string;why?:string;guest?:boolean;theatrical?:boolean;worth?:number;lists?:number;released?:string;genreIds?:number[];genres?:string[];minutes?:number;rating?:number;votes?:number;
   language?:string;countries?:string[];budget?:number;people?:[number,string,string][];
   keywords?:{id:number;name:string}[];via?:string;overview?:string;backdrop?:string;imdb?:string};
 export type Film=Movie & {tmdb:string};
 
-export type Catalogue={films:Film[];played:string[];visits:[string,number,number][]};
+export type Catalogue={semantic?:string;films:Film[];played:string[];visits:[string,number,number][]};
 export const levels=['Familiar','Explore','Deep Cuts','Obscure','Absolute Wildcard'];
 export const defaults=()=>({depth:2,unwatched:true,novel:false,ready:false,short:false,stars:0,decade:0,language:'',country:'',roll:0});
 export type Options=ReturnType<typeof defaults>;
@@ -165,6 +165,8 @@ export function build(pool:Film[],seeds:Film[],played:Set<string>,visits:Catalog
   const foreign=(x:Ranked)=>x.similar&&x.i.language&&x.i.language!==(seeds[0]?.language||'en');
   // Reserve scarce matches for the shelves that explain their connection.
   row('Guest collection','Selected films.',x=>x.i.guest,20);
+  row('Same atmosphere, different genre','Plot and theme matches from Ollama.',x=>x.role==='Cross-genre plot',6);
+  row('Overlooked abroad','Matches from another language with fewer than 1,500 votes.',x=>foreign(x)&&x.votes>0&&x.votes<1500&&x.score>=6.5,6);
   row('Behind the camera','Shared cinematography, writing, music or studio.',x=>['Cinematography','Music','Studio','Writer'].includes(x.role??''));
   row('Before they were famous','Earlier roles from familiar faces.',x=>x.cast&&Number(x.i.year)+5<crew.get(x.cast[0])![2]||/with_cast/.test(x.i.via||'')&&Number(x.i.year)+5<Number(seeds[0]?.year),5);
   row('The director’s forgotten film','A familiar director, a much smaller audience.',x=>(x.director||x.role==='Director')&&x.votes>0&&x.votes<2500,5);
