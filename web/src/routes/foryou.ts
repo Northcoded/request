@@ -5,7 +5,7 @@ import type {Shown} from './Shelf.svelte';
 
 export type List={id:string;name:string;short:string;group:string;note:string;total:number;/** Which titles, and their place on the list. */picks:[string,number][];problem?:string|null;needs?:string|null};
 type Card=Shown & {genres?:string[];genreIds?:number[];rating?:number;votes?:number;overview?:string;/** How many lists have it, of all that were read. */lists?:number};
-export type Taste={likes:Set<string>;more:Set<string>;/** Not for this household. */hidden:Set<string>;/** Known already, so no use as a recommendation. */known:Set<string>;/** Shown before. */seen:Set<string>};
+export type Taste={scores?:Map<string,number>;likes:Set<string>;more:Set<string>;/** Not for this household. */hidden:Set<string>;/** Known already, so no use as a recommendation. */known:Set<string>;/** Shown before. */seen:Set<string>};
 export type Pick<T>=T & {tag?:string;why?:string;worth:number;on:string[]};
 
 const spread=(key:string,day:number)=>{let n=day*2654435761>>>0;for(const c of key)n=Math.imul(n^c.charCodeAt(0),16777619)>>>0;return n/4294967296};
@@ -25,7 +25,8 @@ export function recommend<T extends Card>(cards:Map<string,T>,lists:List[],pool:
     const key=identity(card);
     if(counted.has(key))continue;
     counted.add(key);
-    const amount=taste.hidden.has(key)?-2:taste.more.has(key)?4:taste.likes.has(key)?1:0;
+    const halves=taste.scores?.get(key);
+    const amount=taste.hidden.has(key)?-2:halves!==undefined?halves-6:taste.more.has(key)?4:taste.likes.has(key)?1:0;
     if(!amount)continue;
     const all=marks(card,on.get(key)??[]);
     for(const m of all)weight.set(m,(weight.get(m)??0)+amount*(m.startsWith('list/')?2:1));
@@ -35,7 +36,7 @@ export function recommend<T extends Card>(cards:Map<string,T>,lists:List[],pool:
   const picks:Pick<T>[]=[];
   for(const [key,lists] of on){
     const card=cards.get(key);
-    if(!card?.poster||taste.hidden.has(key)||taste.known.has(key)||taste.likes.has(key)||taste.more.has(key))continue;
+    if(!card?.poster||taste.scores?.has(key)||taste.hidden.has(key)||taste.known.has(key)||taste.likes.has(key)||taste.more.has(key))continue;
     const all=marks(card,lists);
     const fit=all.reduce((n,m)=>n+(weight.get(m)??0)/most,0)/Math.sqrt(all.length||1);
     const everywhere=Number(card.lists)||0;

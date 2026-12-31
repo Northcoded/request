@@ -21,7 +21,7 @@ pub async fn seen(
     let mut tx = db.begin().await.map_err(|_| ERROR)?;
     sqlx::query(
         "INSERT INTO impressions(key) SELECT DISTINCT value FROM json_each(?) WHERE true
-    ON CONFLICT(key) DO UPDATE SET seen=unixepoch() WHERE seen<unixepoch()-3600",
+    ON CONFLICT(key) DO UPDATE SET seen=unixepoch(),visits=min(visits+1,1000) WHERE seen<unixepoch()-3600",
     )
     .bind(json!(keys).to_string())
     .execute(&mut *tx)
@@ -42,7 +42,7 @@ pub async fn feed(State(db): State<SqlitePool>) -> Result<Json<Value>, StatusCod
     let seen:Vec<String>=sqlx::query_scalar("SELECT key FROM impressions WHERE seen>=unixepoch()-7776000 ORDER BY seen DESC LIMIT 10000")
         .fetch_all(&db).await.map_err(|_|ERROR)?;
     let watched:Vec<String>=sqlx::query_scalar("SELECT DISTINCT CASE WHEN t.kind='movie' THEN 'movie' ELSE 'tv' END||':tmdb:'||t.tmdb
-        FROM watched w JOIN titles t ON t.kind=w.kind AND t.id=w.title_id WHERE t.tmdb IS NOT NULL LIMIT 1000")
+        FROM watched w JOIN titles t ON t.kind=w.kind AND t.id=w.title_id WHERE t.tmdb IS NOT NULL UNION SELECT 'movie:tmdb:'||tmdb FROM film_history")
         .fetch_all(&db).await.map_err(|_|ERROR)?;
     let uhd:Vec<String>=sqlx::query_scalar("SELECT CASE WHEN u.kind='movie' THEN 'movie' ELSE 'tv' END||':tmdb:'||u.tmdb
     FROM first_uhd u WHERE available>=unixepoch()-2592000 AND EXISTS
@@ -124,7 +124,12 @@ pub async fn pass(db: &SqlitePool) -> u64 {
     }
     let _ = tokio::time::timeout(
         std::time::Duration::from_secs(120),
-        crate::local::fill_details(),
+        crate::local::fill_details(db),
+    )
+    .await;
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        crate::deep::expand(db, false),
     )
     .await;
     900

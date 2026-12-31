@@ -75,6 +75,8 @@ jobs:
           restore-keys: npm-${{ runner.os }}-
       - run: npm ci --no-audit --no-fund
       - run: npm run check
+      - name: Check recommendation quality and diversity
+        run: node --experimental-strip-types ../tests/recommendations_bench.mjs
       - run: npm run build
   cinema:
     needs: scope

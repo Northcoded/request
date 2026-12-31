@@ -53,3 +53,33 @@ Migrations 0034 to 0036 add nine tables to the household database. Only titles, 
 
 1. `python3 tests/foryou_smoke.py` reads made-up lists: matching by year, a list that is gone, and saved opinions.
 2. `python3 tests/home_smoke.py` opens the page at phone width, says something about a title, narrows it to directors, and reloads the address.
+
+## Deep Cuts
+
+Open **For you → Deep Cuts** (`/for-you?type=deep`) or choose **Go deeper** on a movie. The dial moves from familiar favourites to smaller audiences and finally a daily wildcard. Shuffle changes the mix. The same household feedback, hidden titles, lists and catalogue power both views. Connections use cast, filmmakers, keywords and genres when available. Themed shelves use metadata clues. For example, “Under the radar in theatres” uses theatrical release information and fewer than 200 TMDB votes. It does not measure ticket sales.
+
+**Never watched** starts on. **Never recommended** checks the previous browsing history retained by Request (up to 90 days and 10,000 entries). The current visit keeps a stable snapshot so posters stay put while scrolling. **Ready now** requires a playback link and excludes known missing or repairing streams.
+
+When Jellyfin is configured, opening Deep Cuts reads played movies across the household (up to 20 accounts and 20,000 movies per account, cached for 15 minutes). Migration 0037 stores cumulative watched movie IDs, impression counts and catalogue progress. Unwatching in Jellyfin does not erase that history. Under **Filters, connections & history**, import a Letterboxd watched CSV or Trakt movie history JSON up to 5 MB. The browser matches CSV names and years only when unique, or uses explicit TMDB IDs. Confirm to save up to 10,000 IDs at a time. The file stays on your device.
+
+Catalogue growth uses the existing TMDB token. Each pass checks up to six pages across decades, languages and vote counts, at least two minutes apart. Background growth stops after a week without visits. The guest collection selector uses configured MDBList lists or a fixed public Wikidata query for festival winners. No personal history is sent to Wikidata. Leave `REQUEST_WIKIDATA_API_URL` unset for the public endpoint. The override is for local test fixtures.
+
+## Rating movies in Request
+
+Choose the left or right half of a star on a TMDB movie page to give it half a star through five stars. **For you → Ratings** shows the household’s ratings, most recently changed first. Open a film to edit it or choose **Clear rating**. Hidden films stay hidden. Everyone using the same Request database shares these ratings.
+
+A rated movie counts as familiar in recommendations and in the Deep Cuts **Never watched** filter. Three stars is neutral. Higher ratings favour similar films and lower scores reduce their rank. A rating takes precedence over inferred likes. Clearing a score restores the usual signals, including any existing watch history or feedback. Public scores and Jellyfin playback records never change.
+
+Migration 0038 saves the score in half-star units and a small movie card in SQLite. The For You response includes these cards. No external account is required and no ratings are sent to other services.
+
+## Following connections
+
+In **For you → Deep Cuts**, search the local catalogue by title, original title, crew, actor or studio. Search includes familiar titles so you can use one as a starting point. Pick **Go deeper** on its movie page, or choose a director from indexed credits. **More by** shortcuts use the current starting film and household favourites. Director filmographies use up to 1,000 unique TMDB directing credits, cached for a week, with a local fallback. The discovery filters still apply, including **Never watched**. Clear that filter to include watched movies. Hidden films stay out.
+
+A movie’s **Why this film?** line shows the strongest available connection or supporting evidence such as its audience score and vote count. The browser precomputes a score table per catalogue, starting film and feedback state. The discovery dial, filters and shuffle reuse it. Matching production roles use person ID and role together. Studio matches use the first credited studio name. The same name in a different job does not earn the same role bonus. Scores include genre preference, people, keywords and studio, with a cap on the total contribution of connections.
+
+**Double feature** pairs films from the top 40 matches by shared credits, studio, subject or genre. A different language or era earns extra weight. Total runtime appears when both runtimes are known. **Movie roulette** draws three films from those matches and prefers different lead genres. **Spin again** changes the first pick. Both modes honour filters, including **Ready now**, and show a message if there are too few matches.
+
+### Regression benchmark
+
+Run `node --experimental-strip-types tests/recommendations_bench.mjs` from the repository root with Node 22.18 or later. The frontend CI job runs the same benchmark. Fifty synthetic cases hold popularity, genre and public score constant while varying writers, cinematographers, composers, directors and studios. Relevance is membership in the held-out favourite group. The gate requires at least 90% precision at five and a 50 percentage point gain over the unpersonalized control. This checks the ranking logic without collecting household data. A 5,000-film fixture also checks duplicate removal, filter compliance, dial behaviour, repeatability and programme choices. Wall time is informational.

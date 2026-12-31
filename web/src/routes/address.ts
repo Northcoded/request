@@ -64,7 +64,7 @@ export function readAddress(href: string): Place {
   if (item) return { tab: 'Archive', item };
   if (path === tabs.Archive) return { tab: 'Archive', query, type: ['taped', 'video', 'radio', 'audio'].find((t) => t === searchParams.get('type')) };
   const age = Number(searchParams.get('age'));
-  if (path === tabs['For you'] && !query) return { tab: 'For you', type: ['movie', 'tv', 'book'].find((t) => t === searchParams.get('type')),
+  if (path === tabs['For you'] && !query) return { tab: 'For you', type: ['movie', 'tv', 'book', 'deep', 'rated'].find((t) => t === searchParams.get('type')),
     lists: searchParams.get('lists')?.slice(0, 40) || undefined };
   return { tab: tabAt[path] ?? 'Home', query, age: age >= 2 && age <= 16 && Number.isInteger(age) ? age : undefined };
 }
