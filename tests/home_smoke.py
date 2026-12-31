@@ -289,8 +289,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.locator(".aisle").first.wait_for()
         # The sign has a switch.
         page.get_by_role("heading",name="Video Store").wait_for()
-        page.get_by_role("button",name="Switch the sign off").click()
         with page.expect_request("**/neon.mp3"):
+            page.get_by_role("button",name="Switch the sign off").click()
             page.get_by_role("button",name="Switch the sign on").click()
         page.get_by_role("button",name="Switch the sign off").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
