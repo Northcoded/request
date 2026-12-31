@@ -9,6 +9,7 @@ mod media;
 pub mod offline;
 mod patience;
 pub mod soul;
+pub mod waits;
 use axum::{Extension, Json, extract::Query, http::StatusCode};
 use clients::Clients;
 pub(crate) use clients::test_qbit;

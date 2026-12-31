@@ -38,6 +38,8 @@ Off by default. Request finds a cached copy, adds it to TorBox and publishes it 
 
 [Patience](docs/PATIENCE.md) covers copies TorBox has to download first, movies that aren't out yet, and never cutting off someone who is watching.
 
+[Coming soon](docs/COMING-SOON.md) lists upcoming movies, shows and audiobooks, and gets them on the day. [The Internet Archive](docs/ARCHIVE.md) covers tapes, full films and saving them.
+
 ## Notifications
 
 [Notifications](docs/NOTIFICATIONS.md) tell a phone the moment a movie or season is ready, even with Request closed. They also say when something Request relies on has stopped working.

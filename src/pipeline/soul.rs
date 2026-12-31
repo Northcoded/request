@@ -315,6 +315,18 @@ pub struct Download {
     bay: bool,
     authorized: bool,
 }
+impl Download {
+    /// From every source this server has. Whoever asked for it confirmed that they may.
+    pub(super) fn of(title: &str, author: &str) -> Self {
+        Self {
+            title: title.into(),
+            author: author.into(),
+            soul: true,
+            bay: true,
+            authorized: true,
+        }
+    }
+}
 
 // A search response can be a subset of a folder. Reject visible holes and
 // samples for automatic selection. Keep the raw folder available for review.
@@ -798,6 +810,15 @@ pub async fn download(
     State(db): State<SqlitePool>,
     Extension(engine): Extension<Arc<discovery::Engine>>,
     Json(input): Json<Download>,
+) -> std::result::Result<Json<acquisition::Row>, StatusCode> {
+    fetch(db, engine, input).await
+}
+/// Asks every source for one book and takes the best recording. Not found means that all of them
+/// answered and none has it.
+pub(super) async fn fetch(
+    db: SqlitePool,
+    engine: Arc<discovery::Engine>,
+    input: Download,
 ) -> std::result::Result<Json<acquisition::Row>, StatusCode> {
     let soul = input.soul && enabled();
     let torrent = input.bay && crate::audiobookbay::direct_enabled();
