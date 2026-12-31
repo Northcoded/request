@@ -10,6 +10,7 @@ mod books;
 mod catalog;
 mod checks;
 mod cinema;
+mod coming;
 mod covers;
 mod debrid;
 mod deep;
@@ -96,6 +97,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let auth = auth::Auth::start(db.clone(), &bind);
     let collection = pipeline::collection::Cache::default();
     collection.warm();
+    jobs.spawn(pipeline::waits::work(
+        db.clone(),
+        discovery.clone(),
+        collection.clone(),
+        stopping.clone(),
+    ));
     let app = Router::new()
         .route(
             "/api/v1/cinema/profiles",
@@ -375,6 +382,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/bookmarks",
             get(bookmarks::list).post(bookmarks::change),
         )
+        .route("/api/v1/coming/{kind}", get(coming::coming))
         .route("/api/v1/library/books", get(pipeline::collection::books))
         .route(
             "/api/v1/library/books/{id}/cover",
@@ -391,6 +399,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/books/download",
             axum::routing::post(pipeline::soul::download),
+        )
+        .route(
+            "/api/v1/books/wait",
+            get(pipeline::waits::list).post(pipeline::waits::add),
+        )
+        .route(
+            "/api/v1/books/wait/{id}",
+            axum::routing::delete(pipeline::waits::cancel),
         )
         .route("/api/v1/books/author", get(catalog::author))
         .route("/api/v1/books/browse", get(catalog::browse))
@@ -426,6 +442,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/explore",
                 "/for-you",
                 "/archive",
+                "/coming-soon",
                 "/archive/{item}",
                 "/my-list",
                 "/settings",

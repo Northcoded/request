@@ -20,6 +20,7 @@
   import {bySeries} from "./series";
   import Reel from "./Reel.svelte";
   import { Reels, type Title } from "./downloads.svelte";
+  import { waits } from "./soon.svelte";
   import { along, scene } from "./motion";
   let cinema=$state(true), streaming=$state(false), movieRequests=$state(false), showRequests=$state(false), couch=$state(false);
   let seedTitle=$state(""), seedYear=$state<number>();
@@ -929,6 +930,13 @@
       resolving = "";
     }
   }
+  /** Nobody has it today, or it isn't out yet. Request asks again by itself. */
+  async function keepLooking(book: Book) {
+    await waits.add({title: book.title, author: book.author_name[0]});
+    downloadError = book.title + " · " + waits.said;
+    failedBook = undefined;
+  }
+  $effect(() => { if (selected === "Downloads") void waits.load(); });
   let shelfName = $state("trending"),
     shelfAuthor = $state(""),
     shelfBusy = $state(false),
@@ -2355,7 +2363,8 @@
   {/if}
   {#if downloadError}<div class="transfer-note" role="alert"><span>{downloadError}</span>
     {#if failedBook && prefs.soul && soulEnabled}<button onclick={()=>failedBook && trySoul(failedBook.title,failedBook.author_name[0])}>Search Soulseek</button>{/if}
-    {#if failedBook}<button disabled={busy} onclick={()=>failedBook && downloadBook(failedBook)}>Try again</button>{/if}
+    {#if failedBook}<button disabled={busy} onclick={()=>failedBook && downloadBook(failedBook)}>Try again</button>
+      <button disabled={!!waits.busy} onclick={()=>failedBook && keepLooking(failedBook)}>Keep looking</button>{/if}
     <button onclick={()=>{downloadError="";failedBook=undefined;}}>Dismiss</button>
   </div>{/if}
 <main style="{pageMood}{cinema ? ";display:none" : ""}">
@@ -2648,7 +2657,7 @@
     {@const {going, ready, stopped} = entries}
     {@const latest = going[0] ?? ready[0] ?? stopped[0]}
     {@const cover = latest?.job ? jobCover(latest.job) : latest?.title?.poster}
-    {@const empty = !latest && !reels.waiting.length}
+    {@const empty = !latest && !reels.waiting.length && !waits.items.length}
     {@const loading = !reels.loaded || (!queueError && (!queue || (queue.enabled && !activityReady)))}
     <div class="fn lit desktop" style={mood(cover)}>
       <Banner name="Downloads" {cover} art={shelfArt}
@@ -2697,9 +2706,17 @@
       {#each past.filter(j => j.job_id === managing) as j (j.job_id)}<div class="jobs">{@render bookJob(j)}</div>{/each}
       {#if ready.length > 18}<button class="soft" onclick={() => (allReady = !allReady)}>{allReady ? "Show fewer" : "Show all " + ready.length}</button>{/if}
     </section>{/if}
-    {#if reels.waiting.length}<section class="lot" aria-labelledby="lot-waiting">
+    {#if reels.waiting.length || waits.items.length}<section class="lot" aria-labelledby="lot-waiting">
       <h2 id="lot-waiting">Waiting for</h2>
       {@render lot(waitingRows)}
+      <div class="jobs">{#each waits.items as w (w.id)}<article class="job">
+        <div class="thumb">{#if w.cover}<img src={w.cover} alt="" loading="lazy" referrerpolicy="no-referrer"/>{:else}<Headphones size={26}/>{/if}</div>
+        <div class="info">
+          <div class="line"><div><strong>{w.title}</strong><small>{w.author}</small>
+            <small>{w.day ? "Out " + new Date(w.day + "T12:00").toLocaleDateString([], {month: "long", day: "numeric", year: "numeric"}) : w.looking ? "Not found yet. Request keeps looking." : "Request looks for it soon."}</small></div></div>
+          <button class="soft" disabled={!!waits.busy} onclick={() => waits.drop(w)}>Stop waiting</button>
+        </div>
+      </article>{/each}</div>
     </section>{/if}
     {#if empty && !loading}<div class="empty">
         <Activity size={28} />

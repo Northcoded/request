@@ -27,6 +27,8 @@ account, cache, swarms, releases = {}, {}, {}, []
 views, names, sessions = {}, {}, []
 airlock, room = {"answer": None}, {"full": False}
 MOVIES, SHOWS = {}, {}
+# What TMDB's lists hold, by a piece of the question.
+LISTS = {}
 # What MDBList knows about days at home, by IMDb number.
 RELEASES = {}
 # "torbox" or "jellyfin": the service answers nothing useful until it is taken out again.
@@ -121,7 +123,7 @@ class Fake(BaseHTTPRequestHandler):
             show = SHOWS.get(int(found[1]))
             return self.reply(show) if show else self.reply({}, 404)
         if path.startswith("/3/"):
-            return self.reply(dict(results=[]))
+            return self.reply(dict(results=next((v for k, v in LISTS.items() if k in unquote_plus(self.path)), []) if q.get("page", "1") == "1" else []))
         if found := re.fullmatch(r"/imdb/any/(tt\d+)/", path):
             assert q["apikey"] == "mdblist-key"
             return self.reply(dict(title="x", ratings=[], releases=RELEASES[found[1]])) if found[1] in RELEASES else self.reply({}, 404)

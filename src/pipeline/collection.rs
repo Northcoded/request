@@ -253,6 +253,34 @@ fn rested(last: &Option<Instant>) -> bool {
 }
 
 impl Cache {
+    /// The people this house listens to most, by how many of their books are here.
+    pub(crate) async fn authors(&self) -> Vec<String> {
+        let known = self.0.snapshot.read().await;
+        let mut count: HashMap<&str, usize> = HashMap::new();
+        for book in known.iter().flat_map(|s| &s.items) {
+            // Two people wrote it, and the first one is on the cover.
+            let first = book.author.split(',').next().unwrap_or("").trim();
+            if first.len() > 3 && !first.to_lowercase().starts_with("unknown") {
+                *count.entry(first).or_default() += 1;
+            }
+        }
+        let mut all: Vec<_> = count.into_iter().collect();
+        all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        all.into_iter()
+            .take(16)
+            .map(|(a, _)| a.to_owned())
+            .collect()
+    }
+    pub(super) async fn has(&self, title: &str, author: &str) -> bool {
+        let words = super::soul::words;
+        self.0
+            .snapshot
+            .read()
+            .await
+            .iter()
+            .flat_map(|s| &s.items)
+            .any(|b| words(&b.title) == words(title) && words(&b.author).contains(&words(author)))
+    }
     /// The newest copy. A second request during a fetch shares its result.
     async fn reload(&self) -> Option<Snapshot> {
         let mut last = self.0.refresh.lock().await;
