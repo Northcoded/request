@@ -1,5 +1,6 @@
 //! The Internet Archive: looking around, what was taped off TV, and what one item holds. Nothing is
 //! downloaded here. Each item shows the rights it lists, and a person picks what to play or save.
+pub(crate) mod follows;
 use crate::{
     known::{Answer, DAY, HOUR, Newest, Span, tell},
     titles::json_within,
@@ -1040,13 +1041,8 @@ fn label(shelf: &str, title: &str) -> String {
         title.to_owned()
     }
 }
-/// One shelf, filled. Nothing when the search finds nothing fit for it.
-async fn filled(
-    name: &str,
-    question: &str,
-    least: u64,
-    taped: bool,
-) -> Result<Option<Value>, StatusCode> {
+/// The search behind a shelf, in full.
+fn asking(question: &str, least: u64) -> String {
     let size = if least > 0 {
         format!(
             " AND mediatype:movies AND item_size:[{} TO 90000000000]",
@@ -1055,8 +1051,16 @@ async fn filled(
     } else {
         String::new()
     };
-    let question = question.replace("AIRED", AIRED);
-    let found = find(&format!("({question}){size}"), 60, 1, true).await?;
+    format!("({}){size}", question.replace("AIRED", AIRED))
+}
+/// One shelf, filled. Nothing when the search finds nothing fit for it.
+async fn filled(
+    name: &str,
+    question: &str,
+    least: u64,
+    taped: bool,
+) -> Result<Option<Value>, StatusCode> {
+    let found = find(&asking(question, least), 60, 1, true).await?;
     let mut had = std::collections::HashSet::new();
     let items: Vec<_> = docs(&found)
         .iter()
@@ -1285,6 +1289,31 @@ pub(crate) struct Wanted {
     kind: String,
     page: Option<usize>,
 }
+/// A search by words, in one corner of the Archive or all of it.
+fn question(q: &str, kind: &str) -> Option<String> {
+    let name = words(q);
+    if name.is_empty() {
+        return None;
+    }
+    let only = match kind {
+        "" => "mediatype:(movies OR audio OR etree)",
+        "video" => "mediatype:movies",
+        "taped" => {
+            "mediatype:movies AND (title:(broadcast OR recorded OR recording OR commercials OR aired OR airing OR woc OR tbs OR tnt OR nbc OR abc OR cbs OR hbo OR \"night movie\" OR monstervision OR \"up all night\") OR collection:(vhsmovies OR vhstvshows))"
+        }
+        "radio" => "mediatype:audio AND collection:(oldtimeradio OR radioprograms)",
+        "audio" => "mediatype:(audio OR etree)",
+        _ => return None,
+    };
+    let size = if kind == "taped" {
+        format!(" AND item_size:[{WHOLE} TO 90000000000]")
+    } else {
+        String::new()
+    };
+    let all = name.join(" AND ");
+    // What is called that comes before what only mentions it.
+    Some(format!("(title:({all})^20 OR ({all})) AND {only}{size}"))
+}
 pub(crate) async fn search(
     Query(wanted): Query<Wanted>,
     Newest(newest): Newest,
@@ -1295,24 +1324,7 @@ pub(crate) async fn search(
     if name.is_empty() || wanted.q.len() > 200 || !(1..=20).contains(&page) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let only = match wanted.kind.as_str() {
-        "" => "mediatype:(movies OR audio OR etree)",
-        "video" => "mediatype:movies",
-        "taped" => {
-            "mediatype:movies AND (title:(broadcast OR recorded OR recording OR commercials OR aired OR airing OR woc OR tbs OR tnt OR nbc OR abc OR cbs OR hbo OR \"night movie\" OR monstervision OR \"up all night\") OR collection:(vhsmovies OR vhstvshows))"
-        }
-        "radio" => "mediatype:audio AND collection:(oldtimeradio OR radioprograms)",
-        "audio" => "mediatype:(audio OR etree)",
-        _ => return Err(StatusCode::BAD_REQUEST),
-    };
-    let size = if wanted.kind == "taped" {
-        format!(" AND item_size:[{WHOLE} TO 90000000000]")
-    } else {
-        String::new()
-    };
-    let all = name.join(" AND ");
-    // What is called that comes before what only mentions it.
-    let question = format!("(title:({all})^20 OR ({all})) AND {only}{size}");
+    let question = question(&wanted.q, &wanted.kind).ok_or(StatusCode::BAD_REQUEST)?;
     let key = format!("archive/search/{}/{page}/{}", wanted.kind, name.join("-"));
     let tapes = wanted.kind == "taped";
     tell(&key, newest, move || async move {

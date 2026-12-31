@@ -1,3 +1,4 @@
+import { deviceHeader } from './push';
 import { appFetch } from './session';
 import type { At, Card } from './titles';
 
@@ -103,3 +104,29 @@ export function progress(rows:Saved[]){
   if(rows.some(r=>r.why))return {going:false,share:0,line:'No longer at the Archive'};
   return {going:false,share:0,line:rows.length>1?rows.length+' episodes':rows[0]?.copy?'Downloaded':'Streaming'};
 }
+
+type Followed = {id:number;q:string;kind:string};
+/** Searches and shelves this house hears about when something new is uploaded. */
+class Follows {
+  all=$state.raw<Followed[]>([]);
+  finds=$state.raw<Find[]>([]);
+  busy=$state(false);
+  error=$state('');
+  async load(){
+    try{const r=await appFetch('/api/v1/archive/follows');if(r.ok){const d=await r.json();this.all=d.follows;this.finds=d.finds}}catch{/* The shelves still work. */}
+  }
+  of=(q:string,kind:string)=>this.all.find(f=>f.kind===kind&&f.q.toLowerCase()===q.trim().replace(/\s+/g,' ').toLowerCase());
+  async toggle(q:string,kind:string){
+    if(this.busy)return;
+    this.busy=true;this.error='';
+    const had=this.of(q,kind);
+    try{
+      const r=await(had?appFetch('/api/v1/archive/follows/'+had.id,{method:'DELETE'})
+        :appFetch('/api/v1/archive/follows',{method:'POST',headers:{'Content-Type':'application/json',...deviceHeader()},body:JSON.stringify({q,kind})}));
+      if(!r.ok)throw new Error();
+      await this.load();
+    }catch{this.error='That didn’t work. Try again.'}
+    finally{this.busy=false}
+  }
+}
+export const follows=new Follows();
