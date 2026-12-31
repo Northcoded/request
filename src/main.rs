@@ -146,7 +146,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/cinema/local",
             tower_http::services::ServeFile::new("/catalog/titles.json"),
         )
-        .route("/api/v1/archive/shelves", get(archive::shelves))
+        .route("/api/v1/archive/shelves/{group}", get(archive::shelves))
+        .route("/api/v1/archive/year/{year}", get(archive::year_of))
+        .route("/api/v1/archive/today", get(archive::today))
+        .route("/api/v1/archive/like/{id}", get(archive::like))
         .route("/api/v1/archive/search", get(archive::search))
         .route("/api/v1/archive/taped", get(archive::on_tape))
         .route("/api/v1/archive/item/{id}", get(archive::item))

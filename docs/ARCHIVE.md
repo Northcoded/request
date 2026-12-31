@@ -6,9 +6,11 @@ It is on whenever [cinema](FRIDAY-NIGHT.md) is. `REQUEST_ENABLE_ARCHIVE=false` t
 
 ## What it does
 
-* **Shelves.** Dinner and a Movie, MonsterVision, USA Up All Night and network movie nights stand in the Video Store as tapes. The Archive page adds classic films, cartoons and old-time radio. Trailers, bumpers and ad reels are left out by their title and size.
-* **Taped off TV.** The recording must carry the film's exact name, words that say it was on TV, and no sequel number or older year. A tape with an unusual title can be missed.
+* **Shelves.** Dinner and a Movie, MonsterVision, USA Up All Night, network movie nights, horror hosts and pay TV stand in the Video Store as tapes. The Archive page sorts more into Movie nights, TV, Kids, Films, and Radio and music. Many of the TV searches come from [Rabbit Ears](https://github.com/Northcoded/Rabbitears). Trailers, bumpers and ad reels are left out by their title and size.
+* **By year.** A dial from 1950 to 2009 shows what was taped that year. The front page has tapes made on today's date.
+* **Taped off TV.** Movies and shows both have it. For a film, the recording must carry the film's exact name, words that say it was on TV, and no sequel number or older year. A tape with an unusual title can be missed.
 * **Search.** All of the Archive's video and audio, by relevance.
+* **Scenes.** The Archive's stills jump to their moment. Request keeps where someone stopped in that browser, for the last 30 items.
 * **Playing.** The browser plays the file straight from archive.org, so the Archive sees the address of whoever is watching.
 * **Saving.** A person picks a video and presses **Save to Jellyfin**. Request writes one `.strm` file with its archive.org address, in a new folder in the movies library. The video itself isn't copied, so it stops playing if the Archive takes it down. **Remove** deletes that file only while it still holds the same address.
 

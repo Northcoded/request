@@ -25,6 +25,7 @@ TAPES = [
 ]
 FILES = [dict(name="Jaws tape.mpg", format="MPEG2", size=str(22 * GB), length="9223.5"),
          dict(name="Jaws tape.mp4", format="h.264", original="Jaws tape.mpg", size=str(GB), length="9223.5", height="480"),
+         *[dict(name="jaws-abc.thumbs/Jaws tape_%06d.jpg" % s, format="Thumbnail") for s in (0, 60, 120, 180)],
          dict(name="Extra.avi", format="Cinepack", size="90000000", length="61")]
 
 
@@ -44,6 +45,13 @@ class Archive(BaseHTTPRequestHandler):
                 docs = [row("rocky", "Dinner & A Movie: Rocky III w/ Randy Savage (WOC)", rights="<b>Ask</b> first"), row("bits", "Dinner and a Movie bumpers")]
             elif "oldtimeradio AND mediatype:audio" in q:
                 docs = [row("suspense", "Suspense - Single Episodes", mediatype="audio", licenseurl="http://creativecommons.org/licenses/by-nc-nd/3.0/")]
+            elif q.startswith("(year:1986 AND (collection:(vhstvshows"):
+                docs = [row("tape-86", "NBC Thursday night 1986 WOC", year=1986)]
+            elif "date:(" in q:
+                docs = [row("same-day", "MTV on this day", year=1991)]
+            elif "NOT identifier:jaws-abc" in q:
+                assert "collection:vhsmovies" in q and '"shark"' in q and '"vhs"' not in q, q
+                docs = [row("alike", "Orca on ABC", year=1987)]
             elif 'title:("jaws")' in q:
                 docs = TAPES
             elif "title:(rocky AND iii)" in q:
@@ -52,7 +60,7 @@ class Archive(BaseHTTPRequestHandler):
                 docs = []
             return self.reply(dict(response=dict(numFound=len(docs), docs=docs)))
         if url.path == "/metadata/jaws-abc":
-            return self.reply(dict(metadata=dict(TAPES[0], date="1986-07-20", description="<div>Off <b>Channel 7</b></div><script>alert(1)</script>"), files=FILES))
+            return self.reply(dict(metadata=dict(TAPES[0], date="1986-07-20", subject=["vhs", "shark"], collection=["vhsmovies", "fav-someone"], description="<div>Off <b>Channel 7</b></div><script>alert(1)</script>"), files=FILES))
         self.reply({}, 200 if url.path.startswith("/metadata/") else 404)
 
     def reply(self, value, status=200):
@@ -84,6 +92,15 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
         aisle.get_by_role("button", name="Rocky III").wait_for()
         page.get_by_role("button", name="Internet Archive").click()
         page.wait_for_url("**/archive")
+        page.locator('.fnrail[data-row^="Taped on"] .fntile').get_by_text("MTV on this day").wait_for()
+        page.get_by_text("By year", exact=True).click()
+        page.wait_for_url("**/archive?type=1994")
+        for _ in range(8):
+            page.get_by_role("button", name="A year earlier").click()
+        page.wait_for_url("**/archive?type=1986")
+        page.locator('.fnrail[data-row="On TV in 1986"] .fntile').wait_for()
+        assert not any("year:1990" in q for _, q, _ in asked), "Years on the way are not searched"
+        page.get_by_text("Radio and music", exact=True).click()
         page.locator('.fnrail[data-row="Old-time radio"] .fntile').get_by_text("Audio · CC BY-NC-ND").wait_for()
         assert page.evaluate(snug)
 
@@ -109,6 +126,18 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
         # It plays from archive.org, in the copy a browser understands.
         page.get_by_role("button", name="Watch").click()
         expect(page.locator("video")).to_have_attribute("src", "https://archive.org/download/jaws-abc/Jaws%20tape.mp4")
+
+        # A still jumps to its moment. The first one is black, so it isn't shown when there are plenty.
+        page.get_by_role("region", name="Scenes").get_by_role("button", name="Play from 2:00").wait_for()
+        page.locator('.fnrail[data-row="More like this"] .fntile').get_by_text("Orca on ABC").wait_for()
+        # It goes on where someone stopped.
+        page.evaluate("""localStorage.setItem('request.tapes.v1', JSON.stringify([{item: 'jaws-abc', file: 'Jaws tape.mp4', at: 2600, of: 9223, title: 'Jaws', when: 1}]))""")
+        page.goto("/archive", wait_until="domcontentloaded")
+        page.locator('.fnrail[data-row="Keep watching"]').get_by_text("110 min left").wait_for()
+        page.goto("/movie/578/jaws", wait_until="domcontentloaded")
+        tapes.click()
+        page.get_by_role("button", name="Go on at 43:20").click()
+        expect(page.locator("video")).to_have_attribute("src", "https://archive.org/download/jaws-abc/Jaws%20tape.mp4#t=2600")
 
         # Saving it writes one small file with that address, in a folder of its own.
         page.get_by_role("button", name="Save to Jellyfin").click()

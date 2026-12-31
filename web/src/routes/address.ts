@@ -62,7 +62,7 @@ export function readAddress(href: string): Place {
   if (shelf) return { away: 'Shelf', author: words(name).slice(0, 120) };
   const [, item] = /^\/archive\/([\w.-]{1,120})$/.exec(path) ?? [];
   if (item) return { tab: 'Archive', item };
-  if (path === tabs.Archive) return { tab: 'Archive', query, type: ['taped', 'video', 'radio', 'audio'].find((t) => t === searchParams.get('type')) };
+  if (path === tabs.Archive) return { tab: 'Archive', query, type: /^(taped|video|radio|audio|tv|kids|films|sound|19[4-9]\d|200\d)$/.exec(searchParams.get('type') ?? '')?.[0] };
   const age = Number(searchParams.get('age'));
   if (path === tabs['For you'] && !query) return { tab: 'For you', type: ['movie', 'tv', 'book', 'deep', 'rated'].find((t) => t === searchParams.get('type')),
     lists: searchParams.get('lists')?.slice(0, 40) || undefined };
