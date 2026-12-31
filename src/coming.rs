@@ -403,8 +403,14 @@ mod tests {
     #[test]
     fn long_names_are_cut_short() {
         for (long, short) in [
-            ("Born to Rule Omnibus: Rise of the Second Son: A Kingdom Building Adventure", "Born to Rule Omnibus"),
-            ("The Sittaford Mystery (Original Classic 1931 Edition)", "The Sittaford Mystery"),
+            (
+                "Born to Rule Omnibus: Rise of the Second Son: A Kingdom Building Adventure",
+                "Born to Rule Omnibus",
+            ),
+            (
+                "The Sittaford Mystery (Original Classic 1931 Edition)",
+                "The Sittaford Mystery",
+            ),
             ("Dune: Messiah", "Dune: Messiah"),
             ("Zero Margin", "Zero Margin"),
         ] {
