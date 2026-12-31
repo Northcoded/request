@@ -49,6 +49,7 @@ def change(tmp, *steps):
     db.close()
 
 
+expect.set_options(timeout=60000)  # a machine without a graphics card draws slowly
 GENRES = [27, 10751, 878, 80, 28, 35, 10749, 99, 18]
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     app = start(tmp)

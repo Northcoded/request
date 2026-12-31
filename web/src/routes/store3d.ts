@@ -741,13 +741,14 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     const g=keep(new BufferGeometry()), n=still?0:150, p=new Float32Array(n*3);for(let k=0;k<n;k++){p[k*3]=(Math.random()-.5)*WIDE;p[k*3+1]=Math.random()*HIGH;p[k*3+2]=(Math.random()-.5)*DEEP}
     g.setAttribute('position',new BufferAttribute(p,3));const m2=new Points(g,keep(new PointsMaterial({map:halo,color:'#cfe0ff',size:.022,transparent:true,opacity:.4,depthWrite:false,blending:AdditiveBlending})));m2.layers.set(1);m2.frustumCulled=false;scene.add(m2);return m2;
   })();
+  const began=performance.now();
   function draw(now:number){
     frame=requestAnimationFrame(draw);
-    const dt=Math.min(.1,(now-last)/1000);last=now;
-    fps+=(1/Math.max(dt,.001)-fps)*.03;
+    const spent=(now-last)/1000, dt=Math.min(.1,spent);last=now;
+    fps+=(1/Math.max(spent,.001)-fps)*Math.min(.5,Math.max(.03,spent*1.5));
     // A phone that can't keep up gets fewer pixels, and then a floor without reflections.
-    slow=fps<34?slow+dt:0;
-    if(sharp&&slow>2.5&&now>5000){sharp--;slow=0;fps=60;gl.setPixelRatio(Math.min(devicePixelRatio,1.75)*(sharp?.75:.6));if(!sharp){vinyl.uniforms.wet.value=0;film?.dispose();film=undefined}size()}
+    slow=fps<34?slow+Math.min(1,spent):0;
+    if(sharp&&slow>2.5&&now-began>4000){sharp--;slow=0;fps=60;gl.setPixelRatio(Math.min(devicePixelRatio,1.75)*(sharp?.75:.6));if(!sharp){vinyl.uniforms.wet.value=0;film?.dispose();film=undefined}size()}
     each?.(dt);
     if(keys.has('ArrowLeft'))yaw+=dt*1.9;
     if(keys.has('ArrowRight'))yaw-=dt*1.9;
