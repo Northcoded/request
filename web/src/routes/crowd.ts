@@ -12,6 +12,8 @@ export class Crowd {
   #view:Running|undefined; #hour=-1; #next=0; #clock=0; #coming:Coming[]=[]; #idle=2; #staff=new Map<number,number>(); #ask=0; #gone=false;
   constructor(room:Store,slot:(id:number)=>number,changed:()=>void,sold:(who:string,title:string)=>void){this.#room=room;this.#slot=slot;this.#changed=changed;this.#sold=sold}
   asker=ASKER;
+  /** Somebody opened the door. */
+  came:()=>void=()=>{};
   /** The newest answer from the server. `part` is how far its hour has gone, from 0 to 1. */
   see(v:Running,part:number){
     this.#view=v;
@@ -60,7 +62,7 @@ export class Crowd {
   }
   #rent(c:Coming){
     const r=this.#room, key=++this.#next+RENTER, own=this.#view?.mine?.id===c.id, n=this.#slot(c.id);
-    r.enter(key);
+    r.enter(key);this.came();
     const pay=()=>{
       r.carry(key,'#20222c');
       r.send(key,{till:key%4},()=>{const t=this.#view?.tapes.find(t=>t.id===c.id)?.title??this.#view?.mine?.title;if(t)this.#sold(c.who,t);r.say(key,'$');this.#later(2.4,()=>r.leave(key))});
@@ -72,7 +74,7 @@ export class Crowd {
   /** Only looking. */
   #browse(){
     const r=this.#room, key=++this.#next+BROWSER;let left=2+Math.floor(Math.random()*3);
-    r.enter(key);
+    r.enter(key);this.came();
     const on=()=>{
       if(!left--||!this.#view?.lit)return r.leave(key);
       r.send(key,this.#view.mine&&Math.random()<.2?{stand:true}:{tape:Math.floor(Math.random()*r.count)},()=>this.#later(4+Math.random()*9,on));

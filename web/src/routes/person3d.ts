@@ -35,12 +35,12 @@ void face(inout vec3 c,inout vec3 n,inout float shade,inout float glossy,inout f
     c=mix(c,dye[1]*.7,brow*(.62+.3*cloud(q*vec3(900.,300.,300.))));
     // Eyes.
     vec2 e=vec2(ax-.0308,q.y-1.6392);float u=e.x/.0148,open=1.-gaze.z;
-    float up=(.0067*(1.-u*u)+.0011*u)*open-.0044*(1.-u*u)*(1.-open),down=-.0046*(1.-u*u);
+    float up=(.0057*(1.-u*u)+.0011*u)*open-.0044*(1.-u*u)*(1.-open),down=-.0046*(1.-u*u);
     float eye=inside(max(e.y-up,down-e.y),px*.8)*step(abs(u),1.);
     if(eye>0.){
       vec2 at=vec2(q.x-sign(q.x)*.0308-gaze.x*.0042,e.y-gaze.y*.0028-.0004);float d=length(at);
       vec3 ball=vec3(.56,.54,.52)*(1.-.45*smoothstep(up-.0036,up,e.y))*(1.-.25*u*u);
-      ball=mix(ball,mix(dye[6]*1.5,dye[6]*.35,smoothstep(.0028,.0061,d)),inside(d-.0061,px*.7));
+      ball=mix(ball,mix(dye[6]*1.05,dye[6]*.3,smoothstep(.0028,.0061,d)),inside(d-.0061,px*.7));
       ball=mix(ball,vec3(.012),inside(d-.0027,px*.7));
       ball+=vec3(1.1)*inside(length(at-vec2(.0019,.0021))-.0011,px*.6);
       c=mix(c,ball,eye);n=normalize(mix(n,vec3(0.,.2,-1.)*.0+n,1.));glossy=mix(glossy,1.4,eye);coarse=mix(coarse,.05,eye);
@@ -55,9 +55,9 @@ void face(inout vec3 c,inout vec3 n,inout float shade,inout float glossy,inout f
 }
 void paint(inout vec3 c,inout vec3 n,inout float shade,inout float glossy,inout float coarse,inout float wrap,inout float rim){
   vec3 q=vRest;int k=int(vPart+.5);float ax=abs(q.x),px=max(fwidth(q.x)+fwidth(q.y),.0004),seed=wear.x;
-  c=dye[k];rim=1.;glossy=.05;coarse=.6;wrap=.28;
+  c=dye[k];rim=1.;glossy=.05;coarse=.6;wrap=.38;
   if(k==0){
-    wrap=.3;glossy=.55;coarse=.34;
+    wrap=.42;glossy=.5;coarse=.34;
     c*=.94+.12*cloud(q*70.+seed);c=mix(c,c*vec3(1.05,.86,.82),.35*cloud(q*24.));
     n=bump(n,cloud(q*900.),.00009);
     if(q.y>1.45&&ax<.12)face(c,n,shade,glossy,coarse,q);
@@ -65,7 +65,7 @@ void paint(inout vec3 c,inout vec3 n,inout float shade,inout float glossy,inout 
   }else if(k==1){
     // Hair: long thin streaks, and a sheen across them.
     float s=cloud(vec3(q.x*330.,q.y*26.,q.z*330.)),b=cloud(vec3(q.x*90.,q.y*9.,q.z*90.)+seed);
-    c*=.62+.42*s+.24*b;if(q.y<1.606&&q.z<.012&&ax<.075)c*=.5+.25*s;n=bump(n,s+b,.0011);glossy=.55;coarse=.5;wrap=.25;
+    c*=.62+.42*s+.24*b;if(q.y<1.606&&q.z<.012&&ax<.075)c*=.5+.25*s;n=bump(n,s+b,.0011);glossy=.4;coarse=.5;wrap=.42;
     shade*=.72+.28*smoothstep(1.5,1.7,q.y);
   }else if(k==2||k==5){
     if(k==5&&q.y>1.5){glossy=.08;c*=.9+.15*cloud(q*300.);

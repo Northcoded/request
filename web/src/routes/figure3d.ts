@@ -38,7 +38,7 @@ const JOINTS:[string,number,number,number,number][]=[['hips',0,.95,0,-1],['spine
   ['legL',-.088,.9,0,0],['shinL',-.098,.485,-.008,11],['footL',-.102,.085,.012,12],['legR',.088,.9,0,0],['shinR',.098,.485,-.008,14],['footR',.102,.085,.012,15]];
 const local=new Matrix4(), quat=new Quaternion(), euler=new Euler(), one=new Vector3(1,1,1), at=new Vector3();
 
-const SKIN=['#d9a07c','#b27a54','#7a4b32','#4d2f22','#e0ad8b','#c48a63'], HAIR=['#17100d','#3a2216','#8d6230','#6b2417','#101014','#7f7a72','#b98f4e'], EYES=['#3b2314','#274a63','#4c5a2e','#2a1a10'];
+const SKIN=['#c88a63','#a56d48','#744630','#4d2f22','#d09a74','#b67c55'], HAIR=['#17100d','#3a2216','#8d6230','#54281a','#101014','#7f7a72','#b98f4e'], EYES=['#3b2314','#35505f','#4c5a2e','#2a1a10'];
 const TOPS=['#275c60','#7d2723','#2b3f70','#8a6a20','#3b5a35','#5a3269','#5e5b55','#17181f','#a04f2a','#b8b2a4'], WITH=['#c9a04a','#cfc8b8','#a8332c','#3b7f86','#d0713a','#17181f'], LEGS=['#28344c','#1a1b21','#4d463a','#3b4a66','#33363d'];
 /** Which heads go with which bodies: the first six and the last are men, the rest women. */
 const MEN=[0,1,2,3], WOMEN=[4,5], HIS=[0,1,2,3,4,5,9], HERS=[6,7,8,4];
@@ -81,7 +81,7 @@ export function figure(id:number,staff=false):Figure{
       const L=side<0, w=L?a:-a, c=(L?1:-1)*Math.cos(s), k=L?5:8, q=L?11:14;
       // The hand on the other side goes forward with the foot.
       const carry=!L&&m.carry, reach=L?0:m.reach;
-      const lift=carry?.42:reach*1.55-w*.3*on+.03*breath, bend=carry?1.25:.2+on*(.28+.16*-w)+reach*.35;
+      const lift=carry?.42:reach*1.05-w*.3*on+.03*breath, bend=carry?1.25:.2+on*(.28+.16*-w)+reach*.85;
       set(k,lift,side*(carry?.25:0),-side*(.225-.03*reach+.02*on));set(k+1,bend,carry?.35:0,-side*.05);set(k+2,carry?-.12:.05,side*.1,0);
       const thigh=on*(.05+w*.46), knee=-on*(.1+.92*Math.max(0,c)**1.4)-(1-on)*.02;
       set(q,thigh,side*-.04*(1-on),sway*-.028);set(q+1,knee,0,0);set(q+2,-(thigh+knee)*(c>0?.35:.8)-on*.12*Math.max(0,-c)*Math.max(0,-w),0,0);

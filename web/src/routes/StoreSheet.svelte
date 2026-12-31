@@ -75,13 +75,13 @@
   .box{position:relative;display:grid;place-items:center;aspect-ratio:2/3;overflow:hidden;background:#3a1f33}
   .box b{font-size:12px;font-weight:800;line-height:1.05;padding:5px;text-align:center;overflow-wrap:anywhere}.box img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.none{background:#ffffff14}
   .three{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;max-width:460px}
-  .three button,ul button{all:unset;cursor:pointer;display:grid;gap:6px;align-content:start;min-width:0}
+  .three button,ul button{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:grid;gap:6px;align-content:start;min-width:0}
   .three button:hover .box,ul button:hover .box{outline:3px solid #ffb24d}
   .three strong,ul strong{font-size:15px;font-weight:800;line-height:1.15;overflow-wrap:anywhere}
   .sheet button:disabled{opacity:.45;cursor:default}
   .sheet ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:16px 11px}
   .sheet small{display:block;font-size:13px;font-weight:650;line-height:1.25;opacity:.85}.sheet ul small :global(svg){vertical-align:-1px;margin-right:3px;color:#ffb24d}
-  .find{clear:both;display:flex;align-items:center;gap:9px;min-height:46px;margin:12px 0 16px;padding-left:12px;border:2px solid #ffffff4d;font-size:16px}.find:focus-within{border-color:#ffb24d}
+  .tall h2{min-height:38px}.find{clear:both;display:flex;align-items:center;gap:9px;min-height:46px;margin:12px 0 16px;padding-left:12px;border:2px solid #ffffff4d;font-size:16px}.find:focus-within{border-color:#ffb24d}
   .find input{all:unset;flex:1;min-width:0;height:46px;font-size:17px}
   .chosen{display:grid;grid-template-columns:minmax(96px,170px) 1fr;gap:18px;align-items:start}
   .hunch{display:inline-block;background:#ff4f93!important;color:#180a14!important;padding:7px 11px 8px!important;font-size:18px;font-weight:900;font-stretch:86%}
