@@ -354,6 +354,16 @@ mod tests {
 
 // TMDB image paths are content identifiers. Never accept arbitrary URLs or redirects.
 fn art_key(size: &str, file: &str) -> Option<String> {
+    // The picture of something at the Internet Archive, which a 3D shelf can't use from another site.
+    if size == "tape" {
+        let id = file.strip_suffix(".jpg")?;
+        return ((1..=120).contains(&id.len())
+            && !id.starts_with('.')
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')))
+        .then(|| format!("tape-{}", id.replace('.', "-_-")));
+    }
     if !matches!(
         size,
         "w185" | "w342" | "w500" | "w300" | "w780" | "w1280" | "original"
@@ -379,7 +389,10 @@ pub async fn art(Path((size, file)): Path<(String, String)>) -> Response {
     let Some(key) = art_key(&size, &file) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let url = format!("https://image.tmdb.org/t/p/{size}/{file}");
+    let url = match file.strip_suffix(".jpg") {
+        Some(id) if size == "tape" => format!("https://archive.org/services/img/{id}"),
+        _ => format!("https://image.tmdb.org/t/p/{size}/{file}"),
+    };
     let bucket = key
         .bytes()
         .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize))
@@ -438,6 +451,8 @@ pub async fn art(Path((size, file)): Path<(String, String)>) -> Response {
 #[test]
 fn artwork_paths_are_fixed_and_size_specific() {
     assert_ne!(art_key("w342", "cover.jpg"), art_key("w500", "cover.jpg"));
+    assert!(art_key("tape", "snick-10.02_93.jpg").is_some());
+    assert!(art_key("tape", "../x.jpg").is_none() && art_key("tape", "a b.jpg").is_none());
     assert!(art_key("w500", "../cover.jpg").is_none());
     assert!(art_key("evil", "cover.jpg").is_none());
     assert!(art_key("w500", "a.svg").is_none());

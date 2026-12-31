@@ -32,6 +32,7 @@ mod prowlarr;
 mod push;
 mod reviews;
 mod shelves;
+mod store;
 mod stream;
 mod titles;
 mod watchlist;
@@ -258,6 +259,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             axum::routing::post(foryou::rate),
         )
         .route("/api/v1/cinema/playback-health", get(insights::health))
+        .route("/api/v1/store", get(store::view).post(store::manage))
+        .route("/api/v1/store/market", get(store::market))
         .route("/api/v1/hidden", get(hidden::list).post(hidden::change))
         .route(
             "/api/v1/my-list",
@@ -403,6 +406,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/audiobooks/{page}",
                 "/audiobooks/{page}/{name}",
                 "/video-store",
+                "/video-store/inside",
+                "/video-store/manage",
                 "/explore",
                 "/for-you",
                 "/archive",

@@ -721,6 +721,21 @@ pub async fn feed(State(db): State<SqlitePool>) -> Result<Json<Value>, StatusCod
     ))
 }
 
+/// What every list that is turned on is called, and the heading it stands under.
+pub(crate) fn names() -> Vec<(String, String, String)> {
+    let lists = sources()
+        .iter()
+        .map(|s| (s.id.clone(), s.name.clone(), s.group.clone()));
+    let blogs = blogs::all()
+        .iter()
+        .filter(|b| b.open() && !b.many())
+        .map(|b| {
+            let group = b.group.as_deref().unwrap_or("Blogs");
+            (key(b), b.name.clone(), group.into())
+        });
+    lists.chain(blogs).collect()
+}
+
 /// Everything that can be turned on and off, and how it is doing.
 pub async fn choices(State(db): State<SqlitePool>) -> Result<Json<Value>, StatusCode> {
     let off = off(&db).await?;
