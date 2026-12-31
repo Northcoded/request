@@ -478,7 +478,7 @@ pub async fn snapshot(State(db): State<SqlitePool>) -> Api<Snapshot> {
             requests: vec![],
         }));
     }
-    let mut tx = db.begin().await.map_err(internal)?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await.map_err(internal)?;
     let cursor = sqlx::query_scalar("SELECT coalesce(max(id),0) FROM acquisition_events")
         .fetch_one(&mut *tx)
         .await
