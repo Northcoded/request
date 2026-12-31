@@ -278,6 +278,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button",name="Hide",exact=True).click()
         page.get_by_role("button",name="Unhide").wait_for()
         page.get_by_role("button",name="Close preview").click()
+        # Wait for the outgoing book preview before checking the next title.
+        page.get_by_label("Project Hail Mary").get_by_role("button",name="Unhide").wait_for(state="hidden")
         expect(page.locator(".fnrail .fntile")).to_have_count(4)
         page.locator('.fntile[data-id="tmdb:tv:63639"]').first.click()
         page.get_by_role("button",name="Hide",exact=True).click()
