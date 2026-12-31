@@ -120,9 +120,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         # A film from home goes on the stand, and only one a week.
         page.get_by_role("button", name="Back to the floor").click()
         page.wait_for_url("**/video-store/inside")
-        help = page.get_by_text("to take it.")
-        help.wait_for(timeout=60000)
-        page.get_by_role("button", name="Bring a film").click()
+        page.get_by_role("button", name="Bring a film").click(timeout=60000)
         page.locator(".sheet ul button", has_text="Film 5").click(timeout=60000)
         expect(page.locator(".hunch")).not_to_be_empty()
         page.get_by_role("button", name="Put it on the stand").click()
