@@ -9,7 +9,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError, sync_playwright
 
 with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
@@ -73,10 +73,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
 
         # A sign over the middle aisle leads to its shelf. A tap on a tape there takes it.
         page.locator("canvas").click(position=dict(x=205, y=138))
-        page.wait_for_timeout(9000)
-        page.locator("canvas").click(position=dict(x=240, y=145))
         take = page.get_by_role("button", name="Take it home")
-        take.wait_for(timeout=60000)
+        for _ in range(10):  # the walk there takes as long as this machine needs to draw it
+            page.wait_for_timeout(6000)
+            page.locator("canvas").click(position=dict(x=240, y=145))
+            try:
+                take.wait_for(timeout=9000)
+                break
+            except TimeoutError:
+                continue
+        take.wait_for(timeout=9000)
         title = page.locator(".taken h2").inner_text()
         assert title
         take.click()
