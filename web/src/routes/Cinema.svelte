@@ -52,6 +52,10 @@ import { cachedArt } from './shelfWindow';
   import Slide from './Slide.svelte';
   import Aisle from './Aisle.svelte';
   import Neon from './Neon.svelte';
+  import Archive from './Archive.svelte';
+  import ArchiveItem from './ArchiveItem.svelte';
+  import Taped from './Taped.svelte';
+  import {nameOf,shelvesAt,type Find,type Shelf as Tapes} from './archive.svelte';
   import Moods from './Moods.svelte';
   import Shelf, { type Row } from './Shelf.svelte';
   import Disc from './Disc.svelte';
@@ -64,17 +68,17 @@ import { cachedArt } from './shelfWindow';
   import { prefersReducedMotion } from 'svelte/motion';
   import { awardsAt, canDetail, discoverAt, fittingAt, follow, infoAt, libraryAt, loadInfo, loadLogo, reviewAt, scoresAt, shelfAt, type Filled, type Review, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
-  import { ArrowLeft, Clapperboard, Search, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin } from 'lucide-svelte';
+  import { ArrowLeft, Clapperboard, Landmark, Search, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin } from 'lucide-svelte';
   import { appFetch } from './session';
   import { along, arrive, picture, scene, sharpen } from './motion';
   import { colourOf, plain, type Colour } from './colour';
-  import { readAddress, tabAddress, titleAddress, type Place } from './address';
+  import { archiveAddress, readAddress, tabAddress, titleAddress, type Place } from './address';
   import './cinema.css';
   import './title.css';
   import './motion.css';
 
   type Book = {id:string;title:string;author:string;reader:string;description:string;url:string;progress:number|null;finished:boolean;last_played:number;seconds:number};
-  type Item = {home?:string;votes?:number;critics?:number;seasons?:number;ended?:boolean;pick?:boolean;progress?:number;watched?:boolean;language?:string;countries?:string[];id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;/** Words from the book itself. */line?:string;going?:boolean;share?:number;season?:number};
+  type Item = {guess?:boolean;home?:string;votes?:number;critics?:number;seasons?:number;ended?:boolean;pick?:boolean;progress?:number;watched?:boolean;language?:string;countries?:string[];id:string;title:string;year?:number;kind:string;genres?:string[];genreIds?:number[];overview?:string;poster?:string;backdrop?:string;link?:string;tmdb?:string;imdb?:string;author?:string;minutes?:number;rating?:number;book?:Book;tag?:string;age?:number;/** What it does in the banner of Home. */why?:string;/** Words from the book itself. */line?:string;going?:boolean;share?:number;season?:number};
   /** A book someone put on My list, and what the audiobook pages can be asked for. */
   type Saved = {id:string;title:string;author:string;year?:number;poster?:string};
   type Hear = {/** What is in Audiobookshelf is known, or it can't be. */known:boolean;akin?:{title:string;ids:string[]};saved:Saved[];lines:Record<string,string>;genre:(name:string)=>void};
@@ -271,6 +275,9 @@ import { cachedArt } from './shelfWindow';
     const rows=category?[{name:category.name,note:category.path?'MDBList · '+category.path.split('/')[0]:person?'TMDB credits':'Matches in your catalogue',items}]:moods;
     return rows.filter(r=>!!category||!topic||r.name===topic).map(r=>({...r,items:r.items.filter(i=>hidden.visible(i)&&(!formats.length||formats.includes(i.kind)))})).filter(r=>r.items.length);
   });
+  /** What someone is looking for at the Internet Archive. */
+  let archiveQuery=$state(''), archiveKind=$state('');
+  const archiving=$derived(tab==='Archive');
   const store=$derived(tab==='Video Store'), reading=$derived(tab==='Audiobooks');
   // The youngest on the couch decides what these two tabs show. Until the shelves for that age are in, the old ones stay.
   const aisle=$derived(tab==='TV Shows'?'tv':'movie'), aged=$derived(couch&&(tab==='Movies'||tab==='TV Shows')?age:0);
@@ -299,7 +306,7 @@ import { cachedArt } from './shelfWindow';
   });
   let filled=$state.raw<Record<string,Filled>>({});
   let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,Item[]>>({}), turned=$state<Record<string,number>>({});
-  const list=$derived(tab==='Home'?'home':advising?'advice':reading?'books':tab==='TV Shows'?'series':tab==='My list'?'':'movies');
+  const list=$derived(tab==='Home'?'home':advising?'advice':reading?'books':tab==='TV Shows'?'series':tab==='My list'||archiving?'':'movies');
   // What someone is listening to belongs up front, so Home and Audiobooks wait a moment for that too.
   const choosing=$derived(arriving||(!focused&&!store&&!!list&&(!listed[list]||(tab==='Home'||reading)&&!hear.known&&!listed.late)));
   // The same film has one ID from TMDB and another once it is found in Jellyfin.
@@ -326,7 +333,7 @@ import { cachedArt } from './shelfWindow';
   const spoken=()=>oneOfEach([['Keep listening',listening],['Waiting on your shelf',turnBy(audio.filter(i=>!i.book?.progress&&!i.book?.finished),dayNo())],
     ['Trending',fresh],['New this year',newBooks],['A classic',turnBy(classics,dayNo())]],bookPool);
   const deck=$derived.by(()=>{
-    if(rated||deep||focused||store||exploring||choosing||tab==='Settings')return [];
+    if(rated||deep||focused||store||exploring||archiving||choosing||tab==='Settings')return [];
     const picks=pinned[slot]??(tab==='Home'?varied():advising?advice.filter(pictured).slice(0,5):reading?spoken():five(fit||tab==='My list'?pool:rotate('banner/'+slot,pool,who)));
     // It stays when a newer list no longer has it.
     return picks.filter(i=>hidden.visible(i)&&!(advising&&(forYou.taste[identity(i)]==='seen'||forYou.scores.has(identity(i))||likes.has(identity(i))))).map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
@@ -432,6 +439,7 @@ import { cachedArt } from './shelfWindow';
       const top=all.find(i=>words(i.title)===q)??(q.length>3?all.find(i=>words(i.title).startsWith(q)):undefined);
       rows=[...(top?[{name:'Top match',items:[top]}]:[]),...kinds.map(k=>({...k,items:k.items.filter(i=>i!==top)}))];
     }
+    else if(focused?.kind==='archive'||archiving&&!focused)rows=[];
     else if(focused){
       const related=focused.kind==='tv'?shows:focused.kind==='book'?bookPool:tapes;
       const ids=keys(focused);
@@ -503,6 +511,9 @@ import { cachedArt } from './shelfWindow';
   // The Video Store sorts its tapes by aisle. Each stands in one, and what is left fills the back wall.
   const signs:[string,number[],string[]][]=[['Laughs',[35],['Comedy']],['Things that go bump',[27],['Horror']],['Little hands',[10751,16],['Family','Animation']],['Space, mostly',[878],['Science Fiction']],
     ['Explosions',[28],['Action']],['Whodunit',[9648,80],['Mystery','Crime']],['Bring tissues',[10749,18],['Romance','Drama']]];
+  // What people taped off TV stands in the store too.
+  let taped=$state.raw<Tapes[]>([]);
+  $effect(()=>{if(store)return follow(shelvesAt,rows=>taped=rows.filter(r=>r.taped),()=>{})});
   const aisles=$derived.by(():{name:string;items:Item[]}[]=>{
     if(!store||focused||query.trim())return [];
     const films=moods.map(m=>({...m,items:m.items.filter(i=>i.kind==='movie')}));
@@ -512,8 +523,9 @@ import { cachedArt } from './shelfWindow';
       for(const i of items)left.delete(who(i));
       return [{name,items}];
     };
-    return [...take('Staff picks',films.flatMap(m=>m.items.filter(i=>i.pick).slice(0,1)),1),
-      ...films.filter((_,n)=>[0,1,2,4,8].includes(n)).flatMap(m=>take(m.name,m.items,6)),...take('From the vault',vintage),
+    const [first,...rest]=taped.map(t=>({name:t.name,items:t.items as Item[]}));
+    return [...take('Staff picks',films.flatMap(m=>m.items.filter(i=>i.pick).slice(0,1)),1),...(first?[first]:[]),
+      ...films.filter((_,n)=>[0,1,2,4,8].includes(n)).flatMap(m=>take(m.name,m.items,6)),...rest,...take('From the vault',vintage),
       ...signs.flatMap(([name,ids,names])=>take(name,[...left.values()].filter(i=>i.genreIds?.some(g=>ids.includes(g))||i.genres?.some(g=>names.includes(g))))),
       ...(left.size?[{name:'The back wall',items:[...left.values()].slice(0,60)}]:[])];
   });
@@ -633,7 +645,12 @@ import { cachedArt } from './shelfWindow';
     focused=undefined;trail=[];
     tab=place.kind?(place.kind==='tv'?'TV Shows':'Movies'):place.tab??'Home';
     age=place.age??0;adviceKind=place.type??'';adviceGroup=place.lists??'';
-    query=place.query??'';showSearch=!!query;top();
+    // The Archive has a search of its own.
+    const there=place.tab==='Archive';
+    archiveQuery=there?place.query??'':'';archiveKind=there?place.type??'':'';
+    if(there)adviceKind='';
+    query=there?'':place.query??'';showSearch=!!query;top();
+    if(place.item)focused={id:'archive:'+place.item,kind:'archive',title:place.item.replace(/[-_]+/g,' '),guess:true,poster:'https://archive.org/services/img/'+place.item};
     if(place.kind&&place.tmdb){
       const {kind,tmdb}=place;
       wantSeason=place.season??0;
@@ -1039,7 +1056,7 @@ import { cachedArt } from './shelfWindow';
     });
   });
   // The address says what is on screen, so a refresh, a bookmark or a shared link comes back to it.
-  const address=$derived(focused&&canDetail(focused)
+  const address=$derived(focused?.kind==='archive'?archiveAddress(nameOf(focused.id)):archiving&&!focused&&!query.trim()?tabAddress(tab,archiveQuery.trim(),0,{type:archiveKind}):focused&&canDetail(focused)
     ?titleAddress(focused.kind,focused.tmdb!,focused.title,focused.kind==='tv'&&(info?.season_list?.length??0)>1?season:undefined)
     :tabAddress(tab,query.trim(),aged,advising?{type:adviceKind,lists:adviceGroup}:undefined));
   $effect(()=>{heading=focused?.title??(query.trim()?'Search':tab)});
@@ -1382,7 +1399,7 @@ import { cachedArt } from './shelfWindow';
   {#if advising}<Verdict item={i}/>{/if}
 {/snippet}
 <div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!query.trim()} class:scrolled class:sliding style="--tone:{tone.shade};--l:{mood.l};--s:{mood.s};--hue:{mood.h}">
-  <TopBar current={tab} go={switchTo} search={goSearch} {leave}/>
+  <TopBar current={archiving?'Video Store':tab} go={switchTo} search={goSearch} {leave}/>
   {#if showSearch}
     <div class="fnsearch"><Search/><input bind:this={input} bind:value={query} maxlength="120" aria-label="Find a title" placeholder="Movies, series and books" onkeydown={e=>{if(e.key==='Escape'){showSearch=false;query=''}}}/>
       <button aria-label="Close search" onclick={()=>{showSearch=false;query=''}}><X/></button>
@@ -1392,10 +1409,15 @@ import { cachedArt } from './shelfWindow';
     <h1 class="fnunseen">Search results</h1>
     {#if searching||hearing||trouble||!shelves.length}<div class="fninfo" role="status">
       {searching||hearing?'Searching…':trouble?'Some sources are unavailable.':'Nothing by that name here.'}
+      <button onclick={()=>{const q=query.trim();switchTo('Archive');archiveQuery=q;archiveKind=''}}>Look in the Internet Archive →</button>
       {#if !hearing&&!heardOf.length&&query.trim().length>1}<button onclick={()=>leave('Browse',query.trim())}>Look for the audiobook in every source →</button>{/if}
     </div>{/if}
   {:else if tab==='Settings'&&!focused}
     <CinemaSettings more={()=>leave('Settings')} art={posters} requests={movieRequests}/>
+  {:else if focused?.kind==='archive'}
+    {#key focused.id}<ArchiveItem item={focused as Find} {back}/>{/key}
+  {:else if archiving&&!focused}
+    <Archive bind:q={archiveQuery} bind:kind={archiveKind} open={detail} back={()=>switchTo('Video Store')}/>
   {:else if focused&&spotlight}
     {@const i=spotlight}
     {@const busy=requests[requestKey(i)]?.busy}
@@ -1441,6 +1463,7 @@ import { cachedArt } from './shelfWindow';
         <Neon/>
         {#if tapes.length}<button class="fnaction" onclick={()=>detail(tapes[Math.floor(Math.random()*tapes.length)])}><Shuffle size={18}/> Random rental</button>
         {:else}<p>{loading?'Loading…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
+        <button class="fnoutline" onclick={()=>switchTo('Archive')}><Landmark size={18}/> Internet Archive</button>
       </div>
     </div>
   {:else if deck.length}
@@ -1496,6 +1519,7 @@ import { cachedArt } from './shelfWindow';
       {#if warning||availabilityWarning}<button disabled={loading} onclick={load}>Retry</button>{/if}
     </div>
   {/if}
+  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {snapshot} {unavailable} refresh={()=>revision++} waiting={!!finale(focused)||!!mine(focused)} {review} {couch} open={detail}/>{/if}
   {#if subject&&focused&&!query.trim()&&(advising||focused.kind==='movie'&&focused.tmdb)}
     <div class="fninfo" style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap">
       {#if advising&&focused.why}<span>Why this film? <strong>{focused.why}</strong></span>{/if}
@@ -1505,7 +1529,7 @@ import { cachedArt } from './shelfWindow';
       {/if}
     </div>
   {/if}
-  {#if subject&&focused&&!query.trim()}<TitlePage item={enrich(focused)} {info} loading={detailing&&!info} {season} {snapshot} {unavailable} refresh={()=>revision++} waiting={!!finale(focused)||!!mine(focused)} {review} {couch} open={detail}/>{/if}
+  {#if subject&&focused?.kind==='movie'&&info&&!query.trim()}{#key subject}<Taped film={{title:info.card?.title??focused.title,year:info.card?.year??focused.year,tmdb:focused.tmdb}} open={detail}/>{/key}{/if}
   {#if subject&&focused&&info&&!query.trim()}{#key subject}<Connections {info} item={focused} open={detail} {couch}/>{/key}{/if}
   {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} track={rotates(row)||(!focused&&!query.trim()&&(advising||tab==='Home'&&row.name==='For you'))} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
   {#if movieRequests&&!focused&&!query.trim()&&!aged&&(tab==='Home'||tab==='TV Shows')}
@@ -1517,7 +1541,7 @@ import { cachedArt } from './shelfWindow';
   {#if reading&&!focused&&!query.trim()&&!arriving}<Moods go={g=>{keep();hear.genre(g)}}/>{/if}
   {#if tab==='Home'&&!focused&&!query.trim()}<Surprise items={readyNow} open={detail}/>{/if}
   {@render stacked(shelves.filter(r=>!r.own))}
-  {#if !deep&&!rated&&loading&&!shelves.length&&!aisles.length&&!focused&&!query.trim()&&!['Settings','My list'].includes(tab)}
+  {#if !deep&&!rated&&loading&&!shelves.length&&!aisles.length&&!focused&&!query.trim()&&!['Settings','My list','Archive'].includes(tab)}
     {#each [0,1] as n (n)}<div class="fnrow fnblank" aria-hidden="true">
       <div class="fnheading"><i></i></div>
       <div class="fnrail">{#each {length:9} as _,k (k)}<span class="fntile"><span class="fnart" style="animation-delay:{k*90}ms"></span></span>{/each}</div>

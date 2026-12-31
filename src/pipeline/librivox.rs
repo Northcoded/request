@@ -26,7 +26,7 @@ pub(crate) fn enabled() -> bool {
         && env("ENABLE_ACQUISITION") == "true"
         && problem().is_none()
 }
-fn archive() -> Result<Url> {
+pub(crate) fn archive() -> Result<Url> {
     provider("REQUEST_ARCHIVE_URL", "https://archive.org/").map_err(|_| DOWN)
 }
 /// Tests may keep the files on loopback.

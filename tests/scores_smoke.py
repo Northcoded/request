@@ -116,7 +116,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     here = "http://127.0.0.1:%d/" % fake.server_port
     log = open(Path(tmp) / "log", "w+")
     env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
-    env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=tmp, REQUEST_ENABLE_CINEMA="true",
+    env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=tmp, REQUEST_ENABLE_CINEMA="true", REQUEST_ENABLE_ARCHIVE="false",
                REQUEST_TMDB_TOKEN=KEYS["tmdb"], REQUEST_TMDB_API_URL=here, REQUEST_OMDB_API_KEY=KEYS["omdb"], REQUEST_OMDB_API_URL=here + "omdb/",
                REQUEST_MDBLIST_API_KEY=KEYS["mdblist"], REQUEST_MDBLIST_API_URL=here, REQUEST_FANART_API_KEY=KEYS["fanart"],
                REQUEST_FANART_API_URL=here, REQUEST_FANART_ASSETS_URL=here, REQUEST_WIKIDATA_API_URL=here)

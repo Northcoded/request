@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         address = "127.0.0.1:%d" % sock.getsockname()[1]
     here = "http://127.0.0.1:%d/" % fake.server_port
     env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
-    env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=tmp, REQUEST_ENABLE_CINEMA="true", REQUEST_TMDB_TOKEN="tmdb-secret",
+    env.update(REQUEST_AUTH="off", REQUEST_BIND=address, REQUEST_DATA_DIR=tmp, REQUEST_ENABLE_CINEMA="true", REQUEST_ENABLE_ARCHIVE="false", REQUEST_TMDB_TOKEN="tmdb-secret",
                REQUEST_TMDB_API_URL=here, REQUEST_MDBLIST_API_KEY="mdblist-secret", REQUEST_MDBLIST_API_URL=here)
     log = open(Path(tmp) / "log", "w+")
     seen = []

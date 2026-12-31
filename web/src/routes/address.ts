@@ -4,12 +4,14 @@ import { genres } from './discover';
 export type Place = { tab?: string; query?: string; kind?: 'movie' | 'tv'; tmdb?: string; season?: number; age?: number;
   /** What For you is narrowed down to. */
   type?: string; lists?: string;
+  /** Something at the Internet Archive. */
+  item?: string;
   /** One of the audiobook pages or Downloads, and whose books it shows. */
   away?: string; genre?: string; author?: string };
 
 const tabs: Record<string, string> = {
   Home: '/', Movies: '/movies', 'TV Shows': '/tv-shows', Audiobooks: '/audiobooks',
-  Explore:'/explore', 'For you': '/for-you', 'Video Store': '/video-store', 'My list': '/my-list', Settings: '/settings',
+  Explore:'/explore', 'For you': '/for-you', 'Video Store': '/video-store', Archive: '/archive', 'My list': '/my-list', Settings: '/settings',
 };
 // The pages outside the main screen.
 const away: Record<string, string> = {
@@ -30,8 +32,10 @@ export function titleAddress(kind: string, tmdb: string, title: string, season?:
   const name = slug(title);
   return `/${kind}/${tmdb}${name ? '/' + name : ''}${season ? '?season=' + season : ''}`;
 }
+/** Something at the Internet Archive has its own name there. */
+export const archiveAddress = (id: string) => '/archive/' + encodeURIComponent(id);
 export function tabAddress(tab: string, query = '', age = 0, only: { type?: string; lists?: string } = {}) {
-  const more = new URLSearchParams(query ? { q: query } : age ? { age: String(age) }
+  const more = new URLSearchParams(query ? { q: query, ...(only.type ? { type: only.type } : {}) } : age ? { age: String(age) }
     : { ...(only.type ? { type: only.type } : {}), ...(only.lists ? { lists: only.lists } : {}) }).toString().replace(/\+/g, '%20');
   return (tabs[tab] ?? '/') + (more ? '?' + more : '');
 }
@@ -56,6 +60,9 @@ export function readAddress(href: string): Place {
     return genre ? { away: 'Shelf', genre } : { tab: 'Audiobooks' };
   }
   if (shelf) return { away: 'Shelf', author: words(name).slice(0, 120) };
+  const [, item] = /^\/archive\/([\w.-]{1,120})$/.exec(path) ?? [];
+  if (item) return { tab: 'Archive', item };
+  if (path === tabs.Archive) return { tab: 'Archive', query, type: ['taped', 'video', 'radio', 'audio'].find((t) => t === searchParams.get('type')) };
   const age = Number(searchParams.get('age'));
   if (path === tabs['For you'] && !query) return { tab: 'For you', type: ['movie', 'tv', 'book', 'deep', 'rated'].find((t) => t === searchParams.get('type')),
     lists: searchParams.get('lists')?.slice(0, 40) || undefined };

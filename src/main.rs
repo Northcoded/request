@@ -1,5 +1,6 @@
 mod acquisition;
 mod alarm;
+mod archive;
 mod audiobookbay;
 mod auth;
 mod backup;
@@ -144,6 +145,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route_service(
             "/api/v1/cinema/local",
             tower_http::services::ServeFile::new("/catalog/titles.json"),
+        )
+        .route("/api/v1/archive/shelves", get(archive::shelves))
+        .route("/api/v1/archive/search", get(archive::search))
+        .route("/api/v1/archive/taped", get(archive::on_tape))
+        .route("/api/v1/archive/item/{id}", get(archive::item))
+        .route(
+            "/api/v1/archive/saved",
+            get(stream::archived::list).post(stream::archived::save),
+        )
+        .route(
+            "/api/v1/archive/saved/{id}",
+            axum::routing::delete(stream::archived::remove),
         )
         .route("/api/v1/me", get(auth::me))
         .route(
@@ -389,6 +402,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/video-store",
                 "/explore",
                 "/for-you",
+                "/archive",
+                "/archive/{item}",
                 "/my-list",
                 "/settings",
                 "/library",

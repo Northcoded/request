@@ -72,7 +72,7 @@ READY = [dict(id=n, kind="movie", subject="movie:%d" % n, title="Film %d" % n, y
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     env = {k: v for k, v in os.environ.items() if not k.startswith("REQUEST_")}
-    env.update(REQUEST_BIND=address, REQUEST_AUTH="off", REQUEST_DATA_DIR=tmp, REQUEST_ENABLE_CINEMA="true")
+    env.update(REQUEST_BIND=address, REQUEST_AUTH="off", REQUEST_DATA_DIR=tmp, REQUEST_ENABLE_CINEMA="true", REQUEST_ENABLE_ARCHIVE="false")
     app = subprocess.Popen(["target/debug/request"], env=env)
     try:
         for _ in range(100):
@@ -289,8 +289,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.locator(".aisle").first.wait_for()
         # The sign has a switch.
         page.get_by_role("heading",name="Video Store").wait_for()
-        page.get_by_role("button",name="Switch the sign off").click()
-        page.get_by_role("button",name="Switch the sign on").click()
+        with page.expect_request("**/neon.mp3"):
+            page.get_by_role("button",name="Switch the sign off").click()
+            page.get_by_role("button",name="Switch the sign on").click()
         page.get_by_role("button",name="Switch the sign off").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         # A fresh visit brings different recommendations, while the newest

@@ -1,6 +1,7 @@
 //! Opt-in single-movie STRM proof of concept.
 //! A path capability authorizes one previously approved Request-owned file.
 //! Browser sessions are not required on the narrowly scoped /stream/:token route.
+pub(crate) mod archived;
 mod index;
 pub(crate) mod seasons;
 use axum::{

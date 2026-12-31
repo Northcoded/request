@@ -34,10 +34,10 @@
   strong,.lit{color:var(--hot)}
   .controls{flex-wrap:wrap;gap:0 12px}
   button{display:flex;align-items:center;justify-content:flex-end;background:transparent;border:0;padding:0;height:44px;color:inherit;cursor:pointer}
-  .stars button{width:22px;overflow:hidden}
-  .stars button :global(svg){flex:none;margin-right:-17px}
-  .stars .right{justify-content:flex-start}
-  .stars .right :global(svg){margin-left:-17px;margin-right:0}
+  /* Two buttons share one star, and each shows its own half of it. */
+  .stars button{position:relative;width:21px;min-width:0;overflow:hidden}
+  .stars button :global(svg){position:absolute;top:5px;left:4px;width:34px!important;height:34px!important;margin:0!important;max-width:none}
+  .stars .right :global(svg){left:-17px}
   .clear{font:700 14px var(--face);text-decoration:underline;text-underline-offset:4px}
   button:focus-visible{outline:2px solid var(--hot);outline-offset:-2px}
 </style>
