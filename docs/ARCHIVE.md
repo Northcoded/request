@@ -1,18 +1,27 @@
 # The Internet Archive
 
-Open **Video Store → Internet Archive** (`/archive`), or press **Look in the Internet Archive** under a search. Movie pages show **Taped off TV** when someone recorded that very film.
+Open **Video Store → Internet Archive** (`/archive`), or press **Look in the Internet Archive** under a search. Movie pages show **Taped off TV** when someone recorded that very film, and **At the Internet Archive** when the Archive's film collections hold all of it.
 
 It is on whenever [cinema](FRIDAY-NIGHT.md) is. `REQUEST_ENABLE_ARCHIVE=false` turns it off.
 
 ## What it does
 
+* **Featured.** Five titles a day from a list picked by hand in `web/src/routes/featured.ts`, each shown by its own stills. One the Archive has taken down is skipped.
 * **Shelves.** Dinner and a Movie, MonsterVision, USA Up All Night, network movie nights, horror hosts and pay TV stand in the Video Store as tapes. The Archive page sorts more into Movie nights, TV, Kids, Films, and Radio and music. Many of the TV searches come from [Rabbit Ears](https://github.com/Northcoded/Rabbitears). Trailers, bumpers and ad reels are left out by their title and size.
 * **By year.** A dial from 1950 to 2009 shows what was taped that year. The front page has tapes made on today's date.
 * **Taped off TV.** Movies and shows both have it. For a film, the recording must carry the film's exact name, words that say it was on TV, and no sequel number or older year. A tape with an unusual title can be missed.
 * **Search.** All of the Archive's video and audio, by relevance.
 * **Scenes.** The Archive's stills jump to their moment. Request keeps where someone stopped in that browser, for the last 30 items.
 * **Playing.** The browser plays the file straight from archive.org, so the Archive sees the address of whoever is watching.
-* **Saving.** A person picks a video and presses **Save to Jellyfin**. Request writes one `.strm` file with its archive.org address, in a new folder in the movies library. The video itself isn't copied, so it stops playing if the Archive takes it down. **Remove** deletes that file only while it still holds the same address.
+* **Full films.** Only from the Archive's `feature_films` and `silent_films` collections, by exact name and within a year of the release. Copies people uploaded elsewhere turn up in a search.
+* **Saving.** **Save to Jellyfin** puts a video in the movies library, or one or more in the TV library as episodes. Season and episode numbers come from the file names, or else from their order.
+
+## Download or stream
+
+* **Download** copies the video. One file at a time, and it goes on where it stopped after a restart or a lost connection. It must match the Archive's size and SHA-1 before it appears in the library. Until then it waits in `.request-archive` inside that library, which Jellyfin skips. Request leaves 2 GB free on the disk.
+* **Stream** writes one small `.strm` file with the archive.org address. It takes no space, but it can stall on sharper tapes, and it stops working if the Archive takes the video down. Request checks once a week and says so.
+* Some uploads are sharper than the copy the Archive made for browsers. Then you can pick either one.
+* **Remove** deletes only what Request put there. A file that changed since is left alone.
 
 Each item shows the rights its uploader listed, or "No rights listed". Request doesn't judge them and saves nothing by itself.
 
@@ -20,8 +29,8 @@ Each item shows the rights its uploader listed, or "No rights listed". Request d
 
 Two requests at a time to `archive.org`. After a 429 or 503 it asks nothing for a minute. Shelves and items are kept for a day, and the tapes of a film for a week.
 
-Saving needs the same settings as [cached movies](MOVIES.md): `REQUEST_ENABLE_STREAM_POC`, `REQUEST_STREAM_MOVIES_DIR`, `REQUEST_JELLYFIN_MOVIES_PATH` and Jellyfin's address and key. Jellyfin must be able to reach archive.org. Migration 0039 adds `archive_saves`.
+Films need the settings of [cached movies](FRIDAY-NIGHT.md): `REQUEST_ENABLE_STREAM_POC`, `REQUEST_STREAM_MOVIES_DIR`, `REQUEST_JELLYFIN_MOVIES_PATH` and Jellyfin's address and key. Episodes need the two for [TV](TV-SEASONS.md). To stream, Jellyfin must be able to reach archive.org. Migration 0039 adds `archive_saves`, and 0042 what copies and episodes need.
 
 ## Checked with
 
-`python3 tests/archive_smoke.py`, after both builds. It uses stand-ins for archive.org and Jellyfin. `REQUEST_ARCHIVE_URL` points there, and is ignored unless sign-in is off on a loopback address. The searches and titles were also tried against the real Archive. Playing a saved file in a real Jellyfin hasn't been tested.
+`python3 tests/archive_smoke.py`, after both builds. It uses stand-ins for archive.org and Jellyfin. `REQUEST_ARCHIVE_URL` points there, and is ignored unless sign-in is off on a loopback address. The searches and titles were also tried against the real Archive. Saved films, a downloaded episode, a streamed set and a download that was killed halfway were tried with the real Archive and Jellyfin 12.4. Playing them on a TV app hasn't been tested.

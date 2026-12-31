@@ -8,6 +8,7 @@ use axum::{
     extract::{Path, Query},
     http::StatusCode,
 };
+use regex::Regex;
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,7 +29,7 @@ fn enabled() -> bool {
     std::env::var("REQUEST_ENABLE_ARCHIVE").as_deref() != Ok("false")
         && std::env::var("REQUEST_ENABLE_CINEMA").as_deref() == Ok("true")
 }
-fn guard() -> Result<(), StatusCode> {
+pub(crate) fn guard() -> Result<(), StatusCode> {
     enabled()
         .then_some(())
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)
@@ -695,6 +696,97 @@ pub(crate) async fn on_tape(
     .await
 }
 
+/// What people add to a film's name when it is still the whole film.
+const COPY: &[&str] = &[
+    "hd",
+    "fhd",
+    "dvd",
+    "quality",
+    "restored",
+    "restoration",
+    "remastered",
+    "1080p",
+    "720p",
+    "480p",
+    "4k",
+    "full",
+    "movie",
+    "film",
+    "feature",
+    "colorized",
+    "colourized",
+    "complete",
+    "version",
+    "uncut",
+    "widescreen",
+    "bluray",
+    "public",
+    "domain",
+    "classic",
+    "high",
+    "definition",
+    "ipod",
+];
+/// The film itself, by its exact name and year.
+fn whole_film(film: &str, released: i64, row: &Value) -> bool {
+    let Some(title) = first(&row["title"]) else {
+        return false;
+    };
+    let mut rest = words_all(&title.replace('&', " and "));
+    let mut wanted = words_all(&film.replace('&', " and "));
+    for side in [&mut rest, &mut wanted] {
+        if side.len() > 1 && matches!(side[0].as_str(), "the" | "a" | "an") {
+            side.remove(0);
+        }
+    }
+    if wanted.is_empty() || !rest.starts_with(&wanted) || scraps(&title) {
+        return false;
+    }
+    let near = |y: i64| (released - 1..=released + 1).contains(&y);
+    let mut said = None;
+    for w in &rest[wanted.len()..] {
+        match w.parse::<i64>() {
+            Ok(y) if (1890..2100).contains(&y) => said = Some(y),
+            _ if COPY.contains(&w.as_str()) => {}
+            _ => return false,
+        }
+    }
+    said.or_else(|| year(row)).is_some_and(near)
+}
+/// Copies of this very film in the Archive's own film collections.
+pub(crate) async fn films(
+    Query(film): Query<Film>,
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
+    guard()?;
+    let name = words(&film.title);
+    let (Some(released), false) = (film.year, name.is_empty() || film.title.len() > 160) else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    let key = format!("archive/film/{}/{released}", name.join("-"));
+    tell(&key, newest, move || async move {
+        let found = find(
+            &format!(
+                "mediatype:movies AND item_size:[{WHOLE} TO 90000000000] AND (collection:(feature_films OR silent_films) AND NOT collection:feature_films_unsorted) AND title:(\"{}\")",
+                name.join(" ")
+            ),
+            60,
+            1,
+            true,
+        )
+        .await?;
+        let mut rows: Vec<_> = docs(&found)
+            .iter()
+            .filter(|d| whole_film(&film.title, released, d))
+            .collect();
+        // Made for a small screen.
+        rows.sort_by_key(|d| first(&d["title"]).is_some_and(|t| words_all(&t).iter().any(|w| w == "ipod")));
+        let items: Vec<_> = rows.into_iter().filter_map(card).take(8).collect();
+        Ok((json!(items), Span::of(7 * DAY)))
+    })
+    .await
+}
+
 // ---- Shelves ----
 
 struct Shelf {
@@ -1279,6 +1371,8 @@ fn worth(f: &Value, sound: bool) -> Option<u8> {
     }
     match ending(name).as_str() {
         "mp4" | "m4v" if format.contains("h.264") => Some(9),
+        // The Archive's own small copies, 320 pixels wide.
+        "mp4" if format.contains("512kb") => Some(6),
         "mp4" | "m4v" => Some(8),
         "webm" => Some(7),
         "mkv" => Some(5),
@@ -1362,6 +1456,13 @@ fn playable(id: &str, files: &[Value]) -> Vec<Value> {
             *known = (n, f);
         }
     }
+    let tall = |f: &Value| number(&f["height"]).unwrap_or(0.0);
+    // The upload itself, when it is clearly sharper than the copy a browser plays.
+    let better = |source: &str, chosen: &Value| {
+        let f = open.iter().find(|f| f["name"] == source)?;
+        (!sound && tall(chosen) > 0.0 && tall(f) > tall(chosen) * 1.15 && worth(f, false).is_some())
+            .then(|| json!({"file":source,"bytes":number(&f["size"]).map(|n| n as u64),"height":tall(f) as u64,"sha1":hash(f),"url":address(id, source)}))
+    };
     let mut rows: Vec<_> = best
         .into_iter()
         .filter_map(|(source, (n, f))| {
@@ -1384,12 +1485,107 @@ fn playable(id: &str, files: &[Value]) -> Vec<Value> {
                 natural(source),
                 json!({"file":name,"title":title.chars().take(160).collect::<String>(),"url":address(id, name)?,
                 "bytes":number(&f["size"]).map(|n| n as u64),"seconds":seconds(&f["length"]),
-                "height":number(&f["height"]).filter(|h| *h > 0.0).map(|h| h as u64),"browser":n > 5,"scenes":scenes(id, name, files)}),
+                "height":number(&f["height"]).filter(|h| *h > 0.0).map(|h| h as u64),"browser":n > 5,"scenes":scenes(id, name, files),
+                "sha1":hash(f),"better":better(source, f),"source":source}),
             ))
         })
         .collect();
     rows.sort_by(|a, b| a.0.cmp(&b.0));
-    rows.into_iter().map(|(_, r)| r).take(600).collect()
+    let mut rows: Vec<_> = rows.into_iter().map(|(_, r)| r).take(600).collect();
+    if !sound {
+        let names: Vec<_> = rows
+            .iter()
+            .map(|r| r["source"].as_str().unwrap_or("").to_owned())
+            .collect();
+        for (row, (season, n)) in rows.iter_mut().zip(numbers(&names)) {
+            row["episode"] = json!([season, n]);
+        }
+    }
+    for row in &mut rows {
+        row.as_object_mut().map(|r| r.remove("source"));
+    }
+    rows
+}
+fn hash(f: &Value) -> Option<&str> {
+    f["sha1"]
+        .as_str()
+        .filter(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+static CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,3})(?:\D|$)|(?:^|\D)(\d{1,2})x(\d{2,3})(?:\D|$)")
+        .expect("pattern")
+});
+static SEASON: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:season|series)[ ._-]*(\d{1,2})(?:\D|$)").expect("pattern")
+});
+static EPISODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z])(?:episode|ep)[ ._-]*(\d{1,3})(?:\D|$)").expect("pattern")
+});
+/// A number that stands alone, as in "Green Acres - 001 - Oliver" or "UFO.01.Identified".
+static ALONE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|[ ._-])(\d{1,3})(?:[ ._-]|$)").expect("pattern"));
+/// The season and episode a name spells out.
+fn numbered(name: &str) -> (Option<u32>, Option<u32>) {
+    let n = |c: &regex::Captures, at: usize| c.get(at).and_then(|m| m.as_str().parse().ok());
+    if let Some(c) = CODE.captures(name) {
+        return (n(&c, 1).or(n(&c, 3)), n(&c, 2).or(n(&c, 4)));
+    }
+    (
+        SEASON.captures(name).and_then(|c| n(&c, 1)),
+        EPISODE.captures(name).and_then(|c| n(&c, 1)),
+    )
+}
+/// A season and an episode for each file of a set. They come from the names when those agree, and
+/// otherwise from the order the files are in.
+fn numbers(names: &[String]) -> Vec<(Option<u32>, u32)> {
+    let mut found: Vec<_> = names.iter().map(|n| numbered(n)).collect();
+    if found.iter().any(|(_, e)| e.is_none()) {
+        for (row, name) in found.iter_mut().zip(names) {
+            let file = name.rsplit('/').next().unwrap_or(name);
+            let stem = file.rsplit_once('.').map_or(file, |(a, _)| a);
+            row.1 = row.1.or_else(|| {
+                ALONE
+                    .captures(stem)
+                    .and_then(|c| c[1].parse().ok())
+                    .filter(|_| names.len() > 1)
+            });
+        }
+    }
+    // Some sets count on from season to season, but every season begins at one.
+    let mut last: std::collections::BTreeMap<u32, (u32, u32)> = Default::default();
+    for (season, n) in &found {
+        if let (Some(s), Some(n)) = (season, n) {
+            let e = last.entry(*s).or_insert((*n, *n));
+            *e = (e.0.min(*n), e.1.max(*n));
+        }
+    }
+    let mut had = std::collections::HashSet::new();
+    let fine = found
+        .iter()
+        .all(|(s, n)| n.is_some_and(|n| n > 0) && had.insert((*s, *n)));
+    if !fine {
+        let mut next: HashMap<Option<u32>, u32> = HashMap::new();
+        return found
+            .iter()
+            .map(|(s, _)| {
+                let n = next.entry(*s).or_insert(0);
+                *n += 1;
+                (*s, *n)
+            })
+            .collect();
+    }
+    found
+        .iter()
+        .map(|(s, n)| {
+            let n = n.unwrap_or(1);
+            let before = s
+                .and_then(|s| Some((last.get(&s)?.0, last.get(&s.checked_sub(1)?)?.1)))
+                .filter(|(from, end)| *from == end + 1)
+                .map_or(0, |(_, end)| end);
+            (*s, n - before)
+        })
+        .collect()
 }
 fn about(id: &str, data: &Value) -> Result<Value, StatusCode> {
     let meta = &data["metadata"];
@@ -1451,7 +1647,7 @@ pub(crate) async fn look(id: &str, newest: bool) -> Result<Answer, StatusCode> {
         return Err(StatusCode::BAD_REQUEST);
     }
     let id = id.to_owned();
-    tell(&format!("archive/item/{id}"), newest, move || async move {
+    tell(&format!("archive/whole/{id}"), newest, move || async move {
         let url = base()?.join(&format!("metadata/{id}")).map_err(|_| BAD)?;
         Ok((about(&id, &ask(url).await?)?, Span::within(DAY, 30 * DAY)))
     })
@@ -1464,8 +1660,17 @@ pub(crate) async fn item(
     look(&id, newest).await
 }
 /// The file someone picked, as the Archive lists it.
-pub(crate) async fn picked(id: &str, file: &str) -> Result<String, StatusCode> {
-    let card = look(id, false).await?.value;
+pub(crate) struct Picked {
+    pub(crate) url: String,
+    pub(crate) bytes: Option<i64>,
+    pub(crate) sha1: Option<String>,
+}
+pub(crate) async fn picked(id: &str, file: &str, newest: bool) -> Result<Picked, StatusCode> {
+    let answer = look(id, newest).await?;
+    if newest && answer.old {
+        return Err(BAD);
+    }
+    let card = answer.value;
     if card["sound"] == true {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
@@ -1473,14 +1678,95 @@ pub(crate) async fn picked(id: &str, file: &str) -> Result<String, StatusCode> {
         .as_array()
         .into_iter()
         .flatten()
+        .flat_map(|f| [f, &f["better"]])
         .find(|f| f["file"] == file)
-        .and_then(|f| f["url"].as_str().map(str::to_owned))
+        .and_then(|f| {
+            Some(Picked {
+                url: f["url"].as_str()?.to_owned(),
+                bytes: f["bytes"].as_i64().filter(|b| *b > 0),
+                sha1: f["sha1"].as_str().map(str::to_owned),
+            })
+        })
         .ok_or(StatusCode::NOT_FOUND)
+}
+/// Opens a file from where it was left. Only archive.org and its own storage servers are followed.
+pub(crate) async fn stream(
+    url: &str,
+    from: u64,
+    size: u64,
+) -> Result<reqwest::Response, StatusCode> {
+    let wanted = Url::parse(url).map_err(|_| BAD)?;
+    if wanted.host_str() != Some("archive.org") || !wanted.path().starts_with("/download/") {
+        return Err(BAD);
+    }
+    let mut from_there = base()?;
+    from_there.set_path(wanted.path());
+    crate::debrid::audio::part(from_there, from, size, crate::debrid::audio::Reach::Archive).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_whole_film_and_no_other() {
+        let row = |title: &str, year: Option<i64>| json!({"title":title,"year":year.map(|y| y.to_string())});
+        for (title, year) in [
+            ("Night of the Living Dead", Some(1968)),
+            ("Night of the Living Dead (1968) - restored", None),
+            ("The Night Of The Living Dead 1080p HD", Some(1968)),
+        ] {
+            assert!(
+                whole_film("Night of the Living Dead", 1968, &row(title, year)),
+                "{title}"
+            );
+        }
+        for (title, year) in [
+            // Nobody knows which one this is.
+            ("Night of the Living Dead", None),
+            ("Night of the Living Dead", Some(1990)),
+            ("Night of the Living Dead trailer", Some(1968)),
+            ("Night of the Living Dead 3D commentary", Some(1968)),
+            ("Return to Night of the Living Dead", Some(1968)),
+        ] {
+            assert!(
+                !whole_film("Night of the Living Dead", 1968, &row(title, year)),
+                "{title}"
+            );
+        }
+    }
+    #[test]
+    fn episodes_by_name_or_by_order() {
+        let of = |names: &[&str]| numbers(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            of(&["Show S02E03.mp4", "Show s02 e04.mkv"]),
+            [(Some(2), 3), (Some(2), 4)]
+        );
+        assert_eq!(of(&["show 1x05.avi"]), [(Some(1), 5)]);
+        assert_eq!(
+            of(&["Mr. Dressup (episode 1 from season 15, 1981).mp4"]),
+            [(Some(15), 1)]
+        );
+        assert_eq!(
+            of(&["UFO.01.Identified.avi", "UFO.02.Exposed.avi"]),
+            [(None, 1), (None, 2)]
+        );
+        // Counting on from season to season.
+        assert_eq!(
+            of(&[
+                "Season 1/Acres - 001 - A.mpg",
+                "Season 1/Acres - 002 - B.avi",
+                "Season 2/Acres - 003 - C.avi"
+            ]),
+            [(Some(1), 1), (Some(1), 2), (Some(2), 1)]
+        );
+        // Names that say nothing, or the same thing twice.
+        assert_eq!(
+            of(&["20170403-131750.MPG", "20170403-133548.MPG"]),
+            [(None, 1), (None, 2)]
+        );
+        assert_eq!(of(&["a 1.mp4", "b 1.mp4"]), [(None, 1), (None, 2)]);
+        assert_eq!(of(&["Jaws tape 1986.mpg"]), [(None, 1)]);
+    }
     /// Titles as they are at archive.org.
     #[test]
     fn a_film_as_it_was_on_tv() {

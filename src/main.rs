@@ -91,6 +91,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
     debrid::movies::follow::recover(&db).await?;
     let (monitor, mut jobs) = workers::start(&db, stopping.clone());
+    jobs.spawn(stream::archived::work(db.clone(), stopping.clone()));
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
     let collection = pipeline::collection::Cache::default();
@@ -162,6 +163,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/archive/like/{id}", get(archive::like))
         .route("/api/v1/archive/search", get(archive::search))
         .route("/api/v1/archive/taped", get(archive::on_tape))
+        .route("/api/v1/archive/film", get(archive::films))
         .route("/api/v1/archive/item/{id}", get(archive::item))
         .route(
             "/api/v1/archive/saved",
@@ -169,7 +171,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route(
             "/api/v1/archive/saved/{id}",
-            axum::routing::delete(stream::archived::remove),
+            axum::routing::delete(stream::archived::remove).post(stream::archived::again),
         )
         .route("/api/v1/me", get(auth::me))
         .route(

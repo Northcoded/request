@@ -279,10 +279,10 @@ class Home:
         self.base, self.data, self.app, self.log = base, data, app, log
         self.answers, self.device = [], {}
 
-    def api(self, path, body=None, code=200, post=False):
+    def api(self, path, body=None, code=200, post=False, method=None):
         payload = json.dumps(body).encode() if body is not None else b"" if post else None
         req = Request(self.base + "/api/v1/" + path, data=payload,
-                      headers={"Content-Type": "application/json", "Origin": self.base, **self.device})
+                      headers={"Content-Type": "application/json", "Origin": self.base, **self.device}, method=method)
         try:
             with urlopen(req, timeout=60) as res:
                 status, raw = res.status, res.read().decode()
