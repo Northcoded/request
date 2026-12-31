@@ -283,9 +283,12 @@ import { cachedArt } from './shelfWindow';
   // The household's own store: which part of the office, and which list is being bought from.
   let officePart=$state(''), officeList=$state('');
   const managing=$derived(tab==='My store');
+  $effect(()=>{if(tab==='Video Store'&&!shop.view)void shop.load()});
   const rental=(f:{id:number;title:string;year?:number;poster?:string|null})=>void detail({id:'tmdb:movie:'+f.id,kind:'movie',tmdb:String(f.id),title:f.title,year:f.year,poster:f.poster??undefined});
   const archiving=$derived(tab==='Archive');
   const inside=$derived(tab==='Walk in');
+  /** What someone could bring to the store from home. */
+  const shelfFilms=$derived(inside||managing?library.filter(i=>i.kind==='movie'&&i.tmdb&&i.year).map(i=>({id:Number(i.tmdb),title:i.title,year:i.year,poster:i.poster,genres:i.genreIds})).slice(0,2000):[]);
   const store=$derived(tab==='Video Store'||inside||managing), reading=$derived(tab==='Audiobooks');
   // The youngest on the couch decides what these two tabs show. Until the shelves for that age are in, the old ones stay.
   const aisle=$derived(tab==='TV Shows'?'tv':'movie'), aged=$derived(couch&&(tab==='Movies'||tab==='TV Shows')?age:0);
@@ -1466,8 +1469,8 @@ import { cachedArt } from './shelfWindow';
     <h1 class="fnunseen">For you</h1>
   {:else if exploring}
     <Explore bind:applied {mixStatus} {lists} {listStatus} {fetchStatus} retry={()=>attempt++} {categories} rows={moods} bind:formats bind:topic visible={exploreRows.length}/>
-  {:else if inside}
-    <WalkIn {aisles} {loading} open={detail} rental={rental} back={()=>switchTo(shop.now?'My store':'Video Store')}/>
+  {:else if inside||managing&&shop.now}
+    <WalkIn {aisles} {loading} open={detail} {rental} office={managing} desk={yes=>{step();tab=yes?'My store':'Walk in'}} bind:part={officePart} bind:list={officeList} home={shelfFilms} back={()=>switchTo('Video Store')}/>
   {:else if managing}
     <Manage bind:part={officePart} bind:list={officeList} open={rental} drop={()=>switchTo('Walk in')} back={()=>switchTo('Video Store')}/>
   {:else if store}
@@ -1477,8 +1480,8 @@ import { cachedArt } from './shelfWindow';
         <Neon/>
         {#if tapes.length}<button class="fnaction" onclick={()=>detail(tapes[Math.floor(Math.random()*tapes.length)])}><Shuffle size={18}/> Random rental</button>
         {:else}<p>{loading?'Loading…':'Connect TMDB or Jellyfin to fill the aisles.'}</p>{/if}
-        <button class="fnoutline" onclick={()=>switchTo('My store')}><StoreIcon size={18}/> Run your store</button>
-        {#if aisles.length}<button class="fnoutline" onclick={()=>switchTo('Walk in')}><DoorOpen size={18}/> Walk in</button>{/if}
+        <button class="fnoutline" onclick={()=>switchTo(shop.now?'Walk in':'My store')}><StoreIcon size={18}/> {shop.now?'Go to '+shop.now.name:'Open your own store'}</button>
+        {#if aisles.length&&!shop.now}<button class="fnoutline" onclick={()=>switchTo('Walk in')}><DoorOpen size={18}/> Walk in</button>{/if}
         <button class="fnoutline" onclick={()=>switchTo('Archive')}><Landmark size={18}/> Internet Archive</button>
       </div>
     </div>

@@ -5,8 +5,9 @@
   import Chips from './Chips.svelte';
   import { printable } from './shelfWindow';
   import { clockOf, dayOf, shop, type Film, type List, type Market, type Skill, type Tape } from './shop.svelte';
-  let {part=$bindable(''),list=$bindable(''),drop,back,open}:{part?:string;list?:string;drop:()=>void;back:()=>void;open:(i:{id:number;title:string;year:number;poster:string|null})=>void}=$props();
+  let {part=$bindable(''),list=$bindable(''),drop,back,open,floor=false}:{/** Opened over the store itself. */floor?:boolean;part?:string;list?:string;drop:()=>void;back:()=>void;open:(i:{id:number;title:string;year:number;poster:string|null})=>void}=$props();
   const s=$derived(shop.now);
+  let el=$state<HTMLElement>();
   onMount(shop.watch);
 
   // ---- Its clock runs on between two answers ----
@@ -91,14 +92,14 @@
   </li>
 {/snippet}
 
-<div class="manage">
+<div class="manage" bind:this={el}>
   {#if !shop.view}
     <div class="lot"></div><p class="wait" role="status">{shop.failed?'The store can’t be reached right now.':'Unlocking the door…'}</p>
   {:else if !s}
     <div class="lot empty"><button class="fnback" onclick={back}><ArrowLeft size={16}/> Video Store</button>
       <h1>Open your<br/>own store</h1></div>
     {#if !starts.length}<p class="wait">The lists on For you are still being read. The first shelves are filled from them, so come back in a few minutes.</p>
-    {:else}<form onsubmit={e=>{e.preventDefault();void shop.act({do:'open',name,list:first})}}>
+    {:else}<form onsubmit={async e=>{e.preventDefault();if(await shop.act({do:'open',name,list:first}))drop()}}>
       <label class="named"><span>Name</span><input bind:value={name} maxlength="30" required placeholder="Your sign goes here" autocomplete="off"/></label>
       <fieldset><legend>What’s on the shelves</legend>
         <div class="starts">{#each starts as l (l.id)}<label class:on={first===l.id}><input type="radio" bind:group={first} value={l.id}/><span class="fan">{#each l.posters as p (p)}<img src={cover(p)} alt="" loading="lazy" onerror={missing}/>{/each}</span><strong>{l.name}</strong></label>{/each}</div>
@@ -106,19 +107,20 @@
       <div class="sure"><button class="fnaction" disabled={shop.busy||!name.trim()||!first}>Open the doors</button></div>
     </form>{/if}
   {:else}
-    <div class="lot" class:dark={!s.lit} class:low={part!==''}>
+    {#if floor}<header class="top"><h1>{s.name}</h1><button class="fnaction" onclick={drop}><DoorOpen size={19}/> Back to the floor</button></header>
+    {:else}<div class="lot" class:dark={!s.lit} class:low={part!==''}>
       <button class="fnback" onclick={back}><ArrowLeft size={16}/> Video Store</button>
       <h1 style="--long:{Math.max(9,s.name.length)}">{s.name}</h1>
       {#if part===''}<div class="glass">{#each front as t (t.id)}<button onclick={()=>open(t)} aria-label={t.title}>{@render box(t.poster,t.title)}</button>{/each}
         <b class="door">{s.lit?'Open':'Closed'}</b></div>{/if}
-    </div>
+    </div>{/if}
     <dl class="board" class:low={part!==''}>
       <div class="time"><dt>{dayOf(s.hour)}</dt><dd>{clockOf(s.hour+along)}</dd></div>
       <div><dt>Till</dt><dd class:red={s.cash<0}>{cash(s.cash)}</dd></div>
       <div class="rep"><dt>Reputation</dt><dd>{s.rep}</dd></div>
       <div><dt>{s.league.name}</dt><dd>{nth(place)}</dd></div>
       <div class="xp"><dt>Level {s.level}</dt><dd><i style="--n:{s.xp/s.need}"></i><small>{s.xp}/{s.need}</small></dd></div>
-      <button class="fnaction" onclick={drop}><DoorOpen size={19}/> {s.shift?'Work a shift':'Drop in'}</button>
+      {#if !floor}<button class="fnaction" onclick={drop}><DoorOpen size={19}/> {s.shift?'Work a shift':'Drop in'}</button>{/if}
     </dl>
     <Chips label="Part of the business" bind:value={()=>part,v=>{part=v;list='';typed='';many=48}} options={PARTS.map(([value,n])=>({value,name:n,count:value===''?waiting:undefined}))}/>
     {#if s.points>0&&part!=='team'}<button class="spend" onclick={()=>part='team'}><Star size={17} fill="currentColor"/> {s.points===1?'1 skill point':s.points+' skill points'} to spend</button>{/if}
@@ -144,11 +146,11 @@
         <select bind:value={sort} aria-label="Sort by">{#each Object.entries(SORTS) as [v,o] (v)}<option value={v}>{o.name}</option>{/each}</select>
         <select bind:value={aisle} aria-label="Aisle"><option value="">Every aisle</option>{#each s.aisles as a,n (a)}<option value={String(n)}>{a}</option>{/each}</select></div>
       <ul class="stock">{#each stock.slice(0,many) as t (t.id)}<li class:out={!t.home}>
-        <button class="look" onclick={()=>open(t)} aria-label={t.title}>{@render box(t.poster,t.title)}{#if !t.home}<em>{t.binned?'Bin':'Out'}</em>{/if}</button>
+        <button class="look" onclick={()=>open(t)} aria-label={t.title}>{@render box(t.poster,t.title)}{#if t.out}<em>{t.home?t.out+' of 3 out':'All out'}</em>{/if}</button>
         <div><strong>{t.title}</strong><small>{s.aisles[t.aisle]}{t.pick?' · Your pick':t.window?' · In the window':''}</small>
           <dl><div><dt>Week</dt><dd>{t.week}</dd></div><div><dt>Last</dt><dd>{t.last}</dd></div><div><dt>Earned</dt><dd>${t.earned}</dd></div><div><dt>Demand</dt><dd>{t.demand}</dd></div></dl>
           <span class="tapewear" role="img" aria-label="{t.wear}% worn"><i style="--n:{1-t.wear/100}"></i></span></div>
-        <button class="sell" disabled={shop.busy||t.due!==null} onclick={()=>sell(t)}>{selling===t.id?'Sure?':'Sell $'+t.worth}</button>
+        <button class="sell" disabled={shop.busy||t.out>0} onclick={()=>sell(t)}>{selling===t.id?'Sure?':'Sell $'+t.worth}</button>
       </li>{/each}</ul>
       {#if stock.length>many}<button class="fnoutline more" onclick={()=>many+=96}>Show more</button>{/if}
     {:else if part==='buy'}
@@ -160,7 +162,7 @@
           {#if !market.films.length}<p class="wait">Nothing by that name is on a list.</p>{/if}
         {:else if market.films.length}<h2 class="lone">Half price today</h2>{/if}
         <ul class="sales wide">{#each market.films as f (f.id)}{@render sale(f)}{/each}</ul>
-        {#each groups as [g,all] (g)}<h2 class="lone">{g}</h2><div class="starts">{#each all as l (l.id)}<button onclick={()=>{list=l.id;scrollTo({top:0,behavior:'instant'})}}><span class="fan">{#each l.posters as p (p)}<img src={cover(p)} alt="" loading="lazy" onerror={missing}/>{/each}</span><strong>{l.name}</strong></button>{/each}</div>{/each}
+        {#each groups as [g,all] (g)}<h2 class="lone">{g}</h2><div class="starts">{#each all as l (l.id)}<button onclick={()=>{list=l.id;(el?.closest('.office')??window).scrollTo({top:0,behavior:'instant'})}}><span class="fan">{#each l.posters as p (p)}<img src={cover(p)} alt="" loading="lazy" onerror={missing}/>{/each}</span><strong>{l.name}</strong></button>{/each}</div>{/each}
       {/if}
     {:else if part==='floor'}
       <div class="two">
@@ -188,6 +190,7 @@
             <tbody>{#each s.league.table as r,n (r.name)}<tr class:you={r.you} class:up={n<2&&s.league.tier<4} class:down={n>5&&s.league.tier>0}><td>{n+1}</td><th scope="row">{r.name}</th><td>{r.won}</td><td>{r.drawn}</td><td>{r.lost}</td><td>{r.rentals.toLocaleString('en')}</td><td>{r.points}</td></tr>{/each}</tbody></table>
           <p>The top two go up{s.league.tier?', the last two go down':''}.</p></section>
         <section><h2>Weeks</h2>{#if s.weeks.length}<ol class="weeks">{#each [...s.weeks].reverse().slice(0,14) as w (w.week)}{@const near=Math.abs(w.rentals-w.theirs)<=Math.max(w.rentals,w.theirs)*.02}<li><b class={near?'draw':w.rentals>w.theirs?'win':'loss'}>{near?'D':w.rentals>w.theirs?'W':'L'}</b><div><strong>{w.rival}</strong><i style="--n:{w.rentals/top}"></i><i class="them" style="--n:{w.theirs/top}"></i></div><span>{w.rentals}–{w.theirs}</span><em class:red={w.takings<w.costs}>{cash(w.takings-w.costs)}</em></li>{/each}</ol>{:else}<p>The first result comes in at the end of the week.</p>{/if}
+          {#if s.brought.length}<h2 class="won">Films you brought</h2><ul class="brought">{#each [...s.brought].reverse() as b (b.id+'/'+b.week)}<li><button class="look" aria-label={b.title} onclick={()=>open({id:b.id,title:b.title,year:0,poster:b.poster})}>{@render box(b.poster,b.title)}</button><b class={b.verdict}>{b.verdict==='steady'?'Fine':b.verdict}</b></li>{/each}</ul>{/if}
           {#if s.trophies.length}<h2 class="won">Won</h2><ul class="cups">{#each s.trophies as t (t)}<li>{t}</li>{/each}</ul>{/if}</section>
       </div>
     {/if}
@@ -313,6 +316,9 @@
   .weeks li>b{display:grid;place-items:center;width:32px;height:32px;color:#0f1a12;font-weight:900}.win{background:#4fd685}.loss{background:#ff6a5e}.draw{background:#cfc4b8}
   .weeks div{display:grid;gap:3px}.weeks i{height:5px;width:calc(var(--n)*100%);background:var(--hot)}.weeks .them{background:#ffffff59}
   .weeks span{font-weight:900;font-stretch:84%;font-size:19px}.weeks em{text-align:right;opacity:1!important}.weeks .red{color:#ff9a90}
+  .brought{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:10px}.brought .box{aspect-ratio:2/3}.brought b{display:block;padding:5px 0 6px!important;text-align:center;font-size:14px!important;font-weight:900;line-height:1;text-transform:capitalize!important;color:#120e18!important}.smash{background:#ff4f93!important}.hit{background:#4fd685!important}.steady{background:#cfc4b8!important}.flop{background:#8c93a8!important}
+  .top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px;padding:calc(14px + env(safe-area-inset-top)) var(--pad) 14px}.manage .top h1{margin:0;color:var(--hot);font:900 clamp(27px,5vw,46px)/.9 var(--face);font-stretch:112%;letter-spacing:-.04em;text-transform:uppercase}
+  .manage .top .fnaction{flex:0 0 auto;min-height:46px;margin:0}
   .won{margin-top:28px}.cups li{padding:12px 15px;margin-bottom:7px;background:var(--hot);color:var(--bg);font-weight:800;font-size:17px}
   .oops button{all:unset;cursor:pointer;display:grid;place-items:center;width:44px;height:44px;margin:-10px -12px -10px 0}
   .oops{position:fixed;z-index:30;left:50%;translate:-50% 0;bottom:calc(86px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:10px;box-sizing:border-box;width:max-content;max-width:calc(100vw - 28px);padding:13px 16px;background:#ff6a8a;color:#24121f;font-weight:800;font-size:16px;line-height:1.25}

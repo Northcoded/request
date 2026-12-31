@@ -261,6 +261,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/cinema/playback-health", get(insights::health))
         .route("/api/v1/store", get(store::view).post(store::manage))
         .route("/api/v1/store/market", get(store::market))
+        .route(
+            "/api/v1/store/bring",
+            axum::routing::post(store::could_bring),
+        )
         .route("/api/v1/hidden", get(hidden::list).post(hidden::change))
         .route(
             "/api/v1/my-list",
