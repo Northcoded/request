@@ -256,3 +256,4 @@
   .fnsmall .fnlong{display:none}
   .fnsmall>small{grid-row:2;grid-column:1/span 5}
 }
+.fn .sift.belowBar{padding-top:calc(var(--bar) + 12px)}

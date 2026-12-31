@@ -31,6 +31,11 @@ import { cachedArt } from './shelfWindow';
   import DeepCuts from './DeepCuts.svelte';
   import {recommend} from './foryou';
   import {forYou} from './foryou.svelte';
+  import Viewer from './Viewer.svelte';
+  import ProfileHub from './ProfileHub.svelte';
+  import LogFilm from './LogFilm.svelte';
+  import {genres as genreNumbers} from './filters';
+  import {model} from './taste';
   import MovieStars from './MovieStars.svelte';
   import Verdict from './Verdict.svelte';
   import Chips from './Chips.svelte';
@@ -218,6 +223,8 @@ import { cachedArt } from './shelfWindow';
   let inspiration=$state.raw<Item|undefined>();
   let adviceKind=$state(''), adviceGroup=$state(''), moreLists=$state(false);
   const advising=$derived(tab==='For you');
+  const profilePage=$derived(advising&&adviceKind==='profile');
+  const preferences=$derived(model([],forYou.films,Object.values(forYou.profile.reasons)));
   const rated=$derived(advising&&adviceKind==='rated');
   const deep=$derived(advising&&adviceKind==='deep');
   const moods=$derived(exploring||advising||tab==='Video Store'||tab==='Walk in'?mixes(unique(inventory,2000),enrich).map(r=>({...r,items:r.items.filter(hidden.visible)})).filter(r=>r.items.length):[]);
@@ -344,10 +351,10 @@ import { cachedArt } from './shelfWindow';
   const spoken=()=>oneOfEach([['Keep listening',listening],['Waiting on your shelf',turnBy(audio.filter(i=>!i.book?.progress&&!i.book?.finished),dayNo())],
     ['Trending',fresh],['New this year',newBooks],['A classic',turnBy(classics,dayNo())]],bookPool);
   const deck=$derived.by(()=>{
-    if(rated||deep||focused||store||exploring||archiving||choosing||tab==='Settings')return [];
+    if(profilePage||rated||deep||focused||store||exploring||archiving||choosing||tab==='Settings')return [];
     const picks=pinned[slot]??(tab==='Home'?varied():advising?advice.filter(pictured).slice(0,5):reading?spoken():five(fit||tab==='My list'?pool:rotate('banner/'+slot,pool,who)));
     // It stays when a newer list no longer has it.
-    return picks.filter(i=>hidden.visible(i)&&!(advising&&(forYou.taste[identity(i)]==='seen'||forYou.scores.has(identity(i))||likes.has(identity(i))))).map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
+    return picks.filter(i=>hidden.visible(i)&&!(advising&&(forYou.taste[identity(i)]==='seen'||forYou.scores.has(identity(i))||forYou.rejected.has(identity(i))||likes.has(identity(i))))).map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
   });
   $effect(()=>{
     const now=deck, place=slot;
@@ -396,7 +403,9 @@ import { cachedArt } from './shelfWindow';
     return combined.filter(i=>i.link&&!i.watched&&!i.book?.finished&&hidden.visible(i)&&!broken.has(identity(i)));
   });
   const likes=$derived.by(()=>{
+    if(forYou.viewer!==1)return forYou.logged;
     const likes=new Set([...library.filter(i=>i.watched||i.progress),...audio.filter(i=>i.book?.finished||i.book?.progress),...subscriptions].map(identity));
+    for(const key of forYou.logged)likes.add(key);
     for(const key of watchedKeys)likes.add(key);
     for(const w of watching)if(w.watched&&w.tmdb)likes.add((w.kind==='movie'?'movie':'tv')+':tmdb:'+w.tmdb);
     return likes;
@@ -409,8 +418,8 @@ import { cachedArt } from './shelfWindow';
     const own=([['Trending this week',[...movies.filter(i=>i.votes).slice(0,20),...shows.filter(i=>i.votes).slice(0,20)]],['Trending audiobook',fresh],
       ['New audiobook this year',newBooks],['Modern favourite',staff],['A classic',classics]] as [string,Item[]][]).map(([short,items])=>({id:short,name:short,short,group:'Now',note:'',total:items.length,
         picks:items.map((i,n)=>{const k=identity(i);if(!cards.has(k))cards.set(k,i);return [k,n] as [string,number]})}));
-    const known=new Set([...forYou.with('seen'),...audio.map(identity),...watchlist.map(identity)]);
-    return recommend(cards,[...forYou.lists,...own],[...forYou.ratings,...combined],{scores:forYou.scores,likes,more:forYou.with('more'),hidden:hidden.keys,known,seen:previously},dayNo()).map(i=>({...enrich(i),tag:i.tag,why:i.why,worth:i.worth,on:i.on}));
+    const known=new Set([...forYou.rejected,...forYou.with('seen'),...audio.map(identity),...watchlist.map(identity)]);
+    return recommend<Item>(cards,[...forYou.lists,...own],[...forYou.ratings,...combined],{penalty:preferences.penalty,scores:forYou.scores,likes,more:forYou.with('more'),hidden:hidden.keys,known,seen:previously},dayNo()).map(i=>({...enrich(i),tag:i.tag,why:i.why,worth:i.worth,on:i.on}));
   });
 
   const advised=$derived(advice.filter(i=>!adviceKind||i.kind===adviceKind));
@@ -437,7 +446,7 @@ import { cachedArt } from './shelfWindow';
     if(daily)rows.splice(1,0,{...daily,name:'Today · '+daily.name});
     rows.push({name:'Books better than the movie',items:pairs.filter(p=>p.screen.kind==='movie').map(p=>p.book)});
     rows.push({name:'From page to screen',items:pairs.flatMap(p=>[p.book,p.screen])});
-    return rows.map(r=>({...r,items:r.items.filter(i=>(!adviceKind||i.kind===adviceKind)&&!forYou.scores.has(identity(i)))}));
+    return rows.map(r=>({...r,items:r.items.filter(i=>(!adviceKind||i.kind===adviceKind)&&!forYou.rejected.has(identity(i))&&!forYou.scores.has(identity(i)))}));
   });
   const shelves=$derived.by(()=>{
     let rows:Line[]=[];
@@ -461,8 +470,8 @@ import { cachedArt } from './shelfWindow';
         ...(info?.related.length?[{name:'More like '+focused.title,items:info.related.map(enrich),look:'wide' as const}]
           :detailing?[]:[{name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,look:focused.kind==='book'?undefined:'wide' as const}])];
     } else if(exploring)rows=exploreRows;
-    else if(rated)rows=[{name:'Household ratings',look:'grid',items:forYou.ratings.map(i=>({...enrich(i),tag:(i.halves/2)+' ★'+(i.year?' · '+i.year:'')}))}];
-    else if(deep)rows=[];
+    else if(rated)rows=[{name:forYou.name+' ratings',look:'grid',items:forYou.ratings.map(i=>({...enrich(i),tag:(i.halves/2)+' ★'+(i.year?' · '+i.year:'')}))}];
+    else if(deep||profilePage)rows=[];
     else if(advising){
       const front=new Set(adviceKind||adviceGroup?[]:deck.map(identity));
       rows=[...(adviceGroup?[]:[{name:adviceKind==='book'?'Audiobooks for you':adviceKind==='tv'?'Shows for you':adviceKind?'Movies for you':'More for you',items:advised.filter(i=>!front.has(identity(i))).slice(0,24)}]),
@@ -711,7 +720,7 @@ import { cachedArt } from './shelfWindow';
     keep();
     const left=focused, move=next<at?(left?'out':along(tab,v.tab)):v.focused?'in':along(tab,v.tab);
     at=next;stepping=true;
-    const tile=()=>left?[...(screen?.querySelectorAll<HTMLElement>('.fntile')??[])].find(t=>{
+    const tile=()=>left?[...(screen?.querySelectorAll<HTMLElement>('.fntile[data-id="'+CSS.escape(left.id)+'"]')??[])].find(t=>{
       if(t.dataset.id!==left.id)return false;
       const box=t.getBoundingClientRect();
       return box.bottom>0&&box.top<innerHeight&&box.right>0&&box.left<innerWidth;
@@ -755,8 +764,8 @@ import { cachedArt } from './shelfWindow';
     pressed=undefined;
     const full=enrich(i), mine=++opening;
     // The details usually arrive with the picture, so the page can open complete.
-    const known=canDetail(full)?Promise.race([loadInfo(full).catch(()=>{}),new Promise(go=>setTimeout(go,90))]):undefined;
-    const [img]=await Promise.all([picture(full.backdrop||full.poster,true,90),known]);
+    if(canDetail(full))void loadInfo(full).catch(()=>{});
+    const img=await picture(full.backdrop||full.poster,true,45);
     if(mine!==opening||!mounted)return;
     const path=focused&&focused.id!==i.id?[...trail,focused].slice(-20):trail;
     step();
@@ -859,7 +868,7 @@ import { cachedArt } from './shelfWindow';
     return ()=>{clearTimeout(localTimer);clearTimeout(timer);clearTimeout(timeout);ctrl.abort()};
   });
   let heard:Promise<unknown>|undefined;
-  onMount(()=>void forYou.load());
+  onMount(()=>{void forYou.init();void forYou.load()});
   // The banner opens with the best of all lists, so it waits a moment for them.
   $effect(()=>{if(forYou.known&&(forYou.cards.size||!loading))inList('advice')});
   onMount(()=>{
@@ -1458,14 +1467,17 @@ import { cachedArt } from './shelfWindow';
             {#if review}<TitleReview {review}/>{/if}
             {#if seasonal(i)}<Seasons seasons={info?.season_list??[]} bind:chosen={season} ready={readySeasons}/>{/if}
             {@render acting(i)}
-            {#if i.kind==='movie'&&i.tmdb}{#key i.tmdb}<MovieStars item={i} genres={info?.genres}/>{/key}{/if}
+            {#if i.tmdb}{#key forYou.viewer+':'+identity(i)}
+              <MovieStars item={i} genres={info?.genres}/>
+              {#if i.kind==='movie'}<LogFilm item={i} genres={(info?.genres??[]).map(g=>genreNumbers[g]).filter(Boolean)}/>{/if}
+            {/key}{/if}
           </div>
           <div class="fnside"><TitleScores {info} {scores} loading={detailing}/>{#if i.kind==='tv'&&i.tmdb&&info?.season_list?.length}<TitleRun tmdb={i.tmdb} {season}/>{/if}<TitleHonours {scores} {honours}/>{#if i.kind==='tv'}<TitleAir {info}/>{:else}<TitleMoney {info} {scores}/>{/if}</div>
         </div>
       </div>
       {#if subject}{@render goBack()}{/if}
     </div>
-  {:else if deep||rated}
+  {:else if deep||rated||profilePage}
     <h1 class="fnunseen">For you</h1>
   {:else if exploring}
     <Explore bind:applied {mixStatus} {lists} {listStatus} {fetchStatus} retry={()=>attempt++} {categories} rows={moods} bind:formats bind:topic visible={exploreRows.length}/>
@@ -1511,18 +1523,22 @@ import { cachedArt } from './shelfWindow';
       </div>
     </div>
   {/if}
-  {#if advising&&!focused&&!query.trim()&&!arriving}<div class="sift">
-    <Chips label="Kind" bind:value={()=>adviceKind,v=>{adviceKind=v;if(v==='deep'||v==='rated'){adviceGroup='';top()}moreLists=false}} options={[{value:'',name:'Everything'},{value:'movie',name:'Movies'},{value:'deep',name:'Deep Cuts'},{value:'rated',name:'Ratings'},{value:'tv',name:'TV shows'},{value:'book',name:'Audiobooks'}]}/>
-    {#if !deep&&!rated&&adviceGroups.length&&adviceKind!=='book'}<Chips label="Lists" bind:value={()=>adviceGroup,v=>{adviceGroup=v;moreLists=false}} options={[{value:'',name:'All lists'},...adviceGroups.map(value=>({value,name:value}))]}/>{/if}
-    {#if !deep&&!rated&&forYou.known&&!forYou.cards.size}<div class="fninfo" role="status">{forYou.error||(hasTmdb?'Request is reading the lists for the first time. That takes a few minutes.':'Connect TMDB in Settings to read the lists.')} <button onclick={()=>forYou.load()}>Look again</button></div>{/if}
+  {#if advising&&!focused&&!query.trim()&&!arriving}<div class="sift" class:belowBar={deep||rated||profilePage}>
+    <Viewer/>
+    <Chips label="Kind" bind:value={()=>adviceKind,v=>{adviceKind=v;if(v==='deep'||v==='rated'||v==='profile'){adviceGroup='';top()}moreLists=false}} options={[{value:'',name:'Everything'},{value:'movie',name:'Movies'},{value:'deep',name:'Deep Cuts'},{value:'profile',name:'My profile'},{value:'rated',name:'Ratings'},{value:'tv',name:'TV shows'},{value:'book',name:'Audiobooks'}]}/>
+    {#if !deep&&!rated&&!profilePage&&adviceGroups.length&&adviceKind!=='book'}<Chips label="Lists" bind:value={()=>adviceGroup,v=>{adviceGroup=v;moreLists=false}} options={[{value:'',name:'All lists'},...adviceGroups.map(value=>({value,name:value}))]}/>{/if}
+    {#if !deep&&!rated&&!profilePage&&forYou.known&&!forYou.cards.size}<div class="fninfo" role="status">{forYou.error||(hasTmdb?'Request is reading the lists for the first time. That takes a few minutes.':'Connect TMDB in Settings to read the lists.')} <button onclick={()=>forYou.load()}>Look again</button></div>{/if}
   </div>{/if}
+  {#if profilePage&&!focused&&!query.trim()&&!arriving}
+    {#key forYou.viewer}<ProfileHub inventory={combined} open={detail} ready={new Set(readyNow.filter(i=>i.kind==='movie'&&i.tmdb).map(i=>i.tmdb!))}/>{/key}
+  {/if}
   {#if rated&&!focused&&!query.trim()&&!arriving&&!forYou.ratings.some(hidden.visible)}
     <div class="fninfo" role="status">{forYou.error||(!forYou.known?'Loading ratings…':'Open a movie and choose a star rating to see it here.')}</div>
   {/if}
   {#if deep&&!focused&&!query.trim()&&!arriving}
-    <DeepCuts takeSeed={()=>{const current=inspiration;inspiration=undefined;return current}} inventory={combined} {advice} saved={watchlist} {couch} open={detail} {enrich}
+    {#key forYou.viewer}<DeepCuts takeSeed={()=>{const current=inspiration;inspiration=undefined;return current}} inventory={combined} {advice} saved={watchlist} {couch} open={detail} {enrich}
       broken={new Set(watching.filter(w=>w.kind==='movie'&&(w.lost||w.state==='repairing')).map(w=>String(w.tmdb)))}
-      learned={ids=>watchedKeys=[...new Set([...watchedKeys,...ids.map(id=>'movie:tmdb:'+id)])]}/>
+      learned={ids=>watchedKeys=[...new Set([...watchedKeys,...ids.map(id=>'movie:tmdb:'+id)])]}/>{/key}
   {/if}
   {#if couch&&!focused&&!query.trim()&&(tab==='Movies'||tab==='TV Shows')}
     <Couch bind:age/>
@@ -1560,7 +1576,7 @@ import { cachedArt } from './shelfWindow';
   {#if reading&&!focused&&!query.trim()&&!arriving}<Moods go={g=>{keep();hear.genre(g)}}/>{/if}
   {#if tab==='Home'&&!focused&&!query.trim()}<Surprise items={readyNow} open={detail}/>{/if}
   {@render stacked(shelves.filter(r=>!r.own))}
-  {#if !deep&&!rated&&loading&&!shelves.length&&!aisles.length&&!focused&&!query.trim()&&!['Settings','My list','Archive','Walk in','My store'].includes(tab)}
+  {#if !deep&&!rated&&!profilePage&&loading&&!shelves.length&&!aisles.length&&!focused&&!query.trim()&&!['Settings','My list','Archive','Walk in','My store'].includes(tab)}
     {#each [0,1] as n (n)}<div class="fnrow fnblank" aria-hidden="true">
       <div class="fnheading"><i></i></div>
       <div class="fnrail">{#each {length:9} as _,k (k)}<span class="fntile"><span class="fnart" style="animation-delay:{k*90}ms"></span></span>{/each}</div>

@@ -12,6 +12,7 @@
   import {appFetch} from './session';
   import Shelf from './Shelf.svelte';
   import {forYou} from './foryou.svelte';
+  import {model} from './taste';
   import {identity} from './daily';
   let {takeSeed,inventory,advice,couch,enrich,open,saved,broken,learned }:{takeSeed:()=>Movie|undefined;inventory:Movie[];advice:Movie[];couch:boolean;enrich:(i:Movie)=>Movie;open:(i:Movie)=>void;saved:Movie[];broken:Set<string>;learned:(ids:string[])=>void}=$props();
   let f=$state({...options}), data=$state.raw<Catalogue>(snapshot??{films:[],played:[],visits:[]});
@@ -24,12 +25,12 @@
   let term=$state(''),pending=$state<number[]>([]),list=$state(''),lists=$state.raw<{name:string;path:string}[]>([]);
   const languages=new Intl.DisplayNames(['en'],{type:'language'}),countries=new Intl.DisplayNames(['en'],{type:'region'});
   const today=Math.floor(Date.now()/86400000);
-  const pool=$derived(mergeFilms([forYou.ratings,[...forYou.cards.values()],inventory,advice,collection,related,directed,data.films,seed?[seed]:[]]).map(i=>{
+  const pool=$derived(mergeFilms([forYou.films,[...forYou.cards.values()],inventory,advice,collection,related,directed,data.films,seed?[seed]:[]]).map(i=>{
     const match=enrich(i);
-    return {...i,link:broken.has(i.tmdb)?undefined:match.link,watched:i.watched||match.watched};
+    return {...i,link:broken.has(i.tmdb)?undefined:match.link,watched:forYou.viewer===1&&(i.watched||match.watched)};
   }));
   const marks=$derived(forYou.taste);
-  const played=$derived(new Set([...data.played,...forYou.ratings.map(i=>i.tmdb),...Array.from(forYou.with("seen")).filter(k=>k.startsWith('movie:tmdb:')).map(k=>k.slice(11)),...pool.filter(i=>i.watched).map(i=>i.tmdb)]));
+  const played=$derived(new Set([...(forYou.viewer===1?data.played:[]),...forYou.profile.diary.map(d=>d.card.tmdb!),...forYou.films.map(i=>i.tmdb),...Array.from(forYou.with("seen")).filter(k=>k.startsWith('movie:tmdb:')).map(k=>k.slice(11)),...pool.filter(i=>i.watched).map(i=>i.tmdb)]));
   const seeds=$derived([...(seed?[seed]:[]),...pool.filter(i=>(forYou.scores.get(identity(i))??0)>=8).slice(0,6),
     ...pool.filter(i=>!forYou.scores.has(identity(i))&&(marks[identity(i)]==='more'||saved.some(m=>m.kind==='movie'&&m.tmdb===i.tmdb))),
     ...pool.filter(i=>played.has(i.tmdb)&&!forYou.scores.has(identity(i))).slice(0,6)].filter(hidden.visible).slice(0,12));
@@ -48,8 +49,16 @@
   });
   const directors=$derived([...credits].sort((a,b)=>a[1].localeCompare(b[1])));
   const workIds=$derived(new Set(directed.map(i=>i.tmdb)));
-  const choices=$derived(pool.filter(i=>hidden.visible(i)&&marks[identity(i)]!=='more'&&i.tmdb!==seed?.tmdb&&(!director||workIds.has(i.tmdb))));
-  const scores=$derived(precompute(pool,seeds,forYou.ratings.filter(hidden.visible)));
+  const choices=$derived(pool.filter(i=>hidden.visible(i)&&!forYou.rejected.has(identity(i))&&marks[identity(i)]!=='more'&&i.tmdb!==seed?.tmdb&&(!director||workIds.has(i.tmdb))));
+  const scores=$derived.by(()=>{
+    const table=precompute(pool,seeds,forYou.films.filter(hidden.visible));
+    const feedback=Object.values(forYou.profile.reasons);
+    if(feedback.length){
+      const {penalty}=model([],[],feedback);
+      for(const i of pool){const score=table.get(i.tmdb);if(score)score.points-=penalty(i)}
+    }
+    return table;
+  });
   const result=$derived(build(choices,seeds,played,data.visits,f,today,scores,!!director));
   const picks=$derived(mode?programme(result.ranked,mode,turn):undefined);
   function deal(next:'pair'|'roulette'){
@@ -122,7 +131,7 @@
     busy=true;
     try{
       await api('deep/history',pending);
-      const ids=[...data.played,...pending.map(String)];
+      const ids=[...(forYou.viewer===1?data.played:[]),...forYou.profile.diary.map(d=>d.card.tmdb!),...pending.map(String)];
       data={...data,played:ids};learned(ids);pending=[];notice='Household watch history saved.';
     }catch{notice='Couldn’t save that change. Try again.'}finally{busy=false}
   }
@@ -156,7 +165,7 @@
     const start=takeSeed();
     if(start?.tmdb)void deeper({...start,tmdb:start.tmdb});
     if(!snapshot)void refresh().then(more);
-    void history();
+    if(forYou.viewer===1)void history();
     void api<{configured:boolean;lists:typeof lists}>('curated').then(d=>{if(d.configured)lists=d.lists}).catch(()=>{});
     return ()=>{lastDirector=director;works=directed;snapshot=data;options={...f};source=seed;extra=related;special=collection};
   });
@@ -226,12 +235,12 @@
         <button class="fnoutline" disabled={!list||busy} onclick={addList}>Add to mix</button>
       </div>
       {#each matches as i}<button disabled={busy} onclick={()=>deeper(i)}>{i.title} {i.year??''} ↗</button>{/each}
-      <details>
+      {#if forYou.viewer===1}<details>
         <summary>Household watch history · {played.size} films</summary>
         <p>Jellyfin plays and your marks are shared across devices. Import a Letterboxd watched CSV or Trakt movie history JSON. Only matched TMDB IDs are saved.</p>
         <input type="file" aria-label="Watch history export" accept=".csv,.json" onchange={e=>bring(e.currentTarget.files?.[0])}/>
         {#if pending.length}<button class="fnoutline" disabled={busy} onclick={()=>save()}>Mark {pending.length} films watched</button>{/if}
-      </details>
+      </details>{/if}
     </details>
     <div aria-live="polite">
       {#if syncing}Checking Jellyfin history…{:else if historyError}Jellyfin history unavailable. Using saved history.{/if}

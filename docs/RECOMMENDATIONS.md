@@ -66,7 +66,7 @@ Catalogue growth uses the existing TMDB token. Each pass checks up to six pages 
 
 ## Rating movies in Request
 
-Choose the left or right half of a star on a TMDB movie page to give it half a star through five stars. **For you → Ratings** shows the household’s ratings, most recently changed first. Open a film to edit it or choose **Clear rating**. Hidden films stay hidden. Everyone using the same Request database shares these ratings.
+Choose the left or right half of a star on a TMDB movie page to give it half a star through five stars. **For you → Ratings** shows the household’s ratings, most recently changed first. Open a film to edit it or choose **Clear rating**. Hidden films stay hidden. These ratings belong to the selected profile, which defaults to Household.
 
 A rated movie counts as familiar in recommendations and in the Deep Cuts **Never watched** filter. Three stars is neutral. Higher ratings favour similar films and lower scores reduce their rank. A rating takes precedence over inferred likes. Clearing a score restores the usual signals, including any existing watch history or feedback. Public scores and Jellyfin playback records never change.
 
@@ -83,3 +83,16 @@ A movie’s **Why this film?** line shows the strongest available connection or 
 ### Regression benchmark
 
 Run `node --experimental-strip-types tests/recommendations_bench.mjs` from the repository root with Node 22.18 or later. The frontend CI job runs the same benchmark. Fifty synthetic cases hold popularity, genre and public score constant while varying writers, cinematographers, composers, directors and studios. Relevance is membership in the held-out favourite group. The gate requires at least 90% precision at five and a 50 percentage point gain over the unpersonalized control. This checks the ranking logic without collecting household data. A 5,000-film fixture also checks duplicate removal, filter compliance, dial behaviour, repeatability and programme choices. Wall time is informational.
+
+## Personal profiles and movie night
+
+**For You → + Add profile** creates a preference set for one person. The selector remembers the active profile on this device. Household keeps the original movie ratings and feedback. Personal profiles start empty. Profiles are for a trusted home and anyone who can open Request can switch profiles. Library access, requests, availability, globally hidden titles and previously browsed shelves remain shared.
+
+**For You → My profile** offers the following views.
+
+- **Rate your library** prioritizes seen movies, then available films and familiar catalogue titles. Tap half stars or swipe past a film. A swipe is temporary and carries no penalty. Use Ratings to change a saved score. TV series and audiobook detail pages also accept half stars.
+- **Taste** groups positively rated films by credited director, actor, production country, genre and decade. The list favours repeat favourites and displays actual mean ratings and counts. More credits become available as the local catalogue fills.
+- **Predictions** starts after three movie ratings. It estimates a score out of five using your average, weighted towards 3.25 for small samples, then adjusts for shared characteristics. Directors weigh more than genres, decades and countries. Movies without matching evidence have no estimate.
+- **Movie night** compares two profiles. The lower estimate carries 75% of the weight. Already rated, logged, rejected and explicitly seen films are excluded. Public scores fill missing estimates for sorting only. Ready now restricts results to available films.
+- **Diary** counts logged screenings and revisits by local calendar month. Choose **Film diary & feedback → Log viewing** on a movie page each time you watch. Removing an entry recalculates rewatches. Existing Jellyfin completion flags cannot identify who watched or the date of a rewatch, so Request doesn't assign those dates to individuals.
+- **Feedback** lets you undo exclusions. “Too long” also lowers the rank of films over two hours. Genre feedback lowers similar titles. “Maybe later” sets aside just that title until undone.

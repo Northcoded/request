@@ -294,7 +294,9 @@ pub async fn fill_details(house: &SqlitePool) {
         return;
     }
     let rated: Vec<String> = sqlx::query_scalar(
-        "SELECT 'tmdb:movie:'||tmdb FROM movie_ratings ORDER BY updated DESC LIMIT 5000",
+        "SELECT id FROM (SELECT 'tmdb:movie:'||tmdb AS id,updated FROM movie_ratings
+         UNION ALL SELECT 'tmdb:movie:'||substr(key,12),updated FROM opinions
+         WHERE action='rating' AND key GLOB 'movie:tmdb:*') GROUP BY id ORDER BY max(updated) DESC LIMIT 5000",
     )
     .fetch_all(house)
     .await

@@ -28,6 +28,7 @@ mod library;
 mod local;
 mod mdblist;
 mod pipeline;
+mod profiles;
 mod prowlarr;
 mod push;
 mod reviews;
@@ -95,6 +96,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let collection = pipeline::collection::Cache::default();
     collection.warm();
     let app = Router::new()
+        .route(
+            "/api/v1/cinema/profiles",
+            axum::routing::post(profiles::create),
+        )
+        .route(
+            "/api/v1/cinema/profiles/{id}",
+            get(profiles::read).post(profiles::write),
+        )
         .route("/api/v1/cinema/deep", get(deep::catalogue).post(deep::grow))
         .route(
             "/api/v1/cinema/deep/history",

@@ -62,9 +62,10 @@ function catchTaps() {
 /** Changes the screen, animated where the browser can and the person hasn't asked for less motion. */
 export async function scene(move: Move, change: () => void, from?: Target, to?: Target, plain = false) {
   const doc = document as Document & { startViewTransition?: (update: () => Promise<void>) => Transition };
-  if (plain || ((move === 'next' || move === 'prev') && innerWidth <= 680) || !doc.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) {
+  if (plain || innerWidth <= 680 || move === 'out' || !doc.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) {
     change();
     await tick();
+    if(move==='out')to?.();
     return;
   }
   const mine = ++turn, root = document.documentElement;

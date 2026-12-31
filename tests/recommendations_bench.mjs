@@ -47,3 +47,18 @@ assert.equal(pair.items.length,2);
 assert.match(pair.note,/180 min/);
 assert.equal(programme([movie(1),movie(2,{genreIds:[80]})],'pair',0).items.length,0);
 console.log({syntheticPrecisionAt5:hits/total,unpersonalized:control/total,cases:total/5,films:large.length,elapsedMs:Math.round(performance.now()-start)});
+
+// Predictions must respect conflicting preferences, evidence thresholds and feedback.
+const {model,together}=await import('../web/src/routes/taste.ts');
+const dramas=[1,2,3].map(n=>movie(n,{people:[[14,'Lee','Director']],countries:['CA']}));
+const horrors=[4,5,6].map(n=>movie(n,{genreIds:[27],year:1964}));
+const sample=[...dramas,...horrors];
+const history=sample.map(i=>({...i,halves:dramas.includes(i)?10:2}));
+const viewer=model(sample,history,[{reason:'shorter',card:{}},{reason:'genre',card:horrors[0]}]);
+assert.equal(model(sample,history.slice(0,2)).predict(movie(7)),undefined);
+assert.equal(viewer.groups.get('Directors')[0].label,'Lee');
+assert.equal(viewer.groups.get('Countries')[0].label,'Canada');
+assert.ok(viewer.predict(movie(7)).stars>viewer.predict(movie(8,{genreIds:[27]})).stars);
+assert.ok(viewer.penalty({...horrors[0],minutes:145})>viewer.penalty(horrors[0]));
+assert.ok(together(4,4)>together(5,2));
+assert.equal(together(3,4),together(4,3));

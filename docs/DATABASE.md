@@ -91,3 +91,5 @@ day. A failed check alone cannot trigger deletion or a new request.
 Ranking groups files by transfer and requires at least two releases per
 source. It uses two successful checks and one failure as a prior. Results
 break ties after language, completeness and quality in automatic selection.
+
+Migration 0041 adds viewers, opinions and screenings. Viewer 1 is the existing Household. Its film scores and verdicts remain in movie_ratings and taste to preserve existing API clients. Other scores, profile verdicts and recommendation feedback are stored by viewer, canonical media key and action. Movie and TV keys include their TMDB identity and kind. Books use the same normalized title and author key as discovery. Screenings have individual IDs so repeat viewings can share a date. The profile selector is a preference. Access control remains at the household level.

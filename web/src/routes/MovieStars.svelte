@@ -1,29 +1,30 @@
 <script lang="ts">
   import {Star} from 'lucide-svelte';
-  import {forYou,type Rateable} from './foryou.svelte';
+  import {forYou,keyOf,type Rateable} from './foryou.svelte';
   import {genres as ids} from './filters';
-  let {item,genres=[]}:{item:Rateable;genres?:string[]}=$props();
-  const current=$derived(forYou.scores.get('movie:tmdb:'+item.tmdb)??0);
+  let {item,genres=[],after}:{item:Rateable;genres?:string[];after?:()=>void}=$props();
+  const current=$derived(forYou.scores.get(keyOf(item))??0);
   let preview=$state(0),failed=$state(false);
   async function save(n:number){
     preview=0;
     const genreIds=item.genreIds?.length?item.genreIds:(genres??[]).map(g=>ids[g]).filter(Boolean);
     failed=!await forYou.rate({...item,genreIds},n);
+    if(!failed)after?.();
   }
 </script>
 <div class="rating">
-  <div class="label">Household rating <strong aria-live="polite">{forYou.saving?'Saving…':preview||current?(preview||current)/2+' / 5':'Unrated'}</strong></div>
+  <div class="label">{forYou.name} rating <strong aria-live="polite">{forYou.saving?'Saving…':preview||current?(preview||current)/2+' / 5':'Unrated'}</strong></div>
   <div class="controls">
-    <div class="stars" role="group" aria-label="Rate this movie">
+    <div class="stars" role="group" aria-label="Rate this {item.kind}">
       {#each [1,2,3,4,5,6,7,8,9,10] as n}
         <button type="button" aria-label={n/2+(n===2?' star':' stars')} aria-pressed={current===n}
-          disabled={forYou.saving} onpointerenter={e=>{if(e.pointerType==='mouse')preview=n}} onpointerleave={()=>preview=0}
+          disabled={forYou.saving||forYou.switching} onpointerenter={e=>{if(e.pointerType==='mouse')preview=n}} onpointerleave={()=>preview=0}
           onclick={()=>save(n)} class:right={n%2===0} class:lit={n<=(preview||current)}>
           <Star size={34} strokeWidth={1.6} fill={n<=(preview||current)?'currentColor':'none'}/>
         </button>
       {/each}
     </div>
-    {#if current}<button type="button" class="clear" disabled={forYou.saving} onclick={()=>save(0)}>Clear rating</button>{/if}
+    {#if current}<button type="button" class="clear" disabled={forYou.saving||forYou.switching} onclick={()=>save(0)}>Clear rating</button>{/if}
   </div>
   {#if failed}<small role="alert">Couldn’t save your rating. Try again.</small>{/if}
 </div>
