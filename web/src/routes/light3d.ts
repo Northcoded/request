@@ -122,7 +122,12 @@ void main(){
   // The board above throws a line of shadow over the top, and the neighbours dim the edges.
   shade*=(1.-.62*smoothstep(.72,1.02,vBox.y))*(.72+.28*smoothstep(0.,.1,min(vBox.x,1.-vBox.x)))*(.82+.18*smoothstep(0.,.08,vBox.y));
   #endif
+  bool over=n.y<-.5&&vP.y>${f(HIGH-.12)};
   vec3 sum=ambient*(.72+.28*n.y)*1.15;
+  #ifdef PERSON
+  // The floor throws some light back up.
+  sum+=tubeInk*.13*(.5-.5*n.y);
+  #endif
   float hit=0.;
   float up=r.y>.02?(${f(HIGH-.06)}-vP.y)/r.y:0.;vec2 q=vP.xz+r.xz*up;float blur=.03+coarse*up;
   for(int i=0;i<${N};i++){
@@ -133,14 +138,14 @@ void main(){
       vec3 dir=d*inversesqrt(r2);
       float e=t.z*max(0.,dot(n,dir)*(1.-wrap)+wrap)*max(dir.y,0.)/(r2+.5);
       // The ceiling is lit by the tube that hangs under it.
-      if(n.y<-.5)e=t.z*.1*exp(-.85*length(d.xz));
-      if(e>.003)sum+=tubeInk*e*(n.y<-.5?1.:past(vP,l))*7.4;
+      if(over)e=t.z*.1*exp(-.85*length(d.xz));
+      if(e>.003)sum+=tubeInk*e*(over?1.:past(vP,l))*7.4;
     }
     if(up>0.){vec2 a=max(abs(q-t.xy)-vec2(.1,t.w),0.);hit+=t.z*(1.-smoothstep(0.,blur,length(a)))/(1.+blur*blur*26.);}
   }
   for(int i=0;i<4;i++){
     vec3 d=lamps[i]-vP;float r2=dot(d,d);
-    if(r2<49.){vec3 dir=d*inversesqrt(r2);sum+=inks[i]*(max(0.,dot(n,dir)*.75+.25)/(r2+.6))*(n.y<-.5?.55:2.3);}
+    if(r2<49.){vec3 dir=d*inversesqrt(r2);sum+=inks[i]*(max(0.,dot(n,dir)*.75+.25)/(r2+.6))*(over?.55:2.3);}
   }
   col=base*sum*shade;
   float bend=pow(1.-max(dot(n,v),0.),5.),shine=(.045+.955*bend)*glossy;

@@ -47,7 +47,7 @@ The people are the ones in the books: whoever rented something in the last store
 
 Drag to look. Tap the floor to walk, a tape to take it, or an aisle sign to go there. On a phone there is also a stick under the left thumb, and on a computer W A S D and the arrow keys. **E** or Enter takes what is straight ahead. **Take it home** opens the title.
 
-Light is worked out for every pixel by one shader (`light3d.ts`): tubes, a few coloured lamps, soft shadows from the racks, and dark corners where things stand. The floor shows the room upside down. The lens (`lens3d.ts`) makes bright things glow. A device that can't keep up gets fewer pixels first, and then neither reflections nor glow.
+Light is worked out for every pixel by one shader (`light3d.ts`): tubes, a few coloured lamps, soft shadows from the racks, and dark corners where things stand. The floor shows the room upside down. The lens (`lens3d.ts`) makes bright things glow. A device that can't keep up gets fewer pixels first, and then a floor without reflections. After midnight the lights go down until noon.
 
 The people come from `web/static/people.bin`, 1.8 MB that only someone who walks in downloads. `node tools/people.mjs` sculpts it: six bodies and ten heads. The shader in `person3d.ts` paints skin, eyes, hair and clothes on them, so no two look alike, and `figure3d.ts` moves them.
 

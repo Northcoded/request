@@ -139,7 +139,7 @@ function person({ wide = 1, waist = 1, hips = 1, belly = 0, bust = 0, sleeve = '
     [egg(0, 1.1, .006, W(.134) * waist + L, .16, .1 + belly * .5 + L), .08], [egg(0, .985, .008, .142 * hips + L, .09, .104 + L), .06],
     ...(belly ? [[egg(0, 1.075, -.045 - belly * .5, .118 + belly, .11, .07 + belly), .06]] : []),
     ...(bust ? [[twin(egg(.058, 1.262, -.052, .058, .062, .052 + bust)), .07]] : []),
-    [twin(limb([.05, 1.435, .022], [sh[0] - .012, sh[1] + .004, sh[2]], .04, .043 + L * .8)), .05],
+    [twin(limb([.05, 1.435, .022], [sh[0] - .014, sh[1] - .012, sh[2]], .04, .04 + L * .8)), .05],
   ];
   const cuff = sleeve === 'long' ? .97 : .52, end = sleeve === 'long' ? [mix(el[0], wr[0], .93), mix(el[1], wr[1], .93), mix(el[2], wr[2], .93)] : [mix(sh[0], el[0], cuff + .1), mix(sh[1], el[1], cuff + .1), mix(sh[2], el[2], cuff + .1)];
   const sleeves = sleeve === 'long'
@@ -189,7 +189,7 @@ const palm = (() => {
 function head({ soft = 0, jaw = 1, nose = 1, hair, beard = 0, glasses = false, long = 1 }) {
   const y0 = 1.63, face = flow([
     [egg(0, 1.668, .014, .0765, .093, .096)], [egg(0, 1.608, -.026, .0585 * jaw, .076, .064), .045], [ball(0, 1.549, -.062, .021 * jaw), .034],
-    [twin(limb([.05 * jaw, 1.585, .005], [.024, 1.552, -.05], .021, .016)), .035], [twin(ball(.043, 1.622, -.056, .022)), .03],
+    [twin(limb([.05 * jaw, 1.585, .005], [.024, 1.552, -.05], .021, .016)), .035], [twin(ball(.042, 1.618, -.05, .025)), .04],
     [limb([-.03, 1.662, -.076], [.03, 1.662, -.076], .0135 - soft * .003, .0135 - soft * .003), .022],
     [limb([0, 1.46, .02], [0, 1.57, .018], .05 - soft * .006, .049 - soft * .006), .03],
   ], .03);
@@ -225,7 +225,7 @@ function head({ soft = 0, jaw = 1, nose = 1, hair, beard = 0, glasses = false, l
       return blend(d, max(egg(0, 1.605, .022, .101, .11, .092)(p) - strands(p, 1.4), 1.525 - p[1], -(p[2] + .05)), .025);
     }],
     tail: () => [(p) => blend(cap(.009, [1.72, 1.645, 1.57])(p), flow([[ball(0, 1.7, .118, .026)], [limb([0, 1.69, .14], [0, 1.52, .155], .03, .014), .03]], .03)(p) - strands(p, 1.5), .012)],
-    curls: () => [(p) => max(egg(0, 1.69, .02, .112, .118, .118)(p) - .0045 * sin(p[0] * 215 + 2 * sin(p[1] * 60)) * sin(p[1] * 205 + 1) * sin(p[2] * 210 + 2 * sin(p[0] * 50)) - .007 * wave(p, 46), line(p, 1.706, 1.605, 1.535))],
+    curls: () => [(p) => max(egg(0, 1.69, .02, .112, .118, .118)(p) - .0022 * sin(p[0] * 215 + 2 * sin(p[1] * 60)) * sin(p[1] * 205 + 1) * sin(p[2] * 210 + 2 * sin(p[0] * 50)) - .008 * wave(p, 34), line(p, 1.706, 1.605, 1.535))],
     mullet: () => [(p) => {
       const d = blend(cap(.014, [1.716, 1.64, 1.5])(p), egg(0, 1.762, -.045, .058, .024, .05)(p) - strands(p, 1.4), .025);
       return blend(d, max(egg(0, 1.52, .062, .072, .12, .04)(p) - strands(p, 1.6), 1.415 - p[1]), .03);
@@ -233,7 +233,9 @@ function head({ soft = 0, jaw = 1, nose = 1, hair, beard = 0, glasses = false, l
     bald: () => [],
   };
   const style = hair === 'hat' ? 'side' : hair;
-  for (const f of styles[style]()) groups.push({ f: hair === 'hat' ? (p) => max(f(p), p[1] - 1.69) : f, part: HAIR });
+  // Hair never grows out of a cheek.
+  const bare = egg(0, 1.6, -.075, .068, .074, .056);
+  for (const f0 of styles[style]()) { const f = (p) => carve(f0(p), bare(p), .008); groups.push({ f: hair === 'hat' ? (p) => max(f(p), p[1] - 1.69) : f, part: HAIR }); }
   if (hair === 'hat') groups.push({ f: (p) => min(max(egg(0, 1.692, .012, .0945, .088, .112)(p), 1.69 - .1 * p[2] - p[1]), max(egg(0, 1.692, -.105, .076, .02, .078)([p[0], p[1] + 2.2 * p[0] * p[0] + .12 * (p[2] + .1), p[2]]), 1.684 - 2.2 * p[0] * p[0] - p[1], p[2] + .07), ball(0, 1.781, .012, .008)(p)), part: EXTRA });
   if (beard) groups.push({ f: (p) => max(face(p) - .0045 * beard - .0016 * wave(p, 160), p[1] - 1.606 - .3 * abs(p[0]) * (p[2] > -.05 ? 1 : .2), 1.532 - p[1], p[2] - .012, .0095 - hypot(p[0] * .42, p[1] - 1.5735, 0), -(hypot(p[0] * .8, (p[1] - 1.6), (p[2] + .1)) - .0105)), part: HAIR });
   const m = [sculpt(groups, [-.135, hair === 'long' || hair === 'mullet' ? 1.36 : 1.475, -.19], [.135, 1.825, .2], .0045, .0005)];

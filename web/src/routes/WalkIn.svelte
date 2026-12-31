@@ -61,7 +61,14 @@
       }
     }catch{/* Quiet is fine. */}
   }
-  const SOUND={arrived:()=>note([[1318,0,.5],[1046,.16,.7]],'sine',.1),served:()=>note([[1568,0,.09],[2093,.07,.4]],'square',.04),lost:()=>note([[233,0,.25],[175,.2,.5]],'sawtooth',.05),wrong:()=>note([[196,0,.18]],'square',.05),
+  /** A short breath of noise: a shoe on vinyl, a door. */
+  function hush(hz:number,long:number,level:number){
+    if(quiet||!ctx)return;
+    const c=ctx, n=c.createBufferSource(), b=c.createBuffer(1,Math.ceil(c.sampleRate*long),c.sampleRate), d=b.getChannelData(0), f=c.createBiquadFilter(), g=c.createGain();
+    for(let k=0;k<d.length;k++)d[k]=(Math.random()*2-1)*(1-k/d.length)**2;
+    n.buffer=b;f.type='bandpass';f.frequency.value=hz;f.Q.value=.8;g.gain.value=level;n.connect(f).connect(g).connect(c.destination);n.start();
+  }
+  const SOUND={step:()=>hush(300+Math.random()*160,.09,.07),bell:()=>{note([[2349,0,.5],[1865,.13,.8]],'sine',.018);hush(700,.3,.02)},arrived:()=>note([[1318,0,.5],[1046,.16,.7]],'sine',.1),served:()=>note([[1568,0,.09],[2093,.07,.4]],'square',.04),lost:()=>note([[233,0,.25],[175,.2,.5]],'sawtooth',.05),wrong:()=>note([[196,0,.18]],'square',.05),
     took:()=>note([[150,0,.07],[95,.03,.1]],'square',.07),shelved:()=>note([[120,0,.08],[988,.05,.22]],'triangle',.09),sold:()=>note([[1568,0,.07],[2093,.06,.22]],'square',.02),wound:()=>note([[1760,0,.1]],'triangle',.08),back:()=>note([[95,0,.14]],'square',.08),full:()=>note([[196,0,.12]],'square',.04),closed:()=>note([[784,0,.4],[659,.2,.4],[523,.4,.9]],'triangle',.1)};
 
   const plain=(list:{name:string;items:Item[]}[])=>list.map(a=>({name:a.name,items:a.items}));
@@ -80,7 +87,8 @@
         shelf=store.stock as unknown as Item[];called=own?.name??'';stocked=tapesNow();
         const room=store;
         if(own)crowd=new Crowd(room,id=>shelf.findIndex(i=>i.id==='tmdb:movie:'+id),()=>{if(!game)restock()},(who,title)=>{if(!game){SOUND.sold();tell(who+' rented '+title,true)}});
-        store.every(step);ready=true;
+        if(crowd)crowd.came=()=>{if(!game&&!office)SOUND.bell()};
+        store.steps(SOUND.step);store.every(step);ready=true;
       }catch(e){console.warn(e);broken=true}
     })();
   });
@@ -111,6 +119,7 @@
     restock();
     store.popcorn(v.extras.some(e=>e.id==='popcorn'&&e.have>0));
     store.quick(v.extras.some(e=>e.id==='sneakers'&&e.have>0)?1.3:1);
+    store.night(!v.lit);
     const m=v.mine;store.feature(m?{id:'tmdb:movie:'+m.id,title:m.title,year:m.year,poster:m.poster??undefined}:undefined,m?'You brought this':'Bring a film');
     store.gallery(v.look.posters.map(id=>{const t=v.tapes.find(t=>t.id===id);return t&&{id:String(t.id),title:t.title,poster:t.poster??undefined}}));
     const now=JSON.stringify(v.look);if(now!==looked){looked=now;store.dress(v.look)}
@@ -301,7 +310,10 @@
 </div>
 <style>
   .inside{position:fixed;inset:0;z-index:40;background:#150612;overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none;--edge:max(14px,env(safe-area-inset-left))}
-  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:0;cursor:grab}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:0;cursor:grab;animation:open .9s ease-out both}
+  @keyframes open{from{opacity:0;filter:brightness(2.4)}}
+  .chip :global(svg){flex:none}
+  @media(prefers-reduced-motion:reduce){canvas{animation:none}}
   canvas:active{cursor:grabbing}
   /* A lens that is a little old, and film that is a little fast. */
   .inside:before,.inside:after{content:'';position:absolute;z-index:0;inset:0;pointer-events:none}
@@ -340,7 +352,7 @@
   .bag div button{cursor:pointer}.bag div button:focus-visible{outline:3px solid #ffb24d}
   .bag img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.bag div b{font:800 10px/1.1 var(--face);color:#fff6ea;padding:4px;overflow-wrap:anywhere}
   .bag .raw:after{content:'Rewind';position:absolute;z-index:1;inset:auto 0 0;background:#ff4fa8;color:#24121f;font:900 11px/1 var(--face);text-align:center;padding:3px 0 4px;text-transform:uppercase;font-stretch:80%}
-  .news{position:absolute;left:50%;top:44%;translate:-50% -50%;display:grid;gap:6px;justify-items:center;pointer-events:none}
+  .news{position:absolute;left:50%;top:calc(74px + env(safe-area-inset-top));translate:-50% 0;width:max-content;max-width:calc(100% - 28px);display:grid;gap:6px;justify-items:center;pointer-events:none}
   .news p{margin:0;padding:9px 14px 10px;background:#ffb24d;color:#24121f;font:900 19px/1 var(--face);font-stretch:86%;text-transform:uppercase;animation:up .25s both;text-align:center}
   .news p.bad{background:#ff6a8a}
   @keyframes up{from{opacity:0;transform:translateY(14px)}}

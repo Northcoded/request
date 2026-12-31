@@ -23,7 +23,7 @@ const EYE=1.6, COLS=12, ROWS=5, STEP=.297, PITCH=.452, BOX:[number,number,number
 /** Which row fills up first: eye level, then the ones around it. */
 const FIRST=[3,2,4,1,0], UNITS=[3.35,-.45,-4.25,-8.05], FACES=2;
 const HUES=[330,22,265,190,350,45,155,290,210,8];
-const WALLS:Record<string,[string,string]>={midnight:['#3d5190','#b5383e'],berry:['#8f3470','#e08a2e'],teal:['#2a8285','#e6b04a'],mustard:['#a87a22','#5b2340'],forest:['#397250','#d9a441'],brick:['#a04331','#e7d3a8']};
+const WALLS:Record<string,[string,string]>={midnight:['#465683','#a83a3f'],berry:['#8f3470','#e08a2e'],teal:['#2a8285','#e6b04a'],mustard:['#a87a22','#5b2340'],forest:['#397250','#d9a441'],brick:['#a04331','#e7d3a8']};
 const SIGNS:Record<string,[string,string]>={candy:['#ff3f9c','#ffae45'],ice:['#4fb4ff','#e8f4ff'],slime:['#63ff7a','#a06bff'],fire:['#ff3b2e','#ff9a2e']};
 /** Shines: how wet the floor looks. */
 const WET:Record<string,number>={checker:1,arcade:.06,stars:.06,waves:.08,plain:.05};
@@ -108,7 +108,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   let sharp=2;gl.setPixelRatio(Math.min(devicePixelRatio,1.75));
   gl.toneMapping=ACESFilmicToneMapping;gl.toneMappingExposure=1.12;
   const scene=new Scene();scene.background=shared.night.value;
-  let film:ReturnType<typeof lens>|undefined=lens(gl);
+  const film=lens(gl);
   const eye=new PerspectiveCamera(70,1,.05,60);eye.layers.enable(1);
   const trash:{dispose:()=>void}[]=[];
   const keep=<T extends {dispose:()=>void}>(x:T)=>{trash.push(x);return x};
@@ -172,7 +172,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   }));
   put3(new PlaneGeometry(WIDE,HIGH).rotateY(Math.PI),keep(matter({map:street,lit:.8})),0,HIGH/2,DEEP/2-.02);
   put3(boxes([...[-5.1,-3.4,-1.75,1.75,3.4,5.1].map(x=>[.09,HIGH,.12,x,HIGH/2,DEEP/2-.07,'#24262c'] as Part),[WIDE,.5,.16,0,.25,DEEP/2-.08,'#24262c'],[WIDE,.1,.12,0,2.55,DEEP/2-.07,'#24262c'],
-    [.08,2.5,.13,-.98,1.25,DEEP/2-.08,'#a7a9ad'],[.08,2.5,.13,.98,1.25,DEEP/2-.08,'#a7a9ad'],[.05,2.5,.13,0,1.25,DEEP/2-.08,'#a7a9ad'],[1.9,.12,.14,0,1.05,DEEP/2-.1,'#c9cbd0'],[1.7,.012,1.1,0,.006,DEEP/2-.75,'#17161a']]),glossy);
+    [.08,2.5,.13,-.98,1.25,DEEP/2-.08,'#5b5e66'],[.08,2.5,.13,.98,1.25,DEEP/2-.08,'#5b5e66'],[.05,2.5,.13,0,1.25,DEEP/2-.08,'#5b5e66'],[1.9,.12,.14,0,1.05,DEEP/2-.1,'#7b7e86'],[1.7,.012,1.1,0,.006,DEEP/2-.75,'#17161a']]),glossy);
 
   // ---- Lettering ----
   const halo=keep(sheet(128,128,c=>{const g=c.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'#fff');g.addColorStop(.25,'#fff6');g.addColorStop(.6,'#fff1');g.addColorStop(1,'#fff0');c.fillStyle=g;c.fillRect(0,0,128,128)}));
@@ -230,7 +230,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   put3(boxes(wood),dull);put3(boxes(lips),glossy);
   // Little cards along the shelves: a price here, a sticker there.
   {
-    const cards=keep(sheet(256,64,c=>{(['#fff3cf','#ffffff','#ffd24d','#ff6b8f'] as const).forEach((q,k)=>{c.fillStyle=q;c.fillRect(k*64,0,64,64);words(c,['$3','$3','New','$4'][k],k*64+7,8,52,48,'#241a1c',1)})}));
+    const cards=keep(sheet(768,128,c=>{c.textAlign='center';c.textBaseline='middle';(['#e9dcb8','#dedad0','#f0c23c','#e8567c'] as const).forEach((q,k)=>{c.fillStyle=q;c.fillRect(k*192,0,192,128);c.fillStyle='#241a1c';c.font=`900 ${k===2?74:92}px Archivo, sans-serif`;c.fillText(['$3','$3','NEW','$4'][k],k*192+96,70)})}));
     const spot:Matrix4[]=[], cell:number[]=[];let n=7;const roll=()=>(n=(n*16807)%2147483647)/2147483647;
     for(const s of sides)for(let r=0;r<ROWS;r++)for(let k=0;k<7;k++)if(roll()<.62){spot.push(new Matrix4().compose(on3(s,(k-3)*.5+(roll()-.5)*.22,board(r)-.003,.004),new Quaternion().setFromAxisAngle(new Vector3(0,1,0),s.turn).multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),(roll()-.5)*.05)),new Vector3(1,1,1)));cell.push(Math.floor(roll()**1.7*4)/4,0)}
     const g=keep(new PlaneGeometry(.062,.039));g.setAttribute('cell',new InstancedBufferAttribute(new Float32Array(cell),2));
@@ -260,8 +260,8 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     const names=aisles.flatMap(a=>a.items), ALONG=16, HIGHS=4, SW=64, SH=512;
     const spines=keep(sheet(SW*ALONG,SH*HIGHS/2,c=>{
       for(let k=0;k<ALONG*HIGHS;k++){
-        const x=k%ALONG*SW, y=Math.floor(k/ALONG)*SH/2, t=names[Math.floor(k*names.length/(ALONG*HIGHS))]?.title??'Untitled', d=seed(t)+k, hue=HUES[d%HUES.length], pale=d%5===0;
-        c.fillStyle=pale?'#cfc8b6':d%4===1?'#16161a':`hsl(${hue} ${26+d%26}% ${13+d%17}%)`;c.fillRect(x,y,SW,SH/2);
+        const x=k%ALONG*SW, y=Math.floor(k/ALONG)*SH/2, t=names[Math.floor(k*names.length/(ALONG*HIGHS))]?.title??'Untitled', d=seed(t)+k, hue=HUES[d%HUES.length], pale=d%9===0;
+        c.fillStyle=pale?'#a89f8b':d%6===1?'#1b1b20':`hsl(${hue} ${30+d%26}% ${17+d%17}%)`;c.fillRect(x,y,SW,SH/2);
         c.fillStyle=`hsl(${(hue+40)%360} 52% 46%)`;c.fillRect(x,y+(d%3?8:210),SW,d%2?18:30);
         c.fillStyle='#ffffff1c';c.fillRect(x,y,3,SH/2);c.fillStyle='#0009';c.fillRect(x+SW-5,y,5,SH/2);
         c.save();c.translate(x+SW/2+1,y+42);c.rotate(Math.PI/2);c.fillStyle=pale?'#1a1414':'#f3ead8';c.textAlign='left';c.textBaseline='middle';
@@ -334,6 +334,15 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     const mesh=new InstancedMesh(plane,keep(matter({map,cell:[CW/2048,CH/2048],cover:true,gloss:1.5,rough:.045})),count);
     mesh.frustumCulled=false;scene.add(mesh);covers.push({mesh,ink,map,from:slots[k*PER].first});
   }
+  // A row of posters over the outer shelves, from the same sheets.
+  if(N>3){
+    const first=covers[0], many=Math.min(PER,N), spot:Matrix4[]=[], cell:number[]=[], big2=new Vector3(1,1,1), W2=.44;
+    const pin=(x:number,z:number,turn:number)=>{const n=(spot.length*7)%many;spot.push(new Matrix4().compose(new Vector3(x,2.89,z),new Quaternion().setFromAxisAngle(new Vector3(0,1,0),turn).multiply(new Quaternion().setFromAxisAngle(new Vector3(1,0,0),.13)),big2));cell.push(n%ACROSS*CW/2048,1-(Math.floor(n/ACROSS)+1)*CH/2048)};
+    for(let z=RACK.from+.3;z<RACK.to;z+=W2+.06)for(const k of [-1,1])pin(k*(WIDE/2-.07),z,-k*Q);
+    for(let x=-3.6;x<3.7;x+=W2+.06)pin(x,-DEEP/2+.07,0);
+    const g=keep(new PlaneGeometry(W2,W2*1.5));g.setAttribute('cell',new InstancedBufferAttribute(new Float32Array(cell),2));
+    const row=new InstancedMesh(g,keep(matter({map:first.map,cell:[CW/2048,CH/2048],gloss:.9,rough:.12})),spot.length);spot.forEach((q,k)=>row.setMatrixAt(k,q));row.frustumCulled=false;scene.add(row);trash.push(row);
+  }
   cases.frustumCulled=false;scene.add(cases);
   const m=new Matrix4(), one=new Vector3(1,1,1), ahead=new Vector3(), tone=new Color();
   const gone=new Set<number>(), short=new Map<number,number>();
@@ -382,10 +391,10 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   put3(boxes([[.72,.05,4.12,TILL,1.02,9,'#1b1b20']]),glossy);
   // The register, and the computer, which everyone else sees from behind.
   const soap=(w:number,h:number,d:number,x:number,y:number,z:number,color:string,r=.02,shade=1)=>dyed(new RoundedBoxGeometry(w,h,d,3,r).translate(x,y,z),color,shade), knobs:BufferGeometry[]=[];
-  for(let a=0;a<4;a++)for(let b=0;b<6;b++)knobs.push(soap(.026,.014,.034,TILL+.07+a*.036,1.238-a*.012,8.63+b*.046,b>4?'#7c2a2a':a%3?'#6e695d':'#38393f',.004));
+  for(let a=0;a<4;a++)for(let b=0;b<6;b++)knobs.push(soap(.026,.014,.034,TILL+.07+a*.036,1.238-a*.012,7.08+b*.046,b>4?'#7c2a2a':a%3?'#6e695d':'#38393f',.004));
   for(let b=0;b<14;b++)for(let a=0;a<4;a++)knobs.push(soap(.02,.01,.02,TILL+.17+a*.024,1.075,10.24+b*.024,'#6b6656',.003));
-  put3(fused([soap(.38,.14,.42,TILL+.03,1.115,8.75,'#26272d'),soap(.19,.1,.36,TILL+.1,1.2,8.75,'#2e3037',.025),soap(.09,.16,.24,TILL-.07,1.3,8.75,'#26272d'),soap(.012,.07,.19,TILL-.12,1.32,8.75,'#0c1512',.005),soap(.01,.035,.12,TILL+.225,1.09,8.75,'#80807c',.004),
-    soap(.3,.34,.4,TILL+.02,1.28,10.4,'#7d7663',.03),soap(.2,.27,.3,TILL-.18,1.27,10.4,'#6c6655',.05,.85),soap(.34,.06,.42,TILL-.02,1.07,10.4,'#6f6957'),soap(.14,.022,.42,TILL+.2,1.062,10.4,'#8a836e',.008),
+  put3(fused([soap(.38,.14,.42,TILL+.03,1.115,7.2,'#26272d'),soap(.19,.1,.36,TILL+.1,1.2,7.2,'#2e3037',.025),soap(.09,.16,.24,TILL-.07,1.3,7.2,'#26272d'),soap(.012,.07,.19,TILL-.12,1.32,7.2,'#0c1512',.005),soap(.01,.035,.12,TILL+.225,1.09,7.2,'#80807c',.004),
+    soap(.3,.34,.4,TILL+.02,1.28,10.4,'#645e4f',.03),soap(.2,.27,.3,TILL-.18,1.27,10.4,'#6c6655',.05,.85),soap(.34,.06,.42,TILL-.02,1.07,10.4,'#6f6957'),soap(.14,.022,.42,TILL+.2,1.062,10.4,'#6b6555',.008),
     ...[0,1,2,3,4].map(k=>soap(.01,.012,.2,TILL-.281,1.2+k*.034,10.4,'#2c2a24',.004)),...knobs]),glossy);
   {
     const t=keep(sheet(256,200,c=>{c.fillStyle='#03150d';c.fillRect(0,0,256,200);c.font='700 17px monospace';c.fillStyle='#5dffac';['RENTALS',' ','1  CHECK OUT','2  RETURNS','3  LATE FEES','4  LEAGUE',' ','READY _'].forEach((l,k)=>c.fillText(l,18,30+k*21))}));
@@ -481,7 +490,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   }
   {
     const g=new Group();g.visible=false;scene.add(g);const bulbs:BufferGeometry[]=[], wire:number[]=[];
-    for(let l=0;l<4;l++)for(let k=0;k<=18;k++){const t=k/18, x=-WIDE/2+WIDE*t, y=3.12-.34*Math.sin(Math.PI*((t*3)%1)), z=6.7+l*1.55;wire.push(x,y,z);if(k%18)bulbs.push(dyed(new SphereGeometry(.034,8,6).translate(x,y-.04,z),['#ffb24d','#ff5c7a','#6fd3ff','#8dff9a'][(k+l)%4]))}
+    for(let l=0;l<4;l++)for(let k=0;k<=36;k++){const t=k/36, x=-WIDE/2+WIDE*t, y=3.12-.3*Math.sin(Math.PI*((t*3)%1)), z=6.7+l*1.55;wire.push(x,y,z);if(k%2)bulbs.push(dyed(new SphereGeometry(.034,8,6).translate(x,y-.04,z),['#ffb24d','#ff5c7a','#6fd3ff','#8dff9a'][(k+l)%4]))}
     const warm=keep(matter({lit:3.4,paint:true}));put3(fused(bulbs),warm,0,0,0,0,g);
     const cords:BufferGeometry[]=[], from=new Vector3(), to=new Vector3();
     for(let k=0;k+5<wire.length;k+=3){if(wire[k+2]!==wire[k+5])continue;from.set(wire[k],wire[k+1],wire[k+2]);to.set(wire[k+3],wire[k+4],wire[k+5]);const d=to.clone().sub(from), c=new CylinderGeometry(.004,.004,d.length(),4);c.applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0,1,0),d.normalize()));cords.push(dyed(c.translate((from.x+to.x)/2,(from.y+to.y)/2,from.z),'#0d120e'))}
@@ -585,7 +594,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   /** From this number on, people are here to talk. */
   const ONSTAGE=9_000_000;
   const guests=new Map<number,Guest>(), DOOR:[number,number]=[0,12.5];
-  const spotAt=(n:number):[number,number]=>[1.72,7.75+n*.86];
+  const spotAt=(n:number):[number,number]=>[1.72,[9.05,9.85,8.25,10.6][n]??7.6];
   const soft=keep(new MeshBasicMaterial({map:halo,color:'#000',transparent:true,opacity:.95,depthWrite:false,toneMapped:false})), disc=keep(new PlaneGeometry(1.05,.95).rotateX(-Math.PI/2));
   const skinned=keep(matter({paint:true,shade:true,gloss:.9,rough:.1})), touchable=keep(outline()), unseen=keep(new MeshBasicMaterial({visible:false}));
   let troupe:Cast|undefined;
@@ -626,7 +635,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     if(g.bubble){g.body.remove(g.bubble);g.bubble.material.map?.dispose();g.bubble.material.dispose();g.bubble=undefined}
     if(!draw)return;
     const t=sheet(w,h,draw), s=new Sprite(new SpriteMaterial({map:t,depthTest:false,transparent:true}));
-    s.scale.set(.46*w/256,.46*h/256,1);s.position.y=1.86+.23*h/256;s.userData={kind:'guest',n:id};s.renderOrder=5;s.layers.set(1);g.body.add(s);g.bubble=s;
+    s.scale.set(.46*w/256,.46*h/256,1);s.position.y=1.86+.23*h/256;s.userData={kind:'guest',n:id,w:.46*w/256,h:.46*h/256};s.renderOrder=5;s.layers.set(1);g.body.add(s);g.bubble=s;
   }
   const slip=(c:CanvasRenderingContext2D,w:number,h:number)=>{c.fillStyle='#fff6ea';c.fillRect(8,8,w-16,h-46);c.beginPath();c.moveTo(w/2-20,h-40);c.lineTo(w/2,h-4);c.lineTo(w/2+20,h-40);c.fill()};
   function say(id:number,text?:string){
@@ -729,7 +738,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     // A tall screen sees more of the shelves up and down, so it isn't a keyhole.
     eye.fov=w<h?Math.min(82,2*Math.atan(Math.tan(.47)/(w/h))*57.3):64;eye.updateProjectionMatrix();
     const wide=w<h?.46:.6;sign.scale.setScalar(wide);behind.scale.setScalar(wide);
-    const k=gl.getPixelRatio(), low=sharp>1?.5:.3;ground.setSize(Math.max(64,Math.round(w*k*low)),Math.max(64,Math.round(h*k*low)));vinyl.uniforms.screen.value.set(Math.floor(w*k),Math.floor(h*k));film?.size(Math.floor(w*k),Math.floor(h*k));
+    const k=gl.getPixelRatio(), low=sharp>1?.5:.3;ground.setSize(Math.max(64,Math.round(w*k*low)),Math.max(64,Math.round(h*k*low)));vinyl.uniforms.screen.value.set(Math.floor(w*k),Math.floor(h*k));film.size(Math.floor(w*k),Math.floor(h*k));
   };
   const watch=new ResizeObserver(size);watch.observe(canvas);size();
 
@@ -742,37 +751,49 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     g.setAttribute('position',new BufferAttribute(p,3));const m2=new Points(g,keep(new PointsMaterial({map:halo,color:'#cfe0ff',size:.022,transparent:true,opacity:.4,depthWrite:false,blending:AdditiveBlending})));m2.layers.set(1);m2.frustumCulled=false;scene.add(m2);return m2;
   })();
   const began=performance.now();
+  let vx=0, vz=0, pace=0, spin=0, was=yaw, foot=0, tread:(()=>void)|undefined, dusk=0, dark=0;
   function draw(now:number){
     frame=requestAnimationFrame(draw);
     const spent=(now-last)/1000, dt=Math.min(.1,spent);last=now;
     fps+=(1/Math.max(spent,.001)-fps)*Math.min(.5,Math.max(.03,spent*1.5));
     // A phone that can't keep up gets fewer pixels, and then a floor without reflections.
     slow=fps<34?slow+Math.min(1,spent):0;
-    if(sharp&&slow>2.5&&now-began>4000){sharp--;slow=0;fps=60;gl.setPixelRatio(Math.min(devicePixelRatio,1.75)*(sharp?.75:.6));if(!sharp){vinyl.uniforms.wet.value=0;film?.dispose();film=undefined}size()}
+    if(sharp&&slow>2.5&&now-began>4000){sharp--;slow=0;fps=60;gl.setPixelRatio(Math.min(devicePixelRatio,1.75)*(sharp?.75:.6));if(!sharp)vinyl.uniforms.wet.value=0;size()}
     each?.(dt);
     if(keys.has('ArrowLeft'))yaw+=dt*1.9;
     if(keys.has('ArrowRight'))yaw-=dt*1.9;
     let sx=push.x, sz=push.y;
     for(const k of keys)if(WALK[k]){sx+=WALK[k][0];sz+=WALK[k][1]}
     const long=Math.hypot(sx,sz);let gone_=0;
-    if(long>.08){
-      path=[];then=undefined;facing=undefined;on.moved?.();
-      const k=speed*dt*Math.min(1,long)/long, c=Math.cos(yaw), s=Math.sin(yaw), dx=(sx*c+sz*s)*k, dz=(sz*c-sx*s)*k;
-      if(free(at.x+dx,at.y))at.x+=dx;
-      if(free(at.x,at.y+dz))at.y+=dz;
-      gone_=speed*dt*Math.min(1,long);
-    }else if(path.length){
-      const [x,z]=path[0], dx=x-at.x, dz=z-at.y, d=Math.hypot(dx,dz), step=speed*1.25*dt;
+    if(long>.08){path=[];then=undefined;facing=undefined;on.moved?.()}
+    {
+      const k=long>.08?speed*Math.min(1,long)/long:0, c=Math.cos(yaw), s=Math.sin(yaw), soon=still?1:Math.min(1,dt*(k?9:12));
+      vx+=((sx*c+sz*s)*k-vx)*soon;vz+=((sz*c-sx*s)*k-vz)*soon;
+    }
+    if(path.length){
+      vx=vz=0;
+      let rest=0, px=at.x, pz=at.y;for(const [x,z] of path){rest+=Math.hypot(x-px,z-pz);px=x;pz=z}
+      pace=still?1:Math.min(1,pace+dt*3.2,.3+rest*1.5);
+      const [x,z]=path[0], dx=x-at.x, dz=z-at.y, d=Math.hypot(dx,dz), step=speed*1.25*dt*pace;
       if(d<=step){at.set(x,z);path.shift();if(!path.length)arrive()}
-      else{at.x+=dx/d*step;at.y+=dz/d*step;gone_=step}
+      else{at.x+=dx/d*step;at.y+=dz/d*step}
+      gone_=Math.min(d,step);
       if(!down&&d>.3&&(path.length>1||facing===undefined))yaw+=angle(Math.atan2(-dx,-dz)-yaw)*Math.min(1,dt*5);
       if((stuck+=dt)>14){path=[];arrive()}
+    }else{
+      pace=0;
+      if(Math.abs(vx)+Math.abs(vz)>.02){const x=at.x, z=at.y;if(free(at.x+vx*dt,at.y))at.x+=vx*dt;else vx=0;if(free(at.x,at.y+vz*dt))at.y+=vz*dt;else vz=0;gone_=Math.hypot(at.x-x,at.y-z)}
     }
+    if(down?.moved){if(dt>0)spin+=(Math.max(-5,Math.min(5,angle(yaw-was)/dt))-spin)*.4}
+    else if(facing!==undefined||path.length||still)spin=0;
+    else if(Math.abs(spin)>.02){yaw+=spin*dt;spin*=Math.exp(-dt*6)}
+    was=yaw;
     if(facing!==undefined&&path.length<2&&!down){
       const off=angle(facing-yaw);yaw+=off*Math.min(1,dt*7);pitch+=(-.04-pitch)*Math.min(1,dt*5);
       if(Math.abs(off)<.01&&!path.length)facing=undefined;
     }
     bob+=gone_*5.2;
+    if(Math.floor((bob+1.57)/6.283)!==foot){foot=Math.floor((bob+1.57)/6.283);if(gone_)tread?.()}
     eye.position.set(at.x,EYE+(still?0:Math.sin(bob)*.016),at.y);eye.rotation.set(pitch,yaw,0,'YXZ');
     for(const g of guests.values()){
       const p=g.body.position, next=g.path[0];
@@ -792,6 +813,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
       const near=Math.hypot(at.x-p.x,at.y-p.z)<4.5;
       g.pose({going,step:g.step,now,eyes:near&&(!g.look||g.id>=ONSTAGE)?eye.position:undefined,carry:!!g.box,reach:g.reach,still});
       p.y=0;
+      if(g.bubble){const u=g.bubble.userData as {w:number;h:number}, k=Math.min(1.5,Math.max(.5,Math.hypot(at.x-p.x,at.y-p.z)/3.4));g.bubble.scale.set(u.w*k,u.h*k,1);g.bubble.position.y=1.85+u.h*k/2}
       // Nobody is seen from the inside.
       g.body.visible=Math.hypot(at.x-p.x,at.y-p.z)>.48;
     }
@@ -806,9 +828,14 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     }
     boards.forEach((b,n)=>{if(b)b.scale.setScalar(n===lit&&!still?1.1+Math.sin(now/130)*.07:n===lit?1.14:1)});
     lamp.visible=winding?Math.sin(now/60)>0:true;
+    if(dusk!==dark){
+      dusk=still?dark:dusk+Math.sign(dark-dusk)*Math.min(Math.abs(dark-dusk),dt*.6);
+      // One light stays on by the counter, and the sign.
+      TUBES.forEach((t,k)=>shared.tubes.value[k].z=t[2]*(1-(k===10?.55:.96)*dusk));shared.ambient.value.set('#5a6480').multiplyScalar(1-.62*dusk);hum.uniforms.power.value=2.6*(1-.9*dusk);
+    }
     if(!still){
       // One tube at the back has been meaning to go for weeks.
-      const bad=Math.sin(now/97)*Math.sin(now/31)>.55&&Math.sin(now/2600)>.2?.35:1;shared.tubes.value[4].z=TUBES[4][2]*bad;
+      const bad=Math.sin(now/97)*Math.sin(now/31)>.55&&Math.sin(now/2600)>.2?.35:1;shared.tubes.value[4].z=TUBES[4][2]*bad*(1-.96*dusk);
       const hum2=.14+Math.sin(now/1300)*.015+(Math.sin(now/53)>.985?-.06:0);shine[0].material.opacity=shine[1].material.opacity=hum2;
       dust.position.set(Math.sin(now/9000)*.4,Math.sin(now/7000)*.15,Math.cos(now/11000)*.4);
     }
@@ -825,7 +852,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
       under.matrixWorld.multiplyMatrices(flip,eye.matrixWorld);under.matrixWorldInverse.multiplyMatrices(eye.matrixWorldInverse,flip);
       gl.setRenderTarget(ground);gl.clear();gl.render(scene,under);gl.setRenderTarget(null);
     }
-    if(film)film.render(scene,eye);else gl.render(scene,eye);
+    film.render(scene,eye);
   }
   const sway=new Quaternion(), up=new Vector3(0,1,0);let winding=false;
   // Once right away, so the first tap already knows where everything is.
@@ -847,7 +874,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     if(t.kind==='frame'){const [x,z,turn]=FRAMES[t.n];return [x+Math.sin(turn)*1.7,z+Math.cos(turn)*1.7,turn]}
     const g=guests.get(t.n)?.body.position;
     // Behind the counter is where people come. Anyone else is met where they are.
-    if(!g||g.x>1.3&&g.z>7.2&&g.z<11.4)return [4.35,g?Math.min(10.6,Math.max(7.4,g.z)):9,Q];
+    if(!g||g.x>1.3&&g.z>7.2&&g.z<11.4)return [3.95,g?Math.min(10.6,Math.max(7.6,g.z)):9,Q];
     const dx=at.x-g.x, dz=at.y-g.z, d=Math.hypot(dx,dz)||1;return [g.x+dx/d*1.35,g.z+dz/d*1.35,Math.atan2(dx,dz)];
   }
   return {
@@ -863,6 +890,10 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
     get people(){return [...guests.keys()]}, leaving:(id:number)=>!!guests.get(id)?.leaving,
     clear(only?:(id:number)=>boolean){for(const g of [...guests.values()])if(!only||only(g.id))remove(g)},
     every(f?:(dt:number)=>void){each=f},
+    /** Called at every step of whoever is playing. */
+    steps(f?:()=>void){tread=f},
+    /** The lights go down, and up again. */
+    night(yes:boolean){dark=yes?1:0},
     push(x:number,z:number){push.set(x,z)},
     quick(k:number){speed=2.5*k},
     light(n:number){lit=n}, returns(any:boolean){waiting.visible=any}, wind(yes:boolean){winding=yes}, popcorn(yes:boolean){corn.visible=yes},
@@ -874,7 +905,7 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
       canvas.removeEventListener('pointerdown',pressed);canvas.removeEventListener('pointermove',dragged);canvas.removeEventListener('pointerup',lifted);canvas.removeEventListener('pointercancel',dropped);
       removeEventListener('keydown',typed);removeEventListener('keyup',let_go);removeEventListener('blur',blurred);
       for(const g of [...guests.values()])remove(g);
-      heldInk.map?.dispose();for(const t of trash)t.dispose();film?.dispose();cases.dispose();for(const c of covers)c.mesh.dispose();gl.dispose();
+      heldInk.map?.dispose();for(const t of trash)t.dispose();film.dispose();cases.dispose();for(const c of covers)c.mesh.dispose();gl.dispose();
     },
   };
 }
