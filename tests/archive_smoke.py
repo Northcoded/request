@@ -157,7 +157,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
         fresh.append(row("rocky-new", "Rocky III on TNT (1996, WOC)", year=1996))
 
         def look():
-            with sqlite3.connect(next(home.data.glob("*.db")), timeout=20) as db:
+            with sqlite3.connect(home.data / "request.db", timeout=20) as db:
                 db.execute("UPDATE archive_follows SET due=0")
             for _ in range(100):
                 if home.api("archive/follows")["finds"]:

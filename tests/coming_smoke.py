@@ -143,7 +143,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Fake) as there, tempfile.TemporaryDir
         lot.get_by_text("Zero Margin").wait_for()
 
         def due():
-            with sqlite3.connect(next(home.data.glob("*.db")), timeout=20) as db:
+            with sqlite3.connect(home.data / "request.db", timeout=20) as db:
                 db.execute("UPDATE book_waits SET next_at=0")
 
         def until(ready):
