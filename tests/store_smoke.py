@@ -1,4 +1,4 @@
-"""The Video Store from the inside: walk in, take a tape, look at it, come back, and work a shift.
+"""The Video Store from the inside: walk in, take a tape, look at it and come back.
 Run from the repository root after both builds. Titles are made up in the browser."""
 import os
 import re
@@ -9,7 +9,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import sync_playwright
 
 with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
@@ -26,7 +26,7 @@ def answer(route):
     path = urlsplit(route.request.url).path.removeprefix("/api/v1/")
     if path.startswith("art/"):
         return route.fulfill(content_type="image/svg+xml", body=SVG)
-    if path in ("hidden", "cinema/for-you"):
+    if path in ("hidden", "cinema/for-you", "store"):
         return route.continue_()
     if path == "cinema/discover/movies":
         return route.fulfill(json=[card(n) for n in range(1, 100)])
@@ -64,8 +64,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         outside = len(heavy)
         page.get_by_role("button", name="Walk in").click()
         page.wait_for_url("**/video-store/inside")
-        shift = page.get_by_role("button", name="Work a shift")
-        shift.wait_for(timeout=60000)
+        help = page.get_by_text("to take it.")
+        help.wait_for(timeout=60000)
+        assert page.get_by_role("button", name="Work a shift").count() == 0, "Only behind a counter of one's own"
         assert len(heavy) > outside, "The 3D part is only loaded by someone who walks in"
 
         page.wait_for_timeout(1500)  # the page has slid in
@@ -81,34 +82,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.go_back()
         page.wait_for_url("**/video-store/inside")
 
-        # A shift: somebody comes in and asks, and the clock runs.
-        shift.wait_for(timeout=60000)
-        shift.click()
-        page.get_by_text("Day 1", exact=True).wait_for()
-        order = page.locator(".orders button").first
-        order.wait_for(timeout=60000)
-        order.click()
-        expect(page.locator(".orders .lit")).to_have_count(1)
-        # Whatever is taken fills a hand, and can go back.
-        page.wait_for_timeout(6000)
-        page.keyboard.down("ArrowLeft")
-        page.wait_for_timeout(1600)
-        page.keyboard.up("ArrowLeft")
-        hand = page.locator(".bag").get_by_role("button", name="Put back")
-        for y in (190, 215, 175, 235):
-            page.mouse.click(240, y)
-            try:
-                hand.first.wait_for(timeout=9000)
-                break
-            except Exception:
-                continue
-        hand.first.click()
-        expect(hand).to_have_count(0, timeout=30000)
-        clock = page.locator(".time")
-        before = clock.inner_text()
-        expect(clock).not_to_have_text(before)
-        page.get_by_role("button", name="Leave the shift").click()
-        shift.wait_for()
+        page.locator("canvas").wait_for()
+        page.wait_for_timeout(1500)
         page.get_by_role("button", name="Outside").click()
         page.wait_for_url("**/video-store")
         page.locator(".aisle").first.wait_for()

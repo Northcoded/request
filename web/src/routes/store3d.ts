@@ -60,7 +60,7 @@ type Side = {aisle:number;x:number;z:number;/** 1 faces the door, -1 the back. *
 type Slot = {aisle:number;at:Vector3;turn:Quaternion;stand:[number,number]};
 type Guest = {id:number;body:Group;path:[number,number][];leaving:boolean;bubble?:Sprite;spot:number;step:number;legs:Object3D[]};
 
-export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Target)=>void;moved?:()=>void},from?:View,still=false){
+export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Target)=>void;moved?:()=>void},from?:View,still=false,name='Video Store'){
   const gl=new WebGLRenderer({canvas,antialias:devicePixelRatio<2,powerPreference:'high-performance'});
   gl.setPixelRatio(Math.min(devicePixelRatio,2));
   const scene=new Scene(), night=new Color('#150612');
@@ -121,11 +121,18 @@ export function openStore(canvas:HTMLCanvasElement,aisles:Aisle[],on:{tap:(t:Tar
   const halo=keep(sheet(128,128,c=>{const g=c.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'#fff');g.addColorStop(.4,'#fff5');g.addColorStop(1,'#fff0');c.fillStyle=g;c.fillRect(0,0,128,128)}));
   const neon=keep(sheet(1024,256,c=>{
     c.font='900 150px Archivo, sans-serif';c.textAlign='center';c.textBaseline='middle';
-    for(const [text,x,gas] of [['VIDEO',268,'#ff4fa8'],['STORE',762,'#ffb24d']] as const){
+    // The first half of the name in pink, the rest in amber.
+    const all=name.toUpperCase().split(/\s+/).filter(Boolean), cut=Math.ceil(all.length/2), parts=[all.slice(0,cut).join(' '),all.slice(cut).join(' ')].filter(Boolean);
+    const gap=46, wide=parts.map(t=>c.measureText(t).width), fit=Math.min(1,(960-gap*(parts.length-1))/wide.reduce((a,b)=>a+b,0));
+    c.translate(512,132);c.scale(fit,Math.max(fit,.62));c.textAlign='left';
+    let x=-(wide.reduce((a,b)=>a+b,0)+gap*(parts.length-1))/2;
+    parts.forEach((text,n)=>{
+      const gas=n?'#ffb24d':'#ff4fa8';
       c.lineJoin='round';c.strokeStyle=gas;
-      for(const [blur,width] of [[34,10],[14,8],[5,6]]){c.shadowColor=gas;c.shadowBlur=blur;c.lineWidth=width;c.strokeText(text,x,132,470)}
-      c.shadowBlur=0;c.strokeStyle='#fff4ec';c.lineWidth=3.4;c.strokeText(text,x,132,470);
-    }
+      for(const [blur,width] of [[34,10],[14,8],[5,6]]){c.shadowColor=gas;c.shadowBlur=blur;c.lineWidth=width;c.strokeText(text,x,0)}
+      c.shadowBlur=0;c.strokeStyle='#fff4ec';c.lineWidth=3.4;c.strokeText(text,x,0);
+      x+=wide[n]+gap;
+    });
   }));
   const sign=new Mesh(keep(new PlaneGeometry(6,1.5)),keep(new MeshBasicMaterial({map:neon,transparent:true,depthWrite:false})));
   sign.position.set(0,2.86,6.1);sign.scale.setScalar(.72);scene.add(sign);

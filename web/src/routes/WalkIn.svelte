@@ -1,25 +1,47 @@
 <script module lang="ts">
   import type { View } from './store3d';
   // Where someone stood when they went to look at a title.
-  let stood:View|undefined;
+  let stood:{view:View;where:string}|undefined;
   type Item = {id:string;title:string;kind:string;year?:number;poster?:string};
 </script>
 <script lang="ts" generics="Mine extends Item">
-  // The Video Store from the inside. Walk around, take a tape home, or work a shift behind the counter.
+  // The store from the inside. Walk around, take a tape home, or work a shift behind your own counter.
   import { onMount } from 'svelte';
   import { ArrowLeft, Clapperboard, Star, Undo2, Volume2, VolumeX } from 'lucide-svelte';
   import type { Store, Target } from './store3d';
   import { printable } from './shelfWindow';
-  import { Shift, EXTRAS, buy, fresh, rent, type Order, type Run } from './shift';
-  let {aisles,loading,open,back}:{aisles:{name:string;items:Mine[]}[];loading:boolean;open:(i:Mine)=>void;back:()=>void}=$props();
+  import { Shift, type Order } from './shift';
+  import { shop } from './shop.svelte';
+  let {aisles:outside,loading,open,rental,back}:{aisles:{name:string;items:Mine[]}[];loading:boolean;open:(i:Mine)=>void;rental:(f:{id:number;title:string;year?:number;poster?:string})=>void;back:()=>void}=$props();
+  // The household's own store when it has one, and otherwise what is recommended.
+  const own=$derived(shop.now), DEEP=24;
+  const mine=$derived.by(()=>{
+    if(!own)return [];
+    const all=own.aisles.map(name=>({name,items:[] as Item[]}));
+    for(const t of own.tapes)all[t.aisle].items.push({id:'tmdb:movie:'+t.id,title:t.title,kind:'movie',year:t.year,poster:t.poster??undefined});
+    // Small aisles share a shelf until there is enough for one each.
+    const shared:typeof all=[];
+    for(const a of all.filter(a=>a.items.length)){
+      const last=shared.at(-1);
+      if(last&&(last.items.length<9||a.items.length<5&&last.items.length+a.items.length<=DEEP))shared[shared.length-1]={name:last.name+', '+a.name.toLowerCase(),items:[...last.items,...a.items]};
+      else shared.push(a);
+    }
+    // A long aisle goes on around the corner.
+    return shared.flatMap(a=>Array.from({length:Math.ceil(a.items.length/DEEP)},(_,n)=>({name:a.name,items:a.items.slice(n*DEEP,(n+1)*DEEP)})));
+  });
+  const settled=$derived(!!shop.view||shop.failed), aisles=$derived(own?mine:settled?outside:[]);
+  onMount(shop.watch);
+  const inStock=$derived(new Set(own?.tapes.filter(t=>t.home).map(t=>'tmdb:movie:'+t.id)));
+  /** On the shelf now, or out with a customer. */
+  const here=(n:number)=>!own||inStock.has(shelf[n]?.id)||!own.tapes.some(t=>'tmdb:movie:'+t.id===shelf[n]?.id);
   let canvas=$state<HTMLCanvasElement>(), store=$state.raw<Store>(), broken=$state(false), ready=$state(false), helped=$state(false);
-  let picked=$state<number>(), pickedItem=$state.raw<Mine>();
+  let picked=$state<number>(), pickedItem=$state.raw<Item>();
   let game:Shift|undefined;
-  type Hud={left:number;cash:number;stars:number;orders:Order[];bag:{tape:number;wound:boolean;back:boolean}[];bin:number;fit:number[];day:number;winding:number;room:number};
-  let hud=$state.raw<Hud>(), run=$state.raw<Run>(fresh()), best=$state(0), over=$state.raw<{due:number;paid:boolean;served:number;lost:number;earned:number;day:number;why:string}>();
+  type Hud={left:number;cash:number;stars:number;orders:Order[];bag:{tape:number;wound:boolean;back:boolean}[];bin:number;fit:number[];winding:number;room:number};
+  let hud=$state.raw<Hud>(), over=$state.raw<{served:number;lost:number;earned:number;why:string;kept:boolean}>();
   let news=$state.raw<{id:number;text:string;good:boolean}[]>([]), quiet=$state(false), lit=$state(-1), touch=$state(false);
   const working=$derived(!!hud&&!over);
-  const KEY='request.shift.v1';
+  const KEY='request.shift.v2';
 
   // ---- Sounds, made on the spot ----
   let ctx:AudioContext|undefined;
@@ -37,9 +59,9 @@
   const SOUND={arrived:()=>note([[1318,0,.5],[1046,.16,.7]],'sine',.1),served:()=>note([[1568,0,.09],[2093,.07,.4]],'square',.04),lost:()=>note([[233,0,.25],[175,.2,.5]],'sawtooth',.05),wrong:()=>note([[196,0,.18]],'square',.05),
     took:()=>note([[150,0,.07],[95,.03,.1]],'square',.07),shelved:()=>note([[120,0,.08],[988,.05,.22]],'triangle',.09),wound:()=>note([[1760,0,.1]],'triangle',.08),back:()=>note([[95,0,.14]],'square',.08),full:()=>note([[196,0,.12]],'square',.04),closed:()=>note([[784,0,.4],[659,.2,.4],[523,.4,.9]],'triangle',.1)};
 
-  const plain=(list:{name:string;items:Mine[]}[])=>list.map(a=>({name:a.name,items:a.items}));
+  const plain=(list:{name:string;items:Item[]}[])=>list.map(a=>({name:a.name,items:a.items}));
   /** Everything on a shelf, in the order the room counts it. */
-  let shelf=$state.raw<Mine[]>([]);
+  let shelf=$state.raw<Item[]>([]);
   let starting=false;
   $effect(()=>{
     if(!canvas||store||starting||!aisles.length)return;
@@ -49,20 +71,27 @@
       try{
         const [{openStore}]=await Promise.all([import('./store3d'),document.fonts?.load('900 40px Archivo').catch(()=>{})]);
         if(gone)return;
-        store=openStore(el,stock,{tap,moved:()=>{helped=true;if(picked!==undefined)drop();winding=false}},stood,matchMedia('(prefers-reduced-motion:reduce)').matches);
-        shelf=store.stock as unknown as Mine[];
+        store=openStore(el,stock,{tap,moved:()=>{helped=true;if(picked!==undefined)drop();winding=false}},stood?.where===(own?.name??'')?stood.view:undefined,matchMedia('(prefers-reduced-motion:reduce)').matches,own?.name);
+        shelf=store.stock as unknown as Item[];called=own?.name??'';
         store.every(step);ready=true;
       }catch(e){console.warn(e);broken=true}
     })();
   });
-  let gone=false;
+  let gone=false, called='';
+  // Tapes leave and come back while someone walks around.
+  $effect(()=>{
+    void inStock;
+    if(!store||!ready||hud||!own)return;
+    for(let n=0;n<store.count;n++)if(n!==picked&&store.shown(n)!==here(n))store.show(n,here(n));
+    store.returns(own.tapes.some(t=>t.binned));
+  });
   onMount(()=>{
     touch=matchMedia('(pointer:coarse)').matches;
-    try{const v=JSON.parse(localStorage.getItem(KEY)??'{}');if(v.run?.day)run=v.run;best=v.best??0;quiet=!!v.quiet}catch{/* First day. */}
+    try{const v=JSON.parse(localStorage.getItem(KEY)??'{}');quiet=!!v.quiet}catch{/* Sound on. */}
     document.documentElement.style.overflow='hidden';
-    return ()=>{gone=true;if(store&&!hud)stood=store.view;store?.close();store=undefined;void ctx?.close();document.documentElement.style.overflow=''};
+    return ()=>{gone=true;if(store&&!hud)stood={view:store.view,where:called};store?.close();store=undefined;void ctx?.close();document.documentElement.style.overflow=''};
   });
-  const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({run,best,quiet}))}catch{/* Only for this visit then. */}};
+  const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({quiet}))}catch{/* Only for this visit then. */}};
 
   // ---- Looking around ----
   function drop(){store?.release();picked=undefined;pickedItem=undefined}
@@ -71,6 +100,7 @@
     if(!store||over)return;
     if(game)return work(t);
     if(t.kind==='tape'){
+      if(!here(t.n))return;
       if(picked!==undefined)drop();
       store.visit(t,()=>{store!.hold(t.n);picked=t.n;pickedItem=shelf[t.n];SOUND.took()});
     }else if(t.kind==='aisle'){drop();store.visit(t,()=>{})}
@@ -101,7 +131,7 @@
   }
   function show(){
     if(!game)return;
-    hud={left:game.left,cash:game.run.cash,stars:game.run.stars,orders:[...game.orders],bag:[...game.bag],bin:game.bin.length,fit:game.orders.filter(o=>game!.bag.some(h=>game!.suits(o,h))).map(o=>o.id),day:game.run.day,winding:game.winding,room:game.room};
+    hud={left:game.left,cash:game.earned,stars:game.stars,orders:[...game.orders],bag:[...game.bag],bin:game.bin.length,fit:game.orders.filter(o=>game!.bag.some(h=>game!.suits(o,h))).map(o=>o.id),winding:game.winding,room:game.room};
   }
   function heard(){
     const g=game, s=store;
@@ -123,28 +153,32 @@
     show();
   }
   function begin(){
-    if(!store)return;
+    if(!store||!own?.shift)return;
     drop();over=undefined;news=[];lit=-1;winding=false;
-    game=new Shift({...run,extras:[...run.extras]},store.stock.map((t,n)=>({aisle:store!.aisleOf(n),title:t.title})));
-    store.quick(game.has('shoes')?1.45:1.12);store.popcorn(game.has('popcorn'));store.clear();
-    for(let n=0;n<store.count;n++)store.show(n,true);
+    game=new Shift({day:Math.min(14,own.level+own.league.tier*2),extras:own.extras.filter(e=>e.have).map(e=>e.id)},store.stock.map((t,n)=>({aisle:store!.aisleOf(n),title:t.title})));
+    store.quick(game.has('sneakers')?1.45:1.12);store.popcorn(game.has('popcorn'));store.clear();
+    // What is out with customers stays out.
+    for(let n=0;n<store.count;n++){const on=here(n);store.show(n,on);if(!on)game.out.set(n,Infinity)}
     // Behind the counter is where people come.
     store.visit({kind:'guest',n:-1},()=>{});
     SOUND.arrived();show();
   }
   function close(why:string){
     const g=game;if(!g||!store)return;
-    const day=g.run.day, {due,paid}=g.settle();
-    best=Math.max(best,paid?day:day-1);
-    run=paid?g.run:fresh();
-    over={due,paid,served:g.served,lost:g.lost,earned:g.earned,day,why:paid?why:g.run.stars<=0?why:'The rent is $'+due+', and there is $'+g.run.cash+' in the till.'};
-    store.clear();store.light(-1);save();
+    const result={served:g.served,lost:g.lost,earned:g.earned};
+    over={...result,why,kept:true};
+    void shop.act({do:'shift',...result}).then(ok=>{if(!ok&&over)over={...over,kept:false}});
+    store.clear();store.light(-1);
+  }
+  function home(){
+    const i=pickedItem!, known=outside.flatMap(a=>a.items).find(o=>o.id===i.id);
+    if(known)open(known);else rental({id:Number(i.id.split(':')[2]),title:i.title,year:i.year,poster:i.poster});
   }
   function quit(){
     game=undefined;hud=undefined;over=undefined;news=[];winding=false;
     if(!store)return;
     store.clear();store.light(-1);store.returns(false);store.wind(false);store.quick(1);
-    for(let n=0;n<store.count;n++)store.show(n,true);
+    for(let n=0;n<store.count;n++)store.show(n,here(n));
   }
   function hint(o:Order){lit=lit===o.aisle?-1:o.aisle;store?.light(lit)}
   const clock=(s:number)=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
@@ -166,13 +200,13 @@
 <div class="inside" role="region" aria-label="Inside the Video Store">
   <canvas bind:this={canvas} aria-label="The store. Drag to look around, tap the floor to walk, tap a tape to take it." tabindex="0"></canvas>
   {#if broken}<div class="card"><h1>The store won’t open</h1><p>This browser can’t draw it in 3D. The same tapes are on the shelves outside.</p><button class="fnaction" onclick={back}>Back outside</button></div>
-  {:else if !ready}<div class="card quietly" role="status"><p>{aisles.length||loading?'Turning on the lights…':'Connect TMDB or Jellyfin to fill the shelves.'}</p></div>{/if}
+  {:else if !ready}<div class="card quietly" role="status"><p>{!settled||aisles.length||loading?'Turning on the lights…':'Connect TMDB or Jellyfin to fill the shelves.'}</p></div>{/if}
 
   <header>
-    <button class="chip" onclick={()=>working?quit():back()}><ArrowLeft size={18}/> {working?'Leave the shift':'Outside'}</button>
+    <button class="chip" onclick={()=>working?quit():back()}><ArrowLeft size={18}/> {working?'Leave the shift':own?'Office':'Outside'}</button>
     {#if hud&&!over}
-      <div class="till"><b>Day {hud.day}</b><b class="time" class:late={hud.left<20}>{clock(hud.left)}</b><b class="cash">${hud.cash}<small>/{rent(hud.day)}</small></b><span aria-label={hud.stars+' of 5 stars'}>{#each [1,2,3,4,5] as n (n)}<Star size={15} fill={hud.stars>=n?'currentColor':'none'}/>{/each}</span></div>
-    {:else if ready&&!over&&picked===undefined}<button class="chip hot" onclick={begin}>Work a shift{run.day>1?' · Day '+run.day:''}</button>{/if}
+      <div class="till"><b class="time" class:late={hud.left<20}>{clock(hud.left)}</b><b class="cash">${hud.cash}</b><span aria-label={hud.stars+' of 5 stars'}>{#each [1,2,3,4,5] as n (n)}<Star size={15} fill={hud.stars>=n?'currentColor':'none'}/>{/each}</span></div>
+    {:else if ready&&!over&&picked===undefined}{#if own?.shift}<button class="chip hot" onclick={begin}>Work a shift</button>{:else if own}<span class="chip">${own.cash.toLocaleString('en')}</span>{/if}{/if}
     <button class="chip round" aria-label={quiet?'Turn sound on':'Turn sound off'} onclick={()=>{quiet=!quiet;save()}}>{#if quiet}<VolumeX size={18}/>{:else}<Volume2 size={18}/>{/if}</button>
   </header>
 
@@ -192,21 +226,18 @@
 
   {#if pickedItem&&picked!==undefined&&!hud}<div class="taken">
     <h2>{pickedItem.title}</h2><p>{[pickedItem.year,store?.aisles[store.aisleOf(picked)].name].filter(Boolean).join(' · ')}</p>
-    <div><button class="fnaction" onclick={()=>open(aisles.flatMap(a=>a.items).find(i=>i.id===pickedItem!.id)??pickedItem!)}><Clapperboard size={18}/> Take it home</button><button class="fnoutline" onclick={drop}>Put it back</button></div>
+    <div><button class="fnaction" onclick={home}><Clapperboard size={18}/> Take it home</button><button class="fnoutline" onclick={drop}>Put it back</button></div>
   </div>{/if}
 
   {#if ready&&!helped&&!hud}<p class="help">{touch?'Drag to look. Tap the floor to walk, a tape to take it.':'Drag to look. Click the floor or press W A S D to walk. Click a tape to take it.'}</p>{/if}
   {#if touch&&ready&&!over}<div class="stick" role="presentation" onpointerdown={steer} onpointermove={steer} onpointerup={steer} onpointercancel={steer}><i style="translate:{knob[0]*26}px {knob[1]*26}px"></i></div>{/if}
 
   {#if over}<div class="card">
-    <h1>{over.paid?'Day '+over.day+' done':'Closed for good'}</h1>
+    <h1>{over.served?'Shift done':'Quiet one'}</h1>
     <p>{over.why}</p>
-    <dl><div><dt>Rented</dt><dd>{over.served}</dd></div><div><dt>Walked out</dt><dd>{over.lost}</dd></div><div><dt>Earned</dt><dd>${over.earned}</dd></div><div><dt>Rent</dt><dd>${over.due}</dd></div></dl>
-    {#if over.paid}
-      <h2>In the till: ${run.cash}</h2>
-      <ul>{#each EXTRAS.filter(e=>!run.extras.includes(e.id)) as e (e.id)}<li><button disabled={run.cash<e.price} onclick={()=>{run=buy(run,e.id);save();SOUND.served()}}><strong>{e.name}</strong><small>{e.does}</small><b>${e.price}</b></button></li>{/each}</ul>
-    {:else}<p>Best run: {best} {best===1?'day':'days'}.</p>{/if}
-    <div class="go"><button class="fnaction" onclick={begin}>{over.paid?'Open day '+run.day:'Start over'}</button><button class="fnoutline" onclick={quit}>Just look around</button></div>
+    <dl><div><dt>Rented</dt><dd>{over.served}</dd></div><div><dt>Walked out</dt><dd>{over.lost}</dd></div><div><dt>Earned</dt><dd>${over.earned}</dd></div></dl>
+    {#if !over.kept}<p>{shop.error||'This shift didn’t reach the books.'}</p>{/if}
+    <div class="go"><button class="fnaction" onclick={back}>Back to the office</button><button class="fnoutline" onclick={quit}>Look around</button></div>
   </div>{/if}
 </div>
 <style>
@@ -221,7 +252,7 @@
   .chip.round{width:46px;padding:0;margin-left:auto}
   .chip em{position:absolute;inset:auto 0 0;height:5px;background:#24121f;transform-origin:0 0}
   .till{display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;min-height:46px;padding:0 14px;background:#150612d9;color:#fff6ea;font:900 20px/1 var(--face);font-stretch:84%;font-variant-numeric:lining-nums tabular-nums;text-transform:uppercase}
-  .till b{all:unset}.till small{all:unset;opacity:.65;font-size:15px}.till span{display:flex;color:#ffb24d}.time.late{color:#ff6a8a!important}
+  .till b{all:unset}.till span{display:flex;color:#ffb24d}.time.late{color:#ff6a8a!important}
   .orders{position:absolute;top:calc(66px + env(safe-area-inset-top));left:0;right:0;display:flex;gap:7px;list-style:none;margin:0;padding:0 var(--edge);overflow-x:auto;scrollbar-width:none}
   .orders li{flex:0 0 auto}
   .orders button{all:unset;position:relative;display:flex;align-items:center;gap:9px;width:172px;height:62px;box-sizing:border-box;padding:0 10px 5px 0;background:#fff6ea;color:#24121f;cursor:pointer;overflow:hidden}
@@ -254,16 +285,9 @@
   .taken~.stick{display:none}
   .card{position:absolute;inset:0;margin:auto;box-sizing:border-box;width:min(440px,calc(100vw - 28px));height:fit-content;max-height:calc(100svh - 90px);overflow:auto;padding:24px 22px;background:#24121f;color:#fff6ea}
   .card h1{all:unset;display:block;font:900 42px/.92 var(--face);font-stretch:112%;letter-spacing:-.03em;text-transform:uppercase;color:#ffb24d}
-  .card h2{all:unset;display:block;font:900 21px/1 var(--face);font-stretch:84%;text-transform:uppercase;margin:18px 0 9px}
   .card p{margin:10px 0 0;font-size:16px;line-height:1.4}
   .quietly{background:none;text-align:center}
-  dl{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:18px 0 0}dl div{background:#ffffff12;padding:9px 10px 10px}dt{font-size:12px;font-weight:700;opacity:.8}dd{margin:3px 0 0;font:900 25px/1 var(--face);font-stretch:84%}
-  ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-  li button{all:unset}
-  .card li button{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;box-sizing:border-box;width:100%;min-height:54px;padding:8px 13px;background:#ffffff14;cursor:pointer}
-  .card li button:hover:enabled,.card li button:focus-visible{outline:2px solid #ffb24d}
-  .card li button:disabled{opacity:.45;cursor:default}
-  .card li strong{font-size:16px}.card li small{grid-row:2;font-size:14px;opacity:.8}.card li b{grid-row:1/3;grid-column:2;font:900 23px/1 var(--face);font-stretch:84%}
+  dl{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:18px 0 0}dl div{background:#ffffff12;padding:9px 10px 10px}dt{font-size:12px;font-weight:700;opacity:.8}dd{margin:3px 0 0;font:900 25px/1 var(--face);font-stretch:84%}
   .go{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
   @media(max-width:619px){.taken{bottom:calc(16px + env(safe-area-inset-bottom))}.till{gap:0 10px;padding:0 10px;font-size:18px}.till span{width:auto}}
 </style>

@@ -1,25 +1,17 @@
-// A shift behind the counter: who wants what, what is out, and whether the rent gets paid.
+// A shift behind the counter: who wants what, what is out, and what it brings in.
 // No drawing and no clock of its own, so it can be tested by itself.
 export type Tape = {aisle:number;title:string};
 export type Order = {id:number;/** This very tape, or any from the aisle. */tape?:number;aisle:number;left:number;patience:number;spot:number};
 export type Held = {tape:number;/** It came back and still has to be rewound. */wound:boolean;/** It goes back on the shelf, not to a customer. */back:boolean};
-export type Extra = 'bag'|'popcorn'|'rewinder'|'shoes'|'chairs'|'sign';
-export type Run = {day:number;cash:number;stars:number;extras:Extra[]};
+/** What the store has bought, by the server's names. */
+export type Extra = 'bag'|'popcorn'|'rewinder'|'sneakers'|'chairs'|'sign';
+/** How hard it is, from 1, and what helps. */
+export type Run = {day:number;extras:readonly string[]};
 export type Said = {kind:'served'|'wrong'|'lost'|'back'|'took'|'full'|'wound'|'shelved'|'arrived'|'closed';text:string;order?:number;tape?:number};
-export const EXTRAS:{id:Extra;name:string;does:string;price:number}[]=[
-  {id:'bag',name:'Bigger bag',does:'Carry four tapes',price:25},
-  {id:'shoes',name:'New sneakers',does:'Walk faster',price:30},
-  {id:'rewinder',name:'Turbo rewinder',does:'Rewinds three times as fast',price:35},
-  {id:'chairs',name:'Comfy chairs',does:'People wait longer',price:45},
-  {id:'popcorn',name:'Popcorn machine',does:'$2 more on every rental',price:60},
-  {id:'sign',name:'Bigger sign',does:'More people come in',price:70},
-];
 export const SPOTS=4, LENGTH=150;
-export const rent=(day:number)=>Math.round(9+5*day+day*day*.6);
-export const fresh=():Run=>({day:1,cash:20,stars:5,extras:[]});
 
 export class Shift {
-  left=LENGTH; orders:Order[]=[]; bag:Held[]=[]; bin:number[]=[]; served=0; lost=0; earned=0; open=true;
+  left=LENGTH; orders:Order[]=[]; bag:Held[]=[]; bin:number[]=[]; served=0; lost=0; earned=0; stars=5; open=true;
   /** Rented, and in how many seconds each comes back. */
   out=new Map<number,number>();
   said:Said[]=[];
@@ -43,13 +35,13 @@ export class Shift {
       o.left-=dt;
       if(o.left>0)continue;
       this.orders=this.orders.filter(x=>x!==o);
-      this.lost++;this.run.stars=Math.max(0,this.run.stars-1);
+      this.lost++;this.stars=Math.max(0,this.stars-1);
       this.#say('lost','Someone gave up and left',{order:o.id});
     }
     this.#next-=dt;
     // Nobody comes in during the last seconds.
     if(this.#next<=0&&this.left>14&&this.orders.length<SPOTS){this.#arrive();this.#next=Math.max(6,14-this.run.day)*(this.has('sign')?.75:1)*(.75+this.roll()*.5)}
-    if(this.run.stars<=0||this.left<=0&&!this.orders.length||this.left<=0&&this.orders.every(o=>o.left<=0)){this.open=false;this.#say('closed',this.run.stars<=0?'Word got around. Nobody comes in anymore.':'Closing time')}
+    if(this.stars<=0||this.left<=0&&!this.orders.length||this.left<=0&&this.orders.every(o=>o.left<=0)){this.open=false;this.#say('closed',this.stars<=0?'Too many people left with nothing, so you closed early.':'Closing time')}
   }
   #arrive(){
     const here=this.tapes.map((_,n)=>n).filter(n=>this.shelved(n)&&!this.orders.some(o=>o.tape===n));
@@ -84,7 +76,7 @@ export class Shift {
     const tip=Math.round(2*Math.max(0,o.left)/o.patience), paid=4+tip+(this.has('popcorn')?2:0);
     this.bag=this.bag.filter(x=>x!==h);this.orders=this.orders.filter(x=>x!==o);
     this.out.set(h.tape,24+this.roll()*30);
-    this.served++;this.earned+=paid;this.run.cash+=paid;this.run.stars=Math.min(5,this.run.stars+.25);
+    this.served++;this.earned+=paid;this.stars=Math.min(5,this.stars+.25);
     this.#say('served','+$'+paid,{order:id,tape:h.tape});
     return true;
   }
@@ -108,19 +100,8 @@ export class Shift {
     const go=this.bag.filter(h=>h.wound&&this.tapes[h.tape].aisle===aisle);
     if(!go.length)return 0;
     const paid=go.filter(h=>h.back).length;
-    this.bag=this.bag.filter(h=>!go.includes(h));this.earned+=paid;this.run.cash+=paid;
+    this.bag=this.bag.filter(h=>!go.includes(h));this.earned+=paid;
     this.#say('shelved',paid?'+$'+paid:'Put back');
     return go.length;
   }
-  /** After closing: the rent, and whether there is a tomorrow. */
-  settle(){
-    const due=rent(this.run.day), paid=this.run.stars>0&&this.run.cash>=due;
-    if(paid){this.run.cash-=due;this.run.day++}
-    return {due,paid};
-  }
-}
-export function buy(run:Run,id:Extra){
-  const e=EXTRAS.find(x=>x.id===id);
-  if(!e||run.extras.includes(id)||run.cash<e.price)return run;
-  return {...run,cash:run.cash-e.price,extras:[...run.extras,id]};
 }
