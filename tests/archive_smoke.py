@@ -68,7 +68,7 @@ class Archive(BaseHTTPRequestHandler):
             elif "deleted scenes" in q:
                 docs = [row("jaws-trailer", "JAWS Theatrical Trailer (1975)", size=14_000_000), row("jaws-two", "Jaws 2 trailer", size=14_000_000),
                         row("jaws-sven", "Jaws Svengoolie", year=2011)] if 'title:("jaws")' in q else []
-            elif "feature_films_unsorted" in q:
+            elif q.startswith("mediatype:movies AND item_size") and q.count("title:(") == 1:
                 docs = [row("jaws-film", "Jaws (1975) restored"), row("jaws-old", "Jaws", year=1950)] if 'title:("jaws")' in q else []
             elif 'title:("jaws")' in q:
                 docs = TAPES

@@ -20,6 +20,7 @@ from playwright.sync_api import sync_playwright
 KEYS = dict(omdb="omdb-secret-1", mdblist="mdblist-secret-2", fanart="fanart-secret-3", tmdb="tmdb-secret-4")
 asked = []
 mode = dict(mdblist=200, omdb=200, fanart=200)
+stumble = []
 
 
 def png(width, height, ink):
@@ -61,6 +62,8 @@ class Fake(BaseHTTPRequestHandler):
         if path.startswith("/imdb/any/"):
             assert q["apikey"] == KEYS["mdblist"]
             found = MDBLIST.get(path.split("/")[3])
+            if stumble:
+                return self.answer(stumble.pop(), dict(error="busy"))
             if mode["mdblist"] != 200 or not found:
                 return self.answer(mode["mdblist"] if mode["mdblist"] != 200 else 404, dict(error="no"), {"Retry-After": "7200"})
             rows = [dict(source=s, value=v, score=1, votes=n, url="/x") for s, (v, n) in found.items()] + [dict(source="trakt", value=None, votes=None)]
@@ -172,6 +175,13 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         mode["mdblist"] = 401
         row = check("MDBList scores and ages")
         assert row["state"] == "bad" and "refused the key" in row["message"], row
+        mode["mdblist"] = 200
+        # One bad moment isn't an outage, and trouble on its side isn't the container's.
+        stumble[:] = [503, 502]
+        assert check("MDBList scores and ages")["state"] == "ok" and not stumble
+        mode["mdblist"] = 503
+        row = check("MDBList scores and ages")
+        assert row["state"] == "bad" and "trouble on its side" in row["message"], row
         mode["mdblist"] = 200
         assert check("MDBList scores and ages") == dict(name="MDBList scores and ages", state="ok", message="Scores and Common Sense Media ages are working.")
         assert get("cinema/ratings/nonsense")[0] == 400
