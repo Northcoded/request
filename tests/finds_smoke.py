@@ -36,7 +36,8 @@ class Fake(house.Fake):
 
 house.Fake = Fake
 with sync_playwright() as pw, house.household(REQUEST_ARCHIVE_URL="PLACE", REQUEST_ENABLE_ARCHIVE="true") as home:
-    home.until(lambda: home.api("archive/finds/all"))
+    # The lists go in piece by piece, so that nothing else waits for them. The cuts are last.
+    home.until(lambda: any(k["kind"] == "cut" and k["total"] == len(lines("cut")) for k in home.api("archive/finds/all")))
     browser = pw.chromium.launch(channel="chromium")
     page = browser.new_page(viewport=dict(width=390, height=844), base_url=home.base)
     errors = []

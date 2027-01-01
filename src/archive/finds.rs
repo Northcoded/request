@@ -24,8 +24,11 @@ const LISTS: &[(&str, &str)] = &[
     ("cut", include_str!("finds/cut.jsonl")),
 ];
 
+/// What a line may say. The database reads the lines by itself, and a test holds them to this.
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(dead_code)]
 struct Line {
     /// Its name at archive.org, or an address at web.archive.org.
     item: String,
@@ -80,48 +83,39 @@ pub(crate) async fn fill(db: &SqlitePool) -> Result<usize, sqlx::Error> {
     if had.as_ref() == Some(&sum) {
         return Ok(0);
     }
-    let mut tx = db.begin().await?;
+    // Until the last step there is no version, so a fill that was cut short starts over.
     for old in [
+        "DELETE FROM finds_version",
         "DELETE FROM finds",
         "DELETE FROM finds_films",
         "DELETE FROM finds_words",
-        "DELETE FROM finds_version",
     ] {
-        sqlx::query(old).execute(&mut *tx).await?;
+        sqlx::query(old).execute(db).await?;
     }
     let mut id = 0i64;
     for (kind, list) in LISTS {
-        for line in list.lines().filter(|l| !l.is_empty()) {
-            let Ok(l) = serde_json::from_str::<Line>(line) else {
-                continue;
-            };
-            id += 1;
-            let about = format!("{} {}", l.shelf, l.what);
-            sqlx::query("INSERT INTO finds_words(rowid,title,what) VALUES(?,?,?)")
-                .bind(id)
-                .bind(l.title.clone())
-                .bind(about)
-                .execute(&mut *tx)
-                .await?;
-            let known = !l.films.is_empty();
-            for film in l.films {
-                sqlx::query("INSERT OR IGNORE INTO finds_films(film,find) VALUES(?,?)")
-                    .bind(film)
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-            sqlx::query("INSERT INTO finds(id,kind,item,file,title,year,what,shelf,seen,art,ask,known) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
-                .bind(id).bind(*kind).bind(l.item).bind(l.file).bind(l.title).bind(l.year).bind(l.what).bind(l.shelf)
-                .bind(l.seen).bind(l.art).bind(l.ask).bind(known)
-                .execute(&mut *tx).await?;
+        let lines: Vec<&str> = list.lines().filter(|l| !l.is_empty()).collect();
+        for some in lines.chunks(400) {
+            // Each step is short. The same database answers for everything else people look at.
+            let rows = format!("[{}]", some.join(","));
+            let mut tx = db.begin().await?;
+            sqlx::query("INSERT INTO finds(id,kind,item,file,title,year,what,shelf,seen,art,ask,known)
+                SELECT ?1+key,?2,value->>'item',coalesce(value->>'file',''),value->>'title',value->>'year',coalesce(value->>'what',''),
+                value->>'shelf',coalesce(value->>'seen',0),coalesce(value->>'art',''),value->>'ask',value->'films' IS NOT NULL FROM json_each(?3)")
+                .bind(id).bind(*kind).bind(rows.clone()).execute(&mut *tx).await?;
+            sqlx::query("INSERT OR IGNORE INTO finds_films(film,find) SELECT f.value,?1+r.key FROM json_each(?2) r, json_each(r.value,'$.films') f")
+                .bind(id).bind(rows).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO finds_words(rowid,title,what) SELECT id,title,shelf||' '||what FROM finds WHERE id>=?1 AND id<?1+?2")
+                .bind(id).bind(some.len() as i64).execute(&mut *tx).await?;
+            tx.commit().await?;
+            id += some.len() as i64;
+            tokio::time::sleep(Duration::from_millis(15)).await;
         }
     }
     sqlx::query("INSERT INTO finds_version(one,sum) VALUES(1,?)")
         .bind(sum)
-        .execute(&mut *tx)
+        .execute(db)
         .await?;
-    tx.commit().await?;
     Ok(id as usize)
 }
 pub(crate) async fn start(db: SqlitePool) {

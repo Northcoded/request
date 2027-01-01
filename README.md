@@ -1,113 +1,143 @@
-# Request
+<div align="center">
 
-**Request** is a self-hosted, family-friendly media discovery, reference and acquisition platform for movies, television, books and audiobooks. Discover anything, request it, and enjoy it in Jellyfin or Audiobookshelf.
+<img src="docs/readme/hero.svg" alt="Request" width="100%">
 
-[Friday Night setup](docs/FRIDAY-NIGHT.md) covers TMDB movie and series discovery, the optional shared Jellyfin catalogue and browser watchlists.
+**Movies, TV and audiobooks for the whole house.<br>Find it, ask for it, and it turns up in Jellyfin or Audiobookshelf.**
 
-Request has catalog discovery, a shared request queue and opt-in audiobook downloads. See [setup and limitations](docs/PIPELINE.md) before enabling transfers. See [Discovery setup](docs/DISCOVERY.md) for release comparison, author and series watches, M4B conversion and Ollama suggestions.
+[![CI](https://github.com/Northcoded/request/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Northcoded/request/actions/workflows/ci.yml)
+&nbsp;![Rust](https://img.shields.io/badge/Rust-Axum-f2542d)
+&nbsp;![Svelte 5](https://img.shields.io/badge/Svelte-5-ff8a5b)
+&nbsp;![SQLite](https://img.shields.io/badge/data-SQLite-0e9594)
+&nbsp;![One container](https://img.shields.io/badge/runs%20in-one%20container-7b2cbf)
 
-![Request Discover with the Dracula spotlight and Standard Ebooks covers](docs/discover.jpg)
+[**Quick start**](#quick-start) · [**What it does**](#what-it-does) · [**The Video Store**](#the-video-store) · [**How it works**](#how-it-works) · [**All the docs**](#all-the-docs)
 
-[Arcane download setup](docs/AUDIOBOOKBAY.md) · [Cover credits](docs/COVERS.md)
+</div>
 
-## Movies through TorBox and Jellyfin
+<br>
 
-Off by default. Request finds a cached copy, adds it to TorBox and publishes it to Jellyfin, which streams it without downloading it first. See [TorBox transfers](docs/DEBRID.md) and [Jellyfin streaming](docs/JELLYFIN-STRM.md).
+<img src="docs/readme/video-store.jpg" alt="The Video Store, with a neon sign, popcorn and an old TV" width="100%">
 
-## Prowlarr search
+## What it does
 
-[Prowlarr search](docs/PROWLARR.md) explains how movie releases are found, checked for fakes, ranked and replaced.
+| | |
+| --- | --- |
+| **Find** | One search for movies, series, books and audiobooks. Cast, seasons, sagas, awards, reviews, trailers, and scores from IMDb, Rotten Tomatoes, Metacritic and Letterboxd |
+| **Ask** | One tap. Request looks for a good copy, checks that it's real, and carries on by itself when one fails |
+| **Watch and listen** | It lands in Jellyfin or Audiobookshelf, and a phone hears about it the moment it's ready |
+| **Wait** | Not out yet? It gets it on the day. Following a series brings the new episodes, or the whole season once it's finished |
+| **For you** | Picks that learn from your stars, with a dial from safe bets to uncharted and a profile for everyone at home |
+| **Tidy** | Rate or hide anything straight from its cover. Keep what matters, and let finished things go |
 
-## Audiobooks through TorBox
+It's a web app that installs on an iPhone, an Android phone, a computer or a TV browser. There is a couch mode for a remote, and children's ages on the covers.
 
-[TorBox audiobooks](docs/TORBOX-AUDIOBOOKS.md) copies only audio files to the server and needs no torrent client.
+## The Video Store
 
-[LibriVox](docs/LIBRIVOX.md) downloads free recordings of books that are out of copyright, by your own pick or when no other source has one.
+Tapes stand by their spines. Slide one out and take it home. Or walk in, in 3D, and then run the place: stock the shelves, hire staff, and see which of your films people rent.
 
-## Usenet through TorBox
+<table>
+<tr>
+<td width="50%"><img src="docs/readme/walk-in.jpg" alt="Inside the store, in 3D"><br><b>Walk in.</b> A store in 3D, filled with your own films. <a href="docs/VIDEO-STORE.md">More</a></td>
+<td width="50%"><img src="docs/readme/drive-in.jpg" alt="A lit drive-in board for Carnival of Souls, with the evening's program"><br><b>Drive-in night.</b> Newsreel, cartoon, snack bar, then your film. Here or on the TV. <a href="docs/DRIVE-IN.md">More</a></td>
+</tr>
+</table>
 
-[Usenet](docs/USENET.md) adds movies and audiobooks that have no cached torrent, without a news server or download client.
+## The Internet Archive, sorted by movie
 
-## TV seasons and Done watching
+About 27,000 finds, each matched to its movie where one could be named. Open a movie and they're there.
 
-[TV shows](docs/TV-SEASONS.md) can be requested by season or with **Get all seasons**. **Subscribe** includes earlier seasons by default, then follows new episodes. Home shows **Up next** and the TV tab has a release calendar. Choose **Get it when it’s finished** for a single season pack after the finale. **Done watching** clears a movie or season from Jellyfin and TorBox.
+<table>
+<tr>
+<td width="50%"><img src="docs/readme/tape.jpg" alt="Dumb and Dumber as it was on TBS in 1997"><br><b>Taped off TV.</b> As it aired, commercials and all</td>
+<td width="50%"><img src="docs/readme/pressbooks.jpg" alt="Shelves of Warner Bros. and Columbia pressbooks"><br><b>On paper.</b> 1,653 studio pressbooks, 2,060 screenplays and the film magazines</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/readme/games.jpg" alt="Old movie games by machine"><br><b>Games of the movie.</b> They run in the browser</td>
+<td width="50%"><img src="docs/readme/serials.jpg" alt="Saturday serials, a chapter a week"><br><b>Saturday serials.</b> A new chapter every week</td>
+</tr>
+</table>
 
-## Picture quality, Keep and missing titles
+Also radio plays with the original stars, Siskel & Ebert, the previews from the rental tape, other cuts, scanned VHS boxes, horror hosts, and [commentary](docs/COMMENTARY.md) that plays over the film and becomes an audio track in Jellyfin. [What goes with a film](docs/ARCHIVE-FINDS.md) has the whole list, and [The Internet Archive](docs/ARCHIVE.md) covers saving things.
 
-[Keeping titles](docs/KEEPING.md) covers choosing 4K, 1080p or 720p, holding on to a title for good, and what happens when TorBox deletes a file nobody has played for a month.
+## Quick start
 
-[Patience](docs/PATIENCE.md) covers copies TorBox has to download first, movies that aren't out yet, and never cutting off someone who is watching.
+To look around on your own computer, with sign-in off:
 
-[Coming soon](docs/COMING-SOON.md) lists upcoming movies, shows and audiobooks, and gets them on the day. [The Internet Archive](docs/ARCHIVE.md) covers tapes, full films and saving them, and [Drive-in night](docs/DRIVE-IN.md) puts a newsreel, a cartoon and trailers in front of any film. [Commentary](docs/COMMENTARY.md) plays over the film, here or in Jellyfin. [What goes with a film](docs/ARCHIVE-FINDS.md) covers TV tapes, radio plays, reviews, games, scripts and rental previews.
+```sh
+podman run --rm --network host \
+  -e REQUEST_AUTH=off -e REQUEST_BIND=127.0.0.1:8787 \
+  -e REQUEST_ENABLE_CINEMA=true -e REQUEST_TMDB_TOKEN=your-token \
+  -v request-data:/data ghcr.io/northcoded/request:stable
+```
 
-## Notifications
+Then open <http://127.0.0.1:8787>. The token is the free **API Read Access Token** from [TMDB](https://www.themoviedb.org/settings/api). `--network host` needs Linux.
 
-[Notifications](docs/NOTIFICATIONS.md) tell a phone the moment a movie or season is ready, even with Request closed. They also say when something Request relies on has stopped working.
+For the household, start from [`compose.yaml`](compose.yaml) and add what you have:
 
-## Product vision
+| You have | Set up | You get |
+| --- | --- | --- |
+| Jellyfin | [Friday Night](docs/FRIDAY-NIGHT.md) | What's already on the shelf, and one tap to play it |
+| TorBox | [Transfers](docs/DEBRID.md), [streaming](docs/JELLYFIN-STRM.md) | Movies and seasons that stream without filling a disk |
+| Prowlarr | [Search](docs/PROWLARR.md) | Your indexers, with fakes weeded out and their limits respected |
+| Audiobookshelf | [Audiobooks](docs/AUDIOBOOKBAY.md), [through TorBox](docs/TORBOX-AUDIOBOOKS.md) | Books with their chapters and covers, in the right folder |
+| Pocket ID | [Sign-in](docs/POCKET-ID.md) | A passkey for everyone at home. Until then Request stays locked |
+| Ollama | [Plot matching](docs/RECOMMENDATIONS.md) | Picks by what a story is about, worked out at home |
 
-Request combines the information-first discovery of IMDb, TMDB and Goodreads with a fast path from curiosity to playback. Movies, television and books are equally important. It is neither a Netflix clone nor a download manager.
+Everything except TMDB is optional, and downloads stay off until you turn them on.
 
-### Experience priorities
+## How it works
 
-- **Instant search:** fast unified search with stable results, cancellation of stale requests and no unexpected layout shifts.
-- **Trailer-to-playback:** watch official trailers inside Request and immediately request or open the title.
-- **Automatic source selection:** select suitable authorized sources automatically, with manual selection optional.
-- **Direct playback handoff:** open the correct title in Jellyfin or Audiobookshelf; prioritize ready-to-play sources and verify library registration before claiming readiness.
-- **Background acquisition:** persistent progress, cancel/retry and notifications without interrupting browsing.
-- **Rich discovery:** detailed movie, series, season, episode, book and audiobook pages; actor, director, author and narrator pages; editions, reading order, adaptations, franchises and editorial collections.
-- **Authentic artwork only:** TMDB posters, backdrops, logos and portraits for film/TV; genuine published covers for books and audiobooks. Never generate replacement artwork. Use neutral placeholders when missing.
+```mermaid
+flowchart LR
+  you([Phone, computer, TV]) --> app
+  subgraph box [One container]
+    app[Svelte app] <--> api[Rust server]
+    api <--> db[(SQLite)]
+  end
+  api --> info[TMDB, Open Library, ratings]
+  api --> ia[Internet Archive]
+  api --> find[Prowlarr and other sources]
+  find --> tb[TorBox or qBittorrent]
+  tb --> check{Is it the real thing?}
+  check -- no, next one --> find
+  check -- yes --> jf[Jellyfin]
+  check -- yes --> abs[Audiobookshelf]
+```
 
-### Visual stability and performance
+- **Keys stay on the server.** The browser never sees one, and every outside address is checked before it's opened.
+- **Nothing of yours is overwritten.** A file is checked first and only then moved into the library.
+- **It backs itself up** before an update changes the database, and stops if that copy fails.
+- **Just SQLite.** No Redis, no Postgres, nothing else to look after.
 
-Treat unexpected layout movement, flicker and unnecessary rerendering as release-blocking defects in core browsing flows. Reserve artwork dimensions, use matching skeletons, preserve scroll and focus, update progress in place, avoid rebuilding lists during polling, cache metadata and artwork, and lazy-load offscreen media. Prefer clean, information-rich layouts over oversized promotional banners or excessive animations.
+## All the docs
 
-### Trailers and ratings
+| Watching | Listening | Looking around | Running it |
+| --- | --- | --- | --- |
+| [Friday Night setup](docs/FRIDAY-NIGHT.md) | [Setup and limits](docs/PIPELINE.md) | [Explore](docs/EXPLORE.md) | [Deployment](docs/DEPLOYMENT.md) |
+| [TorBox transfers](docs/DEBRID.md) | [Downloads](docs/AUDIOBOOKBAY.md) | [For you](docs/RECOMMENDATIONS.md) | [Sign-in](docs/POCKET-ID.md) |
+| [Jellyfin streaming](docs/JELLYFIN-STRM.md) | [Through TorBox](docs/TORBOX-AUDIOBOOKS.md) | [Coming soon](docs/COMING-SOON.md) | [Security](docs/SECURITY.md) |
+| [Prowlarr](docs/PROWLARR.md) | [LibriVox](docs/LIBRIVOX.md) | [Video Store](docs/VIDEO-STORE.md) | [Notifications](docs/NOTIFICATIONS.md) |
+| [TV seasons](docs/TV-SEASONS.md) | [Author and series watches](docs/DISCOVERY.md) | [Drive-in night](docs/DRIVE-IN.md) | [Offline copies](docs/OFFLINE.md) |
+| [Keeping titles](docs/KEEPING.md) | [Queue](docs/QUEUE.md) | [Internet Archive](docs/ARCHIVE.md) | [Database](docs/DATABASE.md) |
+| [Patience](docs/PATIENCE.md) | [Usenet](docs/USENET.md) | [Commentary](docs/COMMENTARY.md) | [Architecture](docs/ARCHITECTURE.md) |
 
-- Use TMDB video metadata and supported YouTube embeds for official movie, series and season trailers, teasers and featurettes. Prefer official English trailers; load players on demand, never autoplay while browsing, preserve page position, and fall back to the source link when embedding is unavailable.
-- Support legitimate publisher/provider audiobook narration samples when available.
-- **OMDb ratings:** title pages show IMDb, Rotten Tomatoes critic and Metacritic scores where OMDb returns them, through the optional server-side `REQUEST_OMDB_API_KEY`. With `REQUEST_MDBLIST_API_KEY` they also show Letterboxd, and Rotten Tomatoes on series.
-- **Ages:** the same key brings Common Sense Media's ages. Posters and title pages show them, and Movies and TV Shows can be narrowed to what suits the youngest one watching.
-- **fanart.tv pictures:** title lettering TMDB doesn't have, a movie's real disc while it downloads, a background for each season and cut-out characters, through the optional `REQUEST_FANART_API_KEY`.
-- Rotten Tomatoes audience scores and Certified Fresh designations require a separate authorized source; do not infer them from OMDb or critic scores. Book ratings may come from supported book metadata providers where available.
-- Preserve rating source, scale and freshness; cache results, respect quotas and provider terms, tolerate unavailable providers, and never fabricate missing scores. Support rating-based discovery and filtering when coverage permits.
+<details>
+<summary><b>Working on it</b></summary>
+<br>
 
-### Household library and playback
+Read [AGENTS.md](AGENTS.md) first. It has the rules every change follows. Then [Product](docs/PRODUCT.md), [Design](docs/DESIGN.md), [Providers](docs/PROVIDERS.md), [Vision and direction](docs/VISION.md) and [Roadmap](docs/ROADMAP.md).
 
-Use a context-sensitive primary action: Watch now, Listen now, Stream now, Request, or acquisition progress. Existing library items open directly; eligible cached sources can be acquired and registered automatically. Keep technical provider details out of the default family workflow. Support personal favourites, independent Keep Offline and Delete When Finished policies, and shared household access with personal history and preferences.
+```sh
+(cd web && npm ci && npm run check && npm run build)
+cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked && cargo build --locked
+REQUEST_AUTH=off REQUEST_BIND=127.0.0.1:8787 target/debug/request
+```
 
-### Delivery priorities (roadmap, not claims of shipped functionality)
+Every feature has a test in `tests/*_smoke.py` that uses the app in a browser, with stand-ins for everything outside.
 
-1. Fix visual instability and enforce authentic artwork throughout.
-2. Improve unified search, source selection, acquisition progress and playback handoff.
-3. Add integrated trailers and optional OMDb ratings enrichment.
-4. Expand consistent media detail pages, people pages and cross-media relationships.
-5. Add editorial discovery, rating filters and personalized household features.
+</details>
 
-## Product direction
+<br>
 
-- Discover and request films, television, audiobooks and music in one place.
-- Integrate existing Sonarr, Radarr, Prowlarr, qBittorrent, Jellyfin, Audiobookshelf, Navidrome and Cratedigger where their APIs support it.
-- Offer native audiobook edition matching, acquisition orchestration and verified Audiobookshelf import.
-- Use Pocket ID for family authentication, local Ollama for optional AI, and Caddy for TLS.
-- Ship as a rootless-friendly OCI container for Arcane/Podman on Bazzite.
-
-## Read first
-
-- [AGENTS.md](AGENTS.md) — mandatory instructions for Codex
-- [docs/PRODUCT.md](docs/PRODUCT.md) — scope and acceptance criteria
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — boundaries and integration design
-- [docs/DESIGN.md](docs/DESIGN.md) — editorial visual direction
-- [docs/PROVIDERS.md](docs/PROVIDERS.md) — providers and metadata strategy
-- [docs/SECURITY.md](docs/SECURITY.md) — trust boundaries and safe acquisition
-- [docs/DATABASE.md](docs/DATABASE.md) — proposed entities and job semantics
-- [docs/ROADMAP.md](docs/ROADMAP.md) — milestones and definition of done
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — intended Arcane/Podman deployment
-
-## Architecture proposal
-
-Rust (Axum/Tokio/SQLx/SQLite) backend, Svelte 5 + SvelteKit + TypeScript frontend, typed OpenAPI contracts, SQLite WAL, server-sent events and a single production web/API container. Avoid separate Redis, PostgreSQL, Kubernetes or external AI dependencies in v0.1.
-
-**Important:** Existing applications must not be modified or replaced during early development. Keep Jellyseerr operational until full feature parity is proven. Integrations and provider access/terms require verification before implementation.
-
-[Offline backup setup and loan expiry](docs/OFFLINE.md)
+<sub>This product uses the TMDB API but is not endorsed or certified by TMDB. What the Internet Archive lists belongs to whoever made it, and Request shows the rights each item states. Lettering is [Archivo](https://github.com/Omnibus-Type/Archivo), under the SIL Open Font License. [Cover credits](docs/COVERS.md).</sub>
