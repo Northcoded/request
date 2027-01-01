@@ -341,6 +341,24 @@ pub async fn home(State(db): State<SqlitePool>) -> Api<Value> {
         json!({"providers":providers::configured(),"enabled":env("ENABLE_WATCHES")=="true","ai":ai_enabled(),"watches":watches,"recent":recent(&db).await?,"imported":imported}),
     ))
 }
+/// Asks the Ollama that was set up, and no other address.
+pub(crate) async fn ollama(path: &str, body: Option<&Value>) -> Result<Value> {
+    if env("OLLAMA_URL").trim().is_empty() {
+        return Err("Ollama isn't set up");
+    }
+    let url = providers::endpoint("OLLAMA", "", path)?;
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(180))
+        .build()
+        .map_err(|_| "Connection unavailable")?;
+    providers::read(match body {
+        Some(body) => http.post(url).json(body),
+        None => http.get(url),
+    })
+    .await
+}
 fn ai_enabled() -> bool {
     env("ENABLE_DISCOVERY_AI") == "true"
         && !env("OLLAMA_URL").is_empty()

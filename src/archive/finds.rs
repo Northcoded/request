@@ -119,7 +119,7 @@ pub(crate) async fn fill(db: &SqlitePool) -> Result<usize, sqlx::Error> {
     Ok(id as usize)
 }
 /// They have a file of their own, so filling it never keeps anything else waiting.
-static STORE: std::sync::OnceLock<SqlitePool> = std::sync::OnceLock::new();
+pub(super) static STORE: std::sync::OnceLock<SqlitePool> = std::sync::OnceLock::new();
 async fn open_store(file: &std::path::Path) -> Result<SqlitePool, sqlx::Error> {
     use sqlx::sqlite::{
         SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
@@ -135,6 +135,7 @@ async fn open_store(file: &std::path::Path) -> Result<SqlitePool, sqlx::Error> {
         )
         .await?;
     sqlx::raw_sql(SCHEMA).execute(&db).await?;
+    sqlx::raw_sql(super::inside::TABLE).execute(&db).await?;
     Ok(db)
 }
 pub(crate) async fn start(folder: &std::path::Path) {

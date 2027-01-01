@@ -7,6 +7,7 @@ pub(crate) mod films;
 pub(crate) mod finds;
 pub(crate) mod follows;
 pub(crate) mod hosts;
+pub(crate) mod inside;
 pub(crate) mod serials;
 use crate::{
     known::{Answer, DAY, HOUR, Newest, Span, tell},

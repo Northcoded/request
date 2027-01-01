@@ -96,6 +96,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     jobs.spawn(stream::archived::work(db.clone(), stopping.clone()));
     jobs.spawn(archive::follows::work(db.clone(), stopping.clone()));
     jobs.spawn(archive::serials::work(db.clone(), stopping.clone()));
+    jobs.spawn(archive::inside::work(stopping.clone()));
     jobs.spawn(stream::drivein::work(db.clone(), stopping.clone()));
     jobs.spawn(stream::commentary::work(db.clone(), stopping.clone()));
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
@@ -226,6 +227,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             axum::routing::delete(archive::follows::remove),
         )
         .route("/api/v1/archive/item/{id}", get(archive::item))
+        .route(
+            "/api/v1/archive/inside",
+            axum::routing::post(archive::inside::lookup),
+        )
         .route("/api/v1/archive/finds", get(archive::finds::film))
         .route("/api/v1/archive/finds/all", get(archive::finds::kinds))
         .route("/api/v1/archive/finds/covers", get(archive::finds::covers))

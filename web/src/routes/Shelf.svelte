@@ -17,6 +17,7 @@
   import {shelfWindow,cardSources} from './shelfWindow';
   import {artwork} from './artwork';
   import Grand from './Grand.svelte';
+  import { inside } from './inside.svelte';
   import { ages } from './ages.svelte';
   import { ahead as preload, arrive } from './motion';
   let {row,track=false,couch=false,turning=false,bare=false,open,near=()=>{},away=()=>{}}:{row:Row<T>;track?:boolean;couch?:boolean;turning?:boolean;/** Without a heading. */bare?:boolean;open:(i:T)=>void;near?:(i:T)=>void;away?:()=>void}=$props();
@@ -40,7 +41,10 @@
     };
   }
   const move=(n:number)=>rail?.scrollBy({left:n*rail.clientWidth*.83});
-  const said=(i:T)=>i.tag||i.book?.author||i.author||[i.kind==='tv'?'Series':i.kind==='book'?'Book':'Movie',i.year].filter(Boolean).join(' · ');
+  const notes=$derived(!grand&&(wide||all||row.look==='square'));
+  /** A name that shouts, goes on and on, or is written in shorthand. */
+  const messy=(t:string)=>t.length>56||/\bwoc\b/i.test(t)||t.length>8&&t.replace(/[^A-Z]/g,'').length>t.replace(/[^\p{L}]/gu,'').length*.6;
+  const said=(i:T)=>i.kind==='archive'?i.tag??'':i.tag||i.book?.author||i.author||[i.kind==='tv'?'Series':i.kind==='book'?'Book':'Movie',i.year].filter(Boolean).join(' · ');
 </script>
 <div class="fnrow" class:turning>
   {#if !bare}<div class="fnheading">
@@ -67,8 +71,10 @@
             <Playback done={card.book?.finished||card.watched} progress={card.book?.progress??card.progress} book={card.kind==='book'}/>
             <QuickStar item={card}/>
           </span>
-          <strong>{card.title}</strong>
-          <span>{said(card)}</span>
+          {@const told=notes&&inside.has(card)?inside.of(card.id):undefined}
+          <strong class:two={notes&&card.kind==='archive'} use:inside.see={notes&&inside.has(card)?card.id:undefined}>{told?.title&&messy(card.title)?told.title:card.title}</strong>
+          {#if told?.text}{#key told.text}<span class="told">{told.text}</span>{/key}{/if}
+          {#if said(card)||!notes}<span>{said(card)}</span>{/if}
           {/if}
         </button>
       {/if}
@@ -76,6 +82,10 @@
   </div>
 </div>
 <style>
+  .fntile .two{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;line-height:1.25;text-wrap:pretty}
+  .fntile>.told{display:-webkit-box;white-space:normal;opacity:1;-webkit-line-clamp:4;line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;margin:4px 0 5px;font-size:15px;line-height:1.38;text-wrap:pretty;animation:told .4s}
+  @keyframes told{from{opacity:0}}
+  @media(prefers-reduced-motion:reduce){.fntile>.told{animation:none}}
   .fntile>span.placeholder{display:block;line-height:20px;padding-bottom:18px;font-weight:700}
   .placeholder:before{content:'';display:block;aspect-ratio:2/3;margin-bottom:10px;background:var(--bg)}
   .land .placeholder:before{aspect-ratio:16/9}
