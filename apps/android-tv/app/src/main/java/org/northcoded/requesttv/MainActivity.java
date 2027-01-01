@@ -37,7 +37,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private WebView web;
     private String server;
-    private boolean checking, failed;
+    private boolean checking, failed, clearHistoryOnLoad;
     private long lastCheck;
 
     @Override public void onCreate(Bundle saved) {
@@ -60,6 +60,12 @@ public final class MainActivity extends Activity {
                     catch (RuntimeException e) { notice("No compatible app found for this link."); }
                 }
                 return true;
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                if (clearHistoryOnLoad && sameOrigin(Uri.parse(url))) {
+                    clearHistoryOnLoad = false;
+                    view.clearHistory();
+                }
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame() && !failed) {
@@ -110,7 +116,7 @@ public final class MainActivity extends Activity {
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             try {
                 String next = origin(input.getText().toString());
-                if (!server.equals(next)) { web.stopLoading(); web.clearHistory(); lastCheck = 0; }
+                if (!server.equals(next)) { web.stopLoading(); clearHistoryOnLoad = true; lastCheck = 0; }
                 server = next;
                 getPreferences(MODE_PRIVATE).edit().putString("server", server).apply();
                 dialog.dismiss(); open();
@@ -140,9 +146,12 @@ public final class MainActivity extends Activity {
                 }
             }).show();
     }
-    @Override public boolean onKeyUp(int code, KeyEvent event) {
-        if (code == KeyEvent.KEYCODE_MENU) { menu(); return true; }
-        return super.onKeyUp(code,event);
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
+            if (event.getAction() == KeyEvent.ACTION_UP) menu();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
     @Override public void onBackPressed() { if (web.canGoBack() && sameOrigin(Uri.parse(web.getUrl()))) web.goBack(); else menu(); }
 
