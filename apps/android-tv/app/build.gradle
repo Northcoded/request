@@ -1,0 +1,27 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'org.northcoded.requesttv'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'org.northcoded.requesttv'
+        minSdk 28
+        targetSdk 34
+        versionCode (System.getenv('REQUEST_TV_VERSION_CODE') ?: '1').toInteger()
+        versionName "0.1.${versionCode}"
+    }
+    signingConfigs {
+        release {
+            if (System.getenv('REQUEST_TV_KEYSTORE')) {
+                storeFile file(System.getenv('REQUEST_TV_KEYSTORE'))
+                storePassword System.getenv('REQUEST_TV_STORE_PASSWORD')
+                keyAlias System.getenv('REQUEST_TV_KEY_ALIAS')
+                keyPassword System.getenv('REQUEST_TV_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('REQUEST_TV_KEYSTORE')) signingConfig signingConfigs.release
+        }
+    }
+}
