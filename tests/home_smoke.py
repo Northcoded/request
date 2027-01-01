@@ -315,8 +315,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator('.fntile[data-id="tmdb:movie:799"]')).to_have_count(1)
         # The household has watched comedy. A new browser inherits impressions
         # but the ranking, ready-only surprise and explicit searches stay independent.
-        from datetime import date, timedelta
-        last = (date.today().replace(day=1)-timedelta(days=1)).isoformat()
+        from datetime import datetime, timedelta, timezone
+        last = (datetime.now(timezone.utc).date().replace(day=1)-timedelta(days=1)).isoformat()
         page = screen(390,844)
         home(page, library=[card(7,watched=True),card(8,link="http://jellyfin.test/8",minutes=75)])
         tracked = []
