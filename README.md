@@ -29,7 +29,7 @@
 | **For you** | Picks that learn from your stars, with a dial from safe bets to uncharted and a profile for everyone at home |
 | **Tidy** | Rate or hide anything straight from its cover. Keep what matters, and let finished things go |
 
-It's a web app that installs on an iPhone, an Android phone, a computer or a TV browser. There is a couch mode for a remote, and children's ages on the covers.
+It's a web app that installs on an iPhone, an Android phone, a computer or a TV browser. There are children's ages on the covers. The [Fire TV app foundation](docs/FIRE-TV.md) adds a LAN-installed APK and directional navigation; native playback and complete remote coverage are still being developed.
 
 ## The Video Store
 
