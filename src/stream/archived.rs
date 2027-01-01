@@ -52,13 +52,13 @@ struct Row {
 }
 const ALL: &str = "SELECT id,item,file,title,year,tmdb,url,path,season,number,copy,bytes,done,sha1,stamp,state,why,tries FROM archive_saves";
 /// Unfinished copies wait here. Jellyfin skips folders that start with a dot.
-const STAGE: &str = ".request-archive";
+pub(super) const STAGE: &str = ".request-archive";
 /// Left free on the disk, whatever else happens.
 const SPARE: u64 = 2_000_000_000;
 const MOST: usize = 300;
 static WAKE: Notify = Notify::const_new();
 /// Folders are made and emptied by one save at a time.
-static HANDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static HANDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 impl Row {
     fn shown(&self) -> Value {
@@ -159,7 +159,7 @@ fn folders(library: &Path, row: &Row, names: &[String]) -> Result<PathBuf, Statu
     Ok(at)
 }
 /// Takes away folders that are empty now, up to the library itself.
-fn tidy(library: &Path, folder: &Path) {
+pub(super) fn tidy(library: &Path, folder: &Path) {
     let mut at = folder;
     while at != library && at.starts_with(library) && fs::remove_dir(at).is_ok() {
         let Some(up) = at.parent() else { break };
@@ -320,7 +320,7 @@ pub(crate) async fn save(
     ))
 }
 
-fn stamp(meta: &fs::Metadata) -> String {
+pub(super) fn stamp(meta: &fs::Metadata) -> String {
     format!("{}:{}.{}", meta.len(), meta.mtime(), meta.mtime_nsec())
 }
 fn part(top: &Path, id: i64) -> PathBuf {
@@ -410,7 +410,7 @@ enum Halt {
 const QUIET: &str = "archive.org isn’t answering.";
 const DISK: Halt = Halt::Never("The disk can’t be written to.");
 
-fn free(path: &Path) -> Option<u64> {
+pub(super) fn free(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut found = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -422,7 +422,7 @@ fn free(path: &Path) -> Option<u64> {
         })
     }
 }
-fn sha1(path: &Path) -> std::io::Result<String> {
+pub(super) fn sha1(path: &Path) -> std::io::Result<String> {
     use std::io::Read;
     let mut file = File::open(path)?;
     let mut hash = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);

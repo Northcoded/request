@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Internet Archive: shelves to walk past, a dial to pick a year, and a search through all of it.
   import { onMount } from 'svelte';
-  import { Bell, BellRing, Minus, Plus, Search, X } from 'lucide-svelte';
+  import { Bell, BellRing, Minus, Plus, Popcorn, Search, X } from 'lucide-svelte';
   import Banner from './Banner.svelte';
   import Chips from './Chips.svelte';
   import Featured from './Featured.svelte';
@@ -9,7 +9,7 @@
   import Shelf from './Shelf.svelte';
   import { follow, once, type Card } from './titles';
   import { dayAt, follows, places, progress, saves, searchAt, shelvesAt, yearAt, type Find, type Results, type Shelf as Row } from './archive.svelte';
-  let {q=$bindable(''),kind=$bindable(''),view=$bindable(''),open,back}:{q?:string;kind?:string;/** Which part of the film library. */view?:string;open:(i:Find|Card)=>void;back:()=>void}=$props();
+  let {q=$bindable(''),kind=$bindable(''),view=$bindable(''),open,park,back}:{q?:string;kind?:string;/** Which part of the film library. */view?:string;open:(i:Find|Card)=>void;/** To the drive-in. */park:()=>void;back:()=>void}=$props();
   let rows=$state.raw<Row[]>([]), day=$state.raw<Row[]>([]), problem=$state(false), tries=$state(0), typed=$state(q);
   let found=$state.raw<Results>(), page=$state(1), busy=$state(false), failed=$state(false);
   onMount(()=>{void follows.load();return saves.follow()});
@@ -99,6 +99,7 @@
     {#if kept.length}<Shelf row={{name:'Saved',items:kept}} {open}/>{/if}
     {#each day as row (row.name)}<Shelf row={{name:'Taped on '+new Date().toLocaleDateString([],{month:'long',day:'numeric'}),items:row.items.map(line),look:'wide'}} {open}/>{/each}
   {/if}
+  {#if !year&&group==='films'&&!view}<button class="fnoutline follow" onclick={park}><Popcorn size={17}/> Drive-in night</button>{/if}
   {#if !year&&group==='films'}<Library bind:view {open}/>{/if}
   {#each year||group!=='films'||!view?rows:[] as row (group+year+row.name)}
     <Shelf row={{name:row.name,items:row.items.map(line),look:row.items[0].sound?'square':'wide',...(year?{}:{more:{label:follows.of(row.name,'shelf')?'Following':'Follow',on:!!follows.of(row.name,'shelf'),go:()=>follows.toggle(row.name,'shelf')}})}} {open}/>
