@@ -1,12 +1,14 @@
 //! The Internet Archive: looking around, what was taped off TV, and what one item holds. Nothing is
 //! downloaded here. Each item shows the rights it lists, and a person picks what to play or save.
+pub(crate) mod extras;
+pub(crate) mod films;
 pub(crate) mod follows;
 use crate::{
     known::{Answer, DAY, HOUR, Newest, Span, tell},
     titles::json_within,
 };
 use axum::{
-    extract::{Path, Query},
+    extract::{Path, Query, State},
     http::StatusCode,
 };
 use regex::Regex;
@@ -649,6 +651,8 @@ pub(crate) struct Film {
     /// A series, so any of its episodes will do.
     #[serde(default)]
     show: bool,
+    #[serde(default)]
+    tmdb: Option<i64>,
 }
 pub(crate) async fn on_tape(
     Query(film): Query<Film>,
@@ -755,17 +759,23 @@ fn whole_film(film: &str, released: i64, row: &Value) -> bool {
     said.or_else(|| year(row)).is_some_and(near)
 }
 /// Copies of this very film in the Archive's own film collections.
-pub(crate) async fn films(
+pub(crate) async fn whole_films(
+    State(db): State<sqlx::SqlitePool>,
     Query(film): Query<Film>,
     Newest(newest): Newest,
 ) -> Result<Answer, StatusCode> {
     guard()?;
+    // People linked these by hand, so they come before anything a search finds.
+    let sure = match film.tmdb.and_then(films::held) {
+        Some(f) if f.allowed(&films::said(&db).await?) => films::copies(f),
+        _ => vec![],
+    };
     let name = words(&film.title);
     let (Some(released), false) = (film.year, name.is_empty() || film.title.len() > 160) else {
         return Err(StatusCode::BAD_REQUEST);
     };
     let key = format!("archive/film/{}/{released}", name.join("-"));
-    tell(&key, newest, move || async move {
+    let found = tell(&key, newest, move || async move {
         let found = find(
             &format!(
                 "mediatype:movies AND item_size:[{WHOLE} TO 90000000000] AND (collection:(feature_films OR silent_films) AND NOT collection:feature_films_unsorted) AND title:(\"{}\")",
@@ -785,7 +795,21 @@ pub(crate) async fn films(
         let items: Vec<_> = rows.into_iter().filter_map(card).take(8).collect();
         Ok((json!(items), Span::of(7 * DAY)))
     })
-    .await
+    .await;
+    if sure.is_empty() {
+        return found;
+    }
+    let (more, old) = match found {
+        Ok(Answer {
+            value: Value::Array(more),
+            old,
+        }) => (more, old),
+        _ => (vec![], false),
+    };
+    Ok(Answer {
+        value: json!(films::before(sure, more)),
+        old,
+    })
 }
 
 // ---- Shelves ----

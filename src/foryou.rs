@@ -44,6 +44,8 @@ struct Source {
     #[serde(default)]
     titles: Vec<(String, u16)>,
     kind: Option<String>,
+    /// A section of the films at the Internet Archive, or an empty name for the best known.
+    archive: Option<String>,
 }
 fn sources() -> &'static [Source] {
     static ALL: OnceLock<Vec<Source>> = OnceLock::new();
@@ -368,6 +370,12 @@ async fn read(db: &SqlitePool, source: &Source) -> Result<Found, StatusCode> {
         note = average.map(|n| format!("{} films, {n:.1} on average at TMDB.", films.len()));
         let Json(cards) = tmdb_titles(&json!({"results":films}))?;
         found(&cards)
+    } else if let Some(section) = &source.archive {
+        let said = crate::archive::films::said(db).await?;
+        crate::archive::films::section(section, &said)
+            .take(300)
+            .map(|f| ("movie".to_owned(), f.id, None))
+            .collect()
     } else {
         let mut all = Vec::new();
         for (title, year) in &source.titles {
@@ -397,12 +405,13 @@ async fn refresh(db: &SqlitePool, source: &Source) -> Result<(), StatusCode> {
     got.titles
         .retain(|(kind, _, _)| matches!(kind.as_str(), "movie" | "tv" | "book"));
     // A long list shows other titles later. The first 200 cards are plenty.
-    got.titles
-        .truncate(if source.titles.is_empty() && source.page.is_none() {
+    got.titles.truncate(
+        if source.titles.is_empty() && source.page.is_none() && source.archive.is_none() {
             KEPT
         } else {
             300
-        });
+        },
+    );
     // An empty answer is more likely a hiccup than the end of a list.
     if got.titles.is_empty() {
         return Err(StatusCode::NOT_FOUND);
@@ -913,6 +922,7 @@ mod tests {
                 s.tmdb.is_some(),
                 s.director.is_some(),
                 !s.titles.is_empty(),
+                s.archive.is_some(),
             ];
             assert_eq!(ways.iter().filter(|w| **w).count(), 1, "{}", s.id);
         }

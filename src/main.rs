@@ -171,7 +171,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/archive/like/{id}", get(archive::like))
         .route("/api/v1/archive/search", get(archive::search))
         .route("/api/v1/archive/taped", get(archive::on_tape))
-        .route("/api/v1/archive/film", get(archive::films))
+        .route("/api/v1/archive/film", get(archive::whole_films))
+        .route("/api/v1/archive/extras", get(archive::extras::extras))
+        .route("/api/v1/archive/library", get(archive::films::shelves))
+        .route(
+            "/api/v1/archive/library/browse",
+            get(archive::films::browse),
+        )
+        .route(
+            "/api/v1/archive/library/judge",
+            get(archive::films::docket).post(archive::films::judge),
+        )
         .route(
             "/api/v1/archive/follows",
             get(archive::follows::list).post(archive::follows::add),

@@ -8,6 +8,9 @@ It is on whenever [cinema](FRIDAY-NIGHT.md) is. `REQUEST_ENABLE_ARCHIVE=false` t
 
 * **Featured.** Five titles a day from a list picked by hand in `web/src/routes/featured.ts`, each shown by its own stills. One the Archive has taken down is skipped.
 * **Shelves.** Dinner and a Movie, MonsterVision, USA Up All Night, network movie nights, horror hosts and pay TV stand in the Video Store as tapes. The Archive page sorts more into Movie nights, TV, Kids, Films, and Radio and music. Many of the TV searches come from [Rabbit Ears](https://github.com/Northcoded/Rabbitears). Trailers, bumpers and ad reels are left out by their title and size.
+* **Films.** About 5,600 films with a page of their own here, by kind, decade and fame. People at [Wikidata](https://www.wikidata.org/wiki/Property:P724) linked them to their TMDB number by hand, and `tools/films.py` checks each one at archive.org. Their pages have **Watch at the Archive**, and For you has four lists of them.
+* **To judge.** Nothing is left out of that list. Films from 1978 on without an open licence, adult films and Nazi propaganda wait under **To judge** until someone presses **Allow**. Any decision can be changed.
+* **Extras.** Movie pages show trailers, commentary, deleted scenes, how the film was made, hosts who showed it (Svengoolie, Elvira, Mystery Science Theater 3000 and others) and the Siskel & Ebert episode about it. Titles must name this very film. `tools/reviews.py` lists which films each Siskel & Ebert recording covers.
 * **By year.** A dial from 1950 to 2009 shows what was taped that year. The front page has tapes made on today's date.
 * **Taped off TV.** Movies and shows both have it. For a film, the recording must carry the film's exact name, words that say it was on TV, and no sequel number or older year. A tape with an unusual title can be missed.
 * **Search.** All of the Archive's video and audio, by relevance.
@@ -30,7 +33,7 @@ Each item shows the rights its uploader listed, or "No rights listed". Request d
 
 Two requests at a time to `archive.org`. After a 429 or 503 it asks nothing for a minute. Shelves and items are kept for a day, and the tapes of a film for a week.
 
-Films need the settings of [cached movies](FRIDAY-NIGHT.md): `REQUEST_ENABLE_STREAM_POC`, `REQUEST_STREAM_MOVIES_DIR`, `REQUEST_JELLYFIN_MOVIES_PATH` and Jellyfin's address and key. Episodes need the two for [TV](TV-SEASONS.md). To stream, Jellyfin must be able to reach archive.org. Migration 0039 adds `archive_saves`, 0042 what copies and episodes need, and 0044 `archive_follows` and `archive_finds`.
+Films need the settings of [cached movies](FRIDAY-NIGHT.md): `REQUEST_ENABLE_STREAM_POC`, `REQUEST_STREAM_MOVIES_DIR`, `REQUEST_JELLYFIN_MOVIES_PATH` and Jellyfin's address and key. Episodes need the two for [TV](TV-SEASONS.md). To stream, Jellyfin must be able to reach archive.org. Migration 0039 adds `archive_saves`, 0042 what copies and episodes need, 0044 `archive_follows` and `archive_finds`, and 0045 `archive_judged`.
 
 ## Checked with
 

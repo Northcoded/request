@@ -2,7 +2,7 @@
 //! since then, shows them on the Archive page and tells whoever asked.
 use super::*;
 use crate::push::{self, To};
-use axum::{Json, extract::State, http::HeaderMap};
+use axum::{Json, http::HeaderMap};
 use sqlx::SqlitePool;
 
 const DB: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;

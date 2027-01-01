@@ -21,7 +21,7 @@
     let first=true;
     return follow(wholeAt(id),v=>{
       whole=v;
-      if(first){const was=v.files.findIndex(f=>f.file===places.last(id)?.file);at=was<0?v.first:was}
+      if(first){const was=v.files.findIndex(f=>item.file?f.file===item.file||f.better?.file===item.file:f.file===places.last(id)?.file);at=was<0?v.first:was}
       first=false;
     },e=>problem=e.message==='404'?'The Archive no longer has this.':'The Archive didn’t answer.');
   });

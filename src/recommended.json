@@ -46,5 +46,9 @@
 {"id": "director-paul-thomas-anderson", "name": "Directed by Paul Thomas Anderson", "short": "Paul Thomas Anderson", "group": "Directors", "note": "", "director": "Paul Thomas Anderson"},
 {"id": "director-david-fincher", "name": "Directed by David Fincher", "short": "David Fincher", "group": "Directors", "note": "", "director": "David Fincher"},
 {"id": "director-denis-villeneuve", "name": "Directed by Denis Villeneuve", "short": "Denis Villeneuve", "group": "Directors", "note": "", "director": "Denis Villeneuve"},
-{"id": "director-christopher-nolan", "name": "Directed by Christopher Nolan", "short": "Christopher Nolan", "group": "Directors", "note": "", "director": "Christopher Nolan"}
+{"id": "director-christopher-nolan", "name": "Directed by Christopher Nolan", "short": "Christopher Nolan", "group": "Directors", "note": "", "director": "Christopher Nolan"},
+{"id": "archive", "name": "Classics at the Internet Archive", "short": "At the Archive", "group": "Internet Archive", "note": "Linked by people at Wikidata.", "archive": ""},
+{"id": "archive-noir", "name": "Film noir at the Internet Archive", "short": "Noir at the Archive", "group": "Internet Archive", "note": "Linked by people at Wikidata.", "archive": "noir"},
+{"id": "archive-horror", "name": "Horror at the Internet Archive", "short": "Horror at the Archive", "group": "Internet Archive", "note": "Linked by people at Wikidata.", "archive": "horror"},
+{"id": "archive-scifi", "name": "Science fiction at the Internet Archive", "short": "Sci-fi at the Archive", "group": "Internet Archive", "note": "Linked by people at Wikidata.", "archive": "scifi"}
 ]
