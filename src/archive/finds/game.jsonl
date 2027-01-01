@@ -5,17 +5,17 @@
 {"item":"arcade_dotron","title":"Discs of Tron","films":[97],"what":"Arcade · 1983","shelf":"Arcade","seen":367081,"year":1982}
 {"item":"arcade_startrek","title":"Star Trek","films":[152],"what":"Arcade · 1982","shelf":"Arcade","seen":337640,"year":1979}
 {"item":"arcade_nyny","title":"New York! New York!","films":[12637],"what":"Arcade · 1980","shelf":"Arcade","seen":281522,"year":1977}
-{"item":"arcade_stargate","title":"Stargate","films":[2164],"what":"Arcade · 1981","shelf":"Arcade","seen":261677,"year":1994}
+{"item":"arcade_stargate","title":"Stargate","films":[2164],"what":"Arcade · 1981","shelf":"Arcade","seen":261677,"ask":"name","year":1994}
 {"item":"msdos_Batman_Returns_1993","title":"Batman Returns","films":[364],"what":"PC · 1993","shelf":"PC","seen":253186,"year":1992}
-{"item":"DoomsharewareEpisode","title":"DOOM","films":[8814],"what":"PC · 1993","shelf":"PC","seen":237723,"year":2005}
+{"item":"DoomsharewareEpisode","title":"DOOM","films":[8814],"what":"PC · 1993","shelf":"PC","seen":237723,"ask":"name","year":2005}
 {"item":"msdos_Indiana_Jones_and_The_Last_Crusade_1989","title":"Indiana Jones and The Last Crusade","films":[89],"what":"PC · 1989","shelf":"PC","seen":222509,"year":1989}
 {"item":"tomb_raider_1996","title":"Tomb Raider","films":[1995],"what":"PC · 1996","shelf":"PC","seen":122358,"year":2001}
-{"item":"msdos_Mortal_Kombat_1993","title":"Mortal Kombat","films":[1554412],"what":"PC · 1993","shelf":"PC","seen":114351,"year":2010}
+{"item":"msdos_Mortal_Kombat_1993","title":"Mortal Kombat","films":[9312],"what":"PC · 1993","shelf":"PC","seen":114351,"year":1995}
 {"item":"msdos_Cool_World_1992","title":"Cool World","films":[14239],"what":"PC · 1992","shelf":"PC","seen":100315,"ask":"name","year":1992}
 {"item":"arcade_batman","title":"Batman","films":[268],"what":"Arcade · 1991","shelf":"Arcade","seen":92879,"year":1989}
 {"item":"homerunderby_en","title":"Winnie the Pooh's Home Run Derby","films":[275604],"what":"Flash · 2008","shelf":"Flash","seen":91180,"year":2007}
 {"item":"msdos_Star_Wars_1988","title":"Star Wars","films":[11],"what":"PC · 1988","shelf":"PC","seen":90022,"year":1977}
-{"item":"msdos_Double_Dragon_1988","title":"Double Dragon","films":[2436],"what":"PC · 1988","shelf":"PC","seen":86389,"year":1994}
+{"item":"msdos_Double_Dragon_1988","title":"Double Dragon","films":[2436],"what":"PC · 1988","shelf":"PC","seen":86389,"ask":"name","year":1994}
 {"item":"msdos_Back_to_the_Future_Part_III_1991","title":"Back to the Future Part III","films":[196],"what":"PC · 1991","shelf":"PC","seen":72721,"year":1990}
 {"item":"arcade_umk3","title":"Ultimate Mortal Kombat 3","films":[9312],"what":"Arcade · 1994","shelf":"Arcade","seen":56061,"year":1995}
 {"item":"msdos_Teenage_Mutant_Ninja_Turtles_-_Manhattan_Missions_1991","title":"Teenage Mutant Ninja Turtles - Manhattan Missions","films":[1497],"what":"PC · 1991","shelf":"PC","seen":55080,"year":1991}
@@ -26,35 +26,35 @@
 {"item":"sg_Lion_King_The_1994_Virgin","title":"Lion King","films":[8587],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":37300,"year":1994}
 {"item":"sg_Aladdin_1993_Sega_Virgin_US","title":"Aladdin","films":[812],"what":"Sega Genesis · 1993","shelf":"Sega Genesis","seen":36956,"year":1992}
 {"item":"arcade_esb","title":"Empire Strikes Back","films":[1891],"what":"Arcade · 1985","shelf":"Arcade","seen":36097,"year":1980}
-{"item":"CAT_HAT_WIN","title":"Cat in the Hat","films":[10588],"what":"PC · 1997","shelf":"PC","seen":35737,"year":2003}
+{"item":"CAT_HAT_WIN","title":"Cat in the Hat","films":[10588],"what":"PC · 1997","shelf":"PC","seen":35737,"ask":"name","year":2003}
 {"item":"smb_bin","title":"Super Mario Bros.","films":[28152],"what":"Sega Genesis · 2010","shelf":"Sega Genesis","seen":35654,"year":1986}
 {"item":"msdos_Lion_King_The_1994","title":"Lion King, The","films":[8587],"what":"PC · 1994","shelf":"PC","seen":32954,"year":1994}
 {"item":"psx_tekken3","title":"Tekken 3","films":[17830],"what":"PlayStation · 1998","shelf":"PlayStation","seen":32465,"year":1998}
-{"item":"sg_Jungle_Book_The_1994_Disney_Eurocom_Virgin_US","title":"Jungle Book","films":[9325],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":32381,"year":1967}
-{"item":"msdos_Lucky_Luke_1997_1997","title":"Lucky Luke","films":[52166],"what":"PC · 1997","shelf":"PC","seen":32211,"year":1983}
+{"item":"sg_Jungle_Book_The_1994_Disney_Eurocom_Virgin_US","title":"Jungle Book","films":[10714],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":32381,"year":1994}
+{"item":"msdos_Lucky_Luke_1997_1997","title":"Lucky Luke","films":[11175],"what":"PC · 1997","shelf":"PC","seen":32211,"year":1991}
 {"item":"arcade_mk3mdb","title":"Mortal Kombat 3","films":[9312],"what":"Arcade · 1996","shelf":"Arcade","seen":31964,"year":1995}
 {"item":"sg_Mortal_Kombat_II_1994_Acclaim_Midway_Probe","title":"Mortal Kombat II","films":[9312],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":31013,"year":1995}
-{"item":"msdos_Teenage_Mutant_Ninja_Turtles_1989","title":"Teenage Mutant Ninja Turtles","films":[98566],"what":"PC · 1989","shelf":"PC","seen":29464,"year":2014}
+{"item":"msdos_Teenage_Mutant_Ninja_Turtles_1989","title":"Teenage Mutant Ninja Turtles","films":[1498],"what":"PC · 1989","shelf":"PC","seen":29464,"year":1990}
 {"item":"msdos_Star_Trek_The_Next_Generation_-_A_Final_Unity_1995","title":"Star Trek The Next Generation - A Final Unity","films":[927124],"what":"PC · 1995","shelf":"PC","seen":29186,"year":1995}
 {"item":"msdos_RoboCop_1989","title":"RoboCop","films":[5548],"what":"PC · 1989","shelf":"PC","seen":27986,"year":1987}
-{"item":"msdos_Amazing_Spider-Man_The_1990","title":"Amazing Spider-Man, The","films":[1930],"what":"PC · 1990","shelf":"PC","seen":25708,"year":2012}
+{"item":"msdos_Amazing_Spider-Man_The_1990","title":"Amazing Spider-Man, The","films":[1930],"what":"PC · 1990","shelf":"PC","seen":25708,"ask":"name","year":2012}
 {"item":"sg_Ultimate_Mortal_Kombat_3_1996_Acclaim_Midway_Sculptured_Software_Williams_US","title":"Ultimate Mortal Kombat 3","films":[9312],"what":"Sega Genesis · 1996","shelf":"Sega Genesis","seen":23472,"year":1995}
-{"item":"Dos_Mario","title":"Super Mario Bros","films":[28152],"what":"PC · 1994","shelf":"PC","seen":23145,"year":1986}
+{"item":"Dos_Mario","title":"Super Mario Bros","films":[9607],"what":"PC · 1994","shelf":"PC","seen":23145,"year":1993}
 {"item":"gg_Aladdin_1994_Sega","title":"Aladdin","films":[812],"what":"Game Gear · 1994","shelf":"Game Gear","seen":23024,"ask":"name","year":1992}
 {"item":"msdos_Jurassic_Park_1993","title":"Jurassic Park","films":[329],"what":"PC · 1993","shelf":"PC","seen":22109,"year":1993}
-{"item":"arcade_mk","title":"Mortal Kombat","films":[1554412],"what":"Arcade · 1992","shelf":"Arcade","seen":22108,"year":2010}
+{"item":"arcade_mk","title":"Mortal Kombat","films":[9312],"what":"Arcade · 1992","shelf":"Arcade","seen":22108,"year":1995}
 {"item":"legend-of-zelda-the-a-link-to-the-past-usa_202501","title":"Legend Of Zelda, The A Link To The Past","films":[1028803],"what":"Super Nintendo","shelf":"Super Nintendo","seen":20650,"year":2009}
 {"item":"arcade_doapp","title":"Dead Or Alive ++","films":[11315],"what":"Arcade · 1998","shelf":"Arcade","seen":20454,"year":1999}
 {"item":"zx_007_Licence_to_Kill_1989_Domark","title":"007 - Licence to Kill","films":[709],"what":"ZX Spectrum · 1989","shelf":"ZX Spectrum","seen":20277,"year":1989}
 {"item":"dune-2","title":"Dune 2","films":[841],"what":"Flash","shelf":"Flash","seen":19225,"year":1984}
-{"item":"arcade_punisher","title":"Punisher","films":[7220],"what":"Arcade · 1993","shelf":"Arcade","seen":18905,"year":2004}
-{"item":"msdos_The_Smurfs_1996","title":"Smurfs","films":[41513],"what":"PC · 1996","shelf":"PC","seen":18769,"year":2011}
-{"item":"psx_silenth","title":"Silent Hill","films":[61012],"what":"PlayStation · 1999","shelf":"PlayStation","seen":18738,"year":2012}
+{"item":"arcade_punisher","title":"Punisher","films":[8867],"what":"Arcade · 1993","shelf":"Arcade","seen":18905,"year":1989}
+{"item":"msdos_The_Smurfs_1996","title":"Smurfs","films":[41513],"what":"PC · 1996","shelf":"PC","seen":18769,"ask":"name","year":2011}
+{"item":"psx_silenth","title":"Silent Hill","films":[61012],"what":"PlayStation · 1999","shelf":"PlayStation","seen":18738,"ask":"name","year":2012}
 {"item":"arcade_jpark","title":"Jurassic Park","films":[329],"what":"Arcade · 1993","shelf":"Arcade","seen":18524,"year":1993}
-{"item":"msdos_Terminator_The_1991","title":"Terminator, The","films":[534],"what":"PC · 1991","shelf":"PC","seen":18195,"year":2009}
+{"item":"msdos_Terminator_The_1991","title":"Terminator, The","films":[218],"what":"PC · 1991","shelf":"PC","seen":18195,"year":1984}
 {"item":"smb_nes_4","title":"Super Mario Bros.","films":[28152],"what":"Nintendo · 1985","shelf":"Nintendo","seen":18108,"year":1986}
 {"item":"msdos_Indiana_Jones_and_the_Temple_of_Doom_1989","title":"Indiana Jones and the Temple of Doom","films":[87],"what":"PC · 1989","shelf":"PC","seen":17604,"year":1984}
-{"item":"psx_doom","title":"Doom","films":[8814],"what":"PlayStation · 1995","shelf":"PlayStation","seen":16060,"year":2005}
+{"item":"psx_doom","title":"Doom","films":[8814],"what":"PlayStation · 1995","shelf":"PlayStation","seen":16060,"ask":"name","year":2005}
 {"item":"sg_Mortal_Kombat_3_1995_Acclaim_Midway_Sculptured_Software_Williams_EU_en","title":"Mortal Kombat 3","films":[9312],"what":"Sega Genesis · 1995","shelf":"Sega Genesis","seen":14019,"year":1995}
 {"item":"uta_Star_Wars-_Empire_Strikes_Back_The_1988_Domark_6089","title":"Star Wars- Empire Strikes Back, The","films":[1891],"what":"Commodore 64","shelf":"Commodore 64","seen":13542,"year":1980}
 {"item":"pokemon-pinball-ruby-sapphire-u-v-1.0-h-i","title":"Pokémon Pinball Ruby & Sapphire","films":[36218],"what":"Game Boy","shelf":"Game Boy","seen":13451,"year":2003}
@@ -63,7 +63,7 @@
 {"item":"msdos_Dalek_Attack_1992","title":"Dalek Attack","films":[491940],"what":"PC · 1992","shelf":"PC","seen":12823,"year":1992}
 {"item":"Double_Dragon_1989_Activision_NTSC","title":"Double Dragon","films":[2436],"what":"Atari 7800 and 5200 · 1989","shelf":"Atari 7800 and 5200","seen":12560,"year":1994}
 {"item":"msdos_Ghostbusters_II_1989","title":"Ghostbusters II","films":[2978],"what":"PC · 1989","shelf":"PC","seen":12554,"year":1989}
-{"item":"arcade_avsp","title":"Alien vs. Predator","films":[395],"what":"Arcade · 1994","shelf":"Arcade","seen":12090,"year":2004}
+{"item":"arcade_avsp","title":"Alien vs. Predator","films":[395],"what":"Arcade · 1994","shelf":"Arcade","seen":12090,"ask":"name","year":2004}
 {"item":"msdos_Hook_1992","title":"Hook","films":[879],"what":"PC · 1992","shelf":"PC","seen":11794,"year":1991}
 {"item":"doom_gba","title":"DOOM","films":[8814],"what":"Game Boy · 2001","shelf":"Game Boy","seen":11789,"year":2005}
 {"item":"arcade_term2","title":"Terminator 2 - Judgment Day","films":[280],"what":"Arcade · 1991","shelf":"Arcade","seen":11584,"year":1991}
@@ -71,7 +71,7 @@
 {"item":"msdos_Home_Alone_1991","title":"Home Alone","films":[771],"what":"PC · 1991","shelf":"PC","seen":11291,"year":1990}
 {"item":"psx_mktrilgy","title":"Mortal Kombat Trilogy","films":[9823],"what":"PlayStation · 1996","shelf":"PlayStation","seen":11054,"year":1997}
 {"item":"psx_revil3","title":"Resident Evil 3 - Nemesis","films":[1577],"what":"PlayStation · 1999","shelf":"PlayStation","seen":11015,"year":2004}
-{"item":"hulkcd_202201","title":"Space Hulk","films":[52010],"what":"PC · 1993","shelf":"PC","seen":10922,"year":2010}
+{"item":"hulkcd_202201","title":"Space Hulk","films":[52010],"what":"PC · 1993","shelf":"PC","seen":10922,"ask":"name","year":2010}
 {"item":"msdos_Asterix__Obelix_1996","title":"Asterix & Obelix","films":[9369],"what":"PC · 1996","shelf":"PC","seen":10780,"year":1994}
 {"item":"mti_20221107","title":"Muppet Treasure Island","films":[10874],"what":"PC · 1996","shelf":"PC","seen":10674,"year":1996}
 {"item":"msdos_RoboCop_3_1992","title":"RoboCop 3","films":[5550],"what":"PC · 1992","shelf":"PC","seen":10150,"year":1993}
@@ -87,8 +87,8 @@
 {"item":"IndianaJonesandtheLastCrusade","title":"Indiana Jones and the Last Crusade","films":[89],"what":"Mac · 1990","shelf":"Mac","seen":8834,"year":1989}
 {"item":"steamboatwillie_swf","title":"Steamboat Willie","films":[53565],"what":"Flash · 1928","shelf":"Flash","seen":8790,"year":1928}
 {"item":"a2woz_Rambo_First_Blood_Part_II","title":"Rambo First Blood Part II","films":[1369],"what":"Apple II","shelf":"Apple II","seen":8444,"year":1985}
-{"item":"gg_Mortal_Kombat_1993Acclaim_Arena_Entertainment_Midway_Probe","title":"Mortal Kombat","films":[1554412],"what":"Game Gear · 1993","shelf":"Game Gear","seen":8436,"year":2010}
-{"item":"msdos_Punisher_The_1990","title":"Punisher, The","films":[7220],"what":"PC · 1990","shelf":"PC","seen":8412,"year":2004}
+{"item":"gg_Mortal_Kombat_1993Acclaim_Arena_Entertainment_Midway_Probe","title":"Mortal Kombat","films":[9312],"what":"Game Gear · 1993","shelf":"Game Gear","seen":8436,"year":1995}
+{"item":"msdos_Punisher_The_1990","title":"Punisher, The","films":[8867],"what":"PC · 1990","shelf":"PC","seen":8412,"year":1989}
 {"item":"msdos_Alien_Trilogy_1996","title":"Alien Trilogy","films":[8078],"what":"PC · 1996","shelf":"PC","seen":8271,"year":1997}
 {"item":"naruto-ninja-council","title":"Naruto: Ninja Council","films":[1584793],"what":"Game Boy · 2006","shelf":"Game Boy","seen":8066,"year":2003}
 {"item":"psx_mk4","title":"Mortal Kombat 4","films":[9823],"what":"PlayStation · 1998","shelf":"PlayStation","seen":8055,"year":1997}
@@ -115,14 +115,14 @@
 {"item":"msdos_Arachnophobia_1991","title":"Arachnophobia","films":[6488],"what":"PC · 1991","shelf":"PC","seen":6564,"year":1990}
 {"item":"zx_Batman_1986_Ocean","title":"Batman","films":[268],"what":"ZX Spectrum · 1986","shelf":"ZX Spectrum","seen":6560,"year":1989}
 {"item":"sg_Teenage_Mutant_Ninja_Turtles_The_Hyperstone_Heist_1992_Konami_US","title":"Teenage Mutant Ninja Turtles The Hyperstone Heist","films":[1497],"what":"Sega Genesis · 1992","shelf":"Sega Genesis","seen":6552,"year":1991}
-{"item":"zx_Rambo_1985_Ocean","title":"Rambo","films":[1369],"what":"ZX Spectrum · 1985","shelf":"ZX Spectrum","seen":6427,"year":1985}
+{"item":"zx_Rambo_1985_Ocean","title":"Rambo","films":[1368],"what":"ZX Spectrum · 1985","shelf":"ZX Spectrum","seen":6427,"year":1982}
 {"item":"lkac_20210727","title":"Lion King Activity Center","films":[9732],"what":"Mac · 1995","shelf":"Mac","seen":6349,"year":1998}
 {"item":"toystory_snes_2","title":"Toy Story","films":[862],"what":"Super Nintendo · 1995","shelf":"Super Nintendo","seen":6263,"year":1995}
 {"item":"psx_hpotsors","title":"Harry Potter and the Sorcerer's Stone","films":[671],"what":"PlayStation · 2001","shelf":"PlayStation","seen":6205,"ask":"name","year":2001}
 {"item":"lkac_20210620","title":"Lion King Activity Center","films":[9732],"what":"PC · 1996","shelf":"PC","seen":6063,"year":1998}
 {"item":"psx_dballgt","title":"Dragon Ball GT - Final Bout","films":[18095],"what":"PlayStation · 1997","shelf":"PlayStation","seen":6060,"year":1997}
 {"item":"Batman_1989_Ocean_Side_A","title":"Batman","films":[268],"what":"Commodore 64 · 1989","shelf":"Commodore 64","seen":5997,"year":1989}
-{"item":"Space_Hulk_demo-playable_1993_Electronic_Arts","title":"Space Hulk","films":[52010],"what":"Amiga · 1993","shelf":"Amiga","seen":5974,"year":2010}
+{"item":"Space_Hulk_demo-playable_1993_Electronic_Arts","title":"Space Hulk","films":[52010],"what":"Amiga · 1993","shelf":"Amiga","seen":5974,"ask":"name","year":2010}
 {"item":"Back_to_the_Future_II_1990_Imageworks","title":"Back to the Future II","films":[165],"what":"Commodore 64 · 1990","shelf":"Commodore 64","seen":5926,"year":1989}
 {"item":"tekken-advance","title":"Tekken Advance","films":[17830],"what":"Game Boy · 2001","shelf":"Game Boy","seen":5724,"year":1998}
 {"item":"arcade_rambo3","title":"Rambo III","films":[1370],"what":"Arcade · 1988","shelf":"Arcade","seen":5678,"year":1988}
@@ -132,26 +132,26 @@
 {"item":"mickey_bin","title":"Mickey Mania","films":[25831],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":5465,"year":1990}
 {"item":"umk3_snes_2","title":"Ultimate Mortal Kombat 3","films":[9312],"what":"Super Nintendo · 1996","shelf":"Super Nintendo","seen":5453,"year":1995}
 {"item":"sg_Batman_Forever_1995_Acclaim_Probe_en","title":"Batman Forever","films":[414],"what":"Sega Genesis · 1995","shelf":"Sega Genesis","seen":5357,"year":1995}
-{"item":"msdos_Die_Hard_1989","title":"Die Hard","films":[47964],"what":"PC · 1989","shelf":"PC","seen":5345,"year":2013}
+{"item":"msdos_Die_Hard_1989","title":"Die Hard","films":[562],"what":"PC · 1989","shelf":"PC","seen":5345,"year":1988}
 {"item":"TerminatorII_201901","title":"Terminator II","films":[280],"what":"PC · 1991","shelf":"PC","seen":5340,"year":1991}
-{"item":"psx_revil","title":"Resident Evil","films":[13648],"what":"PlayStation · 1996","shelf":"PlayStation","seen":5267,"year":2008}
+{"item":"psx_revil","title":"Resident Evil","films":[13648],"what":"PlayStation · 1996","shelf":"PlayStation","seen":5267,"ask":"name","year":2008}
 {"item":"arcade_robocop2","title":"Robocop 2","films":[5549],"what":"Arcade · 1991","shelf":"Arcade","seen":5261,"year":1990}
-{"item":"gg_Super_Star_Wars_Return_of_the_Jedi_1995LucasArts_THQ","title":"Super Star Wars: Return of the Jedi","films":[81233],"what":"Game Gear · 1995","shelf":"Game Gear","seen":5223,"year":2009}
+{"item":"gg_Super_Star_Wars_Return_of_the_Jedi_1995LucasArts_THQ","title":"Super Star Wars: Return of the Jedi","films":[81233],"what":"Game Gear · 1995","shelf":"Game Gear","seen":5223,"ask":"name","year":2009}
 {"item":"game-maker_star-wars-return-of-the-jedi","title":"Star Wars: Return of the Jedi","films":[1892],"what":"PC · 1996","shelf":"PC","seen":5212,"year":1983}
 {"item":"msdos_Tron_1997","title":"Tron","films":[97],"what":"PC · 1997","shelf":"PC","seen":5206,"year":1982}
-{"item":"Flintstones_The_1988_Grandslam","title":"Flintstones, The","films":[888],"what":"Amiga · 1988","shelf":"Amiga","seen":5121,"year":1994}
+{"item":"Flintstones_The_1988_Grandslam","title":"Flintstones, The","films":[888],"what":"Amiga · 1988","shelf":"Amiga","seen":5121,"ask":"name","year":1994}
 {"item":"psx_mk3","title":"Mortal Kombat 3","films":[9312],"what":"PlayStation · 1995","shelf":"PlayStation","seen":5040,"year":1995}
 {"item":"uta_Labyrinth_1986_Activision_2904","title":"Labyrinth","films":[13597],"what":"Commodore 64 · 1986","shelf":"Commodore 64","seen":5038,"year":1986}
 {"item":"arcade_gijoe","title":"G.I. Joe","films":[17421],"what":"Arcade · 1992","shelf":"Arcade","seen":4820,"year":1987}
 {"item":"a8b_Star_Wars_The_Arcade_Game_1984_Parker_Brothers_US_k_file","title":"Star Wars","films":[11],"what":"Atari computers · 1984","shelf":"Atari computers","seen":4819,"year":1977}
 {"item":"Simpsons_The_Bart_vs._The_World_demo-playable_1993_Virgin","title":"Simpsons, The Bart vs. The World","films":[1754372],"what":"Amiga · 1993","shelf":"Amiga","seen":4803,"year":1989}
 {"item":"a2_Tron_19xx_Ivan","title":"Tron","films":[97],"what":"Apple II","shelf":"Apple II","seen":4754,"year":1982}
-{"item":"msdos_Nightmare_on_Elm_Street_A_1989","title":"Nightmare on Elm Street, A","films":[10160],"what":"PC · 1989","shelf":"PC","seen":4698,"year":1989}
+{"item":"msdos_Nightmare_on_Elm_Street_A_1989","title":"Nightmare on Elm Street, A","films":[377],"what":"PC · 1989","shelf":"PC","seen":4698,"year":1984}
 {"item":"zx_Ghostbusters_1984_Activision","title":"Ghostbusters","films":[620],"what":"ZX Spectrum · 1984","shelf":"ZX Spectrum","seen":4678,"year":1984}
 {"item":"a2_Ghostbusters_1984_Activision","title":"Ghostbusters","films":[620],"what":"Apple II · 1984","shelf":"Apple II","seen":4600,"year":1984}
-{"item":"msdos_Super_Star_Wars_1994","title":"Super Star Wars","films":[81233],"what":"PC · 1994","shelf":"PC","seen":4561,"year":2009}
-{"item":"msdos_Stargate_1983","title":"Stargate","films":[2164],"what":"PC · 1983","shelf":"PC","seen":4455,"year":1994}
-{"item":"Asterix_1987_Coktel_Vision_ES","title":"Asterix","films":[9369],"what":"Amiga · 1987","shelf":"Amiga","seen":4383,"year":1994}
+{"item":"msdos_Super_Star_Wars_1994","title":"Super Star Wars","films":[81233],"what":"PC · 1994","shelf":"PC","seen":4561,"ask":"name","year":2009}
+{"item":"msdos_Stargate_1983","title":"Stargate","films":[2164],"what":"PC · 1983","shelf":"PC","seen":4455,"ask":"name","year":1994}
+{"item":"Asterix_1987_Coktel_Vision_ES","title":"Asterix","films":[9369],"what":"Amiga · 1987","shelf":"Amiga","seen":4383,"ask":"name","year":1994}
 {"item":"msdos_Home_Alone_2_-_Lost_in_New_York_1992","title":"Home Alone 2 - Lost in New York","films":[772],"what":"PC · 1992","shelf":"PC","seen":4360,"year":1992}
 {"item":"arcade_aliens","title":"Aliens","films":[679],"what":"Arcade · 1990","shelf":"Arcade","seen":4357,"year":1986}
 {"item":"Platoon_1988","title":"Platoon","films":[792],"what":"Apple II","shelf":"Apple II","seen":4292,"year":1986}
@@ -160,7 +160,7 @@
 {"item":"zx_Star_Wars_1987_Domark","title":"Star Wars","films":[11],"what":"ZX Spectrum · 1987","shelf":"ZX Spectrum","seen":4078,"year":1977}
 {"item":"jurassic_bin","title":"Jurassic Park","films":[329],"what":"Sega Genesis · 1993","shelf":"Sega Genesis","seen":4071,"year":1993}
 {"item":"sg_Teenage_Mutant_Ninja_Turtles_Tournament_Fighters_1993_Konami_US","title":"Teenage Mutant Ninja Turtles Tournament Fighters","films":[1499],"what":"Sega Genesis · 1993","shelf":"Sega Genesis","seen":4070,"year":1993}
-{"item":"Amazing_Spider-Man_The_1990_ODE_de-es-fr-it","title":"Amazing Spider Man, The","films":[1930],"what":"Commodore 64","shelf":"Commodore 64","seen":3967,"year":2012}
+{"item":"Amazing_Spider-Man_The_1990_ODE_de-es-fr-it","title":"Amazing Spider Man, The","films":[1930],"what":"Commodore 64","shelf":"Commodore 64","seen":3967,"ask":"name","year":2012}
 {"item":"msdos_Dick_Tracy_1990","title":"Dick Tracy","films":[8592],"what":"PC · 1990","shelf":"PC","seen":3904,"ask":"name","year":1990}
 {"item":"Robocop_1989_Amiga_Productions","title":"Robocop","films":[5548],"what":"Amiga · 1989","shelf":"Amiga","seen":3875,"year":1987}
 {"item":"cars_20230809","title":"Cars","films":[920],"what":"Game Boy · 2006","shelf":"Game Boy","seen":3847,"year":2006}
@@ -177,7 +177,7 @@
 {"item":"zx_Alien_1985_Mind_Games","title":"Alien","films":[348],"what":"ZX Spectrum · 1985","shelf":"ZX Spectrum","seen":3470,"year":1979}
 {"item":"Robocop_1988_Data_East","title":"Robocop","films":[5548],"what":"Apple II","shelf":"Apple II","seen":3460,"year":1987}
 {"item":"zx_Rambo_III_1988_Ocean_128K","title":"Rambo III","films":[1370],"what":"ZX Spectrum · 1988","shelf":"ZX Spectrum","seen":3444,"year":1988}
-{"item":"sg_Punisher_The_1994_Capcom_Sculptured_Software_US","title":"Punisher","films":[7220],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":3428,"year":2004}
+{"item":"sg_Punisher_The_1994_Capcom_Sculptured_Software_US","title":"Punisher","films":[8867],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":3428,"year":1989}
 {"item":"msdos_Pocahontas_1995","title":"Pocahontas","films":[10530],"what":"PC · 1995","shelf":"PC","seen":3355,"ask":"name","year":1995}
 {"item":"gg_Lion_King_The_1994VirginUS","title":"Lion King","films":[8587],"what":"Game Gear · 1994","shelf":"Game Gear","seen":3340,"year":1994}
 {"item":"sg_Fatal_Fury_King_of_Fighters_1993_SNK_Takara_US","title":"Fatal Fury King of Fighters","films":[72015],"what":"Sega Genesis · 1993","shelf":"Sega Genesis","seen":3284,"year":1992}
@@ -197,7 +197,7 @@
 {"item":"msdos_Alien_1982","title":"Alien","films":[348],"what":"PC · 1982","shelf":"PC","seen":3029,"year":1979}
 {"item":"msdos_Star_Trek_-_First_Contact_1988","title":"Star Trek - First Contact","films":[152],"what":"PC · 1988","shelf":"PC","seen":3006,"year":1979}
 {"item":"zx_Robocop_2_1990_Ocean_128K","title":"Robocop 2","films":[5549],"what":"ZX Spectrum · 1990","shelf":"ZX Spectrum","seen":2986,"year":1990}
-{"item":"kombat_snes","title":"Mortal Kombat","films":[1554412],"what":"Super Nintendo · 1993","shelf":"Super Nintendo","seen":2985,"year":2010}
+{"item":"kombat_snes","title":"Mortal Kombat","films":[9312],"what":"Super Nintendo · 1993","shelf":"Super Nintendo","seen":2985,"year":1995}
 {"item":"arcade_msgundam","title":"Mobile Suit Gundam","films":[16308],"what":"Arcade · 1993","shelf":"Arcade","seen":2976,"year":1991}
 {"item":"arcade_ghostb","title":"Real Ghostbusters","films":[620],"what":"Arcade · 1987","shelf":"Arcade","seen":2928,"year":1984}
 {"item":"a8b_Goonies_The_1985_Datasoft_US","title":"Goonies","films":[9340],"what":"Atari computers · 1985","shelf":"Atari computers","seen":2926,"year":1985}
@@ -221,7 +221,7 @@
 {"item":"sml_gb_2a","title":"Super Mario Land","films":[28152],"what":"Game Boy · 1989","shelf":"Game Boy","seen":2600,"year":1986}
 {"item":"zx_Top_Gun_1986_Ocean","title":"Top Gun","films":[744],"what":"ZX Spectrum · 1986","shelf":"ZX Spectrum","seen":2560,"year":1986}
 {"item":"Cars_2_R","title":"Cars 2","films":[49013],"what":"Sega Genesis","shelf":"Sega Genesis","seen":2541,"year":2011}
-{"item":"Cliffhanger_1994_Psygnosis","title":"Cliffhanger","films":[15371],"what":"Amiga · 1994","shelf":"Amiga","seen":2529,"year":1979}
+{"item":"Cliffhanger_1994_Psygnosis","title":"Cliffhanger","films":[9350],"what":"Amiga · 1994","shelf":"Amiga","seen":2529,"year":1993}
 {"item":"gg_Jurassic_Park_1993_Sega","title":"Jurassic Park","films":[329],"what":"Game Gear · 1993","shelf":"Game Gear","seen":2484,"year":1993}
 {"item":"msdos_An_American_Tail_-_Fievel_Goes_West_1993","title":"An American Tail - Fievel Goes West","films":[10380],"what":"PC · 1993","shelf":"PC","seen":2479,"year":1991}
 {"item":"finding-nemo-the-continuing-adventures","title":"Finding Nemo: The Continuing Adventures","films":[12],"what":"Game Boy · 2004","shelf":"Game Boy","seen":2464,"year":2003}
@@ -229,10 +229,10 @@
 {"item":"toystory_202301","title":"Toy Story","films":[862],"what":"Flash","shelf":"Flash","seen":2453,"year":1995}
 {"item":"msdos_City_of_Lost_Children_The_1997","title":"City of Lost Children, The","films":[902],"what":"PC · 1997","shelf":"PC","seen":2434,"year":1995}
 {"item":"msdos_Mortal_Kombat_II_1994","title":"Mortal Kombat II","films":[9312],"what":"PC · 1994","shelf":"PC","seen":2429,"year":1995}
-{"item":"sg_Terminator_The_1992_Virgin_US","title":"Terminator","films":[534],"what":"Sega Genesis · 1992","shelf":"Sega Genesis","seen":2420,"year":2009}
+{"item":"sg_Terminator_The_1992_Virgin_US","title":"Terminator","films":[218],"what":"Sega Genesis · 1992","shelf":"Sega Genesis","seen":2420,"year":1984}
 {"item":"msdos_Barbie_1992","title":"Barbie","films":[198884],"what":"PC · 1992","shelf":"PC","seen":2418,"year":1987}
 {"item":"Alien_1984_Argus_Press","title":"Alien","films":[348],"what":"Commodore 64 · 1984","shelf":"Commodore 64","seen":2410,"year":1979}
-{"item":"psx_swdarkfc","title":"Star Wars - Dark Forces","films":[81233],"what":"PlayStation · 1996","shelf":"PlayStation","seen":2408,"year":2009}
+{"item":"psx_swdarkfc","title":"Star Wars - Dark Forces","films":[81233],"what":"PlayStation · 1996","shelf":"PlayStation","seen":2408,"ask":"name","year":2009}
 {"item":"myintro_202103","title":"South Park","films":[9473],"what":"Flash · 2007","shelf":"Flash","seen":2404,"year":1999}
 {"item":"psx_digiwld3","title":"Digimon World 3","films":[36198],"what":"PlayStation · 2002","shelf":"PlayStation","seen":2403,"year":2002}
 {"item":"ice_age_dawn_of_the_dinosaurs","title":"ice age dawn of the dinosaurs","films":[8355],"what":"Flash","shelf":"Flash","seen":2400,"year":2009}
@@ -240,16 +240,16 @@
 {"item":"zx_Evil_Dead_The_1984_Palace_Software_speech","title":"Evil Dead, The","films":[764],"what":"ZX Spectrum · 1984","shelf":"ZX Spectrum","seen":2391,"year":1981}
 {"item":"a8b_WarGames_1984_Coleco_US_k_file","title":"WarGames","films":[860],"what":"Atari computers · 1984","shelf":"Atari computers","seen":2340,"year":1983}
 {"item":"gg_Mortal_Kombat_II_1994Acclaim_Midway_Probe","title":"Mortal Kombat II","films":[9312],"what":"Game Gear · 1994","shelf":"Game Gear","seen":2335,"year":1995}
-{"item":"zx_Scooby_Doo_1986_Elite_Systems","title":"Scooby Doo","films":[9637],"what":"ZX Spectrum · 1986","shelf":"ZX Spectrum","seen":2321,"year":2002}
+{"item":"zx_Scooby_Doo_1986_Elite_Systems","title":"Scooby Doo","films":[9637],"what":"ZX Spectrum · 1986","shelf":"ZX Spectrum","seen":2321,"ask":"name","year":2002}
 {"item":"Knight_Rider_1986_Ocean","title":"Knight Rider","films":[10969],"what":"Commodore 64 · 1986","shelf":"Commodore 64","seen":2317,"year":1991}
 {"item":"zx_Red_Heat_1989_Ocean","title":"Red Heat","films":[9604],"what":"ZX Spectrum · 1989","shelf":"ZX Spectrum","seen":2304,"year":1988}
 {"item":"godzilla-monster-of-monsters-usa","title":"Godzilla Monster Of Monsters!","films":[18289],"what":"Nintendo","shelf":"Nintendo","seen":2291,"year":1989}
-{"item":"Friday_the_13th_1985_Domark","title":"Friday the 13th","films":[10283],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":2276,"year":1989}
+{"item":"Friday_the_13th_1985_Domark","title":"Friday the 13th","films":[4488],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":2276,"year":1980}
 {"item":"zx_Masters_of_the_Universe_The_Movie_1987_Gremlin_Graphics_Software","title":"Masters of the Universe - The Movie","films":[11649],"what":"ZX Spectrum · 1987","shelf":"ZX Spectrum","seen":2272,"year":1987}
 {"item":"gg_Terminator_2_Judgment_Day_1993Acclaim_Flying_Edge","title":"Terminator 2: Judgment Day","films":[280],"what":"Game Gear · 1993","shelf":"Game Gear","seen":2267,"year":1991}
 {"item":"zx_Indiana_Jones_and_the_Temple_of_Doom_1987_U.S._Gold_128K","title":"Indiana Jones and the Temple of Doom","films":[87],"what":"ZX Spectrum · 1987","shelf":"ZX Spectrum","seen":2262,"year":1984}
 {"item":"battletoads-double-dragon","title":"Battletoads & Double Dragon","films":[333540],"what":"Sega Genesis · 1993","shelf":"Sega Genesis","seen":2249,"year":1992}
-{"item":"d64_Mission_Impossible_1981_Commodore","title":"Mission Impossible","films":[954],"what":"Commodore 64 · 1981","shelf":"Commodore 64","seen":2221,"year":1996}
+{"item":"d64_Mission_Impossible_1981_Commodore","title":"Mission Impossible","films":[954],"what":"Commodore 64 · 1981","shelf":"Commodore 64","seen":2221,"ask":"name","year":1996}
 {"item":"Blade_Runner_1982_WizardSoft","title":"Blade Runner","films":[78],"what":"Commodore 64 · 1982","shelf":"Commodore 64","seen":2213,"year":1982}
 {"item":"Star_Wars_The_Empire_Strikes_Back_1988_Domark_cr_QTX_h_ACU","title":"Star Wars The Empire Strikes Back","films":[1891],"what":"Amiga","shelf":"Amiga","seen":2196,"year":1980}
 {"item":"bugslife_bin","title":"A Bug's Life","films":[9487],"what":"Sega Genesis · 2000","shelf":"Sega Genesis","seen":2195,"year":1998}
@@ -267,7 +267,7 @@
 {"item":"a2_asimov_jawssidea","title":"Jaws","films":[580],"what":"Apple II · 1989","shelf":"Apple II","seen":2077,"year":1987}
 {"item":"unite_gba","title":"Nicktoons Unite!","films":[378981],"what":"Game Boy · 2005","shelf":"Game Boy","seen":2075,"year":2006}
 {"item":"psx_traid","title":"Tomb Raider","films":[1995],"what":"PlayStation · 2000","shelf":"PlayStation","seen":2066,"year":2001}
-{"item":"zx_Friday_the_13th_1986_Domark","title":"Friday the 13th","films":[10283],"what":"ZX Spectrum · 1986","shelf":"ZX Spectrum","seen":2066,"year":1989}
+{"item":"zx_Friday_the_13th_1986_Domark","title":"Friday the 13th","films":[4488],"what":"ZX Spectrum · 1986","shelf":"ZX Spectrum","seen":2066,"year":1980}
 {"item":"mk3_snes_2","title":"Mortal Kombat 3","films":[9312],"what":"Super Nintendo · 1995","shelf":"Super Nintendo","seen":2065,"year":1995}
 {"item":"battletoads_nes_2","title":"Battletoads","films":[333540],"what":"Nintendo · 1991","shelf":"Nintendo","seen":2054,"year":1992}
 {"item":"garfield_dos","title":"Create with Garfield","films":[64170],"what":"PC · 1987","shelf":"PC","seen":2054,"year":1986}
@@ -281,7 +281,7 @@
 {"item":"psx_lilostch","title":"Disney's Lilo & Stitch","films":[11544],"what":"PlayStation · 2002","shelf":"PlayStation","seen":1983,"year":2002}
 {"item":"zx_Action_Force_1987_Virgin_Games","title":"Action Force","films":[17421],"what":"ZX Spectrum · 1987","shelf":"ZX Spectrum","seen":1979,"year":1987}
 {"item":"d64_Snoopy_1984_Radarsoft","title":"Snoopy","films":[117333],"what":"Commodore 64 · 1984","shelf":"Commodore 64","seen":1976,"year":1984}
-{"item":"turtles_cpc","title":"Teenage Mutant Ninja Turtles","films":[98566],"what":"Amstrad · 1991","shelf":"Amstrad","seen":1963,"year":2014}
+{"item":"turtles_cpc","title":"Teenage Mutant Ninja Turtles","films":[1498],"what":"Amstrad · 1991","shelf":"Amstrad","seen":1963,"year":1990}
 {"item":"gg_Tom_and_Jerry_-_The_Movie_1993Sega","title":"Tom and Jerry - The Movie","films":[22582],"what":"Game Gear · 1993","shelf":"Game Gear","seen":1956,"ask":"name","year":1992}
 {"item":"uta_Rambo_III_1988_Ocean_Software_Ltd_2129","title":"Rambo III","films":[1370],"what":"Commodore 64 · 1988","shelf":"Commodore 64","seen":1953,"year":1988}
 {"item":"zx_Jaws_1989_Screen_7","title":"Jaws","films":[580],"what":"ZX Spectrum · 1989","shelf":"ZX Spectrum","seen":1952,"year":1987}
@@ -293,7 +293,7 @@
 {"item":"Gremlins_2_The_New_Batch_1990_Elite","title":"Gremlins 2: The New Batch","films":[928],"what":"Commodore 64 · 1990","shelf":"Commodore 64","seen":1912,"year":1990}
 {"item":"zx_Back_to_the_Future_III_1991_Image_Works_incomplete","title":"Back to the Future III","films":[196],"what":"ZX Spectrum · 1991","shelf":"ZX Spectrum","seen":1898,"year":1990}
 {"item":"mortal-kombat-4-game-boy-color","title":"Mortal Kombat 4","films":[9823],"what":"Game Boy · 1999","shelf":"Game Boy","seen":1891,"year":1997}
-{"item":"msdos_Lethal_Weapon_1992","title":"Lethal Weapon","films":[943],"what":"PC · 1992","shelf":"PC","seen":1887,"year":1992}
+{"item":"msdos_Lethal_Weapon_1992","title":"Lethal Weapon","films":[941],"what":"PC · 1992","shelf":"PC","seen":1887,"year":1987}
 {"item":"bigbird_a2600","title":"Big Bird's Egg Catch","films":[49216],"what":"Atari 2600 · 1983","shelf":"Atari 2600","seen":1882,"year":1983}
 {"item":"a8b_Star_Wars_Return_of_the_Jedi_Death_Star_Battle_1983_Parker_Brothers_US_5200_k_fi","title":"Star Wars: Return of the Jedi - Death Star Battle","films":[1892],"what":"Atari computers · 1983","shelf":"Atari computers","seen":1854,"year":1983}
 {"item":"a2_Alien_1982_Avalon_Hill","title":"Alien","films":[348],"what":"Apple II · 1982","shelf":"Apple II","seen":1850,"year":1979}
@@ -307,30 +307,31 @@
 {"item":"a8b_Star_Wars_The_Empire_Strikes_Back_1983_Siegmund_Harald_DE_en","title":"Star Wars: The Empire Strikes Back","films":[1891],"what":"Atari computers · 1983","shelf":"Atari computers","seen":1793,"year":1980}
 {"item":"msdos_Star_Trek_-_The_Promethean_Prophecy_1986","title":"Star Trek - The Promethean Prophecy","films":[168],"what":"PC · 1986","shelf":"PC","seen":1780,"year":1986}
 {"item":"flushedaway","title":"Flushed Away","films":[11619],"what":"Game Boy · 2006","shelf":"Game Boy","seen":1776,"year":2006}
-{"item":"turtles_c64","title":"Teenage Mutant Ninja Turtles","films":[98566],"what":"Commodore 64 · 1990","shelf":"Commodore 64","seen":1770,"year":2014}
+{"item":"turtles_c64","title":"Teenage Mutant Ninja Turtles","films":[1498],"what":"Commodore 64 · 1990","shelf":"Commodore 64","seen":1770,"year":1990}
 {"item":"flintstones_snes_2","title":"Flintstones: The Treasure of Sierra Madrock","films":[888],"what":"Super Nintendo · 1994","shelf":"Super Nintendo","seen":1761,"year":1994}
 {"item":"arcade_batmanfr","title":"Batman Forever","films":[414],"what":"Arcade · 1996","shelf":"Arcade","seen":1759,"year":1995}
 {"item":"tarzan_gbc_2","title":"Tarzan","films":[37135],"what":"Game Boy · 1999","shelf":"Game Boy","seen":1738,"ask":"name","year":1999}
 {"item":"msdos_Beethovens_2nd_1993","title":"Beethoven's 2nd","films":[10438],"what":"PC · 1993","shelf":"PC","seen":1735,"year":1993}
 {"item":"War_Games_1984_04_17_Coleco_proto_v17","title":"War Games","films":[860],"what":"ColecoVision · 1984","shelf":"ColecoVision","seen":1730,"year":1983}
 {"item":"msdos_Cobra_1987","title":"Cobra","films":[9874],"what":"PC · 1987","shelf":"PC","seen":1713,"year":1986}
-{"item":"msdos_Beverly_Hills_Cop_1990","title":"Beverly Hills Cop","films":[96],"what":"PC · 1990","shelf":"PC","seen":1712,"year":1987}
-{"item":"msdos_Star_Wars_-_Dark_Forces_1995","title":"Star Wars - Dark Forces","films":[81233],"what":"PC · 1995","shelf":"PC","seen":1706,"year":2009}
+{"item":"msdos_Beverly_Hills_Cop_1990","title":"Beverly Hills Cop","films":[90],"what":"PC · 1990","shelf":"PC","seen":1712,"year":1984}
+{"item":"msdos_Star_Wars_-_Dark_Forces_1995","title":"Star Wars - Dark Forces","films":[81233],"what":"PC · 1995","shelf":"PC","seen":1706,"ask":"name","year":2009}
 {"item":"msdos_Gremlins_1984","title":"Gremlins","films":[927],"what":"PC · 1984","shelf":"PC","seen":1695,"year":1984}
-{"item":"zx_Thunderbirds_1985_Firebird_Software","title":"Thunderbirds","films":[14623],"what":"ZX Spectrum · 1985","shelf":"ZX Spectrum","seen":1686,"year":2004}
+{"item":"zx_Thunderbirds_1985_Firebird_Software","title":"Thunderbirds","films":[14623],"what":"ZX Spectrum · 1985","shelf":"ZX Spectrum","seen":1686,"ask":"name","year":2004}
 {"item":"sg_Addams_Family_The_1993_Acclaim_Flying_Edge_EU-US_en","title":"Addams Family","films":[2907],"what":"Sega Genesis · 1993","shelf":"Sega Genesis","seen":1676,"year":1991}
 {"item":"sports_gbc_2","title":"Sesame Street Sports","films":[16112],"what":"Game Boy · 2001","shelf":"Game Boy","seen":1671,"year":1999}
 {"item":"msdos_Willow_1988","title":"Willow","films":[847],"what":"PC · 1988","shelf":"PC","seen":1667,"year":1988}
-{"item":"msdos_Twilight_Zone_1988","title":"Twilight Zone","films":[29803],"what":"PC · 1988","shelf":"PC","seen":1659,"year":1994}
+{"item":"msdos_Twilight_Zone_1988","title":"Twilight Zone","films":[29803],"what":"PC · 1988","shelf":"PC","seen":1659,"ask":"name","year":1994}
 {"item":"Cobra_1986-02-22_Ocean_de","title":"Cobra","films":[9874],"what":"Commodore 64 · 1986","shelf":"Commodore 64","seen":1655,"year":1986}
 {"item":"psx_gits","title":"Ghost in the Shell","films":[9323],"what":"PlayStation · 1997","shelf":"PlayStation","seen":1653,"year":1995}
 {"item":"sg_Pocahontas_1996_Disney_Funcom_US","title":"Pocahontas","films":[10530],"what":"Sega Genesis · 1996","shelf":"Sega Genesis","seen":1651,"year":1995}
 {"item":"psx_swep1jpb","title":"Star Wars - Episode I - Jedi Power Battles","films":[1893],"what":"PlayStation · 2000","shelf":"PlayStation","seen":1639,"year":1999}
-{"item":"tmnt_tap","title":"TMNT","films":[1273],"what":"Commodore 64 · 1991","shelf":"Commodore 64","seen":1638,"year":2007}
+{"item":"tmnt_tap","title":"TMNT","films":[1273],"what":"Commodore 64 · 1991","shelf":"Commodore 64","seen":1638,"ask":"name","year":2007}
 {"item":"zx_Fantastic_Voyage_1984_Quicksilva","title":"Fantastic Voyage","films":[2161],"what":"ZX Spectrum · 1984","shelf":"ZX Spectrum","seen":1618,"year":1966}
 {"item":"zx_Yabba_Dabba_Doo_1985_Quicksilva_a","title":"Yabba Dabba Doo!","films":[36868],"what":"ZX Spectrum · 1985","shelf":"ZX Spectrum","seen":1609,"year":1987}
 {"item":"d64_Star_Trek_The_Computer_Game_1985_Green_Valley_Publishing","title":"Star Trek","films":[152],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":1607,"year":1979}
 {"item":"psx_swep1","title":"Star Wars - Episode I - The Phantom Menace","films":[1893],"what":"PlayStation · 1999","shelf":"PlayStation","seen":1606,"year":1999}
+{"item":"seuck_c64_teenage-mutant-ninja-turtles","title":"Teenage Mutant Ninja Turtles","films":[98566],"what":"Commodore 64","shelf":"Commodore 64","seen":1599,"year":2014}
 {"item":"totally-spies-shooter","title":"Totally Spies","films":[74785],"what":"Flash · 2004","shelf":"Flash","seen":1599,"year":2009}
 {"item":"Hook_1991_Ocean_cr_TransX","title":"Hook","films":[879],"what":"Commodore 64","shelf":"Commodore 64","seen":1596,"year":1991}
 {"item":"zx_Blade_Runner_1985_CRL_Group","title":"Blade Runner","films":[78],"what":"ZX Spectrum · 1985","shelf":"ZX Spectrum","seen":1587,"year":1982}
@@ -339,7 +340,7 @@
 {"item":"a8b_James_Bond_007_1984_Parker_Brothers_US_k_file","title":"James Bond 007","films":[700],"what":"Atari computers · 1984","shelf":"Atari computers","seen":1542,"year":1983}
 {"item":"gg_Bishoujo_Senshi_Sailor_Moon_S_1995BandaiJP","title":"Bishoujo Senshi Sailor Moon S","films":[28460],"what":"Game Gear · 1995","shelf":"Game Gear","seen":1539,"year":1995}
 {"item":"d64_Thundercats_1987_Elite","title":"Thundercats","films":[131726],"what":"Commodore 64 · 1987","shelf":"Commodore 64","seen":1537,"year":1986}
-{"item":"a2_asimov_mission_impossible","title":"Mission Impossible","films":[954],"what":"Apple II · 1979","shelf":"Apple II","seen":1532,"year":1996}
+{"item":"a2_asimov_mission_impossible","title":"Mission Impossible","films":[954],"what":"Apple II · 1979","shelf":"Apple II","seen":1532,"ask":"name","year":1996}
 {"item":"bugs-life-a-usa-sgb-enhanced","title":"A Bug’s Life","films":[9487],"what":"Game Boy · 1998","shelf":"Game Boy","seen":1530,"year":1998}
 {"item":"zx_Howard_the_Duck_1987_Activision","title":"Howard the Duck","films":[10658],"what":"ZX Spectrum · 1987","shelf":"ZX Spectrum","seen":1528,"ask":"name","year":1986}
 {"item":"bfbb_gba","title":"SpongeBob SquarePants: Battle for Bikini Bottom","films":[11836],"what":"Game Boy · 2003","shelf":"Game Boy","seen":1526,"year":2004}
@@ -347,7 +348,7 @@
 {"item":"madagascar_202308","title":"Madagascar","films":[953],"what":"Game Boy · 2005","shelf":"Game Boy","seen":1519,"year":2005}
 {"item":"sg_Art_of_Fighting_1994_Sega_SNK_US","title":"Art of Fighting","films":[96926],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":1519,"year":1993}
 {"item":"msdos_Platoon_1987","title":"Platoon","films":[792],"what":"PC · 1987","shelf":"PC","seen":1517,"year":1986}
-{"item":"junglebook_snes_2","title":"Jungle Book","films":[9325],"what":"Super Nintendo · 1994","shelf":"Super Nintendo","seen":1511,"year":1967}
+{"item":"junglebook_snes_2","title":"Jungle Book","films":[10714],"what":"Super Nintendo · 1994","shelf":"Super Nintendo","seen":1511,"year":1994}
 {"item":"msdos_Snoopy_1990","title":"Snoopy","films":[117333],"what":"PC · 1990","shelf":"PC","seen":1508,"year":1984}
 {"item":"psx_alientri","title":"Alien Trilogy","films":[8078],"what":"PlayStation · 1996","shelf":"PlayStation","seen":1507,"year":1997}
 {"item":"krustykrab","title":"SpongeBob SquarePants: Creature from the Krusty Krab","films":[336975],"what":"Game Boy · 2006","shelf":"Game Boy","seen":1505,"year":2007}
@@ -358,7 +359,7 @@
 {"item":"psx_doa","title":"Dead or Alive","films":[11315],"what":"PlayStation · 1998","shelf":"PlayStation","seen":1480,"year":1999}
 {"item":"psx_gundbass","title":"Gundam Battle Assault","films":[22914],"what":"PlayStation · 2000","shelf":"PlayStation","seen":1478,"year":1998}
 {"item":"psx_spacejam","title":"Space Jam","films":[2300],"what":"PlayStation · 1996","shelf":"PlayStation","seen":1478,"year":1996}
-{"item":"tmnt_nes_2","title":"Teenage Mutant Ninja Turtles","films":[98566],"what":"Nintendo · 1990","shelf":"Nintendo","seen":1477,"year":2014}
+{"item":"tmnt_nes_2","title":"Teenage Mutant Ninja Turtles","films":[1498],"what":"Nintendo · 1990","shelf":"Nintendo","seen":1477,"year":1990}
 {"item":"adobeflash-americanpsycho","title":"American Psycho","films":[1359],"what":"Flash · 2004","shelf":"Flash","seen":1473,"ask":"name","year":2000}
 {"item":"Indiana_Jones_and_the_Last_Crusade","title":"Indiana Jones and the Last Crusade","films":[89],"what":"Sega Genesis","shelf":"Sega Genesis","seen":1471,"year":1989}
 {"item":"msdos_Days_of_Thunder_1990","title":"Days of Thunder","films":[2119],"what":"PC · 1990","shelf":"PC","seen":1447,"year":1990}
@@ -369,7 +370,7 @@
 {"item":"zx_Gremlins_The_Adventure_1985_Adventure_International","title":"Gremlins - The Adventure","films":[927],"what":"ZX Spectrum · 1985","shelf":"ZX Spectrum","seen":1429,"year":1984}
 {"item":"southp_knp","title":"South Park","films":[9473],"what":"PC · 1997","shelf":"PC","seen":1422,"year":1999}
 {"item":"a2_Goonies_The_19xx_Datasoft_cr_Club_X_First_Class","title":"Goonies, The","films":[9340],"what":"Apple II","shelf":"Apple II","seen":1416,"year":1985}
-{"item":"Amazing_Spider-Man_The_1990_Empire_M5_cr_CLS","title":"Amazing Spider Man, The","films":[1930],"what":"Amiga","shelf":"Amiga","seen":1409,"year":2012}
+{"item":"Amazing_Spider-Man_The_1990_Empire_M5_cr_CLS","title":"Amazing Spider Man, The","films":[1930],"what":"Amiga","shelf":"Amiga","seen":1409,"ask":"name","year":2012}
 {"item":"toystory2_gb","title":"Toy Story 2","films":[863],"what":"Game Boy · 1999","shelf":"Game Boy","seen":1401,"year":1999}
 {"item":"gg_Mighty_Morphin_Power_Rangers_1994Bandai_Banpresto_Sega","title":"Mighty Morphin' Power Rangers","films":[9070],"what":"Game Gear · 1994","shelf":"Game Gear","seen":1399,"year":1995}
 {"item":"super_mario-bros.","title":"Super Mario Bros.","films":[28152],"what":"Flash","shelf":"Flash","seen":1399,"year":1986}
@@ -404,7 +405,7 @@
 {"item":"gg_Simpsons_The_Bart_vs._The_Space_Mutants_1992Acclaim_Flying_Edge","title":"Simpsons: Bart vs. The Space Mutants","films":[1754372],"what":"Game Gear · 1992","shelf":"Game Gear","seen":1296,"year":1989}
 {"item":"Disneys_Aladdin","title":"Disney's Aladdin","films":[812],"what":"Sega Genesis","shelf":"Sega Genesis","seen":1295,"year":1992}
 {"item":"sg_RoboCop_3_1993_Acclaim_Flying_Edge_Ocean_EU-US_en","title":"RoboCop 3","films":[5550],"what":"Sega Genesis · 1993","shelf":"Sega Genesis","seen":1294,"year":1993}
-{"item":"Beverly_Hills_Cop_1990_Paramount","title":"Beverly Hills Cop","films":[96],"what":"Amstrad · 1990","shelf":"Amstrad","seen":1293,"year":1987}
+{"item":"Beverly_Hills_Cop_1990_Paramount","title":"Beverly Hills Cop","films":[90],"what":"Amstrad · 1990","shelf":"Amstrad","seen":1293,"year":1984}
 {"item":"spongebobmovie","title":"SpongeBob SquarePants Movie","films":[11836],"what":"Game Boy · 2004","shelf":"Game Boy","seen":1287,"year":2004}
 {"item":"uta_Terminator_2-_Judgment_Day_1991_Ocean_Software_Ltd_2147","title":"Terminator 2 Judgment Day","films":[280],"what":"Commodore 64 · 1991","shelf":"Commodore 64","seen":1285,"year":1991}
 {"item":"a8b_cart_Fantastic_Voyage_1982_Sirius_Software_US","title":"Fantastic Voyage","films":[2161],"what":"Atari computers · 1982","shelf":"Atari computers","seen":1280,"year":1966}
@@ -412,7 +413,7 @@
 {"item":"ThunderCats_1988_Elite_cr_Ackerlight","title":"ThunderCats","films":[131726],"what":"Amiga","shelf":"Amiga","seen":1263,"year":1986}
 {"item":"Jurassic_Park_Rampage_Edition_USA_Europe.md","title":"Jurassic Park Rampage Edition","films":[329],"what":"Sega Genesis","shelf":"Sega Genesis","seen":1261,"year":1993}
 {"item":"gg_Tails_Skyol_1995JSH_Sega_SimsJPen","title":"Tails Sky Patrol","films":[16355],"what":"Game Gear · 1995","shelf":"Game Gear","seen":1256,"year":1996}
-{"item":"Cliffhanger_1993_Europe","title":"Cliffhanger","films":[15371],"what":"Sega Genesis","shelf":"Sega Genesis","seen":1254,"year":1979}
+{"item":"Cliffhanger_1993_Europe","title":"Cliffhanger","films":[9350],"what":"Sega Genesis","shelf":"Sega Genesis","seen":1254,"year":1993}
 {"item":"a2_Raiders_of_the_Lost_Ark","title":"Raiders of the Lost Ark","films":[85],"what":"Apple II","shelf":"Apple II","seen":1251,"year":1981}
 {"item":"gg_Batman_Returns_1992_Sega","title":"Batman Returns","films":[364],"what":"Game Gear · 1992","shelf":"Game Gear","seen":1249,"year":1992}
 {"item":"Back_to_the_Future_1986_Imageworks","title":"Back to the Future","films":[105],"what":"Commodore 64","shelf":"Commodore 64","seen":1237,"year":1985}
@@ -448,12 +449,12 @@
 {"item":"zx_Garfield_Winters_Tail_1990_The_Edge_Software","title":"Garfield - Winter's Tail","films":[44840],"what":"ZX Spectrum · 1990","shelf":"ZX Spectrum","seen":1123,"year":1989}
 {"item":"hedge","title":"Over the Hedge","films":[7518],"what":"Game Boy · 2006","shelf":"Game Boy","seen":1116,"year":2006}
 {"item":"d64_Winnie_the_Pooh_in_the_Hundred_Acre_Wood_1984_Sierra_Online","title":"Winnie the Pooh in the Hundred Acre Wood","films":[24926],"what":"Commodore 64 · 1984","shelf":"Commodore 64","seen":1113,"year":1983}
-{"item":"game-maker_godzilla","title":"Godzilla","films":[421467],"what":"PC · 1996","shelf":"PC","seen":1112,"year":1984}
+{"item":"game-maker_godzilla","title":"Godzilla","films":[929],"what":"PC · 1996","shelf":"PC","seen":1112,"year":1998}
 {"item":"Licence_to_Kill_1989_Domark_h_Paninaro","title":"Licence to Kill","films":[709],"what":"Commodore 64 · 1989","shelf":"Commodore 64","seen":1108,"year":1989}
 {"item":"aladdin_snes_2","title":"Aladdin","films":[812],"what":"Super Nintendo · 1993","shelf":"Super Nintendo","seen":1107,"year":1992}
 {"item":"sg_Star_Trek_Deep_Space_Nine_Crossroads_of_Time_1995_Novotrade_Playmates_US","title":"Star Trek Deep Space Nine Crossroads of Time","films":[927124],"what":"Sega Genesis · 1995","shelf":"Sega Genesis","seen":1102,"year":1995}
 {"item":"sg_Asterix_and_the_Great_Rescue_1993_Sega_US","title":"Asterix and the Great Rescue","films":[9369],"what":"Sega Genesis · 1993","shelf":"Sega Genesis","seen":1101,"year":1994}
-{"item":"gg_Incredible_Hulk_The_1994Probe_U.S._Gold","title":"Incredible Hulk","films":[1724],"what":"Game Gear · 1994","shelf":"Game Gear","seen":1097,"year":2008}
+{"item":"gg_Incredible_Hulk_The_1994Probe_U.S._Gold","title":"Incredible Hulk","films":[1724],"what":"Game Gear · 1994","shelf":"Game Gear","seen":1097,"ask":"name","year":2008}
 {"item":"sg_Stargate_1994_Acclaim_Probe_EU-US_en","title":"Stargate","films":[2164],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":1089,"year":1994}
 {"item":"toybots","title":"Nicktoons: Attack of the Toybots","films":[336975],"what":"Game Boy · 2007","shelf":"Game Boy","seen":1081,"year":2007}
 {"item":"heyarnold_gba","title":"Hey Arnold! The Movie","films":[17710],"what":"Game Boy · 2002","shelf":"Game Boy","seen":1079,"year":2002}
@@ -462,7 +463,8 @@
 {"item":"Alien_vs._Predator_2007_Kristi_Champion_Bryan_Berry_Russell_Brooks","title":"Alien vs. Predator","films":[395],"what":"Atari 2600","shelf":"Atari 2600","seen":1071,"year":2004}
 {"item":"Big_Trouble_in_Little_China_1987_Electric_Dreams_h_CFO","title":"Big Trouble in Little China","films":[6978],"what":"Commodore 64 · 1987","shelf":"Commodore 64","seen":1064,"year":1986}
 {"item":"psx_batmanf","title":"Batman Forever","films":[414],"what":"PlayStation · 1996","shelf":"PlayStation","seen":1060,"year":1995}
-{"item":"zx_G_Force_1983_Eurobyte","title":"G-Force","films":[19585],"what":"ZX Spectrum · 1983","shelf":"ZX Spectrum","seen":1051,"year":2009}
+{"item":"teenagemutantninjaturtlesfamicomprototype","title":"Teenage Mutant Ninja Turtles","films":[98566],"what":"Nintendo","shelf":"Nintendo","seen":1056,"year":2014}
+{"item":"zx_G_Force_1983_Eurobyte","title":"G-Force","films":[19585],"what":"ZX Spectrum · 1983","shelf":"ZX Spectrum","seen":1051,"ask":"name","year":2009}
 {"item":"Incredible_Hulk_The_USA_Europe.md","title":"Incredible Hulk, The","films":[1724],"what":"Sega Genesis","shelf":"Sega Genesis","seen":1041,"year":2008}
 {"item":"sg_Pinocchio_1995_Disney_Virgin_US","title":"Pinocchio","films":[10895],"what":"Sega Genesis · 1995","shelf":"Sega Genesis","seen":1040,"year":1940}
 {"item":"a2_James_Bond_007_A_View_to_a_Kill_1985_Mindscape_cr_Mr._Slick_PASCAL","title":"James Bond 007 - A View to a Kill","films":[707],"what":"Apple II · 1985","shelf":"Apple II","seen":1034,"year":1985}
@@ -472,7 +474,7 @@
 {"item":"mortal-kombat-ii-japan","title":"Mortal Kombat II","films":[9312],"what":"PlayStation · 1996","shelf":"PlayStation","seen":1008,"year":1995}
 {"item":"Bride_of_Frankenstein_1987_Ariolasoft","title":"Bride of Frankenstein","films":[229],"what":"Commodore 64","shelf":"Commodore 64","seen":1006,"year":1935}
 {"item":"a8b_Neverending_Story_The_1986_Datasoft_US","title":"Neverending Story","films":[34584],"what":"Atari computers · 1986","shelf":"Atari computers","seen":1006,"year":1984}
-{"item":"kombat_gb","title":"Mortal Kombat","films":[1554412],"what":"Game Boy · 1993","shelf":"Game Boy","seen":1006,"year":2010}
+{"item":"kombat_gb","title":"Mortal Kombat","films":[9312],"what":"Game Boy · 1993","shelf":"Game Boy","seen":1006,"year":1995}
 {"item":"tmnt_gb","title":"Teenage Mutant Ninja Turtles: Fall of the Foot Clan","films":[1498],"what":"Game Boy · 1990","shelf":"Game Boy","seen":1006,"year":1990}
 {"item":"a2_Gremlins_1984_Atari_cr_West_Coast_Pirates_Exchange_a","title":"Gremlins","films":[927],"what":"Apple II · 1984","shelf":"Apple II","seen":997,"year":1984}
 {"item":"grinch_gbc_2","title":"Grinch","films":[8871],"what":"Game Boy · 2000","shelf":"Game Boy","seen":986,"year":2000}
@@ -489,9 +491,9 @@
 {"item":"psx_lostwrld","title":"Lost World - Jurassic Park","films":[330],"what":"PlayStation · 1997","shelf":"PlayStation","seen":963,"year":1997}
 {"item":"psx_italjob","title":"Italian Job","films":[9654],"what":"PlayStation · 2002","shelf":"PlayStation","seen":948,"year":2003}
 {"item":"flash_TMNT","title":"TMNT","films":[1273],"what":"Flash","shelf":"Flash","seen":947,"year":2007}
-{"item":"Terminator_v3.2_1992_Software_Developments","title":"Terminator","films":[534],"what":"Amiga · 1992","shelf":"Amiga","seen":942,"year":2009}
+{"item":"Terminator_v3.2_1992_Software_Developments","title":"Terminator","films":[218],"what":"Amiga · 1992","shelf":"Amiga","seen":942,"year":1984}
 {"item":"Star_Wars_1987_Domark","title":"Star Wars","films":[11],"what":"Amstrad · 1987","shelf":"Amstrad","seen":940,"year":1977}
-{"item":"ddragon_nes","title":"Double Dragon","films":[2436],"what":"Nintendo · 1988","shelf":"Nintendo","seen":940,"year":1994}
+{"item":"ddragon_nes","title":"Double Dragon","films":[2436],"what":"Nintendo · 1988","shelf":"Nintendo","seen":940,"ask":"name","year":1994}
 {"item":"msdos_Oliver__Company_1989","title":"Oliver & Company","films":[12233],"what":"PC · 1989","shelf":"PC","seen":933,"year":1988}
 {"item":"Dark_Crystal_The_1982_Sierra","title":"Dark Crystal, The","films":[11639],"what":"Apple II","shelf":"Apple II","seen":931,"year":1982}
 {"item":"pocahontas-usa-europe-sgb-enhanced","title":"Pocahontas","films":[10530],"what":"Game Boy · 1996","shelf":"Game Boy","seen":931,"year":1995}
@@ -499,7 +501,7 @@
 {"item":"zx_Thundercats_1987_Elite_Systems","title":"Thundercats","films":[131726],"what":"ZX Spectrum · 1987","shelf":"ZX Spectrum","seen":930,"year":1986}
 {"item":"iceage2_gba","title":"Ice Age 2: The Meltdown","films":[950],"what":"Game Boy · 2006","shelf":"Game Boy","seen":926,"year":2006}
 {"item":"psx_shrekth","title":"Shrek Treasure Hunt","films":[808],"what":"PlayStation · 2002","shelf":"PlayStation","seen":922,"year":2001}
-{"item":"zzt_troopers","title":"Starship Troopers","films":[10304],"what":"PC · 1998","shelf":"PC","seen":921,"year":2004}
+{"item":"zzt_troopers","title":"Starship Troopers","films":[563],"what":"PC · 1998","shelf":"PC","seen":921,"year":1997}
 {"item":"d64_Neverending_Story_The_1985_Ocean","title":"Neverending Story","films":[34584],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":920,"year":1984}
 {"item":"zx_Snoopy_1990_The_Edge_Software","title":"Snoopy","films":[117333],"what":"ZX Spectrum · 1990","shelf":"ZX Spectrum","seen":919,"year":1984}
 {"item":"a2_Neverending_Story_The_1985_Datasoft_cr_Digital_Gang","title":"Neverending Story, The","films":[34584],"what":"Apple II · 1985","shelf":"Apple II","seen":918,"year":1984}
@@ -512,7 +514,7 @@
 {"item":"Adventures_of_Buckaroo_Banzai_The_1985_Adventure_International","title":"Adventures of Buckaroo Banzai","films":[11379],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":892,"year":1984}
 {"item":"Asterix_19xx_-","title":"Asterix","films":[9369],"what":"Commodore 64","shelf":"Commodore 64","seen":892,"year":1994}
 {"item":"Double_Dragon_USA_Europe_Unl.md","title":"Double Dragon","films":[2436],"what":"Sega Genesis","shelf":"Sega Genesis","seen":890,"year":1994}
-{"item":"zx_Dead_or_Alive_1987_Alternative_Software_a","title":"Dead or Alive","films":[11315],"what":"ZX Spectrum · 1987","shelf":"ZX Spectrum","seen":889,"year":1999}
+{"item":"zx_Dead_or_Alive_1987_Alternative_Software_a","title":"Dead or Alive","films":[11315],"what":"ZX Spectrum · 1987","shelf":"ZX Spectrum","seen":889,"ask":"name","year":1999}
 {"item":"uta_Masters_of_the_Universe-_The_Movie_1987_Gremlin_Graphics_1319","title":"Masters of the Universe The Movie","films":[11649],"what":"Commodore 64 · 1987","shelf":"Commodore 64","seen":886,"year":1987}
 {"item":"helloewjfoiej","title":"Indiana Jones and his Desktop Adventures","films":[222041],"what":"PC","shelf":"PC","seen":885,"year":1996}
 {"item":"Addams_Family_The_1991_Ocean_Software_cr_The_Equalizor","title":"Addams Family, The","films":[2907],"what":"Amstrad · 1991","shelf":"Amstrad","seen":884,"year":1991}
@@ -529,10 +531,10 @@
 {"item":"msdos_Krustys_Fun_House_1992","title":"Krusty's Fun House","films":[1754372],"what":"PC · 1992","shelf":"PC","seen":859,"year":1989}
 {"item":"stuart_gba","title":"Stuart Little 2","films":[10996],"what":"Game Boy · 2002","shelf":"Game Boy","seen":859,"year":2002}
 {"item":"Cliff_Hanger_1984_New_Generation_Software_h_Florasoft","title":"Cliff Hanger","films":[15371],"what":"Commodore 64 · 1984","shelf":"Commodore 64","seen":856,"year":1979}
-{"item":"Beverly_Hills_Cop_1985_Ratt","title":"Beverly Hills Cop","films":[96],"what":"Commodore 64","shelf":"Commodore 64","seen":854,"year":1987}
+{"item":"Beverly_Hills_Cop_1985_Ratt","title":"Beverly Hills Cop","films":[90],"what":"Commodore 64","shelf":"Commodore 64","seen":854,"year":1984}
 {"item":"Texas_Chainsaw_Massacre_1992_Bsyuk","title":"Texas Chainsaw Massacre","films":[30497],"what":"Amiga · 1992","shelf":"Amiga","seen":854,"year":1974}
 {"item":"a8b_Cloak_and_Dagger_1984_Atari_US_proto","title":"Cloak and Dagger","films":[48677],"what":"Atari computers · 1984","shelf":"Atari computers","seen":854,"year":1984}
-{"item":"a8b_Stargate_1984_Atari_US_proto_k_file","title":"Stargate","films":[2164],"what":"Atari computers · 1984","shelf":"Atari computers","seen":854,"year":1994}
+{"item":"a8b_Stargate_1984_Atari_US_proto_k_file","title":"Stargate","films":[2164],"what":"Atari computers · 1984","shelf":"Atari computers","seen":854,"ask":"name","year":1994}
 {"item":"wozaday_Indiana_Jones_and_the_Temple_of_Doom","title":"Indiana Jones and the Temple of Doom","films":[87],"what":"Apple II · 2019","shelf":"Apple II","seen":853,"year":1984}
 {"item":"Angry_Birds_Star_Wars_Unl","title":"Angry Birds Star Wars","films":[136406],"what":"Sega Genesis","shelf":"Sega Genesis","seen":846,"year":2012}
 {"item":"msdos_The_Simpsons_Arcade_Game_1991","title":"Simpsons","films":[1754372],"what":"PC · 1991","shelf":"PC","seen":846,"year":1989}
@@ -544,12 +546,12 @@
 {"item":"Action_Force_1987_Virgin_Games_h_HTL","title":"Action Force","films":[17421],"what":"Commodore 64","shelf":"Commodore 64","seen":836,"year":1987}
 {"item":"freeze_gba","title":"Nicktoons Freeze Frame Frenzy","films":[11836],"what":"Game Boy · 2004","shelf":"Game Boy","seen":818,"year":2004}
 {"item":"msdos_Adventures_of_Buckaroo_Banzai_Across_the_Eighth_Dimension_The_1984","title":"Adventures of Buckaroo Banzai Across the Eighth Dimension, The","films":[11379],"what":"PC · 1984","shelf":"PC","seen":815,"ask":"name","year":1984}
-{"item":"psx_luckyluk","title":"Lucky Luke","films":[52166],"what":"PlayStation · 1998","shelf":"PlayStation","seen":814,"year":1983}
+{"item":"psx_luckyluk","title":"Lucky Luke","films":[11175],"what":"PlayStation · 1998","shelf":"PlayStation","seen":814,"year":1991}
 {"item":"psx_barbiexp","title":"Barbie - Explorer","films":[15167],"what":"PlayStation · 2001","shelf":"PlayStation","seen":811,"year":2001}
 {"item":"mdb_Mighty_Morphin_Power_Rangers_USA_Beta_1994-07-08.md","title":"Mighty Morphin Power Rangers","films":[9070],"what":"Sega Genesis","shelf":"Sega Genesis","seen":810,"year":1995}
 {"item":"Indiana_Jones_and_the_Temple_of_Doom_1985_US_Gold","title":"Indiana Jones and the Temple of Doom","films":[87],"what":"Amstrad · 1985","shelf":"Amstrad","seen":809,"year":1984}
-{"item":"Die_Hard_1990_Satan","title":"Die Hard","films":[47964],"what":"Commodore 64","shelf":"Commodore 64","seen":807,"year":2013}
-{"item":"gg_Terminator_The_1992Virgin","title":"Terminator","films":[534],"what":"Game Gear · 1992","shelf":"Game Gear","seen":804,"year":2009}
+{"item":"Die_Hard_1990_Satan","title":"Die Hard","films":[562],"what":"Commodore 64","shelf":"Commodore 64","seen":807,"year":1988}
+{"item":"gg_Terminator_The_1992Virgin","title":"Terminator","films":[218],"what":"Game Gear · 1992","shelf":"Game Gear","seen":804,"year":1984}
 {"item":"Predator_2_1991_Mirrorsoft_cr_Demonix_t_2_Legend","title":"Predator 2","films":[169],"what":"Commodore 64","shelf":"Commodore 64","seen":800,"year":1990}
 {"item":"Robocop_1988_Ocean_Software","title":"Robocop","films":[5548],"what":"Amstrad · 1988","shelf":"Amstrad","seen":792,"year":1987}
 {"item":"openseason_gba","title":"Open Season","films":[7484],"what":"Game Boy · 2006","shelf":"Game Boy","seen":792,"year":2006}
@@ -560,14 +562,14 @@
 {"item":"sg_Asterix_and_the_Power_of_the_Gods_1995_Sega_EU_M5","title":"Asterix and the Power of the Gods","films":[9369],"what":"Sega Genesis · 1995","shelf":"Sega Genesis","seen":782,"year":1994}
 {"item":"Lost_World_The_Jurassic_Park_USA_Europe.md","title":"Lost World, The Jurassic Park","films":[330],"what":"Sega Genesis","shelf":"Sega Genesis","seen":775,"year":1997}
 {"item":"uta_Yabba_Dabba_Doo_1985_Quicksilva_435","title":"Yabba Dabba Doo!","films":[36868],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":775,"year":1987}
-{"item":"junglebook_nes_2","title":"Jungle Book","films":[9325],"what":"Nintendo · 1994","shelf":"Nintendo","seen":773,"year":1967}
+{"item":"junglebook_nes_2","title":"Jungle Book","films":[10714],"what":"Nintendo · 1994","shelf":"Nintendo","seen":773,"year":1994}
 {"item":"d64_Star_Wars_Return_of_the_Jedi_1988_Domark_h_Ikari","title":"Star Wars: Return of the Jedi","films":[1892],"what":"Commodore 64 · 1988","shelf":"Commodore 64","seen":764,"year":1983}
 {"item":"sg_Lawnmower_Man_The_1994_Sales_Curve_Interactive_EU-US_en","title":"Lawnmower Man","films":[10163],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":762,"year":1992}
 {"item":"msdos_Soldier_Boyz_1997","title":"Soldier Boyz","films":[112938],"what":"PC · 1997","shelf":"PC","seen":758,"year":1995}
 {"item":"lego-star-wars-ii-gba","title":"LEGO Star Wars II The Original Trilogy","films":[1892],"what":"Game Boy · 2006","shelf":"Game Boy","seen":755,"year":1983}
-{"item":"Doom_1996_Cream_Design","title":"Doom","films":[8814],"what":"Commodore 64","shelf":"Commodore 64","seen":754,"year":2005}
+{"item":"Doom_1996_Cream_Design","title":"Doom","films":[8814],"what":"Commodore 64","shelf":"Commodore 64","seen":754,"ask":"name","year":2005}
 {"item":"happyfeet_gba","title":"Happy Feet","films":[9836],"what":"Game Boy · 2006","shelf":"Game Boy","seen":754,"year":2006}
-{"item":"zzt_mariorpg","title":"Super Mario RPG","films":[502356],"what":"PC · 1998","shelf":"PC","seen":750,"year":2023}
+{"item":"zzt_mariorpg","title":"Super Mario RPG","films":[502356],"what":"PC · 1998","shelf":"PC","seen":750,"ask":"name","year":2023}
 {"item":"1757-pirates-of-the-caribbean-dead-mans-chest","title":"Pirates Of The Caribbean Dead Man's Chest","films":[58],"what":"Flash · 2006","shelf":"Flash","seen":748,"year":2006}
 {"item":"Rambo_III_W_REV01_h1C","title":"Rambo III","films":[1370],"what":"Sega Genesis","shelf":"Sega Genesis","seen":748,"year":1988}
 {"item":"zx_Gremlins_1984_Thor_Computer_Software_a_speech","title":"Gremlins","films":[927],"what":"ZX Spectrum · 1984","shelf":"ZX Spectrum","seen":748,"year":1984}
@@ -580,11 +582,12 @@
 {"item":"cathatmovie","title":"Cat in the Hat","films":[10588],"what":"Game Boy · 2003","shelf":"Game Boy","seen":729,"year":2003}
 {"item":"rugrats-i-gotta-go-party","title":"Rugrats: I Gotta Go Party","films":[20694],"what":"Game Boy · 2002","shelf":"Game Boy","seen":726,"year":2003}
 {"item":"Batman_The_Video_Game_USA.md","title":"Batman","films":[268],"what":"Sega Genesis","shelf":"Sega Genesis","seen":725,"year":1989}
-{"item":"d64_Smurfs_2001_Padua","title":"Smurfs","films":[41513],"what":"Commodore 64 · 2001","shelf":"Commodore 64","seen":725,"year":2011}
+{"item":"d64_Smurfs_2001_Padua","title":"Smurfs","films":[41513],"what":"Commodore 64 · 2001","shelf":"Commodore 64","seen":725,"ask":"name","year":2011}
 {"item":"lionking_gbc_2","title":"Lion King: Simba's Mighty Adventure","films":[9732],"what":"Game Boy · 2000","shelf":"Game Boy","seen":724,"year":1998}
-{"item":"d64_Terminator_1988_The_Power_House","title":"Terminator","films":[534],"what":"Commodore 64 · 1988","shelf":"Commodore 64","seen":722,"year":2009}
+{"item":"d64_Terminator_1988_The_Power_House","title":"Terminator","films":[218],"what":"Commodore 64 · 1988","shelf":"Commodore 64","seen":722,"year":1984}
 {"item":"Lord_of_the_Rings_The_The_Return_of_the_King_Unl","title":"Lord of the Rings, The The Return of the King","films":[122],"what":"Sega Genesis","shelf":"Sega Genesis","seen":721,"year":2003}
 {"item":"psx_digidcb","title":"Digimon Digital Card Battle","films":[20455],"what":"PlayStation · 2001","shelf":"PlayStation","seen":721,"year":2000}
+{"item":"The_Jungle_Book","title":"Jungle Book","films":[9325],"what":"Sega Genesis","shelf":"Sega Genesis","seen":720,"year":1967}
 {"item":"WARGAMES_201705","title":"WARGAMES","films":[860],"what":"Apple II · 2017","shelf":"Apple II","seen":716,"year":1983}
 {"item":"Star_Trek_The_Next_Generation_The_Game_v1.47_1989_Micro_Technologies","title":"Star Trek The Next Generation","films":[771592],"what":"Amiga · 1989","shelf":"Amiga","seen":714,"year":1993}
 {"item":"1100_polar_express","title":"Polar Express","films":[5255],"what":"Flash","shelf":"Flash","seen":713,"year":2004}
@@ -598,14 +601,14 @@
 {"item":"zx_Hudson_Hawk_1991_Ocean_128K","title":"Hudson Hawk","films":[9292],"what":"ZX Spectrum · 1991","shelf":"ZX Spectrum","seen":700,"ask":"name","year":1991}
 {"item":"looneytunes_gba","title":"Looney Tunes: Back in Action","films":[10715],"what":"Game Boy · 2003","shelf":"Game Boy","seen":696,"year":2003}
 {"item":"wozaday_The_Hunt_For_Red_October","title":"Hunt for Red October","films":[1669],"what":"Apple II · 2019","shelf":"Apple II","seen":696,"year":1990}
-{"item":"zzt_RE","title":"Resident Evil","films":[13648],"what":"PC · 2001","shelf":"PC","seen":695,"year":2008}
+{"item":"zzt_RE","title":"Resident Evil","films":[1576],"what":"PC · 2001","shelf":"PC","seen":695,"year":2002}
 {"item":"jurassic-park_20200714","title":"Jurassic Park","films":[329],"what":"Super Nintendo","shelf":"Super Nintendo","seen":692,"year":1993}
 {"item":"hunchback_gb","title":"Hunchback Of Notre Dame TOPSY Turvy Games","films":[10545],"what":"Game Boy · 1997","shelf":"Game Boy","seen":691,"year":1996}
 {"item":"battletoads-in-battlemaniacs-usa_202301","title":"Battletoads In Battlemaniacs","films":[333540],"what":"Super Nintendo · 1993","shelf":"Super Nintendo","seen":689,"year":1992}
 {"item":"winter_c64","title":"Garfield: Winter's Tail","films":[44840],"what":"Commodore 64 · 1989","shelf":"Commodore 64","seen":686,"year":1989}
 {"item":"uta_Back_to_the_Future_Part_III_1991_Mirrorsoft_3168","title":"Back to the Future Part III","films":[196],"what":"Commodore 64 · 1991","shelf":"Commodore 64","seen":685,"year":1990}
 {"item":"gg_Fatal_Fury_Special_1994SNK_TakaraUS","title":"Fatal Fury Special","films":[28697],"what":"Game Gear · 1994","shelf":"Game Gear","seen":684,"year":1994}
-{"item":"zx_Flintstones_The_1988_Grandslam_Entertainments_128K","title":"Flintstones, The","films":[888],"what":"ZX Spectrum · 1988","shelf":"ZX Spectrum","seen":683,"year":1994}
+{"item":"zx_Flintstones_The_1988_Grandslam_Entertainments_128K","title":"Flintstones, The","films":[888],"what":"ZX Spectrum · 1988","shelf":"ZX Spectrum","seen":683,"ask":"name","year":1994}
 {"item":"zx_Wizard_of_Oz_The_1995_Zenobi_Software","title":"Wizard of Oz, The","films":[630],"what":"ZX Spectrum · 1995","shelf":"ZX Spectrum","seen":680,"year":1939}
 {"item":"psx_smallsol","title":"Small Soldiers","films":[11551],"what":"PlayStation · 1998","shelf":"PlayStation","seen":679,"year":1998}
 {"item":"sg_Cutthroat_Island_1995_Acclaim_EU-US_en","title":"Cutthroat Island","films":[1408],"what":"Sega Genesis · 1995","shelf":"Sega Genesis","seen":676,"year":1995}
@@ -619,8 +622,8 @@
 {"item":"zx_Untouchables_The_1989_Ocean_needs_tape_load","title":"Untouchables, The","films":[117],"what":"ZX Spectrum · 1989","shelf":"ZX Spectrum","seen":659,"year":1987}
 {"item":"Crayon_Shin-chan_Arashi_o_Yobu_Enji_Japan.md","title":"Crayon Shin chan Arashi o Yobu Enji","films":[109526],"what":"Sega Genesis","shelf":"Sega Genesis","seen":651,"year":1994}
 {"item":"msdos_The_Thing_1988","title":"Thing","films":[1091],"what":"PC · 1988","shelf":"PC","seen":651,"year":1982}
-{"item":"gg_Jungle_Book_The_1994Eurocom_VirginUS","title":"Jungle Book","films":[9325],"what":"Game Gear · 1994","shelf":"Game Gear","seen":647,"year":1967}
-{"item":"psx_smurfs","title":"Smurfs","films":[41513],"what":"PlayStation · 1999","shelf":"PlayStation","seen":644,"year":2011}
+{"item":"gg_Jungle_Book_The_1994Eurocom_VirginUS","title":"Jungle Book","films":[10714],"what":"Game Gear · 1994","shelf":"Game Gear","seen":647,"year":1994}
+{"item":"psx_smurfs","title":"Smurfs","films":[41513],"what":"PlayStation · 1999","shelf":"PlayStation","seen":644,"ask":"name","year":2011}
 {"item":"psx_traid5","title":"Tomb Raider Chronicles","films":[1995],"what":"PlayStation · 2000","shelf":"PlayStation","seen":643,"year":2001}
 {"item":"uta_BraveStarr_1987_Go_2360","title":"BraveStarr","films":[66454],"what":"Commodore 64 · 1987","shelf":"Commodore 64","seen":642,"year":1988}
 {"item":"uta_Red_Heat_1989_Hit_Squad_1566","title":"Red Heat","films":[9604],"what":"Commodore 64 · 1989","shelf":"Commodore 64","seen":642,"year":1988}
@@ -639,15 +642,15 @@
 {"item":"naruto-shinobi-no-sato-no-jintori-gassen-japan_202403","title":"Naruto: Shinobi no Sato no Jintori Kassen","films":[1584793],"what":"PlayStation · 2003","shelf":"PlayStation","seen":610,"year":2003}
 {"item":"Thundercats_1987_Elite_Systems_cr_Aragorn_t_Aragorn","title":"Thundercats","films":[131726],"what":"Amstrad · 1987","shelf":"Amstrad","seen":609,"year":1986}
 {"item":"wozaday_The_Wizard_of_Oz","title":"Wizard of Oz","films":[630],"what":"Apple II · 2019","shelf":"Apple II","seen":606,"year":1939}
-{"item":"uta_Double_Dragon_1988_Melbourne_House_10075","title":"Double Dragon","films":[2436],"what":"Commodore 64 · 1988","shelf":"Commodore 64","seen":604,"year":1994}
+{"item":"uta_Double_Dragon_1988_Melbourne_House_10075","title":"Double Dragon","films":[2436],"what":"Commodore 64 · 1988","shelf":"Commodore 64","seen":604,"ask":"name","year":1994}
 {"item":"uta_A_View_to_a_Kill-_The_Computer_Game_1985_Domark_3365","title":"A View to a Kill","films":[707],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":602,"year":1985}
 {"item":"zx_Tron_1982_Silversoft_16K","title":"Tron","films":[97],"what":"ZX Spectrum · 1982","shelf":"ZX Spectrum","seen":595,"year":1982}
 {"item":"d64_Tron_1988_Systems_Editoriale","title":"Tron","films":[97],"what":"Commodore 64 · 1988","shelf":"Commodore 64","seen":591,"year":1982}
 {"item":"Robocop_2_1991_Ocean_cr_Emperor_t","title":"Robocop 2","films":[5549],"what":"Atari computers · 1991","shelf":"Atari computers","seen":590,"year":1990}
-{"item":"psx_ffant","title":"Final Fantasy","films":[647],"what":"PlayStation · 2002","shelf":"PlayStation","seen":588,"year":2005}
+{"item":"psx_ffant","title":"Final Fantasy","films":[2114],"what":"PlayStation · 2002","shelf":"PlayStation","seen":588,"year":2001}
 {"item":"Robocop_1989_Ocean_cr_Equinox_m_Atariforce","title":"Robocop","films":[5548],"what":"Atari computers · 1989","shelf":"Atari computers","seen":581,"year":1987}
 {"item":"simpsons_gb_2","title":"Bart Simpson's Escape from Camp Deadly","films":[1754372],"what":"Game Boy · 1991","shelf":"Game Boy","seen":579,"year":1989}
-{"item":"uta_Lethal_Weapon_1992_Ocean_Software_Ltd_2152","title":"Lethal Weapon","films":[943],"what":"Commodore 64 · 1992","shelf":"Commodore 64","seen":579,"year":1992}
+{"item":"uta_Lethal_Weapon_1992_Ocean_Software_Ltd_2152","title":"Lethal Weapon","films":[941],"what":"Commodore 64 · 1992","shelf":"Commodore 64","seen":579,"year":1987}
 {"item":"sg_Hook_1992_Core_Design_Sony_EU_en","title":"Hook","films":[879],"what":"Sega Genesis · 1992","shelf":"Sega Genesis","seen":576,"year":1991}
 {"item":"psx_bedrockb","title":"Flintstones - Bedrock Bowling","films":[889],"what":"PlayStation · 2000","shelf":"PlayStation","seen":574,"year":2000}
 {"item":"underminer","title":"Incredibles: Rise of the Underminer","films":[9806],"what":"Game Boy · 2005","shelf":"Game Boy","seen":572,"year":2004}
@@ -659,20 +662,20 @@
 {"item":"Indiana_Jones_and_the_Last_Crusade_Arcade_Game_1989_LucasFilm_Games_cr_Replicant","title":"Indiana Jones and the Last Crusade","films":[89],"what":"Atari computers · 1989","shelf":"Atari computers","seen":569,"year":1989}
 {"item":"msdos_Taking_of_Beverly_Hills_The_1991","title":"Taking of Beverly Hills, The","films":[32045],"what":"PC · 1991","shelf":"PC","seen":564,"year":1991}
 {"item":"Ghostbusters_II_1989_Activision_cr_XOR_t_XOR","title":"Ghostbusters II","films":[2978],"what":"Amstrad · 1989","shelf":"Amstrad","seen":563,"year":1989}
-{"item":"scooby_c64","title":"Scooby Doo","films":[9637],"what":"Commodore 64 · 1986","shelf":"Commodore 64","seen":562,"year":2002}
+{"item":"scooby_c64","title":"Scooby Doo","films":[9637],"what":"Commodore 64 · 1986","shelf":"Commodore 64","seen":562,"ask":"name","year":2002}
 {"item":"d64_Wizard_of_Oz_The_1985_Windham_Classics_Disk_1_of_2_Side_A","title":"Wizard of Oz","films":[630],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":560,"year":1939}
 {"item":"msdos_Jungle_Book_The_1988","title":"Jungle Book, The","films":[9325],"what":"PC · 1988","shelf":"PC","seen":560,"year":1967}
 {"item":"ps1-cheat_atlantis-the-lost-empire","title":"Atlantis — The Lost Empire","films":[10865],"what":"PlayStation","shelf":"PlayStation","seen":560,"year":2001}
 {"item":"Fatal_Fury_2_USA_Korea_En.md","title":"Fatal Fury 2","films":[28697],"what":"Sega Genesis","shelf":"Sega Genesis","seen":559,"year":1994}
 {"item":"racer_gbc","title":"Toy Story Racer","films":[16187],"what":"Game Boy · 2001","shelf":"Game Boy","seen":558,"year":2000}
 {"item":"a2woz_Stargate","title":"Stargate","films":[2164],"what":"Apple II","shelf":"Apple II","seen":553,"year":1994}
-{"item":"zx_Twilight_Zone_1984_Thor_Computer_Software","title":"Twilight Zone","films":[29803],"what":"ZX Spectrum · 1984","shelf":"ZX Spectrum","seen":553,"year":1994}
+{"item":"zx_Twilight_Zone_1984_Thor_Computer_Software","title":"Twilight Zone","films":[29803],"what":"ZX Spectrum · 1984","shelf":"ZX Spectrum","seen":553,"ask":"name","year":1994}
 {"item":"Black_Cauldron_The_v2.00_1987-06-14_Sierra_Disney","title":"Black Cauldron, The","films":[10957],"what":"Amiga · 1987","shelf":"Amiga","seen":550,"year":1985}
 {"item":"psx_eldorado","title":"Gold and Glory - The Road to El Dorado","films":[10501],"what":"PlayStation · 2000","shelf":"PlayStation","seen":545,"year":2000}
 {"item":"chickenrun_gbc","title":"Chicken Run","films":[7443],"what":"Game Boy · 2000","shelf":"Game Boy","seen":543,"year":2000}
 {"item":"Big_Trouble_in_Little_China_1986_Electric_Dreams_Software","title":"Big Trouble in Little China","films":[6978],"what":"Amstrad · 1986","shelf":"Amstrad","seen":541,"year":1986}
 {"item":"uta_Death_Wish_3_1987_Gremlin_Graphics_6298","title":"Death Wish 3","films":[24873],"what":"Commodore 64 · 1987","shelf":"Commodore 64","seen":541,"year":1985}
-{"item":"doom-super-nes","title":"Doom","films":[8814],"what":"Super Nintendo · 1995","shelf":"Super Nintendo","seen":540,"year":2005}
+{"item":"doom-super-nes","title":"Doom","films":[8814],"what":"Super Nintendo · 1995","shelf":"Super Nintendo","seen":540,"ask":"name","year":2005}
 {"item":"Ice_Age_R","title":"Ice Age","films":[425],"what":"Sega Genesis","shelf":"Sega Genesis","seen":539,"year":2002}
 {"item":"Platoon_1987_Ocean_cr_Anden","title":"Platoon","films":[792],"what":"Commodore 64","shelf":"Commodore 64","seen":539,"year":1986}
 {"item":"Super_Mario_Bros_19xx_-_cr_Abyss_t_2_Abyss","title":"Super Mario Bros","films":[28152],"what":"Commodore 64","shelf":"Commodore 64","seen":539,"year":1986}
@@ -681,11 +684,11 @@
 {"item":"Young_Indiana_Jones_Chronicles_Beta_h2C","title":"Young Indiana Jones Chronicles","films":[222066],"what":"Sega Genesis","shelf":"Sega Genesis","seen":536,"year":1994}
 {"item":"Evil_Dead_The_1984_Palace_Software","title":"Evil Dead","films":[764],"what":"Commodore 64 · 1984","shelf":"Commodore 64","seen":533,"year":1981}
 {"item":"Indiana_Jones_and_the_Last_Crusade_1989_US_Gold","title":"Indiana Jones and the Last Crusade","films":[89],"what":"Amstrad · 1989","shelf":"Amstrad","seen":533,"year":1989}
-{"item":"ffaplus","title":"Final Fantasy A+","films":[647],"what":"Flash · 2004","shelf":"Flash","seen":533,"year":2005}
+{"item":"ffaplus","title":"Final Fantasy A+","films":[2114],"what":"Flash · 2004","shelf":"Flash","seen":533,"year":2001}
 {"item":"zx_Labyrinth_1983_Axis_Software_16K","title":"Labyrinth","films":[13597],"what":"ZX Spectrum · 1983","shelf":"ZX Spectrum","seen":533,"year":1986}
 {"item":"Goonies_The_1986_US_Gold","title":"Goonies, The","films":[9340],"what":"Amstrad · 1986","shelf":"Amstrad","seen":530,"year":1985}
 {"item":"Highlander_1986_Ocean","title":"Highlander","films":[8009],"what":"Commodore 64 · 1986","shelf":"Commodore 64","seen":526,"year":1986}
-{"item":"Flintstones_The_1988_Grandslam_Entertainment_cr_Triangle_t_2_Triangle","title":"Flintstones, The","films":[888],"what":"Commodore 64","shelf":"Commodore 64","seen":525,"year":1994}
+{"item":"Flintstones_The_1988_Grandslam_Entertainment_cr_Triangle_t_2_Triangle","title":"Flintstones, The","films":[888],"what":"Commodore 64","shelf":"Commodore 64","seen":525,"ask":"name","year":1994}
 {"item":"sg_True_Lies_1994_Acclaim_Beam_Software","title":"True Lies","films":[36955],"what":"Sega Genesis · 1994","shelf":"Sega Genesis","seen":523,"year":1994}
 {"item":"arcade_gundmgd","title":"Mobile Suit Gundam: Federation Vs. Zeon","films":[662780],"what":"Arcade · 2001","shelf":"Arcade","seen":519,"year":2001}
 {"item":"Winnie_the_Pooh_in_the_Hundred_Acre_Wood_1986_Sierra","title":"Winnie the Pooh in the Hundred Acre Wood","films":[24926],"what":"Amiga · 1986","shelf":"Amiga","seen":517,"year":1983}
@@ -695,27 +698,31 @@
 {"item":"Bill_Teds_Excellent_Adventure_1989_Capstone_cr_NECCRU_f_NTSC","title":"Bill & Ted's Excellent Adventure","films":[1648],"what":"Commodore 64","shelf":"Commodore 64","seen":513,"year":1989}
 {"item":"pinocchio_gb_2","title":"Pinocchio","films":[10895],"what":"Game Boy · 1996","shelf":"Game Boy","seen":512,"year":1940}
 {"item":"Asterix_Obelix_19xx_-_de","title":"Asterix & Obelix","films":[9369],"what":"Commodore 64","shelf":"Commodore 64","seen":511,"year":1994}
+{"item":"wozaday_RoboCop","title":"RoboCop","films":[97020],"what":"Apple II · 2019","shelf":"Apple II","seen":511,"year":2014}
 {"item":"wozaday_Winnie_the_Pooh_in_the_Hundred_Acre_Wood_Sunburst","title":"Winnie the Pooh in the Hundred Acre Wood","films":[24926],"what":"Apple II · 2020","shelf":"Apple II","seen":511,"year":1983}
 {"item":"a52_Star_Wars_The_Arcade_Game_USA","title":"Star Wars","films":[11],"what":"Atari 7800 and 5200","shelf":"Atari 7800 and 5200","seen":510,"year":1977}
 {"item":"d64_Rocky_1987_Wicked_Software","title":"Rocky","films":[1374],"what":"Commodore 64 · 1987","shelf":"Commodore 64","seen":508,"year":1985}
 {"item":"sg_Last_Action_Hero_1993_Sony_US","title":"Last Action Hero","films":[9593],"what":"Sega Genesis · 1993","shelf":"Sega Genesis","seen":505,"year":1993}
+{"item":"Cliffhanger_Rus_-spaces.ru","title":"Cliffhanger","films":[15371],"what":"Sega Genesis","shelf":"Sega Genesis","seen":504,"year":1979}
 {"item":"psx_doubledr","title":"Double Dragon","films":[2436],"what":"PlayStation · 1996","shelf":"PlayStation","seen":503,"year":1994}
 {"item":"007_Licence_to_Kill_1989_Domark","title":"007 Licence to Kill","films":[709],"what":"Amstrad · 1989","shelf":"Amstrad","seen":499,"year":1989}
 {"item":"psx_indepday","title":"Independence Day","films":[602],"what":"PlayStation · 1997","shelf":"PlayStation","seen":495,"year":1996}
 {"item":"rugrats_gbc_2","title":"Rugrats Movie","films":[14444],"what":"Game Boy · 1999","shelf":"Game Boy","seen":491,"year":1998}
 {"item":"Harry_Potter_and_Chamber_of_Secrets_Mick_and_Mack_Global_Gladiators_Hack_TRus_Ch","title":"Harry Potter and Chamber of Secrets","films":[672],"what":"Sega Genesis","shelf":"Sega Genesis","seen":490,"year":2002}
-{"item":"d64_Twilight_Zone_1985_Data_Media","title":"Twilight Zone","films":[29803],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":490,"year":1994}
+{"item":"d64_Twilight_Zone_1985_Data_Media","title":"Twilight Zone","films":[29803],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":490,"ask":"name","year":1994}
+{"item":"wozaday_Ghostbusters","title":"Ghostbusters","films":[43074],"what":"Apple II · 2019","shelf":"Apple II","seen":490,"year":2016}
 {"item":"zzt_preddemo","title":"Predator","films":[106],"what":"PC · 1999","shelf":"PC","seen":488,"year":1987}
 {"item":"superslam_gba","title":"Shrek SuperSlam","films":[809],"what":"Game Boy · 2005","shelf":"Game Boy","seen":487,"year":2004}
 {"item":"a2_snoopy","title":"snoopy","films":[117333],"what":"Apple II","shelf":"Apple II","seen":485,"year":1984}
 {"item":"psx_strekinv","title":"Star Trek - Invasion","films":[573374],"what":"PlayStation · 2000","shelf":"PlayStation","seen":485,"year":1999}
-{"item":"Amazing_Spiderman_The_1990_Empire_cr_Empire","title":"Amazing Spiderman, The","films":[1930],"what":"Atari computers · 1990","shelf":"Atari computers","seen":483,"year":2012}
+{"item":"Amazing_Spiderman_The_1990_Empire_cr_Empire","title":"Amazing Spiderman, The","films":[1930],"what":"Atari computers · 1990","shelf":"Atari computers","seen":483,"ask":"name","year":2012}
 {"item":"wozaday_A_View_To_A_Kill","title":"A View To A Kill","films":[707],"what":"Apple II · 2020","shelf":"Apple II","seen":481,"year":1985}
 {"item":"mk3_gb_2","title":"Mortal Kombat 3","films":[9312],"what":"Game Boy · 1995","shelf":"Game Boy","seen":480,"year":1995}
 {"item":"psx_gadgmaze","title":"Inspector Gadget - Gadget's Crazy Maze","films":[33868],"what":"PlayStation · 2001","shelf":"PlayStation","seen":480,"year":2002}
 {"item":"stuart_gbc","title":"Stuart Little: The Journey Home","films":[10996],"what":"Game Boy · 2001","shelf":"Game Boy","seen":479,"year":2002}
 {"item":"cpc_Ghostbusters_1985_Activision","title":"Ghostbusters","films":[620],"what":"Amstrad · 1985","shelf":"Amstrad","seen":478,"year":1984}
-{"item":"Double_Dragon_1988_Tradewest","title":"Double Dragon","films":[2436],"what":"Atari computers · 1988","shelf":"Atari computers","seen":474,"year":1994}
+{"item":"Double_Dragon_1988_Tradewest","title":"Double Dragon","films":[2436],"what":"Atari computers · 1988","shelf":"Atari computers","seen":474,"ask":"name","year":1994}
+{"item":"Beverly_Hills_Cop_1996-10-03_Tynesoft_cr_711","title":"Beverly Hills Cop","films":[96],"what":"Commodore 64","shelf":"Commodore 64","seen":473,"year":1987}
 {"item":"Simpsons_The_Barts_Nightmare_UE_REV02_h1C","title":"Simpsons, The Bart's Nightmare","films":[1754372],"what":"Sega Genesis","shelf":"Sega Genesis","seen":472,"year":1989}
 {"item":"Halloween_19xx_-","title":"Halloween","films":[948],"what":"Commodore 64","shelf":"Commodore 64","seen":470,"year":1978}
 {"item":"psx_casper","title":"Casper","films":[8839],"what":"PlayStation · 1996","shelf":"PlayStation","seen":470,"year":1995}
@@ -728,7 +735,7 @@
 {"item":"Star_Wars_Return_of_the_Jedi_1988_Domark_cr_QTX","title":"Star Wars Return of the Jedi","films":[1892],"what":"Amiga","shelf":"Amiga","seen":457,"year":1983}
 {"item":"sg_Universal_Soldier_1992_Accolade_Ballistic_EU-US_en","title":"Universal Soldier","films":[9349],"what":"Sega Genesis · 1992","shelf":"Sega Genesis","seen":456,"year":1992}
 {"item":"Back_to_the_Future_Part_III_Europe.md","title":"Back to the Future Part III","films":[196],"what":"Sega Genesis","shelf":"Sega Genesis","seen":454,"year":1990}
-{"item":"Friday_the_13th_1986_Domark","title":"Friday the 13th","films":[10283],"what":"Amstrad · 1986","shelf":"Amstrad","seen":452,"year":1989}
+{"item":"Friday_the_13th_1986_Domark","title":"Friday the 13th","films":[4488],"what":"Amstrad · 1986","shelf":"Amstrad","seen":452,"year":1980}
 {"item":"Thunder_Cats_1988_Elite_cr_Loudness","title":"Thunder Cats","films":[131726],"what":"Atari computers · 1988","shelf":"Atari computers","seen":449,"year":1986}
 {"item":"Garfield_Big_Fat_Hairy_Deal_1988_Softek_cr_STC_m_EMT","title":"Garfield Big, Fat, Hairy Deal","films":[228460],"what":"Atari computers · 1988","shelf":"Atari computers","seen":448,"year":1988}
 {"item":"Fantastic_Voyage_The_1985_Amsoft","title":"Fantastic Voyage, The","films":[2161],"what":"Amstrad · 1985","shelf":"Amstrad","seen":447,"year":1966}
@@ -736,7 +743,7 @@
 {"item":"Simpsons_The_Bart_vs_the_Space_Mutants_1991_Ocean_cr_Elite","title":"Simpsons, The Bart vs the Space Mutants","films":[1754372],"what":"Atari computers · 1991","shelf":"Atari computers","seen":444,"year":1989}
 {"item":"gen_Battletoads","title":"Battletoads","films":[333540],"what":"Sega Genesis","shelf":"Sega Genesis","seen":444,"year":1992}
 {"item":"uta_Simpsons_The-_Bart_Vs._The_Space_Mutants_1991_Ocean_Software_Ltd_11763","title":"Simpsons, The Bart Vs. The Space Mutants","films":[1754372],"what":"Commodore 64 · 1991","shelf":"Commodore 64","seen":444,"year":1989}
-{"item":"zzt_FFantsy","title":"Final Fantasy","films":[647],"what":"PC · 2002","shelf":"PC","seen":440,"year":2005}
+{"item":"zzt_FFantsy","title":"Final Fantasy","films":[2114],"what":"PC · 2002","shelf":"PC","seen":440,"year":2001}
 {"item":"Predator_1988_Activision_cr_INCFLT","title":"Predator","films":[106],"what":"Commodore 64","shelf":"Commodore 64","seen":439,"year":1987}
 {"item":"last-crusade","title":"Indiana Jones and the Last Crusade","films":[89],"what":"Nintendo · 1993","shelf":"Nintendo","seen":439,"year":1989}
 {"item":"gg_RoboCop_3_1993Acclaim_Flying_Edge_Ocean","title":"RoboCop 3","films":[5550],"what":"Game Gear · 1993","shelf":"Game Gear","seen":438,"year":1993}
@@ -750,18 +757,18 @@
 {"item":"dennis_snes_2","title":"Dennis the Menace","films":[12139],"what":"Super Nintendo · 1993","shelf":"Super Nintendo","seen":428,"year":1993}
 {"item":"Cobra_1991_Bytec_cr_CPY","title":"Cobra","films":[9874],"what":"Amiga","shelf":"Amiga","seen":425,"year":1986}
 {"item":"gg_Batman_Forever_1995Acclaim_Probe","title":"Batman Forever","films":[414],"what":"Game Gear · 1995","shelf":"Game Gear","seen":425,"year":1995}
-{"item":"Double_Dragon_1988_Mastertronic_Plus","title":"Double Dragon","films":[2436],"what":"Amstrad · 1988","shelf":"Amstrad","seen":420,"year":1994}
-{"item":"G-Force_1984_Euro-Byte_h_ASS","title":"G-Force","films":[19585],"what":"Commodore 64 · 1984","shelf":"Commodore 64","seen":418,"year":2009}
+{"item":"Double_Dragon_1988_Mastertronic_Plus","title":"Double Dragon","films":[2436],"what":"Amstrad · 1988","shelf":"Amstrad","seen":420,"ask":"name","year":1994}
+{"item":"G-Force_1984_Euro-Byte_h_ASS","title":"G-Force","films":[19585],"what":"Commodore 64 · 1984","shelf":"Commodore 64","seen":418,"ask":"name","year":2009}
 {"item":"batman-uprototype","title":"Batman","films":[268],"what":"Nintendo","shelf":"Nintendo","seen":418,"year":1989}
 {"item":"arcade_grainbow","title":"SD Gundam Sangokushi Rainbow Tairiku Senki","films":[16308],"what":"Arcade · 1993","shelf":"Arcade","seen":416,"year":1991}
 {"item":"uta_Addams_Family_The_1992_Ocean_Software_Ltd_2150","title":"Addams Family, The","films":[2907],"what":"Commodore 64 · 1992","shelf":"Commodore 64","seen":416,"year":1991}
 {"item":"abc_gbc_2","title":"Elmo's ABCs","films":[16112],"what":"Game Boy · 1999","shelf":"Game Boy","seen":414,"year":1999}
 {"item":"gg_RoboCop_Versus_The_Terminator_1993Virgin","title":"RoboCop Versus The Terminator","films":[5550],"what":"Game Gear · 1993","shelf":"Game Gear","seen":411,"year":1993}
 {"item":"The_Simpsons_Bart_vs_The_Space_Mutants_UE_REV00__I-BR_T-Venom_Total_G-Emuroms_A-","title":"Simpsons Bart vs The Space Mutants","films":[1754372],"what":"Sega Genesis","shelf":"Sega Genesis","seen":410,"year":1989}
-{"item":"zx_Mission_Impossible_1983_Silversoft_16K","title":"Mission Impossible","films":[954],"what":"ZX Spectrum · 1983","shelf":"ZX Spectrum","seen":410,"year":1996}
+{"item":"zx_Mission_Impossible_1983_Silversoft_16K","title":"Mission Impossible","films":[954],"what":"ZX Spectrum · 1983","shelf":"ZX Spectrum","seen":410,"ask":"name","year":1996}
 {"item":"Raiders_of_the_Lost_Ark_06-14-82_Atari_Jerome_Domurat_Howard_Scott_Warshaw_CX265","title":"Raiders of the Lost Ark","films":[85],"what":"Atari 2600","shelf":"Atari 2600","seen":405,"year":1981}
-{"item":"Lethal_Weapon_1992_Ocean_cr_ICS_t_4","title":"Lethal Weapon","films":[943],"what":"Atari computers · 1992","shelf":"Atari computers","seen":404,"year":1992}
-{"item":"Haunted_Mansion_1984_Compute","title":"Haunted Mansion","films":[10756],"what":"Commodore 64 · 1984","shelf":"Commodore 64","seen":400,"year":2003}
+{"item":"Lethal_Weapon_1992_Ocean_cr_ICS_t_4","title":"Lethal Weapon","films":[941],"what":"Atari computers · 1992","shelf":"Atari computers","seen":404,"year":1987}
+{"item":"Haunted_Mansion_1984_Compute","title":"Haunted Mansion","films":[10756],"what":"Commodore 64 · 1984","shelf":"Commodore 64","seen":400,"ask":"name","year":2003}
 {"item":"Darkman_1991-06-19_Ocean_cr_FLT","title":"Darkman","films":[9556],"what":"Amiga","shelf":"Amiga","seen":398,"year":1990}
 {"item":"batman_gb_2","title":"Batman Forever","films":[414],"what":"Game Boy · 1995","shelf":"Game Boy","seen":395,"year":1995}
 {"item":"Discs_of_Tron_19xx_AMCC_Power_Coolware","title":"Discs of Tron","films":[97],"what":"Commodore 64","shelf":"Commodore 64","seen":392,"year":1982}
@@ -789,15 +796,16 @@
 {"item":"gg_SD_Gundam_Winner_s_History_1995BandaiJPen-ja","title":"SD Gundam Winner's History","films":[16308],"what":"Game Gear · 1995","shelf":"Game Gear","seen":356,"year":1991}
 {"item":"Star_Wars_R_","title":"Star Wars","films":[11],"what":"Sega Genesis","shelf":"Sega Genesis","seen":354,"year":1977}
 {"item":"Neverending_Story_The_1985_Ocean_Software","title":"Neverending Story, The","films":[34584],"what":"Amstrad · 1985","shelf":"Amstrad","seen":352,"year":1984}
+{"item":"Punisher_The_Europe.md","title":"Punisher, The","films":[7220],"what":"Sega Genesis","shelf":"Sega Genesis","seen":351,"year":2004}
 {"item":"gg_Cutthroat_Island_1995Acclaim_Software_Creations","title":"Cutthroat Island","films":[1408],"what":"Game Gear · 1995","shelf":"Game Gear","seen":348,"year":1995}
 {"item":"a2woz_Star_Trek_The_Kobayashi_Alternative_1985_Paramount_Pictures_Disk_1_of_2","title":"Star Trek The Kobayashi Alternative","films":[168],"what":"Apple II","shelf":"Apple II","seen":346,"year":1986}
 {"item":"Alien_CCE","title":"Alien","films":[348],"what":"Atari 2600","shelf":"Atari 2600","seen":345,"year":1979}
 {"item":"Dalek_Attack_1992_Admiral_Software_cr_Legend_t_2_Legend","title":"Dalek Attack","films":[491940],"what":"Commodore 64","shelf":"Commodore 64","seen":345,"year":1992}
 {"item":"Star_Wars_Droids_1988_Mastertronic_Added_Dimension","title":"Star Wars Droids","films":[1126842],"what":"Amstrad · 1988","shelf":"Amstrad","seen":345,"year":1987}
 {"item":"BraveStarr_1987_Go_cr_Mc_Spe","title":"BraveStarr","films":[66454],"what":"Amstrad · 1987","shelf":"Amstrad","seen":344,"year":1988}
-{"item":"Scooby_Doo_1986_Elite_Systems_t","title":"Scooby Doo","films":[9637],"what":"Amstrad · 1986","shelf":"Amstrad","seen":343,"year":2002}
+{"item":"Scooby_Doo_1986_Elite_Systems_t","title":"Scooby Doo","films":[9637],"what":"Amstrad · 1986","shelf":"Amstrad","seen":343,"ask":"name","year":2002}
 {"item":"uta_Biggles_1986_Mirrorsoft_6557","title":"Biggles","films":[22976],"what":"Commodore 64 · 1986","shelf":"Commodore 64","seen":340,"year":1986}
-{"item":"d64_Thunderbirds_1985_Firebird_h_7up","title":"Thunderbirds","films":[14623],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":336,"year":2004}
+{"item":"d64_Thunderbirds_1985_Firebird_h_7up","title":"Thunderbirds","films":[14623],"what":"Commodore 64 · 1985","shelf":"Commodore 64","seen":336,"ask":"name","year":2004}
 {"item":"hassle_gba","title":"Shrek: Hassle at the Castle","films":[808],"what":"Game Boy · 2002","shelf":"Game Boy","seen":335,"year":2001}
 {"item":"moofaday_Star_Trek_The_Kobayashi_Alternative","title":"Star Trek: The Kobayashi Alternative","films":[168],"what":"Mac · 2022","shelf":"Mac","seen":335,"year":1986}
 {"item":"pooky_gba","title":"Garfield: The Search for Pooky","films":[8920],"what":"Game Boy · 2004","shelf":"Game Boy","seen":335,"year":2004}
@@ -806,16 +814,18 @@
 {"item":"Ghostbusters_II_NTSC_Conversion_2002_Thomas_Jentzsch","title":"Ghostbusters II","films":[2978],"what":"Atari 2600","shelf":"Atari 2600","seen":330,"year":1989}
 {"item":"uta_Top_Gun_1987_Ocean_Software_Ltd_1753","title":"Top Gun","films":[744],"what":"Commodore 64 · 1987","shelf":"Commodore 64","seen":330,"year":1986}
 {"item":"universal-soldier-u","title":"Universal Soldier","films":[9349],"what":"Super Nintendo","shelf":"Super Nintendo","seen":328,"year":1992}
+{"item":"d64_Terminator_The_19xx_Bridge_N_Tunnel_Software","title":"Terminator","films":[534],"what":"Commodore 64","shelf":"Commodore 64","seen":327,"year":2009}
 {"item":"junglebook_gba","title":"Jungle Book","films":[9325],"what":"Game Boy · 2003","shelf":"Game Boy","seen":326,"year":1967}
 {"item":"Jaws_The_Texas_Chainsaw_Massacre_Hack_2006_Tim_Martin","title":"Jaws","films":[580],"what":"Atari 2600","shelf":"Atari 2600","seen":323,"year":1987}
 {"item":"Ice_Age_1998_Scallop","title":"Ice Age","films":[425],"what":"Commodore 64","shelf":"Commodore 64","seen":321,"year":2002}
 {"item":"psx_planapes","title":"Planet of the Apes","films":[869],"what":"PlayStation · 2002","shelf":"PlayStation","seen":321,"year":2001}
 {"item":"uta_Cool_World_1992_Ocean_Software_Ltd_2149","title":"Cool World","films":[14239],"what":"Commodore 64 · 1992","shelf":"Commodore 64","seen":321,"ask":"name","year":1992}
 {"item":"psx_cityolc","title":"City of Lost Children","films":[902],"what":"PlayStation · 1997","shelf":"PlayStation","seen":318,"year":1995}
-{"item":"uta_Garfield_1987_Edge_The_2797","title":"Garfield","films":[8920],"what":"Commodore 64 · 1987","shelf":"Commodore 64","seen":315,"year":2004}
+{"item":"uta_Garfield_1987_Edge_The_2797","title":"Garfield","films":[8920],"what":"Commodore 64 · 1987","shelf":"Commodore 64","seen":315,"ask":"name","year":2004}
 {"item":"Spy_Who_Loved_Me_The_1990_Domark_cr_Flashtro_t_6_Flashtro","title":"Spy Who Loved Me, The","films":[691],"what":"Amiga","shelf":"Amiga","seen":314,"year":1977}
+{"item":"Terminator_Rus","title":"Terminator","films":[534],"what":"Sega Genesis","shelf":"Sega Genesis","seen":314,"year":2009}
 {"item":"Platoon_1988_Ocean_Software","title":"Platoon","films":[792],"what":"Amstrad · 1988","shelf":"Amstrad","seen":312,"year":1986}
-{"item":"Robots93_1020","title":"Robots","films":[9928],"what":"PC · 1993","shelf":"PC","seen":311,"year":2005}
+{"item":"Robots93_1020","title":"Robots","films":[9928],"what":"PC · 1993","shelf":"PC","seen":311,"ask":"name","year":2005}
 {"item":"a8b_Predator_1991_K_Soft_k_file","title":"Predator","films":[106],"what":"Atari computers · 1991","shelf":"Atari computers","seen":311,"year":1987}
 {"item":"arcade_pc_goons","title":"Goonies","films":[9340],"what":"Arcade · 1986","shelf":"Arcade","seen":307,"year":1985}
 {"item":"Snoopy_AKA_Snoopy_and_the_Red_Baron_Digivision","title":"Snoopy","films":[117333],"what":"Atari 2600","shelf":"Atari 2600","seen":306,"year":1984}
@@ -829,20 +839,20 @@
 {"item":"Total_Recall_1991_Ocean_Software","title":"Total Recall","films":[861],"what":"Amstrad · 1991","shelf":"Amstrad","seen":299,"year":1990}
 {"item":"Cars_R","title":"Cars","films":[920],"what":"Sega Genesis","shelf":"Sega Genesis","seen":298,"year":2006}
 {"item":"Snoopy_and_the_Red_Baron_1983_Atari_Richard_Dobbis_Nick_Sandy_Maiwald_Turner_CX2","title":"Snoopy and the Red Baron","films":[117314],"what":"Atari 2600","shelf":"Atari 2600","seen":298,"year":1983}
-{"item":"uta_Incredible_Hulk_The_1986_Americana_2188","title":"Incredible Hulk, The","films":[1724],"what":"Commodore 64 · 1986","shelf":"Commodore 64","seen":295,"year":2008}
+{"item":"uta_Incredible_Hulk_The_1986_Americana_2188","title":"Incredible Hulk, The","films":[1724],"what":"Commodore 64 · 1986","shelf":"Commodore 64","seen":295,"ask":"name","year":2008}
 {"item":"Robocop_3_1992_Ocean_cr_Legend_t_2_Legend","title":"Robocop 3","films":[5550],"what":"Commodore 64","shelf":"Commodore 64","seen":293,"year":1993}
 {"item":"cpc_Asterix_and_the_Magic_Cauldron_1986_Melbourne_House","title":"Asterix and the Magic Cauldron","films":[9318],"what":"Amstrad · 1986","shelf":"Amstrad","seen":292,"year":1986}
 {"item":"Jaws_1989_Box_Office_cr_ATC_it","title":"Jaws","films":[580],"what":"Commodore 64","shelf":"Commodore 64","seen":290,"year":1987}
 {"item":"Indiana_Jones_and_the_Fate_of_Atlantis_1992_U.S._Gold_cr_Legend","title":"Indiana Jones and the Fate of Atlantis","films":[89],"what":"Commodore 64","shelf":"Commodore 64","seen":288,"year":1989}
 {"item":"gg_Last_Action_Hero_1993Sony","title":"Last Action Hero","films":[9593],"what":"Game Gear · 1993","shelf":"Game Gear","seen":287,"year":1993}
 {"item":"Fantastic_Voyage_Supercharger_Conversion_Hack_2008_Kurt_Howe","title":"Fantastic Voyage","films":[2161],"what":"Atari 2600","shelf":"Atari 2600","seen":283,"year":1966}
-{"item":"Nightmare_on_Elm_Street_A_1989_Monarch_Software_Side_A_cr_Intense","title":"Nightmare on Elm Street, A","films":[10160],"what":"Commodore 64","shelf":"Commodore 64","seen":280,"year":1989}
+{"item":"Nightmare_on_Elm_Street_A_1989_Monarch_Software_Side_A_cr_Intense","title":"Nightmare on Elm Street, A","films":[377],"what":"Commodore 64","shelf":"Commodore 64","seen":280,"year":1984}
 {"item":"Bill_Teds_Excellent_Adventure_1991_Accolade_cr_SR","title":"Bill & Ted's Excellent Adventure","films":[1648],"what":"Amiga","shelf":"Amiga","seen":279,"year":1989}
 {"item":"Spiderman_3_gbc","title":"Spiderman 3","films":[559],"what":"Game Boy","shelf":"Game Boy","seen":278,"year":2007}
 {"item":"Barbie_1984_Epyx_cr_Indy","title":"Barbie","films":[198884],"what":"Commodore 64","shelf":"Commodore 64","seen":277,"year":1987}
 {"item":"msdos_Halloween_1991","title":"Hallowe'en","films":[948],"what":"PC · 1991","shelf":"PC","seen":277,"year":1978}
 {"item":"Highlander_1986_Ocean_Software","title":"Highlander","films":[8009],"what":"Amstrad · 1986","shelf":"Amstrad","seen":276,"year":1986}
-{"item":"Lucky_Luke_1992_T._Siol_cr_Hitmen","title":"Lucky Luke","films":[52166],"what":"Commodore 64","shelf":"Commodore 64","seen":276,"year":1983}
+{"item":"Lucky_Luke_1992_T._Siol_cr_Hitmen","title":"Lucky Luke","films":[11175],"what":"Commodore 64","shelf":"Commodore 64","seen":276,"year":1991}
 {"item":"Red_Heat_1989_Ocean_Software","title":"Red Heat","films":[9604],"what":"Amstrad · 1989","shelf":"Amstrad","seen":273,"year":1988}
 {"item":"Willow_1988_Mindscape_Disk_1_of_3_Side_A_cr_Orion","title":"Willow","films":[847],"what":"Commodore 64","shelf":"Commodore 64","seen":273,"year":1988}
 {"item":"Rocky_1987_Robtek","title":"Rocky","films":[1374],"what":"Amiga · 1987","shelf":"Amiga","seen":271,"year":1985}
@@ -851,7 +861,7 @@
 {"item":"Garfield_Big_Fat_Hairy_Deal_1988_The_Edge_Software_cr_Two_Mag_t_Two_Mag","title":"Garfield Big, Fat, Hairy Deal","films":[228460],"what":"Amstrad · 1988","shelf":"Amstrad","seen":263,"year":1988}
 {"item":"Darkman_1991_Ocean_Software_cr_XOR_t_XOR","title":"Darkman","films":[9556],"what":"Amstrad · 1991","shelf":"Amstrad","seen":262,"year":1990}
 {"item":"uta_Frankenstein_Jnr._1987_Codemasters_5846","title":"Frankenstein Jnr.","films":[3034],"what":"Commodore 64 · 1987","shelf":"Commodore 64","seen":262,"year":1974}
-{"item":"The_Texas_Chainsaw_Massacre_Supercharger_Conversion_Hack_2005_Kurt_Howe","title":"Texas Chainsaw Massacre","films":[30497],"what":"Atari 2600","shelf":"Atari 2600","seen":260,"year":1974}
+{"item":"The_Texas_Chainsaw_Massacre_Supercharger_Conversion_Hack_2005_Kurt_Howe","title":"Texas Chainsaw Massacre","films":[9373],"what":"Atari 2600","shelf":"Atari 2600","seen":260,"year":2003}
 {"item":"a8b_Jurassic_Park_19xx_JK_Soft_PAL_k_file","title":"Jurassic Park","films":[329],"what":"Atari computers","shelf":"Atari computers","seen":260,"year":1993}
 {"item":"Bride_of_Frankenstein_1988_39_Steps","title":"Bride of Frankenstein","films":[229],"what":"Amstrad · 1988","shelf":"Amstrad","seen":259,"year":1935}
 {"item":"cssa8d_Living_Daylights_The_1987_Domark_GB","title":"Living Daylights, The","films":[708],"what":"Atari computers · 1987","shelf":"Atari computers","seen":258,"year":1987}
@@ -859,7 +869,7 @@
 {"item":"Death_Wish_3_1987_Gremlin_Graphics_Software","title":"Death Wish 3","films":[24873],"what":"Amstrad · 1987","shelf":"Amstrad","seen":256,"year":1985}
 {"item":"Howard_the_Duck_1987_Activision","title":"Howard the Duck","films":[10658],"what":"Amstrad · 1987","shelf":"Amstrad","seen":254,"ask":"name","year":1986}
 {"item":"Incredible_Hulk_Frankensteins_Monster_Hack_2003_Dr._Kwack","title":"Incredible Hulk","films":[1724],"what":"Atari 2600","shelf":"Atari 2600","seen":254,"year":2008}
-{"item":"a8b_Terminator_The_1993_Domain_Software_PL_cr_Clever_People_t_a","title":"Terminator","films":[534],"what":"Atari computers · 1993","shelf":"Atari computers","seen":254,"year":2009}
+{"item":"a8b_Terminator_The_1993_Domain_Software_PL_cr_Clever_People_t_a","title":"Terminator","films":[534],"what":"Atari computers · 1993","shelf":"Atari computers","seen":254,"ask":"name","year":2009}
 {"item":"Darkman_1991_Ocean_cr_Triangle_t_4_Triangle","title":"Darkman","films":[9556],"what":"Commodore 64","shelf":"Commodore 64","seen":252,"year":1990}
 {"item":"cpc_Biggles_1986_Mirrorsoft","title":"Biggles","films":[22976],"what":"Amstrad · 1986","shelf":"Amstrad","seen":252,"year":1986}
 {"item":"Toys_1992_Binary_Zone_PD_cr_TBT","title":"Toys","films":[11597],"what":"Commodore 64","shelf":"Commodore 64","seen":250,"year":1992}
@@ -882,19 +892,19 @@
 {"item":"tombraider_gbc","title":"Tomb Raider","films":[1995],"what":"Game Boy · 2000","shelf":"Game Boy","seen":234,"year":2001}
 {"item":"Masters_of_the_Universe_The_Movie_1987_Gremlin_Graphics_Software","title":"Masters of the Universe The Movie","films":[11649],"what":"Amstrad · 1987","shelf":"Amstrad","seen":233,"year":1987}
 {"item":"Smurfs_2_The_E_NTSC_Patched","title":"Smurfs 2, The","films":[77931],"what":"Sega Genesis","shelf":"Sega Genesis","seen":232,"year":2013}
-{"item":"Flintstones_The_1988_Grandslam_Entertainments","title":"Flintstones, The","films":[888],"what":"Amstrad · 1988","shelf":"Amstrad","seen":230,"year":1994}
+{"item":"Flintstones_The_1988_Grandslam_Entertainments","title":"Flintstones, The","films":[888],"what":"Amstrad · 1988","shelf":"Amstrad","seen":230,"ask":"name","year":1994}
 {"item":"Terminator_2007_Amrit_Bhavinani_Jared_Caldwell_John_Douglass_Daniel_Gibson","title":"Terminator","films":[534],"what":"Atari 2600","shelf":"Atari 2600","seen":230,"year":2009}
 {"item":"into-the-blue_202401","title":"Into The Blue","films":[11968],"what":"Flash · 2008","shelf":"Flash","seen":230,"ask":"name","year":2005}
 {"item":"Living_Daylights_The_1987_Domark_cr_FLT_t_2_FLT","title":"Living Daylights, The","films":[708],"what":"Commodore 64","shelf":"Commodore 64","seen":229,"year":1987}
 {"item":"newghostbustersiiusaprototype","title":"New Ghostbusters II","films":[2978],"what":"Nintendo","shelf":"Nintendo","seen":229,"year":1989}
 {"item":"Gremlins_Gargoyle_03-12-1984_Atari_Mimi_Nyden_Scott_Smith_Robert_Vieira_CX26127_","title":"Gremlins","films":[927],"what":"Atari 2600","shelf":"Atari 2600","seen":227,"year":1984}
 {"item":"a8b_Aliens_19xx__Dandy_hack","title":"Aliens","films":[679],"what":"Atari computers","shelf":"Atari computers","seen":226,"year":1986}
-{"item":"gg_Cliffhanger_1993Sony","title":"Cliffhanger","films":[15371],"what":"Game Gear · 1993","shelf":"Game Gear","seen":225,"year":1979}
+{"item":"gg_Cliffhanger_1993Sony","title":"Cliffhanger","films":[9350],"what":"Game Gear · 1993","shelf":"Game Gear","seen":225,"year":1993}
 {"item":"Halloween_v1_S2_Hack","title":"Halloween","films":[948],"what":"Sega Genesis","shelf":"Sega Genesis","seen":224,"year":1978}
 {"item":"krusty_nes_2","title":"Krusty's Fun House","films":[1754372],"what":"Nintendo · 1992","shelf":"Nintendo","seen":222,"year":1989}
 {"item":"Hudson_Hawk_1991_Ocean_Software_cr_XOR_t_2_XOR","title":"Hudson Hawk","films":[9292],"what":"Amstrad · 1991","shelf":"Amstrad","seen":221,"ask":"name","year":1991}
 {"item":"tailsadventurereviewprototype","title":"Tails Adventure","films":[16355],"what":"Game Gear · 1995","shelf":"Game Gear","seen":218,"year":1996}
-{"item":"Dead_Or_Alive_1992_Spirit","title":"Dead Or Alive","films":[11315],"what":"Commodore 64","shelf":"Commodore 64","seen":216,"year":1999}
+{"item":"Dead_Or_Alive_1992_Spirit","title":"Dead Or Alive","films":[11315],"what":"Commodore 64","shelf":"Commodore 64","seen":216,"ask":"name","year":1999}
 {"item":"Empire_Strikes_Back_The_1988_Domark_cr_Bros","title":"Empire Strikes Back, The","films":[1891],"what":"Commodore 64","shelf":"Commodore 64","seen":214,"year":1980}
 {"item":"cpc_Gremlins_The_Adventure_1985_Adventure_International","title":"Gremlins The Adventure","films":[927],"what":"Amstrad · 1985","shelf":"Amstrad","seen":214,"year":1984}
 {"item":"starship_troopers_flash","title":"starship_troopers","films":[10304],"what":"Flash","shelf":"Flash","seen":214,"year":2004}
@@ -915,24 +925,26 @@
 {"item":"smb_sms_2","title":"Super Mario Bros.","films":[28152],"what":"Sega Master System · 2026","shelf":"Sega Master System","seen":194,"year":1986}
 {"item":"Alpha_Beam_with_Ernie_Kids_Controller_Childrens_Computer_Workshop_12-22-1983_Ata","title":"Alpha Beam with Ernie","films":[49216],"what":"Atari 2600","shelf":"Atari 2600","seen":193,"year":1983}
 {"item":"Tron_2007_Manuel_Rotschkar_WIP","title":"Tron","films":[97],"what":"Atari 2600","shelf":"Atari 2600","seen":193,"year":1982}
-{"item":"Battlestar_Galactica_1982_Ch._Zwerschke","title":"Battlestar Galactica","films":[69315],"what":"ZX Spectrum · 1982","shelf":"ZX Spectrum","seen":192,"year":2007}
+{"item":"Battlestar_Galactica_1982_Ch._Zwerschke","title":"Battlestar Galactica","films":[148980],"what":"ZX Spectrum · 1982","shelf":"ZX Spectrum","seen":192,"year":1978}
 {"item":"zzt_INDEPDAY","title":"Independence Day","films":[602],"what":"PC","shelf":"PC","seen":192,"year":1996}
-{"item":"Punisher_The_1990_The_Edge_cr_Hotline_t_3","title":"Punisher, The","films":[7220],"what":"Atari computers · 1990","shelf":"Atari computers","seen":191,"year":2004}
+{"item":"Punisher_The_1990_The_Edge_cr_Hotline_t_3","title":"Punisher, The","films":[8867],"what":"Atari computers · 1990","shelf":"Atari computers","seen":191,"year":1989}
 {"item":"Top_Gun_2007_Zachary_Antoine_Matthew_Robertson_Joy_Salter","title":"Top Gun","films":[744],"what":"Atari 2600","shelf":"Atari 2600","seen":191,"year":1986}
-{"item":"Dead_or_Alive_1987_Alternative_Software","title":"Dead or Alive","films":[11315],"what":"Amstrad · 1987","shelf":"Amstrad","seen":188,"year":1999}
+{"item":"Dead_or_Alive_1987_Alternative_Software","title":"Dead or Alive","films":[11315],"what":"Amstrad · 1987","shelf":"Amstrad","seen":188,"ask":"name","year":1999}
 {"item":"Godzilla_199x_Robertson_Ed_G._PD_SEUCK","title":"Godzilla","films":[421467],"what":"Amiga","shelf":"Amiga","seen":185,"year":1984}
 {"item":"Star_Wars_Jedi_Arena_Supercharger_Conversion_Hack_2008_Kurt_Howe","title":"Star Wars Jedi Arena","films":[1892],"what":"Atari 2600","shelf":"Atari 2600","seen":184,"year":1983}
-{"item":"betasuper-star-wars-u","title":"Super Star Wars","films":[81233],"what":"Super Nintendo · 1992","shelf":"Super Nintendo","seen":181,"year":2009}
+{"item":"Lucky_Luke_19xx_-_cr_NE","title":"Lucky Luke","films":[52166],"what":"Commodore 64","shelf":"Commodore 64","seen":183,"year":1983}
+{"item":"betasuper-star-wars-u","title":"Super Star Wars","films":[81233],"what":"Super Nintendo · 1992","shelf":"Super Nintendo","seen":181,"ask":"name","year":2009}
 {"item":"Beauty_And_The_Beast_Belles_Quest_Hack1_Unlimited_Lives","title":"Beauty And The Beast)","films":[10020],"what":"Sega Genesis","shelf":"Sega Genesis","seen":180,"year":1991}
 {"item":"Alien_3_1992_Virgin_Games_cr_RSI_t_8_RSI_Docs","title":"Alien 3","films":[8077],"what":"Commodore 64","shelf":"Commodore 64","seen":176,"year":1992}
+{"item":"Texas_Chainsaw_Massacre_The_1982_Wizard_Video_Games_Bob_Davis_Robert_H._ONeil_Pr","title":"Texas Chainsaw Massacre, The","films":[30497],"what":"Atari 2600","shelf":"Atari 2600","seen":174,"year":1974}
 {"item":"d64_Thing_1993_Frank_Gasking","title":"Thing","films":[1091],"what":"Commodore 64 · 1993","shelf":"Commodore 64","seen":174,"year":1982}
 {"item":"Planet_Of_The_Apes_Supercharger_Conversion_Hack_2008_Kurt_Howe","title":"Planet Of The Apes","films":[869],"what":"Atari 2600","shelf":"Atari 2600","seen":173,"year":2001}
 {"item":"Fright_Night_1988_Digital_Force","title":"Fright Night","films":[11797],"what":"Commodore 64","shelf":"Commodore 64","seen":172,"year":1985}
-{"item":"Brave_1996_Magna_Media_cr_AFL_t_3_AFL","title":"Brave","films":[62177],"what":"Commodore 64","shelf":"Commodore 64","seen":158,"year":2012}
+{"item":"Brave_1996_Magna_Media_cr_AFL_t_3_AFL","title":"Brave","films":[9956],"what":"Commodore 64","shelf":"Commodore 64","seen":158,"year":1997}
 {"item":"Garfield_Winters_Tail_1990_The_Edge_Software","title":"Garfield Winter's Tail","films":[44840],"what":"Amstrad · 1990","shelf":"Amstrad","seen":158,"year":1989}
 {"item":"Thing_1988_Players_Software","title":"Thing!","films":[1091],"what":"Amstrad · 1988","shelf":"Amstrad","seen":158,"year":1982}
 {"item":"Yabba_Dabba_Doo_1985_Quicksilva","title":"Yabba Dabba Doo!","films":[36868],"what":"Amstrad · 1985","shelf":"Amstrad","seen":158,"year":1987}
-{"item":"Asterix_1987_Coktel_Vision_es_m_Atariforce","title":"Asterix","films":[9369],"what":"Atari computers · 1987","shelf":"Atari computers","seen":155,"year":1994}
+{"item":"Asterix_1987_Coktel_Vision_es_m_Atariforce","title":"Asterix","films":[9369],"what":"Atari computers · 1987","shelf":"Atari computers","seen":155,"ask":"name","year":1994}
 {"item":"a52_Gremlins_USA","title":"Gremlins","films":[927],"what":"Atari 7800 and 5200","shelf":"Atari 7800 and 5200","seen":155,"year":1984}
 {"item":"dennis_gb","title":"Dennis the Menace","films":[12139],"what":"Game Boy · 1993","shelf":"Game Boy","seen":155,"year":1993}
 {"item":"Tron_1989_Silly_Soft","title":"Tron","films":[97],"what":"Amstrad · 1989","shelf":"Amstrad","seen":154,"year":1982}
@@ -941,7 +953,7 @@
 {"item":"Cars_The_19xx_Cleveland_Software_Society","title":"Cars, The","films":[920],"what":"Commodore 64","shelf":"Commodore 64","seen":151,"year":2006}
 {"item":"aladdin-russian-translated-game-for-gba","title":"Disney's Aladdin","films":[812],"what":"Game Boy · 2003","shelf":"Game Boy","seen":150,"year":1992}
 {"item":"daredevil_eddsworld","title":"Daredevil","films":[9480],"what":"Flash · 2003","shelf":"Flash","seen":150,"ask":"name","year":2003}
-{"item":"Mad_Max_Fast_Food_Hack_2006_Wade_Casaldi_Scott_Dayton","title":"Mad Max","films":[76341],"what":"Atari 2600","shelf":"Atari 2600","seen":147,"year":2015}
+{"item":"Mad_Max_Fast_Food_Hack_2006_Wade_Casaldi_Scott_Dayton","title":"Mad Max","films":[76341],"what":"Atari 2600","shelf":"Atari 2600","seen":147,"ask":"name","year":2015}
 {"item":"jedi_20200716","title":"Super Star Wars: Return of the Jedi","films":[81233],"what":"Super Nintendo","shelf":"Super Nintendo","seen":145,"year":2009}
 {"item":"Final_Fantasy_X_gbc","title":"Final Fantasy X","films":[2114],"what":"Game Boy","shelf":"Game Boy","seen":140,"year":2001}
 {"item":"zzt_gijoe2","title":"G.I. Joe","films":[17421],"what":"PC","shelf":"PC","seen":140,"year":1987}
@@ -964,12 +976,13 @@
 {"item":"a52_Star_Wars_Return_of_the_Jedi_Death_Star_Battle_USA","title":"Star Wars Return of the Jedi Death Star Battle","films":[1892],"what":"Atari 7800 and 5200","shelf":"Atari 7800 and 5200","seen":107,"year":1983}
 {"item":"a2_Pinocchio_Damaged_Games","title":"Pinocchio","films":[10895],"what":"Apple II","shelf":"Apple II","seen":104,"year":1940}
 {"item":"Platoon_1988_Ocean_cr_Bladerunners_t","title":"Platoon","films":[792],"what":"Atari computers · 1988","shelf":"Atari computers","seen":102,"year":1986}
-{"item":"Halloween_Supercharger_Conversion_Hack_2007_Kurt_Howe","title":"Halloween","films":[948],"what":"Atari 2600","shelf":"Atari 2600","seen":101,"year":1978}
+{"item":"Halloween_Supercharger_Conversion_Hack_2007_Kurt_Howe","title":"Halloween","films":[2082],"what":"Atari 2600","shelf":"Atari 2600","seen":101,"year":2007}
 {"item":"Gremlins_1984_Atari_cr_REM_t_4_REM_Docs_242","title":"Gremlins","films":[927],"what":"Commodore 64","shelf":"Commodore 64","seen":100,"year":1984}
 {"item":"Obelix_NTSC_Conversion_2001_Thomas_Jentzsch","title":"Obelix","films":[8868],"what":"Atari 2600","shelf":"Atari 2600","seen":99,"year":1985}
+{"item":"Halloween_1983_Wizard_Video_Games_Robert_Barber_Tim_Martin_007_Prototype","title":"Halloween","films":[948],"what":"Atari 2600","shelf":"Atari 2600","seen":94,"year":1978}
 {"item":"E.T._Phone_Home_Freeway_Hack_2006_MayDay","title":"E.T. Phone Home","films":[601],"what":"Atari 2600","shelf":"Atari 2600","seen":92,"year":1982}
-{"item":"pinocchio_202605","title":"Pinocchio","films":[10895],"what":"Flash · 2007","shelf":"Flash","seen":90,"year":1940}
-{"item":"Stargate_1984_Atari_proto","title":"Stargate","films":[2164],"what":"Atari 7800 and 5200","shelf":"Atari 7800 and 5200","seen":76,"year":1994}
+{"item":"pinocchio_202605","title":"Pinocchio","films":[10599],"what":"Flash · 2007","shelf":"Flash","seen":90,"year":2002}
+{"item":"Stargate_1984_Atari_proto","title":"Stargate","films":[2164],"what":"Atari 7800 and 5200","shelf":"Atari 7800 and 5200","seen":76,"ask":"name","year":1994}
 {"item":"a52_E.T._Phone_Home_Atari_8-bit_conversion","title":"E.T. Phone Home","films":[601],"what":"Atari 7800 and 5200","shelf":"Atari 7800 and 5200","seen":70,"year":1982}
 {"item":"star-wars-namco","title":"Star Wars","films":[11],"what":"Nintendo · 1987","shelf":"Nintendo","seen":61,"year":1977}
 {"item":"dragonthebruceleestoryproto","title":"Dragon: The Bruce Lee Story","films":[10423],"what":"Game Gear","shelf":"Game Gear","seen":57,"year":1993}

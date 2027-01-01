@@ -38,7 +38,7 @@ Off by default. Request finds a cached copy, adds it to TorBox and publishes it 
 
 [Patience](docs/PATIENCE.md) covers copies TorBox has to download first, movies that aren't out yet, and never cutting off someone who is watching.
 
-[Coming soon](docs/COMING-SOON.md) lists upcoming movies, shows and audiobooks, and gets them on the day. [The Internet Archive](docs/ARCHIVE.md) covers tapes, full films and saving them, and [Drive-in night](docs/DRIVE-IN.md) puts a newsreel, a cartoon and trailers in front of any film. [Commentary](docs/COMMENTARY.md) plays over the film, here or in Jellyfin.
+[Coming soon](docs/COMING-SOON.md) lists upcoming movies, shows and audiobooks, and gets them on the day. [The Internet Archive](docs/ARCHIVE.md) covers tapes, full films and saving them, and [Drive-in night](docs/DRIVE-IN.md) puts a newsreel, a cartoon and trailers in front of any film. [Commentary](docs/COMMENTARY.md) plays over the film, here or in Jellyfin. [What goes with a film](docs/ARCHIVE-FINDS.md) covers TV tapes, radio plays, reviews, games, scripts and rental previews.
 
 ## Notifications
 

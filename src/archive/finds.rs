@@ -311,7 +311,7 @@ pub(crate) async fn shelves(
     let store = lists()?;
     let open = open();
     let names: Vec<(String, i64)> = sqlx::query_as(&format!(
-        "SELECT f.shelf,count(*) FROM finds f WHERE f.kind=?3 AND {open} GROUP BY f.shelf ORDER BY count(*) DESC,f.shelf"
+        "SELECT f.shelf,count(*) FROM finds f WHERE f.kind=?3 AND {open} GROUP BY f.shelf ORDER BY f.shelf IN ('Other channels','Other tapes','More studios'),count(*) DESC,f.shelf"
     ))
     .bind(&yes).bind(&no).bind(kind).fetch_all(store).await.map_err(|_| DB)?;
     let day = crate::known::now() / 86_400;
