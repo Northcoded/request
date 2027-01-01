@@ -547,6 +547,30 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("heading",name="Household",exact=True).wait_for()
         section("Diary")
         page.get_by_text("0 screenings · 0 rewatches").wait_for()
+        page=screen()
+        home(page)
+        catalogue=[card(32, title="Hidden Shore",people=[[42,"Lee","Cinematography"]]),
+                   card(33, title="Quiet Sea",people=[[42,"Lee","Cinematography"]]),
+                   card(32,"tv",title="Island Show",style=dict(atmosphere="eerie")),
+                   dict(kind="book",id="/works/OL64W",title="Hidden Shore",author="S. Lake",
+                        poster="/api/v1/books/cover/id/987",style=dict(atmosphere="eerie"))]
+        page.route("**/api/v1/books/about/world?*",lambda r:r.fulfill(json=dict(screen=[card(45,title="A different title")])))
+        page.route("**/api/v1/cinema/connections",lambda r:r.fulfill(json=dict(items=catalogue)))
+        page.route("**/api/v1/archive/search?*",lambda r:r.fulfill(json=dict(items=[],total=0,more=False)))
+        page.goto("/for-you?type=connections",wait_until="domcontentloaded")
+        field=page.get_by_label("Find a starting title")
+        field.fill("Hidden Shore")
+        page.get_by_role("button",name="Hidden Shore · Movies",exact=True).click()
+        page.locator('[data-row="Double feature"] [data-id="tmdb:movie:33"]').wait_for()
+        page.locator('[data-row="Same title, another medium"] [data-id="/works/OL64W"]').wait_for()
+        field.fill("Island Show")
+        page.get_by_role("button",name="Island Show · TV shows",exact=True).click()
+        page.locator('[data-row="Audiobooks"] [data-id="/works/OL64W"]').wait_for()
+        field.fill("Hidden Shore")
+        page.get_by_role("button",name="Hidden Shore · Audiobooks",exact=True).click()
+        page.locator('[data-row="TV shows"] [data-id="tmdb:tv:32"]').wait_for()
+        page.locator('[data-row="Adaptations and influences"] [data-id="tmdb:movie:45"]').wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert not errors, errors
         browser.close()
     finally:

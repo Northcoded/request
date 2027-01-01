@@ -1,5 +1,6 @@
 mod providers;
 pub(crate) mod semantic;
+pub(crate) mod style;
 use crate::{acquisition, pipeline::Catalog};
 use axum::{
     Extension, Json,

@@ -43,11 +43,20 @@ fn signature(row: &Value) -> Option<String> {
     }
     nonzero.then(|| out.into_iter().collect())
 }
+pub(super) fn description(card: &Value) -> String {
+    let topics = crate::titles::list(&card["keywords"])
+        .filter_map(|k| k["name"].as_str())
+        .take(20)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let plot = card["overview"].as_str().unwrap_or("");
+    format!("{topics}\n{plot}").chars().take(1800).collect()
+}
 async fn batch(db: &SqlitePool, model: &str) -> Option<usize> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT m.id,m.card FROM media m
       LEFT JOIN plot_vectors v ON v.id=m.id AND v.model=?
-      WHERE v.id IS NULL AND m.id GLOB 'tmdb:movie:*' AND m.gone>unixepoch()
+      WHERE v.id IS NULL AND m.gone>unixepoch()
       AND json_type(m.card,'$.poster')='text' AND (length(json_extract(m.card,'$.overview'))>15 OR json_array_length(m.card,'$.keywords')>0)
       ORDER BY m.detailed DESC,m.gone DESC,m.id LIMIT 16",
     )
@@ -61,18 +70,7 @@ async fn batch(db: &SqlitePool, model: &str) -> Option<usize> {
     let mut input = vec![];
     for (_, raw) in &rows {
         let card: Value = serde_json::from_str(raw).ok()?;
-        let topics = crate::titles::list(&card["keywords"])
-            .filter_map(|k| k["name"].as_str())
-            .take(20)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let plot = card["overview"].as_str().unwrap_or("");
-        input.push(
-            format!("{topics}\n{plot}")
-                .chars()
-                .take(1800)
-                .collect::<String>(),
-        );
+        input.push(description(&card));
     }
     let url = providers::endpoint("OLLAMA", "", "/api/embed").ok()?;
     let client = reqwest::Client::builder()

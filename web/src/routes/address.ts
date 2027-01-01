@@ -71,7 +71,7 @@ export function readAddress(href: string): Place {
   const [, drive] = /^\/drive-in(?:\/(\d{1,9}))?$/.exec(path) ?? [];
   if (path.startsWith('/drive-in')) return { tab: 'Drive-in', type: drive };
   const age = Number(searchParams.get('age'));
-  if (path === tabs['For you'] && !query) return { tab: 'For you', type: ['movie', 'tv', 'book', 'deep', 'rated', 'profile'].find((t) => t === searchParams.get('type')),
+  if (path === tabs['For you'] && !query) return { tab: 'For you', type: ['movie', 'tv', 'book', 'deep', 'rated', 'profile', 'connections'].find((t) => t === searchParams.get('type')),
     lists: searchParams.get('lists')?.slice(0, 40) || undefined };
   return { tab: tabAt[path] ?? 'Home', query, age: age >= 2 && age <= 16 && Number.isInteger(age) ? age : undefined };
 }

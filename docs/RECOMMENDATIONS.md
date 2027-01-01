@@ -121,3 +121,29 @@ A supervised worker sends up to 16 public movie plots and keyword lists per batc
 Check **Predictions** for indexed films in the loaded catalogue. Reopen the view to refresh the count. Deep Cuts matches up to 12 starting films by signature similarity. Plot similarity can connect different genres and is an approximation of tone. The browser never waits on Ollama. On service errors, the worker retries after two minutes and previously indexed movies remain usable.
 
 Run `python3 tests/semantic_smoke.py` with the debug binary for an isolated mock service test. Run `node --experimental-strip-types tests/recommendations_bench.mjs` for synthetic matching, feedback, confidence, time, diversity and drift checks.
+
+## Connections across movies, TV and audiobooks
+
+Open **For You → Connections** (`/for-you?type=connections`). Choose a four- or five-star favourite, including half stars, or search for a starting title. Use the format controls to focus on movies, shows, audiobooks or Archive material. Highly rated movie and TV detail pages also offer **Explore connections**.
+
+The active profile ranks related titles using shared people and roles, authors, keywords, subjects, genres, optional plot signatures and optional story characteristics. Ratings across all three formats affect the order. The companion pick favours less widely rated titles when there is supporting evidence. A double feature pairs the starting movie with one other movie. Request excludes hidden titles, existing ratings, logged films, explicit seen marks and profile rejections from the suggested catalogue titles.
+
+The book detail service can identify an adaptation even if its title changed. A small editorial list also connects particular editions and screen works by author, title and screen ID. The first film influence example connects Vertigo to Brian De Palma’s Obsession when the credits match. These lists are limited. Shared titles alone appear separately as possible adaptations. Plot and style matches never establish authorship, source material or influence.
+
+The existing Archive viewer supplies indexed extras and recordings for films and taped television for shows. Audiobooks get an audio search by title. Interview searches use the author or a credited filmmaker or performer. Search hits can refer to another work or person with the same name. Results vary with catalogue coverage, available credits, Archive access and household moderation.
+
+### Local Ollama settings
+
+Set only the models you want. The example assumes the Request container can resolve the Ollama service and both models are installed there.
+
+```yaml
+REQUEST_OLLAMA_URL: "http://ollama:11434"
+REQUEST_OLLAMA_EMBED_MODEL: "embeddinggemma"
+REQUEST_OLLAMA_STYLE_MODEL: "qwen3:8b"
+```
+
+The embedding worker now covers movies, shows and Open Library works. The new optional style worker uses the generate endpoint and is off when the style model is blank. It processes one catalogue item at a time, waits ten seconds after each success, and waits three minutes after a service failure. The separate Archive tape summaries still use REQUEST_OLLAMA_MODEL.
+
+The workers receive public descriptions and keywords or subjects. The style worker also receives the medium. Neither receives ratings or viewing history. Style labels are estimates from text, limited to a fixed vocabulary for atmosphere, pace, humour, visual style and narrative structure. Books never receive visual labels. Missing information stays blank. Reopen Connections to pick up new labels. Without Ollama the page still uses metadata and Archive links.
+
+Run `python3 tests/connections_smoke.py` against a debug build for isolated API checks, `node --experimental-strip-types tests/recommendations_bench.mjs` for ranking tests, and `python3 tests/home_smoke.py` after building the web app for the mobile flow.

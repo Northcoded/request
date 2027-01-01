@@ -51,6 +51,8 @@ pub struct Book {
     title: String,
     #[serde(default)]
     author_name: Vec<String>,
+    #[serde(default, skip_serializing)]
+    subject: Option<Vec<String>>,
     first_publish_year: Option<i32>,
     cover_i: Option<i64>,
     ratings_average: Option<f64>,
@@ -85,6 +87,7 @@ fn clean_books(mut books: Vec<Book>) -> Vec<Book> {
         .map(|b| {
             serde_json::json!({
                 "id":b.key,"kind":"book","title":b.title,"author":b.author_name.join(", "),
+                "keywords":b.subject.iter().flatten().take(12).map(|s|serde_json::json!({"name":s.chars().take(80).collect::<String>()})).collect::<Vec<_>>(),
                 "year":b.first_publish_year,"rating":b.ratings_average,"votes":b.ratings_count,
                 "poster":b.cover_i.filter(|n|*n>0).map(|n|format!("/api/v1/books/cover/id/{n}"))
             })
@@ -127,7 +130,7 @@ pub async fn search(
             ("limit", "24"),
             (
                 "fields",
-                "key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count",
+                "key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count,subject",
             ),
         ])
         .send()
@@ -380,6 +383,13 @@ pub async fn detail(
     let detail = BookDetail {
         description: description(&value),
     };
+    if let (Some(db), Some(plot)) = (crate::local::DB.get(), &detail.description) {
+        let _ = sqlx::query("UPDATE media SET card=json_set(card,'$.overview',?) WHERE id=?")
+            .bind(plot.chars().take(2400).collect::<String>())
+            .bind(format!("/works/{id}"))
+            .execute(db)
+            .await;
+    }
     let mut told = TOLD.lock().await;
     if told.len() >= 500 {
         told.clear();
@@ -535,7 +545,7 @@ async fn read_shelf(
         .query(&[
             (
                 "fields",
-                "key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count",
+                "key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count,subject",
             ),
             ("limit", "40"),
         ]);
@@ -708,7 +718,7 @@ pub async fn author(
         return Err(StatusCode::BAD_REQUEST);
     }
     let data=client.catalog_json(client.http.get("https://openlibrary.org/search.json")
-        .query(&[("author",name),("limit","40"),("page",&page.to_string()),("fields","key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count")])).await?;
+        .query(&[("author",name),("limit","40"),("page",&page.to_string()),("fields","key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count,subject")])).await?;
     let docs = data["docs"].as_array().ok_or(StatusCode::BAD_GATEWAY)?;
     let more = data["numFound"]
         .as_u64()
