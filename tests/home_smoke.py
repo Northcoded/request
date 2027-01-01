@@ -289,6 +289,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator(".fnrail .fntile")).to_have_count(3)
         page.get_by_role("button",name="Video Store",exact=True).click()
         page.locator(".aisle").first.wait_for()
+        # A tape that turns around shows its cover, with nothing but a shine over it.
+        tape = page.locator(".aisle .tape").first
+        tape.scroll_into_view_if_needed()
+        tape.click()
+        tape.locator(".sleeve img").first.wait_for(state="attached")
+        over = tape.locator(".sleeve").evaluate("e=>{const s=getComputedStyle(e,'::after');return [s.backgroundColor,s.content]}")
+        assert over == ["rgba(0, 0, 0, 0)", '""'], over
         # The sign has a switch.
         page.get_by_role("heading",name="Video Store").wait_for()
         with page.expect_request("**/neon.mp3"):
