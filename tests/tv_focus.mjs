@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {nextFocus} from '../web/static/apps/fire-tv/remote.mjs';
+const rect = (x,y,w=100,h=100)=>({x,y,w,h});
+const origin=rect(100,100);
+const right={id:'right',rect:rect(240,100)}, down={id:'down',rect:rect(100,250)};
+const diagonal={id:'diagonal',rect:rect(130,190)}, left={id:'left',rect:rect(-40,100)};
+assert.equal(nextFocus(origin,[down,diagonal,right,left],'ArrowRight'),right);
+assert.equal(nextFocus(origin,[right,left,down],'ArrowDown'),down);
+assert.equal(nextFocus(origin,[right,left,down],'ArrowLeft'),left);
+assert.equal(nextFocus(origin,[right,left,down],'ArrowUp'),null);
+assert.equal(nextFocus(origin,[],'ArrowDown'),null);
+console.log('TV directional focus checks passed');
