@@ -175,7 +175,10 @@ jobs:
             echo "TV release signing not configured; no APK will ship in the container."
             exit 0
           fi
-          test -n "$REQUEST_TV_KEYSTORE_B64" && test -n "$REQUEST_TV_STORE_PASSWORD" && test -n "$REQUEST_TV_KEY_ALIAS" && test -n "$REQUEST_TV_KEY_PASSWORD"
+          if [ -z "$REQUEST_TV_KEYSTORE_B64" ] || [ -z "$REQUEST_TV_STORE_PASSWORD" ] || [ -z "$REQUEST_TV_KEY_ALIAS" ] || [ -z "$REQUEST_TV_KEY_PASSWORD" ]; then
+            echo "::error::TV release signing secrets are incomplete"
+            exit 1
+          fi
           export REQUEST_TV_KEYSTORE="$RUNNER_TEMP/request-tv.keystore"
           umask 077
           trap 'rm -f "$REQUEST_TV_KEYSTORE"' EXIT
@@ -241,6 +244,14 @@ jobs:
           host='Host: 192.168.1.2:8877'
           test "$(curl -fsS -H "$host" "$url/api/v1/me")" = null
           curl -fsS -H "$host" "$url/" -o /dev/null
+          curl -fsS -H "$host" "$url/apps/fire-tv/" | grep -q "Request for Fire TV"
+          curl -fsS -H "$host" "$url/apps/fire-tv/remote.mjs" | grep -q "nextFocus"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/apps/fire-tv/")" = 403
+          if [ "${{ needs.tv.outputs.signed }}" = true ]; then
+            curl -fsS -H "$host" "$url/apps/fire-tv/version.json" -o /tmp/request-tv-version.json
+            curl -fsS -H "$host" "$url/apps/fire-tv/request.apk" -o /tmp/request-tv.apk
+            python3 -c 'import hashlib,json,pathlib; p=pathlib.Path("/tmp/request-tv.apk").read_bytes(); m=json.load(open("/tmp/request-tv-version.json")); assert len(p)==m["size"] and hashlib.sha256(p).hexdigest()==m["sha256"]'
+          fi
           test "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/v1/me")" = 403
           test "$(curl -s -o /dev/null -w '%{http_code}' -H "$host" -H 'X-Forwarded-For: 10.0.0.1' "$url/api/v1/me")" = 403
           test "$(curl -s -o /dev/null -w '%{http_code}' -H "$host" -X POST "$url/auth/logout")" = 403
