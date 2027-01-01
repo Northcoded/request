@@ -29,6 +29,7 @@ mod library;
 mod local;
 mod mdblist;
 mod pipeline;
+mod playback;
 mod profiles;
 mod prowlarr;
 mod push;
@@ -139,6 +140,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get(explore::credits),
         )
         .route("/api/v1/cinema/playable/{id}", get(explore::check))
+        .route("/api/v1/playback/jellyfin/{id}", get(playback::info))
+        .route("/api/v1/playback/jellyfin/{id}/media", get(playback::media))
         .route("/api/v1/cinema/library", get(cinema::library))
         .route("/api/v1/cinema/art/{id}/{kind}", get(cinema::image))
         .route("/api/v1/cinema/discover/{shelf}", get(cinema::discover))
