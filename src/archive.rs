@@ -1840,6 +1840,10 @@ fn about(id: &str, data: &Value) -> Result<Value, StatusCode> {
     }
     Ok(card)
 }
+/// Everything the Archive says about one item, asked again each time.
+pub(crate) async fn listing(id: &str) -> Result<Value, StatusCode> {
+    ask(base()?.join(&format!("metadata/{id}")).map_err(|_| BAD)?).await
+}
 pub(crate) async fn look(id: &str, newest: bool) -> Result<Answer, StatusCode> {
     guard()?;
     if !valid(id) {

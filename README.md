@@ -57,7 +57,7 @@ About 27,000 finds, each matched to its movie where one could be named. Open a m
 </tr>
 </table>
 
-Also radio plays with the original stars, Siskel & Ebert, the previews from the rental tape, other cuts, scanned VHS boxes, horror hosts, and [commentary](docs/COMMENTARY.md) that plays over the film and becomes an audio track in Jellyfin. [What goes with a film](docs/ARCHIVE-FINDS.md) has the whole list, and [The Internet Archive](docs/ARCHIVE.md) covers saving things.
+Also radio plays with the original stars, Siskel & Ebert, the previews from the rental tape, other cuts, scanned VHS boxes, horror hosts, and [commentary](docs/COMMENTARY.md) that plays over the film and becomes an audio track in Jellyfin. And Microsoft's [Cinemania '95](docs/CINEMANIA.md), running in the browser on the Windows it was made for. [What goes with a film](docs/ARCHIVE-FINDS.md) has the whole list, and [The Internet Archive](docs/ARCHIVE.md) covers saving things.
 
 ## Quick start
 
@@ -120,6 +120,7 @@ flowchart LR
 | [TV seasons](docs/TV-SEASONS.md) | [Author and series watches](docs/DISCOVERY.md) | [Drive-in night](docs/DRIVE-IN.md) | [Offline copies](docs/OFFLINE.md) |
 | [Keeping titles](docs/KEEPING.md) | [Queue](docs/QUEUE.md) | [Internet Archive](docs/ARCHIVE.md) | [Database](docs/DATABASE.md) |
 | [Patience](docs/PATIENCE.md) | [Usenet](docs/USENET.md) | [Commentary](docs/COMMENTARY.md) | [Architecture](docs/ARCHITECTURE.md) |
+| | | [Cinemania '95](docs/CINEMANIA.md) | |
 
 <details>
 <summary><b>Working on it</b></summary>

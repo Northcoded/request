@@ -63,6 +63,7 @@ import { cachedArt } from './shelfWindow';
   import Manage from './Manage.svelte';
   import { shop } from './shop.svelte';
   import Archive from './Archive.svelte';
+  import Cinemania from './Cinemania.svelte';
   import Coming from './Coming.svelte';
   import DriveIn from './DriveIn.svelte';
   import {soonAt,type Kind as SoonKind,type Soon} from './soon.svelte';
@@ -301,7 +302,7 @@ import { cachedArt } from './shelfWindow';
   const rental=(f:{id:number;title:string;year?:number;poster?:string|null})=>void detail({id:'tmdb:movie:'+f.id,kind:'movie',tmdb:String(f.id),title:f.title,year:f.year,poster:f.poster??undefined});
   const archiving=$derived(tab==='Archive');
   // What comes out later. The page shows all of it, and four tabs have a shelf of what is next.
-  const looking=$derived(tab==='Coming soon'), parked=$derived(tab==='Drive-in');
+  const looking=$derived(tab==='Coming soon'), parked=$derived(tab==='Drive-in'), guiding=$derived(tab==='Cinemania');
   let driveFilm=$state('');
   let soon=$state.raw<Record<SoonKind,Soon[]>>({movie:[],tv:[],book:[]}), soonLeft=$state(3), soonTrouble=$state(false);
   const soonKinds=$derived<string>(looking||tab==='Home'?'movie,tv,book':tab==='Movies'?'movie':tab==='TV Shows'?'tv':tab==='Audiobooks'?'book':'');
@@ -359,7 +360,7 @@ import { cachedArt } from './shelfWindow';
   });
   let filled=$state.raw<Record<string,Filled>>({});
   let listed=$state.raw<Record<string,boolean>>({}), pinned=$state.raw<Record<string,Item[]>>({}), turned=$state<Record<string,number>>({});
-  const list=$derived(tab==='Home'?'home':advising?'advice':reading?'books':tab==='TV Shows'?'series':tab==='My list'||archiving||looking||parked?'':'movies');
+  const list=$derived(tab==='Home'?'home':advising?'advice':reading?'books':tab==='TV Shows'?'series':tab==='My list'||archiving||looking||parked||guiding?'':'movies');
   // What someone is listening to belongs up front, so Home and Audiobooks wait a moment for that too.
   const choosing=$derived(arriving||(!focused&&!store&&!!list&&(!listed[list]||(tab==='Home'||reading)&&!hear.known&&!listed.late)));
   // The same film has one ID from TMDB and another once it is found in Jellyfin.
@@ -386,7 +387,7 @@ import { cachedArt } from './shelfWindow';
   const spoken=()=>oneOfEach([['Keep listening',listening],['Waiting on your shelf',turnBy(audio.filter(i=>!i.book?.progress&&!i.book?.finished),dayNo())],
     ['Trending',fresh],['New this year',newBooks],['A classic',turnBy(classics,dayNo())]],bookPool);
   const deck=$derived.by(()=>{
-    if(profilePage||rated||deep||focused||store||exploring||archiving||looking||parked||choosing||tab==='Settings')return [];
+    if(profilePage||rated||deep||focused||store||exploring||archiving||looking||parked||guiding||choosing||tab==='Settings')return [];
     const picks=pinned[slot]??(tab==='Home'?varied():advising?advice.filter(pictured).slice(0,5):reading?spoken():five(fit||tab==='My list'?pool:rotate('banner/'+slot,pool,who)));
     // It stays when a newer list no longer has it.
     return picks.filter(i=>hidden.visible(i)&&!(advising&&(forYou.taste[identity(i)]==='seen'||forYou.scores.has(identity(i))||forYou.rejected.has(identity(i))||likes.has(identity(i))))).map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
@@ -501,7 +502,7 @@ import { cachedArt } from './shelfWindow';
       const top=all.find(i=>words(i.title)===q)??(q.length>3?all.find(i=>words(i.title).startsWith(q)):undefined);
       rows=[...(top?[{name:'Top match',items:[top]}]:[]),...kinds.map(k=>({...k,items:k.items.filter(i=>i!==top)}))];
     }
-    else if(focused?.kind==='archive'||(archiving||looking||parked)&&!focused)rows=[];
+    else if(focused?.kind==='archive'||(archiving||looking||parked||guiding)&&!focused)rows=[];
     else if(focused){
       const related=focused.kind==='tv'?shows:focused.kind==='book'?bookPool:tapes;
       const ids=keys(focused);
@@ -1473,7 +1474,7 @@ import { cachedArt } from './shelfWindow';
   {#if advising}<Verdict item={i}/>{/if}
 {/snippet}
 <div class="fn" bind:this={screen} class:reading={focused?focused.kind==="book":reading} class:store={store&&!focused} class:lit={!query.trim()} class:scrolled class:sliding style="--tone:{tone.shade};--l:{mood.l};--s:{mood.s};--hue:{mood.h}">
-  <TopBar current={archiving||parked||inside||managing?'Video Store':tab} go={switchTo} search={goSearch} {leave}/>
+  <TopBar current={archiving||parked||guiding||inside||managing?'Video Store':tab} go={switchTo} search={goSearch} {leave}/>
   {#if showSearch}
     <div class="fnsearch"><Search/><input bind:this={input} bind:value={query} maxlength="120" aria-label="Find a title" placeholder="Movies, series and books" onkeydown={e=>{if(e.key==='Escape'){showSearch=false;query=''}}}/>
       <button aria-label="Close search" onclick={()=>{showSearch=false;query=''}}><X/></button>
@@ -1491,9 +1492,11 @@ import { cachedArt } from './shelfWindow';
   {:else if focused?.kind==='archive'}
     {#key focused.id}<ArchiveItem item={focused as Find} {back} open={detail}/>{/key}
   {:else if archiving&&!focused}
-    <Archive bind:q={archiveQuery} bind:kind={archiveKind} bind:view={archiveView} park={()=>{driveFilm='';switchTo('Drive-in')}} open={detail} back={()=>switchTo('Video Store')}/>
+    <Archive bind:q={archiveQuery} bind:kind={archiveKind} bind:view={archiveView} park={()=>{driveFilm='';switchTo('Drive-in')}} guide={()=>switchTo('Cinemania')} open={detail} back={()=>switchTo('Video Store')}/>
   {:else if parked&&!focused}
     <DriveIn bind:film={driveFilm} open={detail} back={()=>switchTo('Archive')}/>
+  {:else if guiding&&!focused}
+    <Cinemania art={posters} back={()=>switchTo('Archive')}/>
   {:else if looking&&!focused}
     <Coming items={soon} bind:kind={adviceKind} problem={soonTrouble} loading={soonLeft>0} films={movieRequests} open={detail} has={soonHas} want={soonWant} stop={soonStop} said={i=>requests[requestKey(i)]?.message} back={()=>switchTo('Home')}/>
   {:else if focused&&spotlight}
