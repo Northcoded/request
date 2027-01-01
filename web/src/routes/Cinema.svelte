@@ -35,7 +35,7 @@ import { cachedArt } from './shelfWindow';
   import ProfileHub from './ProfileHub.svelte';
   import LogFilm from './LogFilm.svelte';
   import {genres as genreNumbers} from './filters';
-  import {model} from './taste';
+  import {model,context,discovery} from './taste';
   import MovieStars from './MovieStars.svelte';
   import QuickRate from './QuickRate.svelte';
   import {quick,rateable} from './quick.svelte';
@@ -229,7 +229,7 @@ import { cachedArt } from './shelfWindow';
   let adviceKind=$state(''), adviceGroup=$state(''), moreLists=$state(false);
   const advising=$derived(tab==='For you');
   const profilePage=$derived(advising&&adviceKind==='profile');
-  const preferences=$derived(model([],forYou.films,Object.values(forYou.profile.reasons)));
+
   const rated=$derived(advising&&adviceKind==='rated');
   const deep=$derived(advising&&adviceKind==='deep');
   const moods=$derived(exploring||advising||tab==='Video Store'||tab==='Walk in'?mixes(unique(inventory,2000),enrich).map(r=>({...r,items:r.items.filter(hidden.visible)})).filter(r=>r.items.length):[]);
@@ -454,7 +454,14 @@ import { cachedArt } from './shelfWindow';
       ['New audiobook this year',newBooks],['Modern favourite',staff],['A classic',classics]] as [string,Item[]][]).map(([short,items])=>({id:short,name:short,short,group:'Now',note:'',total:items.length,
         picks:items.map((i,n)=>{const k=identity(i);if(!cards.has(k))cards.set(k,i);return [k,n] as [string,number]})}));
     const known=new Set([...forYou.rejected,...forYou.with('seen'),...audio.map(identity),...watchlist.map(identity)]);
-    return recommend<Item>(cards,[...forYou.lists,...own],[...forYou.ratings,...combined],{penalty:preferences.penalty,scores:forYou.scores,likes,more:forYou.with('more'),hidden:hidden.keys,known,seen:previously},dayNo()).map(i=>({...enrich(i),tag:i.tag,why:i.why,worth:i.worth,on:i.on}));
+    const preferences=model([...cards.values()].filter((i):i is Item & {tmdb:string}=>i.kind==='movie'&&!!i.tmdb),forYou.films,Object.values(forYou.profile.reasons));
+    const slot=context(),depth=forYou.depth;
+    const boost=(i:import('./deepCuts').Movie)=>{
+      if(i.kind!=='movie'||!i.tmdb)return 0;
+      const film={...i,tmdb:i.tmdb};
+      return discovery(film,depth,(preferences.predict(film)?.stars??preferences.mean)-preferences.mean,slot);
+    };
+    return recommend<Item>(cards,[...forYou.lists,...own],[...forYou.ratings,...combined],{boost,penalty:preferences.penalty,scores:forYou.scores,likes,more:forYou.with('more'),hidden:hidden.keys,known,seen:previously},dayNo()).map(i=>({...enrich(i),tag:i.tag,why:i.why,worth:i.worth,on:i.on}));
   });
 
   const advised=$derived(advice.filter(i=>!adviceKind||i.kind===adviceKind));

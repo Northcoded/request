@@ -58,7 +58,9 @@ with house.household(REQUEST_WIKIDATA_API_URL="PLACE") as h:
     def rate(value,status=204): api("cinema/movie-rating",dict(rating,halves=value),status)
     rate(9)
     rate(11,400)
-    assert ratings()==[dict(rating,tmdb="12",kind="movie",id="tmdb:movie:12")]
+    saved=ratings()
+    assert saved[0].pop("updated")>0
+    assert saved==[dict(rating,tmdb="12",kind="movie",id="tmdb:movie:12")]
     rate(1)
     assert ratings()[0]["halves"]==1
     rate(0)

@@ -26,7 +26,9 @@ pub async fn catalogue(State(db): State<SqlitePool>) -> Result<Json<Value>, Stat
     .map_err(|_| DB)?;
     let played = played(&db).await?;
     let films = local::films().await;
-    Ok(Json(json!({"films":films,"played":played,"visits":visits})))
+    Ok(Json(
+        json!({"semantic":crate::discovery::semantic::status(),"films":films,"played":played,"visits":visits}),
+    ))
 }
 
 // Explicit history imports supplement Jellyfin. Taste remains owned by For you.

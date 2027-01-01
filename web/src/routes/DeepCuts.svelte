@@ -12,7 +12,7 @@
   import {appFetch} from './session';
   import Shelf from './Shelf.svelte';
   import {forYou} from './foryou.svelte';
-  import {model} from './taste';
+  import {model,neighbours} from './taste';
   import {identity} from './daily';
   let {takeSeed,inventory,advice,couch,enrich,open,saved,broken,learned }:{takeSeed:()=>Movie|undefined;inventory:Movie[];advice:Movie[];couch:boolean;enrich:(i:Movie)=>Movie;open:(i:Movie)=>void;saved:Movie[];broken:Set<string>;learned:(ids:string[])=>void}=$props();
   let f=$state({...options}), data=$state.raw<Catalogue>(snapshot??{films:[],played:[],visits:[]});
@@ -53,9 +53,20 @@
   const scores=$derived.by(()=>{
     const table=precompute(pool,seeds,forYou.films.filter(hidden.visible));
     const feedback=Object.values(forYou.profile.reasons);
-    if(feedback.length){
-      const {penalty}=model([],[],feedback);
-      for(const i of pool){const score=table.get(i.tmdb);if(score)score.points-=penalty(i)}
+    const taste=model(pool,forYou.films,feedback);
+    const byId=new Map(pool.map(i=>[i.tmdb,i]));
+    const similar=neighbours(seeds.map(i=>byId.get(i.tmdb)??i));
+    for(const i of pool){
+      const score=table.get(i.tmdb);if(!score)continue;
+      score.points+=(taste.predict(i)?.stars??taste.mean)-taste.mean-taste.penalty(i);
+      const match=similar(i);
+      if(match){
+        score.points+=match.weight*2;
+        const across=i.genreIds?.length&&match.source.genreIds?.length&&match.source.genreIds.every(g=>!i.genreIds?.includes(g));
+        if(!score.reason||across){
+          score.reason='Similar plot · '+match.source.title;score.role=across?'Cross-genre plot':'Plot';
+        }
+      }
     }
     return table;
   });

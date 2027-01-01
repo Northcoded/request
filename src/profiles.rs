@@ -37,15 +37,16 @@ pub async fn read(
     if !viewers.iter().any(|v| v.0 == id) {
         return Err(StatusCode::NOT_FOUND);
     }
-    let rows:Vec<(String,String,String,String)>=sqlx::query_as("SELECT key,action,value,card FROM opinions WHERE viewer=? ORDER BY updated DESC,rowid DESC")
+    let rows:Vec<(String,String,String,String,i64)>=sqlx::query_as("SELECT key,action,value,card,updated FROM opinions WHERE viewer=? ORDER BY updated DESC,rowid DESC")
         .bind(id).fetch_all(&db).await.map_err(|_|DB)?;
     let mut ratings = vec![];
     let mut taste = json!({});
     let mut reasons = json!({});
-    for (key, action, value, text) in rows {
+    for (key, action, value, text, updated) in rows {
         let mut card: Value = serde_json::from_str(&text).map_err(|_| DB)?;
         match action.as_str() {
             "rating" => {
+                card["updated"] = json!(updated);
                 card["halves"] = json!(value.parse::<u8>().map_err(|_| DB)?);
                 ratings.push(card)
             }

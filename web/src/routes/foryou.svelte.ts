@@ -6,7 +6,7 @@ import type {Movie} from './deepCuts';
 type Verdict='more'|'seen';
 type Item=Parameters<typeof entry>[0];
 export type Rateable=Movie & {author?:string;book?:{author:string}};
-export type Rated=Movie & {halves:number};
+export type Rated=Movie & {updated?:number;halves:number};
 export type Profile={
   viewers:[number,string][];ratings:Rated[];taste:Record<string,Verdict>;
   diary:{id:number;day:string;card:Rateable}[];
@@ -25,6 +25,18 @@ export async function readViewer(id:number):Promise<Profile>{
 }
 class ForYou<T> {
   viewer=$state(1);
+  private depths=$state<Record<number,number>>({});
+  depth=$derived(this.depths[this.viewer]??2);
+  setDepth(value:number){
+    this.depths[this.viewer]=value;
+    try{localStorage.setItem('request.depth.'+this.viewer,String(value))}catch{}
+  }
+  private restoreDepth(id:number){
+    try{
+      const v=localStorage.getItem('request.depth.'+id);
+      if(v&&/^[0-4]$/.test(v))this.depths[id]=Number(v);
+    }catch{}
+  }
   profile=$state.raw<Profile>({viewers:[[1,'Household']],ratings:[],taste:{},diary:[],reasons:{}});
   name=$derived(this.profile.viewers.find(v=>v[0]===this.viewer)?.[1]??'Household');
   household=$state.raw<Rated[]>([]);
@@ -51,7 +63,7 @@ class ForYou<T> {
         id=await r.json();
       }
       const data=await readViewer(id);
-      this.profile=data;this.viewer=id;this.profileRevision++;
+      this.restoreDepth(id);this.profile=data;this.viewer=id;this.profileRevision++;
       try{localStorage.setItem('request.viewer',String(id))}catch{}
     }catch{this.problem='Couldn’t load that profile. Try again.'}
     finally{this.switching=false}
@@ -63,7 +75,7 @@ class ForYou<T> {
     const rev=this.profileRevision;
     try{
       const data=await readViewer(1);
-      if(this.viewer===1&&rev===this.profileRevision)this.profile=data;
+      if(this.viewer===1&&rev===this.profileRevision){this.restoreDepth(1);this.profile=data}
     }catch{/* Household movies remain usable without the extended profile. */}
   }
   private async write(item:Rateable,action:string,value:string){
@@ -85,7 +97,7 @@ class ForYou<T> {
     if(this.saving||this.switching||this.busy)return false;
     this.saving=true;
     const card=compact(item);
-    const update=(rows:Rated[])=>[...(halves?[{...card,halves}]:[]),...rows.filter(r=>keyOf(r)!==keyOf(item))];
+    const update=(rows:Rated[])=>[...(halves?[{...card,halves,updated:Math.floor(Date.now()/1000)}]:[]),...rows.filter(r=>keyOf(r)!==keyOf(item))];
     try{
       if(this.viewer===1&&item.kind==='movie'){
         const r=await appFetch('/api/v1/cinema/movie-rating',post({...card,tmdb:Number(item.tmdb),halves}));

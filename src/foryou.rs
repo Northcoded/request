@@ -714,7 +714,7 @@ pub async fn feed(State(db): State<SqlitePool>) -> Result<Json<Value>, StatusCod
     let ratings: Vec<String> = sqlx::query_scalar(
         "SELECT json_object(
         'id','tmdb:movie:'||tmdb,'kind','movie','tmdb',cast(tmdb AS TEXT),
-        'title',title,'year',year,'poster',poster,'genreIds',json(genres),'halves',halves)
+        'title',title,'year',year,'poster',poster,'genreIds',json(genres),'halves',halves,'updated',updated)
         FROM movie_ratings ORDER BY updated DESC,tmdb",
     )
     .fetch_all(&db)

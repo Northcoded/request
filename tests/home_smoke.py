@@ -278,6 +278,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button",name="Hide",exact=True).click()
         page.get_by_role("button",name="Unhide").wait_for()
         page.get_by_role("button",name="Close preview").click()
+        # Wait for the outgoing book preview before checking the next title.
+        page.get_by_label("Project Hail Mary").get_by_role("button",name="Unhide").wait_for(state="hidden")
         expect(page.locator(".fnrail .fntile")).to_have_count(4)
         # The one that closed fades out first.
         expect(page.get_by_role("button",name="Unhide")).to_have_count(0)
@@ -515,6 +517,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         section("Taste")
         page.get_by_text("Mira",exact=True).wait_for()
         section("Predictions")
+        page.get_by_label("Discovery level").fill("4")
+        page.get_by_text("Discovery · Uncharted",exact=False).first.wait_for()
+        page.get_by_label("Viewing time").select_option(label="Late night")
         page.locator('[data-row="Predicted favourites"] .fntile').first.wait_for()
         section("Movie night")
         page.get_by_label("Watch with").select_option(label="Household")

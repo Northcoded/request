@@ -96,3 +96,28 @@ Run `node --experimental-strip-types tests/recommendations_bench.mjs` from the r
 - **Movie night** compares two profiles. The lower estimate carries 75% of the weight. Already rated, logged, rejected and explicitly seen films are excluded. Public scores fill missing estimates for sorting only. Ready now restricts results to available films.
 - **Diary** counts logged screenings and revisits by local calendar month. Choose **Film diary & feedback → Log viewing** on a movie page each time you watch. Removing an entry recalculates rewatches. Existing Jellyfin completion flags cannot identify who watched or the date of a rewatch, so Request doesn't assign those dates to individuals.
 - **Feedback** lets you undo exclusions. “Too long” also lowers the rank of films over two hours. Genre feedback lowers similar titles. “Maybe later” sets aside just that title until undone.
+
+## Tuning movie discovery
+
+In **For You → My profile → Predictions**, choose a discovery level from Safe bets to Uncharted. Request saves it per profile on this device and uses it for Home and For You. Uncharted also admits highly rated films without personal evidence and labels them separately. The Deep Cuts dial still controls its own audience size and shuffle. **Viewing time** changes prediction ordering for this visit. Auto uses the device clock and gives a small boost to Friday evening action and comedy, Sunday afternoon classics and family films, or shorter late-night mysteries and thrillers.
+
+**Taste** includes recurring combinations such as crime films from a particular decade, plus themes and cinematographers where credits exist. A pairing needs two examples. A rating retains 35% of its weight long term and the remainder halves every 180 days. “Not for me” lowers related combinations, themes and directors. Choose “Less of this genre” to downrank the whole genre.
+
+Confidence describes the amount and consistency of matching evidence. It is a heuristic. Historical replay processes ratings by last update time, predicting each eligible title before adding its score. It uses the current catalogue and the latest saved rating per film. The displayed error is the mean absolute difference in stars over eligible predictions in the last 60 ratings. A smoothed correction of up to 0.45 stars compensates for systematic overestimates or underestimates. Replay cannot recreate an exact past screen or earlier versions of edited ratings.
+
+## Optional Ollama plot matching
+
+Install an embedding model on the Ollama host, for example with `ollama pull embeddinggemma`. In Arcane, set both variables for Request and redeploy. Use a trusted URL reachable from the Request container. This example assumes a shared network with service name `ollama`.
+
+```yaml
+REQUEST_OLLAMA_URL: "http://ollama:11434"
+REQUEST_OLLAMA_EMBED_MODEL: "embeddinggemma"
+```
+
+Only the URL is shared with audiobook suggestions. The chat model and its opt-in switch are separate. Leave the embedding model blank to disable movie indexing.
+
+A supervised worker sends up to 16 public movie plots and keyword lists per batch to `/api/embed`. It sends no profile or rating data. Request saves the signs of up to 1,024 vector components per movie in the rebuildable catalogue. A model name change or edited plot or keywords triggers reindexing. A new model under an unchanged tag requires a new tag to force a refresh.
+
+Check **Predictions** for indexed films in the loaded catalogue. Reopen the view to refresh the count. Deep Cuts matches up to 12 starting films by signature similarity. Plot similarity can connect different genres and is an approximation of tone. The browser never waits on Ollama. On service errors, the worker retries after two minutes and previously indexed movies remain usable.
+
+Run `python3 tests/semantic_smoke.py` with the debug binary for an isolated mock service test. Run `node --experimental-strip-types tests/recommendations_bench.mjs` for synthetic matching, feedback, confidence, time, diversity and drift checks.
