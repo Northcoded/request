@@ -214,6 +214,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             axum::routing::delete(archive::follows::remove),
         )
         .route("/api/v1/archive/item/{id}", get(archive::item))
+        .route("/api/v1/archive/finds", get(archive::finds::film))
+        .route("/api/v1/archive/finds/all", get(archive::finds::kinds))
+        .route("/api/v1/archive/finds/covers", get(archive::finds::covers))
+        .route(
+            "/api/v1/archive/finds/judge",
+            axum::routing::post(archive::finds::judge),
+        )
+        .route("/api/v1/archive/finds/{kind}", get(archive::finds::shelves))
+        .route(
+            "/api/v1/archive/finds/{kind}/judge",
+            get(archive::finds::docket),
+        )
+        .route(
+            "/api/v1/archive/finds/{kind}/shelf/{id}",
+            get(archive::finds::shelf),
+        )
         .route("/api/v1/archive/hosts", get(archive::hosts::shelves))
         .route(
             "/api/v1/archive/hosts/judge",

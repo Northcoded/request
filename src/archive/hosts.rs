@@ -127,14 +127,21 @@ pub(crate) async fn judge(
     if input.items.is_empty() || input.items.iter().any(|i| !known.contains(i.as_str())) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let items = json!(input.items).to_string();
-    let asked = match input.allowed {
+    keep(&db, json!(input.items).to_string(), input.allowed).await
+}
+/// Writes a decision down, or takes it back.
+pub(super) async fn keep(
+    db: &SqlitePool,
+    items: String,
+    allowed: Option<bool>,
+) -> Result<StatusCode, StatusCode> {
+    let asked = match allowed {
         Some(ok) => sqlx::query("INSERT INTO archive_items_judged(item,allowed) SELECT value,?2 FROM json_each(?1) WHERE true ON CONFLICT(item) DO UPDATE SET allowed=excluded.allowed,at=unixepoch()")
             .bind(items)
             .bind(ok),
         None => sqlx::query("DELETE FROM archive_items_judged WHERE item IN (SELECT value FROM json_each(?1))").bind(items),
     };
-    asked.execute(&db).await.map_err(|_| DB)?;
+    asked.execute(db).await.map_err(|_| DB)?;
     Ok(StatusCode::NO_CONTENT)
 }
 /// Everything of one host by the film's name. What nobody could name comes last.

@@ -34,10 +34,12 @@
   // A mouse only has to point.
   import QuickStar from './QuickStar.svelte';
   import {keyed,tapped} from './quick.svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { ages } from './ages.svelte';
   import { ahead as preload, arrive } from './motion';
   import { artwork } from './artwork';
-  let {name,items,couch=false,shown='',open,near,away}:{name:string;items:T[];couch?:boolean;/** Already out when someone walks in. */shown?:string;open:(i:T)=>void;near:(i:T)=>void;away:()=>void}=$props();
+  let {name,items,covers={},couch=false,shown='',open,near,away}:{name:string;items:T[];/** Scans of the real boxes, by the film's number. */covers?:Record<string,string>;couch?:boolean;/** Already out when someone walks in. */shown?:string;open:(i:T)=>void;near:(i:T)=>void;away:()=>void}=$props();
+  const gone=new SvelteSet<string>();
   let out=$state<string>(), was=$state<string>();
   const now=$derived(out??shown);
   let later:ReturnType<typeof setTimeout>|undefined, pointing:ReturnType<typeof setTimeout>|undefined;
@@ -68,7 +70,7 @@
             <b><span style="--size:{name.size}">{#each name.lines as line,k (k)}{#if k}<br/>{/if}{line}{/each}</span></b>
             {#if age}<i>{age}+</i>{:else if i.year}<em>{String(i.year).slice(2)}</em>{/if}
           </span>
-          {#if now===i.id||was===i.id}<span class="fnart sleeve">{i.title}{#if i.poster}<img use:arrive src={front(i.poster)} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{:else}<img hidden use:artwork={i} alt="" referrerpolicy="no-referrer"/>{/if}<QuickStar item={i}/><u>Take it home</u></span>{/if}
+          {#if now===i.id||was===i.id}<span class="fnart sleeve">{i.title}{#if i.kind==='movie'&&i.tmdb&&covers[i.tmdb]&&!gone.has(i.tmdb)}<img class="scan" src={covers[i.tmdb]} alt="" referrerpolicy="no-referrer" onerror={()=>gone.add(i.tmdb!)}/>{:else if i.poster}<img use:arrive src={front(i.poster)} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{:else}<img hidden use:artwork={i} alt="" referrerpolicy="no-referrer"/>{/if}<QuickStar item={i}/><u>Take it home</u></span>{/if}
         </span>
       </button>
     {/each}
@@ -102,6 +104,8 @@
   i{padding:4px 4px 5px;min-width:1.9em;text-align:center;background:#f6f3ec;color:#171015}
   em{opacity:.85}.look2 em{color:#f6f3ec;text-shadow:0 1px 4px #000}
   .tapes .tape .sleeve{position:absolute;left:100%;top:0;width:calc(var(--h)*.667);height:100%;margin:0;aspect-ratio:auto;transform-origin:0 50%;transform:rotateY(90deg);font-size:20px;border:0;outline:0;transition:none;backface-visibility:hidden}
+  /* A whole box laid flat has its front on the right. */
+  .sleeve .scan{width:100%;height:100%;object-fit:cover;object-position:100% 50%}
   .out .sleeve:after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,#ffffff2b,#fff0 34%);pointer-events:none}
   u{position:absolute;inset:auto 0 0;padding:9px 6px 10px;background:var(--hot);color:var(--bg);font:900 16px/1 var(--face);font-stretch:80%;text-transform:uppercase;text-decoration:none;white-space:nowrap}
   .tape:focus-visible{outline:0!important}.tape:focus-visible .edge{outline:3px solid var(--hot);outline-offset:-3px}

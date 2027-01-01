@@ -578,7 +578,8 @@ import { cachedArt } from './shelfWindow';
   const signs:[string,number[],string[]][]=[['Laughs',[35],['Comedy']],['Things that go bump',[27],['Horror']],['Little hands',[10751,16],['Family','Animation']],['Space, mostly',[878],['Science Fiction']],
     ['Explosions',[28],['Action']],['Whodunit',[9648,80],['Mystery','Crime']],['Bring tissues',[10749,18],['Romance','Drama']]];
   // What people taped off TV stands in the store too.
-  let taped=$state.raw<Tapes[]>([]);
+  let taped=$state.raw<Tapes[]>([]), covers=$state.raw<Record<string,string>>({});
+  $effect(()=>{if(store&&!Object.keys(covers).length)void appFetch('/api/v1/archive/finds/covers').then(r=>r.ok?r.json():{}).then(v=>covers=v).catch(()=>{/* The posters are there too. */})});
   $effect(()=>{if(store)return follow(shelvesAt('movies'),rows=>taped=rows.filter(r=>r.taped),()=>{})});
   const aisles=$derived.by(():{name:string;items:Item[]}[]=>{
     if(!store||focused||query.trim())return [];
@@ -720,7 +721,7 @@ import { cachedArt } from './shelfWindow';
     driveFilm=place.tab==='Drive-in'?place.type??'':'';
     if(there||mine||place.tab==='Drive-in')adviceKind=adviceGroup='';
     query=there?'':place.query??'';showSearch=!!query;top();
-    if(place.item)focused={id:'archive:'+place.item,kind:'archive',title:place.item.replace(/[-_]+/g,' '),guess:true,poster:'https://archive.org/services/img/'+place.item};
+    if(place.item)focused={id:'archive:'+place.item,kind:'archive',title:place.file?place.file.replace(/\.[^.]{2,4}$/,'').replace(/\[[^\]]*\]|_/g,' ').trim():place.item.replace(/[-_]+/g,' '),guess:!place.file,file:place.file,poster:'https://archive.org/services/img/'+place.item} as Find;
     if(place.kind&&place.tmdb){
       const {kind,tmdb}=place;
       wantSeason=place.season??0;
@@ -1126,7 +1127,7 @@ import { cachedArt } from './shelfWindow';
     });
   });
   // The address says what is on screen, so a refresh, a bookmark or a shared link comes back to it.
-  const address=$derived(focused?.kind==='archive'?archiveAddress(nameOf(focused.id)):parked&&!focused&&!query.trim()?driveAddress(driveFilm):archiving&&!focused&&!query.trim()?tabAddress(tab,archiveQuery.trim(),0,{type:archiveKind,lists:archiveView}):managing&&!focused&&!query.trim()?tabAddress(tab,'',0,{type:officePart,lists:officeList}):focused&&canDetail(focused)
+  const address=$derived(focused?.kind==='archive'?archiveAddress(nameOf(focused.id),(focused as Find).file):parked&&!focused&&!query.trim()?driveAddress(driveFilm):archiving&&!focused&&!query.trim()?tabAddress(tab,archiveQuery.trim(),0,{type:archiveKind,lists:archiveView}):managing&&!focused&&!query.trim()?tabAddress(tab,'',0,{type:officePart,lists:officeList}):focused&&canDetail(focused)
     ?titleAddress(focused.kind,focused.tmdb!,focused.title,focused.kind==='tv'&&(info?.season_list?.length??0)>1?season:undefined)
     :tabAddress(tab,query.trim(),aged,advising||looking?{type:adviceKind,lists:adviceGroup}:undefined));
   $effect(()=>{heading=focused?.title??(query.trim()?'Search':tab)});
@@ -1625,7 +1626,7 @@ import { cachedArt } from './shelfWindow';
   {#if movieRequests&&!focused&&!query.trim()&&!aged&&(tab==='Home'||tab==='TV Shows')}
     <Television rows={visibleWatching} home={tab==='Home'}/>
   {/if}
-  {#each inside||managing?[]:aisles as aisle,n (aisle.name)}<Aisle {...aisle} {couch} shown={n?'':aisle.items[Math.min(2,aisle.items.length-1)].id} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}
+  {#each inside||managing?[]:aisles as aisle,n (aisle.name)}<Aisle {...aisle} {covers} {couch} shown={n?'':aisle.items[Math.min(2,aisle.items.length-1)].id} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}
   {@render stacked(shelves.filter(r=>r.own))}
   {#if tab==='Home'&&!focused&&!query.trim()}<Finished titles={finished} cleared={(t,removed,held)=>{if(removed)dropped(t);else watching=watching.map(w=>w.kind===t.kind&&w.id===t.id?{...w,watched:false,kept:held}:w)}}/>{/if}
   {#if reading&&!focused&&!query.trim()&&!arriving}<Moods go={g=>{keep();hear.genre(g)}}/>{/if}
