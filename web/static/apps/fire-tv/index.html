@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Request for Fire TV</title>
+<style>
+body{background:#18120f;color:#fdf4e6;font:18px system-ui,sans-serif;margin:0;padding:6vw;line-height:1.6}main{max-width:720px;margin:auto}h1{font-size:clamp(32px,5vw,56px);line-height:1.1}a{color:#fdf4e6}button,a.download{display:inline-block;background:#f2542d;color:#18120f;border:0;border-radius:8px;padding:12px 20px;font-weight:700;text-decoration:none}[hidden]{display:none!important}a:focus-visible{outline:4px solid white;outline-offset:4px}code{overflow-wrap:anywhere}p{max-width:65ch}
+</style></head><body><main>
+<img src="/request-icon.svg" width="64" height="64" alt="Request">
+<h1>Request for Fire TV</h1>
+<p>Install Request on your television, then enter this server's address when the app opens.</p>
+<p id="status" role="status">Checking for an APK…</p>
+<a id="download" class="download" href="./request.apk" hidden>Download APK</a>
+<ol><li>On your Fire TV, allow installation from your chosen downloader app in developer options.</li><li>Open this page in a downloader or download the APK on your computer and install with ADB.</li><li>Open Request and enter your server address: <code id="server"></code>.</li></ol>
+<p>Use the remote's Menu button for connection settings or updates. Fire OS may ask you to approve each native update.</p>
+<p><a href="/">Return to Request</a></p></main>
+<script>
+document.getElementById('server').textContent=location.origin;
+(async()=>{
+ const status=document.getElementById('status');
+ try{
+ const r=await fetch('./version.json',{cache:'no-store'});
+ if(!r.ok)throw new Error();
+ const m=await r.json();
+ if(!Number.isInteger(m.versionCode)||!Number.isInteger(m.size)||m.size<=0||!(/^[a-f0-9]{64}$/).test(m.sha256))throw new Error();
+ status.textContent='APK build '+m.versionCode+' · '+(m.size/1048576).toFixed(1)+' MB';
+ document.getElementById('download').hidden=false;
+ }catch{status.textContent='No signed APK is included in this server build yet.';}
+})();
+</script></body></html>
