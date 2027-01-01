@@ -187,6 +187,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/commentary/{tmdb}/{item}",
             axum::routing::delete(stream::commentary::remove),
         )
+        .merge(
+            Router::new()
+                .route(
+                    "/api/v1/cinemania",
+                    get(stream::cinemania::status)
+                        .post(stream::cinemania::get)
+                        .delete(stream::cinemania::remove),
+                )
+                .route("/api/v1/cinemania/{file}", get(stream::cinemania::file))
+                .with_state(stream::cinemania::Shelf::start(&data, stopping.clone())),
+        )
         .route("/api/v1/drive-in/program", get(archive::drivein::program))
         .route("/api/v1/drive-in/screens", get(stream::drivein::screens))
         .route(
@@ -516,6 +527,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/archive",
                 "/coming-soon",
                 "/archive/{item}",
+                "/cinemania",
                 "/drive-in",
                 "/drive-in/{film}",
                 "/my-list",

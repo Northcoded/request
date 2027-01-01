@@ -2,6 +2,7 @@
 //! A path capability authorizes one previously approved Request-owned file.
 //! Browser sessions are not required on the narrowly scoped /stream/:token route.
 pub(crate) mod archived;
+pub(crate) mod cinemania;
 pub(crate) mod commentary;
 pub(crate) mod drivein;
 mod index;

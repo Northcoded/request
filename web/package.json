@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite dev",
-    "build": "vite build",
+    "emulator": "node emulator.mjs",
+    "dev": "npm run emulator && vite dev",
+    "build": "npm run emulator && vite build",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
   },
   "devDependencies": {
@@ -13,6 +14,7 @@
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@tailwindcss/vite": "^4.0.0",
     "@types/three": "^0.188.0",
+    "emulators": "8.5.3",
     "simple-icons": "16.41.0",
     "svelte": "^5.0.0",
     "svelte-check": "^4.0.0",

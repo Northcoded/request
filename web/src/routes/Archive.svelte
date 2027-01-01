@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Internet Archive: shelves to walk past, a dial to pick a year, and a search through all of it.
   import { onMount } from 'svelte';
-  import { ArrowLeft, Bell, BellRing, Minus, Plus, Popcorn, Search, X } from 'lucide-svelte';
+  import { ArrowLeft, Bell, BellRing, Minus, Monitor, Plus, Popcorn, Search, X } from 'lucide-svelte';
   import Banner from './Banner.svelte';
   import Chips from './Chips.svelte';
   import Featured from './Featured.svelte';
@@ -12,7 +12,7 @@
   import Shelf from './Shelf.svelte';
   import { follow, once, type Card } from './titles';
   import { allAt, dayAt, follows, places, progress, saves, searchAt, shelvesAt, yearAt, type Find, type Results, type Shelf as Row } from './archive.svelte';
-  let {q=$bindable(''),kind=$bindable(''),view=$bindable(''),open,park,back}:{q?:string;kind?:string;/** Which part of the film library. */view?:string;open:(i:Find|Card)=>void;/** To the drive-in. */park:()=>void;back:()=>void}=$props();
+  let {q=$bindable(''),kind=$bindable(''),view=$bindable(''),open,park,guide,back}:{q?:string;kind?:string;/** Which part of the film library. */view?:string;open:(i:Find|Card)=>void;/** To the drive-in. */park:()=>void;/** To the 90s movie guide. */guide:()=>void;back:()=>void}=$props();
   let rows=$state.raw<Row[]>([]), day=$state.raw<Row[]>([]), problem=$state(false), tries=$state(0), typed=$state(q);
   let found=$state.raw<Results>(), page=$state(1), busy=$state(false), failed=$state(false);
   onMount(()=>{void follows.load();return saves.follow()});
@@ -127,7 +127,7 @@
     {#if kept.length}<Shelf row={{name:'Saved',items:kept}} {open}/>{/if}
     {#each day as row (row.name)}<Shelf row={{name:'Taped on '+new Date().toLocaleDateString([],{month:'long',day:'numeric'}),items:row.items.map(line),look:'wide'}} {open}/>{/each}
   {/if}
-  {#if !year&&group==='films'&&!view}<button class="fnoutline follow" onclick={park}><Popcorn size={17}/> Drive-in night</button>{/if}
+  {#if !year&&(group==='films'||group==='movies')&&!view}<div class="go"><button class="fnoutline" onclick={park}><Popcorn size={17}/> Drive-in night</button><button class="fnoutline" onclick={guide}><Monitor size={17}/> Cinemania ’95</button></div>{/if}
   {#if !year&&group==='films'&&!chosen}<Library bind:view {open}/>{/if}
   {#if !year&&group==='extras'}<Finds bind:view bind:art={lent} {open}/>{/if}
   {#if !year&&group==='hosts'}<Hosts bind:view bind:art={lent} {open}/>{/if}
@@ -143,6 +143,7 @@
   form input{flex:1!important;width:auto!important;margin:0!important;min-width:0;min-height:50px;box-sizing:border-box;padding:0 15px;border:2px solid #ffffff4d;border-radius:0;background:#0d0a08b3;color:inherit;font:600 17px/1 var(--face);appearance:none}
   form input:focus-visible{outline:0;border-color:var(--hot)}
   form button{flex:none!important;min-width:54px;padding:0!important}
+  .go{display:flex;flex-wrap:wrap;gap:10px;margin:10px var(--pad) 26px}
   .follow{margin:10px var(--pad) 4px}
   .followed{margin:0 var(--pad) 34px}
   .followed h2{margin:0 0 12px}

@@ -4,6 +4,7 @@
 web/node_modules/
 web/.svelte-kit/
 web/build/
+web/static/dosbox/
 
 sources.json
 __pycache__/
