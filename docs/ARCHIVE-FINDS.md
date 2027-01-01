@@ -2,7 +2,7 @@
 
 The Internet Archive holds a lot that belongs to a film without being the film: a recording from TBS with the commercials, the play on the radio, the review on TV, the game, the script. Most of it is hard to find by searching, because an upload is often named after the tape and not after what is on it.
 
-`tools/finds.py` reads through those uploads, works out which film each one is about and writes a list for each kind in `src/archive/finds`. The lists come with the app. At the first start after an update they go into the catalogue's SQLite database (`finds`, `finds_films` and the full-text index `finds_words` in `known.db`), where a film's page looks them up by its TMDB number.
+`tools/finds.py` reads through those uploads, works out which film each one is about and writes a list for each kind in `src/archive/finds`. The lists come with the app. At the first start after an update they go into an SQLite database of their own, `finds.db` in the data folder, where a film's page looks them up by its TMDB number. Searches use its full-text index. The file can be deleted while Request is stopped, and fills again in a few seconds.
 
 | Kind | What it is |
 | --- | --- |

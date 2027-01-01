@@ -87,6 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     covers::start(&data);
     known::start(&data).await;
+    archive::finds::start(&data).await;
     catalog::start(&data);
     let (pipeline, worker) = pipeline::start(db.clone(), stopping.clone()).await;
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
