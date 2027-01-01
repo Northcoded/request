@@ -279,6 +279,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.get_by_role("button",name="Unhide").wait_for()
         page.get_by_role("button",name="Close preview").click()
         expect(page.locator(".fnrail .fntile")).to_have_count(4)
+        # The one that closed fades out first.
+        expect(page.get_by_role("button",name="Unhide")).to_have_count(0)
         page.locator('.fntile[data-id="tmdb:tv:63639"]').first.click()
         page.get_by_role("button",name="Hide",exact=True).click()
         page.get_by_role("button",name="Unhide").wait_for()

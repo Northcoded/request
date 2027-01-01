@@ -1,5 +1,6 @@
 //! The Internet Archive: looking around, what was taped off TV, and what one item holds. Nothing is
 //! downloaded here. Each item shows the rights it lists, and a person picks what to play or save.
+pub(crate) mod drivein;
 pub(crate) mod extras;
 pub(crate) mod films;
 pub(crate) mod follows;

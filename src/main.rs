@@ -94,6 +94,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (monitor, mut jobs) = workers::start(&db, stopping.clone());
     jobs.spawn(stream::archived::work(db.clone(), stopping.clone()));
     jobs.spawn(archive::follows::work(db.clone(), stopping.clone()));
+    jobs.spawn(stream::drivein::work(db.clone(), stopping.clone()));
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
     let collection = pipeline::collection::Cache::default();
@@ -173,6 +174,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/archive/taped", get(archive::on_tape))
         .route("/api/v1/archive/film", get(archive::whole_films))
         .route("/api/v1/archive/extras", get(archive::extras::extras))
+        .route("/api/v1/drive-in/program", get(archive::drivein::program))
+        .route("/api/v1/drive-in/screens", get(stream::drivein::screens))
+        .route(
+            "/api/v1/drive-in",
+            get(stream::drivein::list).post(stream::drivein::make),
+        )
+        .route(
+            "/api/v1/drive-in/{id}",
+            axum::routing::delete(stream::drivein::clear).post(stream::drivein::play),
+        )
         .route("/api/v1/archive/library", get(archive::films::shelves))
         .route(
             "/api/v1/archive/library/browse",
@@ -463,6 +474,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/archive",
                 "/coming-soon",
                 "/archive/{item}",
+                "/drive-in",
+                "/drive-in/{film}",
                 "/my-list",
                 "/settings",
                 "/library",
