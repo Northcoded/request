@@ -165,7 +165,7 @@
   <h2>{whole.files.length} {sound?'recordings':'videos'}</h2>
   <ol>{#each whole.files as f,n (f.file)}<li><button aria-current={n===at} onclick={()=>{if(f.browser)play(n);else{at=n;on=false}}}><strong>{f.title}</strong><small>{[clock(f.seconds),sound?'':f.height?f.height+'p':'',size(f.bytes)].filter(Boolean).join(' · ')}</small></button></li>{/each}</ol>
 </section>{/if}
-{#if alike.length&&!whole?.opens}<Shelf row={{name:'More like this',items:alike.map(i=>({...i,tag:[i.sound?'Audio':'Video',i.sound?'':i.year,i.rights].filter(Boolean).join(' · ')})),look:sound?'square':'wide'}} {open}/>{/if}
+{#if alike.length&&!whole?.opens}<Shelf row={{name:'More like this',items:alike.map(i=>({...i,tag:[i.sound?'Audio':i.year,i.rights].filter(Boolean).join(' · ')})),look:sound?'square':'wide'}} {open}/>{/if}
 <style>
   .embed{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#000;overflow:hidden}
   .embed iframe{display:block;width:100%;height:100%;border:0;padding-top:calc(54px + env(safe-area-inset-top));box-sizing:border-box}

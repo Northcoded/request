@@ -1,9 +1,10 @@
 <script lang="ts">
   // The Internet Archive: shelves to walk past, a dial to pick a year, and a search through all of it.
   import { onMount } from 'svelte';
-  import { ArrowLeft, Bell, BellRing, Minus, Monitor, Plus, Popcorn, Search, X } from 'lucide-svelte';
+  import { ArrowLeft, Bell, BellRing, Minus, Plus, Search, X } from 'lucide-svelte';
   import Banner from './Banner.svelte';
   import Chips from './Chips.svelte';
+  import Doors from './Doors.svelte';
   import Featured from './Featured.svelte';
   import Finds from './Finds.svelte';
   import Hosts from './Hosts.svelte';
@@ -79,7 +80,7 @@
   }
   const inside=$derived((own||!!chosen)&&!!view&&!looking);
   const art=$derived(own?lent:rows.flatMap(r=>r.items.slice(0,8).map(i=>i.poster!)).slice(0,24));
-  const line=(i:Find)=>({...i,tag:i.find?i.tag:[i.sound?'Audio':'Video',i.sound?'':i.year,i.rights].filter(Boolean).join(' · ')});
+  const line=(i:Find)=>({...i,tag:i.find?i.tag:[i.sound?'Audio':i.year,i.rights].filter(Boolean).join(' · ')});
   const stopped=$derived(places.all.map((p):Find=>({id:'archive:'+p.item,kind:'archive',title:p.title,poster:picture(p.item),tag:Math.max(1,Math.round((p.of-p.at)/60))+' min left'})));
   // A whole season is one tile.
   const kept=$derived([...new Map(saves.items.map(s=>{const many=s.season==null&&saves.items.some(x=>x.item===s.item&&x.id!==s.id);return [s.item+(many?'#'+s.id:''),{item:s.item,one:many?s:undefined}] as const}))].map(([name,{item,one}]):Find=>{
@@ -127,7 +128,7 @@
     {#if kept.length}<Shelf row={{name:'Saved',items:kept}} {open}/>{/if}
     {#each day as row (row.name)}<Shelf row={{name:'Taped on '+new Date().toLocaleDateString([],{month:'long',day:'numeric'}),items:row.items.map(line),look:'wide'}} {open}/>{/each}
   {/if}
-  {#if !year&&(group==='films'||group==='movies')&&!view}<div class="go"><button class="fnoutline" onclick={park}><Popcorn size={17}/> Drive-in night</button><button class="fnoutline" onclick={guide}><Monitor size={17}/> Cinemania ’95</button></div>{/if}
+  {#if !year&&(group==='films'||group==='movies')&&!view}<Doors {park} {guide}/>{/if}
   {#if !year&&group==='films'&&!chosen}<Library bind:view {open}/>{/if}
   {#if !year&&group==='extras'}<Finds bind:view bind:art={lent} {open}/>{/if}
   {#if !year&&group==='hosts'}<Hosts bind:view bind:art={lent} {open}/>{/if}
@@ -143,7 +144,6 @@
   form input{flex:1!important;width:auto!important;margin:0!important;min-width:0;min-height:50px;box-sizing:border-box;padding:0 15px;border:2px solid #ffffff4d;border-radius:0;background:#0d0a08b3;color:inherit;font:600 17px/1 var(--face);appearance:none}
   form input:focus-visible{outline:0;border-color:var(--hot)}
   form button{flex:none!important;min-width:54px;padding:0!important}
-  .go{display:flex;flex-wrap:wrap;gap:10px;margin:10px var(--pad) 26px}
   .follow{margin:10px var(--pad) 4px}
   .followed{margin:0 var(--pad) 34px}
   .followed h2{margin:0 0 12px}

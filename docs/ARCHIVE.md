@@ -4,6 +4,17 @@ Open **Video Store → Internet Archive** (`/archive`), or press **Look in the I
 
 It is on whenever [cinema](FRIDAY-NIGHT.md) is. `REQUEST_ENABLE_ARCHIVE=false` turns it off.
 
+## What is on a tape
+
+Under each tape is a line about what is on it. It comes from the uploader's own notes: thanks, links, file sizes and copyright talk are left out, and the whole text is on the tape's page. A tape without notes gets what its name says, such as "As Fox showed it on October 13, 1992, commercials and all."
+
+With an Ollama at home, the line gets shorter and better, and a shouted name gets a readable one. Request uses `REQUEST_OLLAMA_URL`, and `REQUEST_OLLAMA_MODEL` or else the first model there that can write. It was tuned with `qwen3:8b`.
+
+- Only tapes someone has looked at in the last 20 minutes are written about, one at a time, the latest first. Each is written once and kept.
+- A line is thrown away when a name or a number in it isn't in the notes, when much of the rest isn't either, or when it only repeats the title. The uploader's own words stay then. A misread sentence can still slip through.
+- Ollama gets the public title, tags and notes of a tape, and nothing about the household.
+- Without Ollama, or while it is off, everything works with the notes. `REQUEST_ENABLE_TAPE_NOTES=false` leaves Ollama out of it for good.
+
 ## What it does
 
 * **Featured.** Five titles a day from a list picked by hand in `web/src/routes/featured.ts`, each shown by its own stills. One the Archive has taken down is skipped.
