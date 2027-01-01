@@ -140,8 +140,8 @@
         <p>Your estimate comes first. We favour films you both might like. Missing estimates use the public score for sorting.</p>
         {#if waiting||issue}<p>{issue||'Finding films…'}</p>{/if}
       {:else}
-        <p>Rate three movies to start. Confidence grows with consistent ratings for similar films. Recent ratings carry more weight.</p>
-        {#if mine.trials}<p>Historical replay · {mine.mae.toFixed(2)} ★ average error across {mine.trials} earlier estimates.</p>{/if}
+        {#if forYou.films.length<3}<p>Rate three movies to start.</p>{/if}
+        {#if mine.trials}<p>Off by {mine.mae.toFixed(2)} ★ on average across your last {mine.trials} ratings</p>{/if}
         <label>Discovery · {rangeNames[forYou.depth]}
           <input type="range" min="0" max="4" step="1" aria-label="Discovery level" aria-valuetext={rangeNames[forYou.depth]} bind:value={()=>forYou.depth,v=>forYou.setDepth(v)}/>
         </label>
@@ -149,10 +149,9 @@
           <option value="Auto">Auto · {context()}</option>
           {#each ['Any time','Friday night','Sunday afternoon','Late night'] as slot}<option>{slot}</option>{/each}
         </select></label>
-        <p>Discovery also changes your Home picks on this device. Viewing time adjusts this list only.</p>
         {#if data.semantic==='enabled'||data.semantic==='offline'}
           <p>Ollama · {films.filter(i=>i.plotCode).length} movies indexed{data.semantic==='offline'?' · Offline, using saved matches':''}</p>
-        {:else}<p>Using catalogue details. Optional Ollama plot matching is off.</p>{/if}
+        {/if}
       {/if}
       <label><input type="checkbox" bind:checked={onlyReady}/> Ready now</label>
       {#if !predicted.length&&!waiting&&(page==='picks'||partner)}<p>No matching picks yet.</p>{/if}
