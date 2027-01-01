@@ -1,7 +1,7 @@
 # Product specification
 
 ## Vision
-**Request** is a household's single place to discover media, check whether it already exists, and request it. It is **not** a playback server, indexer, torrent client or replacement for existing specialized download services. It orchestrates them and deep-links to playback.
+**Request** is a household's single place to discover media, check whether it already exists, and request it. It is **not** a media server, indexer, torrent client or replacement for existing specialized download services. It orchestrates them and aims to provide its own playback interface over existing media servers, with deep links as a fallback. See [Playback and Behind the Scene](PLAYBACK.md).
 
 ## Audience / roles
 - Owner/admin: configure integrations, credentials, source policies, acquisition settings, quality profiles, approvals, jobs, and imports.

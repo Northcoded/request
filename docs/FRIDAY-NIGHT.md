@@ -16,6 +16,8 @@ environment:
   REQUEST_ENABLE_CINEMA: "true"
   REQUEST_JELLYFIN_URL: "${JELLYFIN_URL:-}"
   REQUEST_JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:-}"
+  # Optional authenticated direct-play preview; see PLAYBACK.md.
+  REQUEST_ENABLE_IN_APP_PLAYBACK: "${REQUEST_ENABLE_IN_APP_PLAYBACK:-false}"
 ```
 
 Redeploy an image built from this change. Both integrations are optional.

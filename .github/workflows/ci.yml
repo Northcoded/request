@@ -77,6 +77,8 @@ jobs:
       - run: npm run check
       - name: Check recommendation quality and diversity
         run: node --experimental-strip-types ../tests/recommendations_bench.mjs
+      - name: Check playback timeline and spoiler filtering
+        run: node --experimental-strip-types ../tests/playback_timeline.mjs
       - name: Check the Video Store game's rules
         run: node --experimental-strip-types ../tests/shift_bench.mjs
       - run: npm run build
