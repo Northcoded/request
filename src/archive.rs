@@ -4,6 +4,7 @@ pub(crate) mod commentary;
 pub(crate) mod drivein;
 pub(crate) mod extras;
 pub(crate) mod films;
+pub(crate) mod finds;
 pub(crate) mod follows;
 pub(crate) mod hosts;
 pub(crate) mod serials;
@@ -1474,7 +1475,13 @@ pub(crate) async fn search(
     let question = question(&wanted.q, &wanted.kind).ok_or(StatusCode::BAD_REQUEST)?;
     let key = format!("archive/search/{}/{page}/{}", wanted.kind, name.join("-"));
     let tapes = wanted.kind == "taped";
-    tell(&key, newest, move || async move {
+    let mut inside =
+        if page == 1 && matches!(wanted.kind.as_str(), "" | "taped" | "video" | "radio") {
+            finds::hidden(&wanted.q, wanted.kind == "radio").await
+        } else {
+            vec![]
+        };
+    let mut answer = tell(&key, newest, move || async move {
         let found = find(&question, PAGE, page, false).await?;
         let total = found["numFound"].as_u64().unwrap_or(0);
         let items: Vec<_> = docs(&found)
@@ -1488,7 +1495,14 @@ pub(crate) async fn search(
             Span::within(DAY, 7 * DAY),
         ))
     })
-    .await
+    .await?;
+    let n = inside.len() as u64;
+    if let (true, Some(rest)) = (n > 0, answer.value["items"].as_array_mut()) {
+        inside.append(rest);
+        answer.value["items"] = json!(inside);
+        answer.value["total"] = json!(answer.value["total"].as_u64().unwrap_or(0) + n);
+    }
+    Ok(answer)
 }
 
 // ---- One item ----
@@ -1650,7 +1664,7 @@ fn playable(id: &str, files: &[Value]) -> Vec<Value> {
         })
         .collect();
     rows.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut rows: Vec<_> = rows.into_iter().map(|(_, r)| r).take(600).collect();
+    let mut rows: Vec<_> = rows.into_iter().map(|(_, r)| r).take(2000).collect();
     if !sound {
         let names: Vec<_> = rows
             .iter()
@@ -1798,6 +1812,32 @@ fn about(id: &str, data: &Value) -> Result<Value, StatusCode> {
             })
     );
     card["files"] = json!(files);
+    // Books open in the Archive's reader and old games in its emulator.
+    card["opens"] = if meta["mediatype"] == "texts" {
+        json!("read")
+    } else if meta["mediatype"] == "software" && first(&meta["emulator"]).is_some() {
+        json!("play")
+    } else if meta["mediatype"] == "image" {
+        json!("see")
+    } else {
+        Value::Null
+    };
+    if card["opens"] == "see" {
+        let size = |f: &&Value| number(&f["size"]).unwrap_or(0.0) as u64;
+        card["picture"] = json!(
+            data["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|f| {
+                    f["name"].as_str().is_some_and(|n| {
+                        matches!(ending(n).as_str(), "jpg" | "jpeg" | "png") && !n.starts_with("__")
+                    }) && size(f) < 15_000_000
+                })
+                .max_by_key(size)
+                .and_then(|f| address(id, f["name"].as_str()?))
+        );
+    }
     Ok(card)
 }
 pub(crate) async fn look(id: &str, newest: bool) -> Result<Answer, StatusCode> {

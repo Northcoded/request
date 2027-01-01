@@ -36,6 +36,12 @@ const ALL: &str = "SELECT id,tmdb,title,pieces,state,why,playlist,device,tries F
 fn ready() -> bool {
     enabled() && root("REQUEST_STREAM_MOVIES_DIR").is_ok() && Jellyfin::movies().is_ok()
 }
+/// Openings of rental tapes aren't on the app's own list, so they are looked up after a restart.
+async fn learned(pieces: &[String]) {
+    for p in pieces.iter().take(20) {
+        crate::archive::drivein::learn(p).await;
+    }
+}
 /// A name people can read on the TV, and that no two clips share.
 fn stem(item: &str) -> Option<String> {
     let c = clip(item)?;
@@ -43,6 +49,7 @@ fn stem(item: &str) -> Option<String> {
         "newsreel" => "Newsreel",
         "cartoon" => "Cartoon",
         "trailer" => "Trailer",
+        "opening" => "Rental tape",
         _ => "Drive-in",
     };
     let twin = crate::archive::drivein::all()
@@ -132,6 +139,9 @@ pub(crate) async fn list(State(db): State<SqlitePool>) -> Result<Json<Value>, St
         .fetch_all(&db)
         .await
         .map_err(|_| DB)?;
+    for (_, _, _, pieces, ..) in &rows {
+        learned(&serde_json::from_str::<Vec<String>>(pieces).unwrap_or_default()).await;
+    }
     let base = Jellyfin::movies()
         .map(|j| j.base.to_string())
         .unwrap_or_default();
@@ -152,6 +162,7 @@ pub(crate) async fn make(
     guard()?;
     crate::archive::guard()?;
     let mut had = std::collections::HashSet::new();
+    learned(&evening.pieces).await;
     if !ready() {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
@@ -462,6 +473,7 @@ async fn step(db: &SqlitePool) -> bool {
         return false;
     };
     let pieces: Vec<String> = serde_json::from_str(&pieces).unwrap_or_default();
+    learned(&pieces).await;
     let set = async |state: &str, why: Option<&str>, wait: i64, again: bool| {
         let _ = sqlx::query("UPDATE drive_ins SET state=?,why=?,due=unixepoch()+?,tries=CASE WHEN ? THEN tries+1 ELSE 0 END WHERE id=?")
             .bind(state)

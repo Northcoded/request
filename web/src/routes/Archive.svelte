@@ -5,6 +5,7 @@
   import Banner from './Banner.svelte';
   import Chips from './Chips.svelte';
   import Featured from './Featured.svelte';
+  import Finds from './Finds.svelte';
   import Hosts from './Hosts.svelte';
   import Library from './Library.svelte';
   import Serials from './Serials.svelte';
@@ -20,7 +21,7 @@
   const year=$derived(/^\d{4}$/.test(kind)?Number(kind):0);
   const sort=$derived(SEARCH.includes(kind)?kind:''), group=$derived(kind&&!SEARCH.includes(kind)&&!year?kind:'movies');
   /** These bring their own shelves. */
-  const own=$derived(group==='hosts'||group==='serials');
+  const own=$derived(group==='hosts'||group==='serials'||group==='extras');
   let dialled=$state(1994), settling:ReturnType<typeof setTimeout>|undefined;
   $effect(()=>{if(year)dialled=year});
   function dial(to:number){
@@ -78,12 +79,12 @@
   }
   const inside=$derived((own||!!chosen)&&!!view&&!looking);
   const art=$derived(own?lent:rows.flatMap(r=>r.items.slice(0,8).map(i=>i.poster!)).slice(0,24));
-  const line=(i:Find)=>({...i,tag:[i.sound?'Audio':'Video',i.sound?'':i.year,i.rights].filter(Boolean).join(' · ')});
+  const line=(i:Find)=>({...i,tag:i.find?i.tag:[i.sound?'Audio':'Video',i.sound?'':i.year,i.rights].filter(Boolean).join(' · ')});
   const stopped=$derived(places.all.map((p):Find=>({id:'archive:'+p.item,kind:'archive',title:p.title,poster:picture(p.item),tag:Math.max(1,Math.round((p.of-p.at)/60))+' min left'})));
   // A whole season is one tile.
-  const kept=$derived([...new Set(saves.items.map(s=>s.item))].map((item):Find=>{
-    const rows=saves.items.filter(s=>s.item===item), p=progress(rows), s=rows[0];
-    return {id:'archive:'+item,kind:'archive',title:s.title,year:s.year??undefined,poster:picture(item),tag:p.line};
+  const kept=$derived([...new Map(saves.items.map(s=>{const many=s.season==null&&saves.items.some(x=>x.item===s.item&&x.id!==s.id);return [s.item+(many?'#'+s.id:''),{item:s.item,one:many?s:undefined}] as const}))].map(([name,{item,one}]):Find=>{
+    const rows=one?[one]:saves.items.filter(s=>s.item===item), p=progress(rows), s=rows[0];
+    return {id:'archive:'+name,file:one?.file,kind:'archive',title:s.title,year:s.year??undefined,poster:picture(item),tag:p.line};
   }));
 </script>
 {#if inside}<div class="roof"></div>{:else}<Banner name="Internet Archive" {art} facts={['Taped off TV','Films','Radio','Concerts']} back={{label:'Video Store',go:back}}>
@@ -104,7 +105,7 @@
     {#if found.more}<div class="fninfo"><button class="fnoutline" disabled={busy} onclick={further}>{busy?'Loading…':'Show more'}</button></div>{/if}
   {/if}
 {:else}
-  {#if !inside}<Chips label="Section" bind:value={()=>year?'year':group==='movies'?'':group,v=>{view='';kind=v==='year'?String(dialled):v}} options={[{value:'',name:'Movie nights'},{value:'tv',name:'TV'},{value:'kids',name:'Kids'},{value:'year',name:'By year'},{value:'films',name:'Films'},{value:'hosts',name:'Horror hosts'},{value:'serials',name:'Serials'},{value:'sound',name:'Radio and music'}]}/>{/if}
+  {#if !inside}<Chips label="Section" bind:value={()=>year?'year':group==='movies'?'':group,v=>{view='';kind=v==='year'?String(dialled):v}} options={[{value:'',name:'Movie nights'},{value:'tv',name:'TV'},{value:'kids',name:'Kids'},{value:'year',name:'By year'},{value:'films',name:'Films'},{value:'extras',name:'Movie extras'},{value:'hosts',name:'Horror hosts'},{value:'serials',name:'Serials'},{value:'sound',name:'Radio and music'}]}/>{/if}
   {#if year}<div class="dial">
     <button aria-label="A year earlier" disabled={dialled<=1950} onclick={()=>dial(dialled-1)}><Minus/></button>
     <strong aria-live="polite">{dialled}</strong>
@@ -128,6 +129,7 @@
   {/if}
   {#if !year&&group==='films'&&!view}<button class="fnoutline follow" onclick={park}><Popcorn size={17}/> Drive-in night</button>{/if}
   {#if !year&&group==='films'&&!chosen}<Library bind:view {open}/>{/if}
+  {#if !year&&group==='extras'}<Finds bind:view bind:art={lent} {open}/>{/if}
   {#if !year&&group==='hosts'}<Hosts bind:view bind:art={lent} {open}/>{/if}
   {#if !year&&group==='serials'}<Serials bind:view bind:art={lent}/>{/if}
   {#each !chosen&&(year||group!=='films'||!view)?rows:[] as row (group+year+row.name)}

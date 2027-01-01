@@ -17,7 +17,7 @@
   let program=$state.raw<Clip[]>([]), choices=$state.raw<Record<string,Clip[]>>({}), problem=$state('');
   let evenings=$state.raw<Evening[]>([]), ready=$state(false), busy=$state(''), said=$state(''), screens=$state.raw<Screen[]>();
   let shelves=$state.raw<{id:string;name:string;items:Card[]}[]>([]);
-  const LABEL:Record<string,string>={welcome:'Welcome',newsreel:'Newsreel',cartoon:'Cartoon',previews:'Coming attractions',trailer:'Trailer',ad:'Snack bar',intermission:'Intermission',curtain:'Our feature presentation',goodnight:'Goodnight'};
+  const LABEL:Record<string,string>={welcome:'Welcome',newsreel:'Newsreel',cartoon:'Cartoon',previews:'Coming attractions',trailer:'Trailer',opening:'The rental tape',ad:'Snack bar',intermission:'Intermission',curtain:'Our feature presentation',goodnight:'Goodnight'};
 
   async function load(){
     try{const r=await appFetch('/api/v1/drive-in');if(r.ok){const d=await r.json();evenings=d.evenings;ready=d.ready}}catch{/* The browser can still play it. */}
@@ -42,7 +42,7 @@
       if(!live)return;
       if(!c?.title||!c.year){problem='That film couldn’t be opened.';return}
       card={title:c.title,year:c.year,poster:c.poster??undefined};
-      const q=new URLSearchParams({title:c.title,year:String(c.year)});
+      const q=new URLSearchParams({title:c.title,year:String(c.year),tmdb:id});
       // The Archive's own copy of the film can take a while to find, so the evening doesn't wait for it.
       void once<Find[]>(filmAt(c.title,c.year,id)).then(async found=>{
         if(!live||!(copy=found[0]))return;

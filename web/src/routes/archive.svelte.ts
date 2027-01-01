@@ -3,11 +3,11 @@ import { appFetch } from './session';
 import type { At, Card } from './titles';
 
 /** Something at the Internet Archive. `of` is the film it is, when it was found on that film's page. */
-export type Find = Card & {kind:'archive';sound?:boolean;rights?:string|null;tag?:string;/** Linked to this film by hand. */sure?:boolean;/** What it adds to a film. */what?:string;bytes?:number|null;/** One video of a set. */file?:string|null;/** Only its address is known, so the title is a guess. */guess?:boolean;of?:{title:string;year?:number;tmdb?:string;show?:boolean}};
+export type Find = Card & {kind:'archive';sound?:boolean;rights?:string|null;tag?:string;/** Linked to this film by hand. */sure?:boolean;/** What it adds to a film. */what?:string;bytes?:number|null;/** One video of a set. */file?:string|null;/** Only its address is known, so the title is a guess. */guess?:boolean;/** Which list of finds it is from. */find?:Goods;/** A page at web.archive.org. */url?:string|null;of?:{title:string;year?:number;tmdb?:string;show?:boolean}};
 /** Somebody talking through a film. */
 export type Voice = Find & {who:string};
 export type Part = {file:string;title:string;url:string;bytes:number|null;seconds:number|null;height:number|null;/** A browser can play it. */browser:boolean;/** A second, and what was on screen then. */scenes?:[number,string][];/** The upload itself, when it is sharper. */better?:{file:string;bytes:number|null;height:number}|null;/** Season and episode, as far as the names tell. */episode?:[number|null,number]};
-export type Whole = Find & {about:string;by:string|null;date:string|null;page:string;first:number;files:Part[]};
+export type Whole = Find & {about:string;by:string|null;date:string|null;page:string;first:number;files:Part[];/** The Archive's reader, its emulator, or a picture. */opens?:'read'|'play'|'see'|null;picture?:string|null};
 export type Shelf = {name:string;/** Whole tapes, as they were on TV. */taped:boolean;items:Find[];/** How many there are, when this is a part. */total?:number};
 export type Results = {items:Find[];total:number;more:boolean};
 export type Saved = {id:number;item:string;file:string;title:string;year:number|null;tmdb:number|null;season:number|null;number:number|null;
@@ -25,8 +25,15 @@ export const extrasAt=(title:string,year:number):At<Find[]>=>'archive/extras?'+n
 export const voicesAt=(title:string,year:number):At<Voice[]>=>'archive/commentary?'+new URLSearchParams({title,year:String(year)});
 export const allAt=(name:string,page:number):At<Results&{name:string}>=>'archive/shelf?'+new URLSearchParams({name,page:String(page)});
 export const searchAt=(q:string,kind:string,page:number):At<Results>=>'archive/search?'+new URLSearchParams({q,kind,page:String(page)});
-/** Its name at archive.org. */
-export const nameOf=(id:string)=>id.replace(/^archive:/,'');
+/** Its name at archive.org. One file of a set has a number behind it. */
+export const nameOf=(id:string)=>id.replace(/^archive:/,'').replace(/#.*$/,'');
+export const sharesAt=(tmdb:string):At<Partial<Record<Goods,Find[]>>>=>'archive/finds?'+new URLSearchParams({tmdb});
+export type Goods='tape'|'radio'|'review'|'game'|'site'|'script'|'press'|'magazine'|'cover'|'record'|'opening'|'cut';
+/** What goes with films, in the order people would look for it. */
+export const KINDS:Record<Goods,{name:string}>={
+  tape:{name:'Taped off TV'},review:{name:'Siskel & Ebert'},opening:{name:'Rental tape openings'},cut:{name:'Other cuts'},radio:{name:'Radio plays'},game:{name:'Games'},
+  script:{name:'Screenplays'},press:{name:'Pressbooks'},magazine:{name:'Magazines'},cover:{name:'VHS covers'},record:{name:'Read-along records'},site:{name:'Old websites'}};
+export const lookOf=(kind:string)=>kind==='script'||kind==='press'||kind==='magazine'||kind==='cover'?undefined:kind==='radio'||kind==='record'?'square' as const:'wide' as const;
 
 /** What this house saved from it. */
 class Saves {

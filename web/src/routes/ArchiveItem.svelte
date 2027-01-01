@@ -1,7 +1,7 @@
 <script lang="ts">
   // One thing at the Archive. It plays here, straight from archive.org, and videos can be saved to Jellyfin as a film or as episodes.
   import { onMount } from 'svelte';
-  import { ExternalLink, HardDriveDownload, Play, RotateCcw, Trash2 } from 'lucide-svelte';
+  import { BookOpen, ExternalLink, Gamepad2, HardDriveDownload, Play, RotateCcw, Trash2, X } from 'lucide-svelte';
   import Banner from './Banner.svelte';
   import Blurb from './Blurb.svelte';
   import Chips from './Chips.svelte';
@@ -21,7 +21,11 @@
     let first=true;
     return follow(wholeAt(id),v=>{
       whole=v;
-      if(first){const was=v.files.findIndex(f=>item.file?f.file===item.file||f.better?.file===item.file:f.file===places.last(id)?.file);at=was<0?v.first:was}
+      if(first){
+        const bare=(f:string)=>f.replace(/(\.ia)?\.\w{2,4}$/i,'');
+        const was=v.files.findIndex(f=>item.file?f.file===item.file||f.better?.file===item.file||bare(f.file)===bare(item.file):f.file===places.last(id)?.file);
+        at=was<0?v.first:was;
+      }
       first=false;
     },e=>problem=e.message==='404'?'The Archive no longer has this.':'The Archive didn’t answer.');
   });
@@ -36,7 +40,7 @@
   const clock=(s:number|null)=>s==null?'':s<60?s+' sec':(s>=3600?Math.floor(s/3600)+' h ':'')+Math.round(s%3600/60)+' min';
   const size=(b:number|null)=>b==null?'':b>=1e9?(b/1e9).toFixed(1)+' GB':Math.max(1,Math.round(b/1e6))+' MB';
   const month=(d:string)=>/^\d{4}-\d\d-\d\d$/.test(d)?new Date(d+'T12:00:00').toLocaleDateString([],{year:'numeric',month:'long',day:'numeric'}):d;
-  const facts=$derived([whole?.date?month(whole.date):item.year,sound&&whole&&whole.files.length>1?whole.files.length+' recordings':part&&clock(part.seconds),whole?.by?.slice(0,60),whole&&(whole.rights??'No rights listed')]);
+  const facts=$derived([item.find&&item.tag?item.tag:whole?.date?month(whole.date):item.year,sound&&whole&&whole.files.length>1?whole.files.length+' recordings':part&&clock(part.seconds),whole?.by?.slice(0,60),whole&&(whole.rights??'No rights listed')]);
   const stopped=$derived(part?places.at(nameOf(item.id),part.file):0);
   function play(n=at,second?:number){
     const file=whole?.files[n]?.file, start=second??(file?places.at(nameOf(item.id),file):0);
@@ -45,6 +49,8 @@
     asking=false;
     setTimeout(()=>screen?.scrollIntoView({block:'center',behavior:'smooth'}),60);
   }
+  let box=$state<HTMLDialogElement>(), inside=$state(false);
+  const touch=matchMedia('(pointer:coarse)').matches;
   let told=0;
   function tick(){
     if(!media||!part||Math.abs(media.currentTime-told)<8)return;
@@ -73,7 +79,7 @@
   function ask(){
     // "Jaws (1975) on ABC" is the film Jaws from 1975.
     const said=(item.guess?whole?.title:undefined)??item.title, [,name,when]=/^(.*?\S)\s*\(\s*((?:19|20)\d\d)\s*\)/.exec(said)??[];
-    const set=left.length>1&&!left[0].title.startsWith('Part '), numbered=left.some(f=>f.episode?.[0]!=null);
+    const set=!item.file&&left.length>1&&!left[0].title.startsWith('Part '), numbered=!item.file&&left.some(f=>f.episode?.[0]!=null);
     as=saves.shows&&(item.of?item.of.show:set||numbered)||!saves.ready?'show':'film';
     const plain=(name??said).replace(/[/\\:]+/g,' ').replace(/\s+/g,' ').trim();
     const series=plain.replace(/[\s,(-]*\b(the )?(complete|full|entire)\b.*$/i,'').replace(/[\s,(-]*\b(seasons?|series|episodes?|ep)\b\s*\d.*$/i,'').trim();
@@ -106,12 +112,19 @@
   {#if problem}<p role="status">{problem} <button class="fnoutline" onclick={()=>tries++}>Try again</button></p>{/if}
   <div class="fnactions">
     {#if part?.browser}<button class="fnaction" onclick={()=>play()}><Play size={17} fill="currentColor"/> {stopped?'Go on at '+time(stopped):sound?'Listen':'Watch'}</button>{/if}
+    {#if whole?.opens==='read'||whole?.opens==='play'}<button class="fnaction" onclick={()=>{inside=true;box?.showModal()}}>{#if whole.opens==='read'}<BookOpen size={18}/> Read{:else}<Gamepad2 size={19}/> Play{/if}</button>{/if}
     {#if stopped&&part?.browser}<button class="fnoutline" onclick={()=>play(at,0)}>From the start</button>{/if}
     {#if can}<button class="fnoutline" aria-expanded={asking} disabled={saves.busy} onclick={()=>asking?asking=false:ask()}><HardDriveDownload size={17}/> {kept.length?'Save more':'Save to Jellyfin'}</button>{/if}
     <a class="fnoutline" href={whole?.page??'https://archive.org/details/'+nameOf(item.id)} target="_blank" rel="noreferrer">archive.org <ExternalLink size={15}/></a>
   </div>
+  {#if whole?.opens==='play'&&touch}<p>Most old games need a keyboard or a controller.</p>{/if}
 </Banner>
 </div>
+<dialog class="embed" bind:this={box} aria-label={item.title} onclose={()=>inside=false}>
+  {#if inside}<button class="shut" aria-label="Close" onclick={()=>box?.close()}><X/></button>
+  <iframe title={item.title} src={'https://archive.org/embed/'+nameOf(item.id)} allow="fullscreen; gamepad; autoplay" allowfullscreen referrerpolicy="no-referrer"></iframe>{/if}
+</dialog>
+{#if whole?.picture}<section class="scan"><img src={whole.picture} alt={item.title} referrerpolicy="no-referrer"/></section>{/if}
 {#if kept.length}<section class="held" aria-label="Saved">
   <strong role="status">{standing.line}</strong>
   {#if standing.going}<progress value={standing.share} aria-label="Downloaded"></progress>{/if}
@@ -147,13 +160,18 @@
   <h2>Scenes</h2>
   <div>{#each part.scenes as [second,picture] (second)}<button aria-label={'Play from '+time(second)} onclick={()=>play(at,second)}><img src={picture} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.closest('button')?.setAttribute('hidden','')}/><span>{time(second)}</span></button>{/each}</div>
 </section>{/if}
-{#if whole&&!whole.files.length}<div class="fninfo" role="status">There is nothing here to play. It may still be of use at archive.org.</div>{/if}
+{#if whole&&!whole.files.length&&!whole.opens}<div class="fninfo" role="status">There is nothing here to play. It may still be of use at archive.org.</div>{/if}
 {#if whole&&whole.files.length>1}<section class="parts">
   <h2>{whole.files.length} {sound?'recordings':'videos'}</h2>
   <ol>{#each whole.files as f,n (f.file)}<li><button aria-current={n===at} onclick={()=>{if(f.browser)play(n);else{at=n;on=false}}}><strong>{f.title}</strong><small>{[clock(f.seconds),sound?'':f.height?f.height+'p':'',size(f.bytes)].filter(Boolean).join(' · ')}</small></button></li>{/each}</ol>
 </section>{/if}
 {#if alike.length}<Shelf row={{name:'More like this',items:alike.map(i=>({...i,tag:[i.sound?'Audio':'Video',i.sound?'':i.year,i.rights].filter(Boolean).join(' · ')})),look:sound?'square':'wide'}} {open}/>{/if}
 <style>
+  .embed{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#000;overflow:hidden}
+  .embed iframe{display:block;width:100%;height:100%;border:0;padding-top:calc(54px + env(safe-area-inset-top));box-sizing:border-box}
+  .shut{position:absolute!important;right:max(8px,env(safe-area-inset-right));top:calc(5px + env(safe-area-inset-top));display:grid!important;place-items:center;width:44px!important;height:44px!important;padding:0!important;border:0!important;border-radius:0!important;background:none!important;color:#fff!important}
+  .scan{margin:0 var(--pad) 34px}
+  .scan img{display:block;max-width:100%;max-height:120svh}
   /* People who tape things write long titles. */
   .tape :global(h1 span){font-size:clamp(27px,3.3vw,58px)!important;line-height:.98!important}
   .keep{margin:0 var(--pad) 34px}

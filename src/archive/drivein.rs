@@ -26,8 +26,43 @@ pub(crate) fn all() -> &'static [Clip] {
     });
     &ALL
 }
+/// Openings of rental tapes. Their files are looked up when a film needs one.
+static RENTED: LazyLock<std::sync::RwLock<HashMap<String, &'static Clip>>> =
+    LazyLock::new(Default::default);
 pub(crate) fn clip(item: &str) -> Option<&'static Clip> {
-    all().iter().find(|c| c.item == item)
+    all()
+        .iter()
+        .find(|c| c.item == item)
+        .or_else(|| RENTED.read().ok()?.get(item).copied())
+}
+/// Finds out what file an opening is, so that it can run like the other clips.
+pub(crate) async fn learn(item: &str) -> Option<&'static Clip> {
+    if let Some(known) = clip(item) {
+        return Some(known);
+    }
+    let (title, year) = finds::opening(item).await?;
+    let card = look(item, false).await.ok()?.value;
+    let f = card["files"].get(card["first"].as_u64()? as usize)?;
+    if f["browser"] != true {
+        return None;
+    }
+    let made = Clip {
+        kind: "opening".into(),
+        title,
+        year,
+        item: item.to_owned(),
+        file: f["file"].as_str()?.to_owned(),
+        seconds: f["seconds"].as_u64().filter(|s| (20..2400).contains(s))?,
+        bytes: f["bytes"].as_u64()?,
+        sha1: f["sha1"].as_str()?.to_owned(),
+        grim: false,
+    };
+    let mut all = RENTED.write().ok()?;
+    // Each is kept as long as the app runs, once.
+    Some(
+        *all.entry(item.to_owned())
+            .or_insert_with(|| Box::leak(Box::new(made))),
+    )
 }
 impl Clip {
     pub(crate) fn url(&self) -> Option<String> {
@@ -87,6 +122,8 @@ fn ranked(kind: &str, film: &str, year: i64, seed: i64) -> Vec<&'static Clip> {
 pub(crate) struct Evening {
     title: String,
     year: i64,
+    #[serde(default)]
+    tmdb: Option<i64>,
 }
 pub(crate) async fn program(Query(film): Query<Evening>) -> Result<Json<Value>, StatusCode> {
     guard()?;
@@ -95,7 +132,22 @@ pub(crate) async fn program(Query(film): Query<Evening>) -> Result<Json<Value>, 
     }
     let seed = crate::known::now() / 86_400 + film.year;
     let mut turn: HashMap<&str, usize> = HashMap::new();
-    let pieces: Vec<_> = PROGRAM
+    // What was on the tape when this very film was rented takes the place of other trailers.
+    let mut rented = Vec::new();
+    for item in finds::openings(film.tmdb.unwrap_or(0)).await {
+        if let Some(c) = learn(&item).await {
+            rented.push(shown(c));
+        }
+        if rented.len() > 2 {
+            break;
+        }
+    }
+    let mut kinds: Vec<&str> = PROGRAM.to_vec();
+    if !rented.is_empty() {
+        kinds.retain(|k| *k != "trailer" && *k != "previews");
+        kinds.insert(3, "opening");
+    }
+    let pieces: Vec<_> = kinds
         .iter()
         .map(|kind| {
             let n = turn.entry(kind).or_default();
@@ -104,7 +156,7 @@ pub(crate) async fn program(Query(film): Query<Evening>) -> Result<Json<Value>, 
             json!({"kind":kind,"first":first})
         })
         .collect();
-    let choices: HashMap<_, _> = turn
+    let mut choices: HashMap<_, _> = turn
         .keys()
         .map(|kind| {
             let clips: Vec<_> = ranked(kind, &film.title, film.year, seed)
@@ -115,6 +167,9 @@ pub(crate) async fn program(Query(film): Query<Evening>) -> Result<Json<Value>, 
             (*kind, clips)
         })
         .collect();
+    if !rented.is_empty() {
+        choices.insert("opening", rented);
+    }
     Ok(Json(json!({"program":pieces,"choices":choices})))
 }
 
