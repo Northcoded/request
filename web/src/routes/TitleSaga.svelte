@@ -1,4 +1,6 @@
 <script lang="ts">
+  import QuickStar from './QuickStar.svelte';
+  import {keyed,tapped} from './quick.svelte';
   import {hidden} from './hidden.svelte';
   // The rest of the family: the film series, the worlds it belongs to, and what it came from or led to.
   // One shelf, and its names are the tabs.
@@ -66,9 +68,9 @@
     {:else}<div class="fnheading"><h2>{group?.name??info?.collection?.name}</h2></div>{/if}
     <div use:ahead bind:this={rail} class="fnrail run" role={groups.length>1?'tabpanel':undefined} aria-label={groups.length>1?group?.name:undefined}>
       {#each group?.titles??[] as t (t.id)}
-        <button class="fntile" aria-current={same(t)?'true':undefined} onclick={()=>{if(!same(t))open(t)}}>
+        <button class="fntile" aria-current={same(t)?'true':undefined} onclick={e=>tapped(e,t,()=>{if(!same(t))open(t)})} onkeydown={e=>keyed(e,t)}>
           <span class="fnart">{t.title}{#if t.poster}<img src={t.poster} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}
-            {#if couch&&ages.of(t)}<b class="fnage">{ages.of(t)}+</b>{/if}</span>
+            {#if couch&&ages.of(t)}<b class="fnage">{ages.of(t)}+</b>{/if}<QuickStar item={t}/></span>
           <strong>{t.title}</strong><span>{same(t)?'You’re here':t.tag??[t.kind==='tv'&&item.kind!=='tv'?'Series':'',t.year??'Coming'].filter(Boolean).join(' · ')}</span>
         </button>
       {:else}{#each [1,2,3] as n (n)}<div class="fntile" aria-hidden="true"><span class="fnart blank"></span><strong> </strong><span> </span></div>{/each}{/each}

@@ -92,6 +92,9 @@
 .fnside>.marks:not(:has(+.honours)){flex:1}
 .fnside:has(.marks[aria-busy=false]):not(:has(.office)){align-self:start}
 .fnside:not(:has(li,.tally,.office,.opens)){display:none}
+/* On a title's own page the left side can be very long, and a stretched panel is a hole. */
+.fnhero.full .fnside{align-self:start}
+.fn .fnhero.full .fnside>:is(.honours,.marks){flex:none}
 @media(max-width:619px){.fnact .review{display:none}}
 
 /* Without a picture, the background is nearly neutral. */

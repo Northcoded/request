@@ -1,17 +1,16 @@
 //! An evening at the drive-in, in Jellyfin. The short films become extras of one entry called
 //! "Drive-In Theatre", so they stay out of the movie list, and a playlist runs them before the film.
 use super::{
-    archived::{HANDS, STAGE, free, sha1, stamp, tidy},
+    archived::{DISK, HANDS, QUIET, STAGE, bring, stamp, tidy},
     *,
 };
 use crate::{archive::drivein::clip, push, push::To};
 use axum::http::HeaderMap;
-use tokio::{io::AsyncWriteExt, sync::Notify};
+use tokio::sync::Notify;
 
 const HOST: &str = "Drive-In Theatre";
 /// Stands in the movie list for all of them.
 const SIGN: &str = "Drive-inOurFeaturePresentation-colorSwirl";
-const SPARE: u64 = 2_000_000_000;
 static WAKE: Notify = Notify::const_new();
 
 #[derive(Deserialize)]
@@ -60,7 +59,7 @@ fn stem(item: &str) -> Option<String> {
 }
 
 impl Jellyfin {
-    async fn say(
+    pub(super) async fn say(
         &self,
         method: reqwest::Method,
         path: &str,
@@ -97,6 +96,13 @@ impl Jellyfin {
     }
     /// A film by its number at TMDB, wherever in the library it is.
     async fn film(&self, tmdb: i64) -> Result<Option<String>, StatusCode> {
+        Ok(self
+            .held(tmdb)
+            .await?
+            .and_then(|i| i["Id"].as_str().map(str::to_owned)))
+    }
+    /// The same with its path.
+    pub(super) async fn held(&self, tmdb: i64) -> Result<Option<Value>, StatusCode> {
         for page in 0..100 {
             let items = self.page("Movie", page, 200).await?;
             let found = items.iter().find(|i| {
@@ -106,7 +112,7 @@ impl Jellyfin {
                     == Some(tmdb)
             });
             if let Some(item) = found {
-                return Ok(item["Id"].as_str().map(str::to_owned));
+                return Ok(Some(item.clone()));
             }
             if items.len() < 200 {
                 return Ok(None);
@@ -321,51 +327,21 @@ pub(crate) async fn play(
 
 // ---- Making it ----
 
-/// Copies one short film and checks it. It appears under its name once it is whole.
+/// Copies one short film. It appears under its name once it is whole.
 async fn fetch(item: &str, to: &Path, stage: &Path) -> Result<(), &'static str> {
-    const DISK: &str = "The disk can’t be written to.";
-    const QUIET: &str = "archive.org isn’t answering.";
     let c = clip(item).ok_or("One of the pieces is gone.")?;
-    seasons::folder(stage).map_err(|_| DISK)?;
-    if free(stage).is_some_and(|f| f < c.bytes + SPARE) {
-        return Err("There isn’t enough free space.");
-    }
+    let url = c.url().ok_or(QUIET)?;
     let held = stage.join(format!("drive-in-{}.part", crate::known::now()));
-    let copied = async {
-        let url = c.url().ok_or(QUIET)?;
-        let mut answer = crate::archive::stream(&url, 0, c.bytes)
-            .await
-            .map_err(|_| QUIET)?;
-        let mut out = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&held)
-            .await
-            .map_err(|_| DISK)?;
-        let mut have = 0u64;
-        while let Some(chunk) = answer.chunk().await.map_err(|_| QUIET)? {
-            have += chunk.len() as u64;
-            if have > c.bytes {
-                return Err(QUIET);
-            }
-            out.write_all(&chunk).await.map_err(|_| DISK)?;
-        }
-        out.sync_all().await.map_err(|_| DISK)?;
-        let check = held.clone();
-        let sum = tokio::task::spawn_blocking(move || sha1(&check)).await;
-        if have != c.bytes || !sum.is_ok_and(|s| s.is_ok_and(|s| s.eq_ignore_ascii_case(&c.sha1))) {
-            return Err("A copy didn’t match the Archive’s checksum.");
-        }
-        if to.symlink_metadata().is_ok() {
-            return Err("Something else has that name in the Drive-In Theatre folder.");
-        }
+    bring(&url, c.bytes, &c.sha1, &held).await?;
+    let placed = if to.symlink_metadata().is_ok() {
+        Err("Something else has that name in the Drive-In Theatre folder.")
+    } else {
         fs::rename(&held, to).map_err(|_| DISK)
-    }
-    .await;
-    if copied.is_err() {
+    };
+    if placed.is_err() {
         let _ = fs::remove_file(&held);
     }
-    copied
+    placed
 }
 /// The next piece that isn't here yet. True when there is nothing left to copy.
 async fn copy(db: &SqlitePool, pieces: &[String]) -> Result<bool, &'static str> {

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import QuickStar from './QuickStar.svelte';
+  import {keyed,tapped} from './quick.svelte';
   import {hidden} from './hidden.svelte';
   import { tick } from 'svelte';
   import { ahead } from './motion';
@@ -54,8 +56,8 @@
             <h4>Known for</h4>
             <div class="fnrail works">
               {#each person.titles.filter(hidden.visible) as t (t.id)}
-                <button class="fntile" onclick={()=>open(t)}>
-                  <span class="fnart">{t.title}{#if t.poster}<img src={t.poster} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}</span>
+                <button class="fntile" onclick={e=>tapped(e,t,()=>open(t))} onkeydown={e=>keyed(e,t)}>
+                  <span class="fnart">{t.title}{#if t.poster}<img src={t.poster} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}<QuickStar item={t}/></span>
                   <strong>{t.title}</strong><span>{[t.kind==='tv'?'Series':'Movie',t.year].filter(Boolean).join(' · ')}</span>
                 </button>
               {/each}
