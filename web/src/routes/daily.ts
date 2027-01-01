@@ -43,17 +43,7 @@ export function impressions(node:HTMLElement,items:Card[]){
   return ()=>observer.disconnect();
 }
 
-const adaptations:[string,string,number,string][]=[
-  ['Pride and Prejudice','Jane Austen',4348,'Pride & Prejudice'],
-  ['Frankenstein','Mary Shelley',3035,'Frankenstein'],
-  ['Dracula','Bram Stoker',6114,'Bram Stoker’s Dracula'],
-  ['The Time Machine','H. G. Wells',2135,'The Time Machine'],
-  ['Alice’s Adventures in Wonderland','Lewis Carroll',12092,'Alice in Wonderland'],
-  ['The Martian','Andy Weir',286217,'The Martian'],
-  ['Dune','Frank Herbert',438631,'Dune'],
-  ['The Shining','Stephen King',694,'The Shining'],
-  ['The Handmaid’s Tale','Margaret Atwood',-69478,'The Handmaid’s Tale']
-];
+import {adaptations} from './storyLinks';
 const normal=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]/g,'');
 export function connections<T extends Card>(pool:T[],make:(card:Shown)=>T){
   return adaptations.flatMap(([title,author,id,film])=>{

@@ -89,3 +89,27 @@ const uniform=model(examples,examples.map(i=>({...i,halves:9})),[],now);
 assert.equal(uniform.predict(movie(81,flight)).confidence,'Strong');
 assert.equal(fresh.predict(movie(81,flight)).confidence,'Tentative');
 console.log('Temporal calibration, negative feedback, diversity, context and plot matching passed');
+
+// Cross-format evidence must survive colliding TMDB numbers and missing vectors.
+const {linkStories}=await import('../web/src/routes/storyLinks.ts');
+const seed={...movie(80),key:'movie:80',title:'The Shore',style:{structure:'ensemble'}};
+const book={key:'book:shore',kind:'book',title:'The Shore',poster:'cover',author:'J. Smith'};
+const series={key:'tv:80',kind:'tv',tmdb:'80',title:'The Hill',poster:'art',style:{structure:'ensemble'}};
+const film={...movie(81),key:'movie:81',poster:'cover',genreIds:[35],plotCode:'a'.repeat(64)};
+const items=[seed,book,series,film];
+const linked=linkStories(seed,items,new Map([[seed.key,10]]),new Set());
+assert.equal(linked.adaptations[0].key,book.key);
+assert.equal(linked.rows.find(i=>i.kind==='tv').items[0].key,series.key);
+assert.equal(linked.companion,undefined);
+const audio=linkStories({...book,plotCode:film.plotCode},items,new Map(),new Set([seed.key]));
+assert.equal(audio.rows.find(r=>r.kind==="movie").items[0].key,film.key);
+assert.equal(audio.adaptations.length,0);
+assert.equal(linkStories(series,items,new Map([[seed.key,2]]),new Set()).rows.flatMap(r=>r.items).length,0);
+const dune={...seed,tmdb:'438631',title:'Dune'};
+const original={...book,title:'Dune',author:'Frank Herbert'};
+const unrelated={...original,key:'another',author:'Someone Else'};
+const works=linkStories(dune,[original,unrelated],new Map(),new Set());
+assert.equal(works.confirmed[0].tag,'Source book');
+assert.equal(works.adaptations[0].key,'another');
+const homage={...film,title:'Obsession',year:1976,people:[[44,'Brian De Palma','Director']]};
+assert.equal(linkStories({...seed,tmdb:'426'},[homage],new Map(),new Set()).confirmed[0].tag,'Influenced by Vertigo');

@@ -14,6 +14,15 @@ async fn schema(db: &SqlitePool) -> Result<(), sqlx::Error> {
       id TEXT PRIMARY KEY, title TEXT NOT NULL, people TEXT NOT NULL, card TEXT NOT NULL,
       gone INTEGER NOT NULL, detailed INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS film_order ON media(detailed DESC,gone DESC,id) WHERE id GLOB 'tmdb:movie:*';
+    CREATE INDEX IF NOT EXISTS story_order ON media(detailed DESC,gone DESC,id);
+    CREATE TABLE IF NOT EXISTS story_style(id TEXT PRIMARY KEY, model TEXT NOT NULL, labels TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS style_delete AFTER DELETE ON media BEGIN
+        DELETE FROM story_style WHERE id=old.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS style_refresh AFTER UPDATE OF card ON media
+    WHEN json_extract(old.card,'$.overview','$.keywords') IS NOT json_extract(new.card,'$.overview','$.keywords') BEGIN
+        DELETE FROM story_style WHERE id=old.id;
+    END;
     CREATE TABLE IF NOT EXISTS plot_vectors(id TEXT PRIMARY KEY, model TEXT NOT NULL, code TEXT NOT NULL);
     CREATE TRIGGER IF NOT EXISTS plot_delete AFTER DELETE ON media BEGIN
         DELETE FROM plot_vectors WHERE id=old.id;
@@ -110,7 +119,7 @@ pub(crate) fn detail(key: &str, v: &Value) -> Option<Value> {
     }
     card["ended"] = json!(v["facts"]["ended"].is_string());
     card["home"] = v["home"]["on"].clone();
-    if kind == "movie" {
+    {
         card["studio"] = v["facts"]["studio"].clone();
         card["original"] = v["original"].clone();
         card["language"] = v["languageCode"].clone();
@@ -178,13 +187,16 @@ async fn save(db: &SqlitePool, rows: Vec<(Value, i64, bool)>) -> Result<(), sqlx
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     for (mut card, gone, detailed) in rows {
         // Provider IDs, never title similarity, establish identity. Normalise list variants.
-        if card["kind"] == "movie"
+        if matches!(card["kind"].as_str(), Some("movie" | "tv"))
             && let Some(n) = card["tmdb"]
                 .as_str()
                 .and_then(|s| s.parse::<u64>().ok())
                 .filter(|n| *n > 0)
         {
-            card["id"] = json!(format!("tmdb:movie:{n}"));
+            card["id"] = json!(format!(
+                "tmdb:{}:{n}",
+                card["kind"].as_str().unwrap_or_default()
+            ));
             card["tmdb"] = json!(n.to_string());
             if let Some(obj) = card.as_object_mut() {
                 obj.retain(|_, v| {
@@ -219,7 +231,7 @@ async fn save(db: &SqlitePool, rows: Vec<(Value, i64, bool)>) -> Result<(), sqlx
             "INSERT INTO media(id,title,people,card,gone,detailed) VALUES(?,?,?,?,?,?)
            ON CONFLICT(id) DO UPDATE SET title=excluded.title,
             people=CASE WHEN excluded.people='' AND media.gone>unixepoch() THEN media.people ELSE excluded.people END,
-            card=CASE WHEN media.gone>unixepoch() AND excluded.id GLOB 'tmdb:movie:*'
+            card=CASE WHEN media.gone>unixepoch()
                 THEN json_patch(media.card,excluded.card) ELSE excluded.card END,
             gone=max(media.gone,excluded.gone),detailed=excluded.detailed
             WHERE media.gone<=unixepoch() OR excluded.detailed>media.detailed OR
@@ -305,7 +317,7 @@ pub async fn fill_details(house: &SqlitePool) {
     let rated: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM (SELECT 'tmdb:movie:'||tmdb AS id,updated FROM movie_ratings
          UNION ALL SELECT 'tmdb:movie:'||substr(key,12),updated FROM opinions
-         WHERE action='rating' AND key GLOB 'movie:tmdb:*') GROUP BY id ORDER BY max(updated) DESC LIMIT 5000",
+         WHERE action='rating' AND key GLOB 'movie:tmdb:*' UNION ALL SELECT 'tmdb:tv:'||substr(key,9),updated FROM opinions WHERE action='rating' AND key GLOB 'tv:tmdb:*') GROUP BY id ORDER BY max(updated) DESC LIMIT 5000",
     )
     .fetch_all(house)
     .await
@@ -369,6 +381,34 @@ pub async fn films() -> Vec<Value> {
     rows.into_iter()
         .filter_map(|s| serde_json::from_str(&s).ok())
         .collect()
+}
+/// Keep each medium represented. The client joins these public cards to its active profile.
+pub async fn connections() -> Result<Json<Value>, StatusCode> {
+    let db = DB.get().ok_or(BAD)?;
+    let mut items = Vec::<Value>::new();
+    for pattern in ["tmdb:movie:*", "tmdb:tv:*", "/works/*"] {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT json_patch(json_remove(m.card,'$.overview','$.backdrop','$.credits'),
+           json_object('plotCode',v.code,'style',json(s.labels)))
+         FROM media m LEFT JOIN plot_vectors v ON v.id=m.id AND v.model=?
+         LEFT JOIN story_style s ON s.id=m.id AND s.model=?
+         WHERE m.id GLOB ? AND m.gone>unixepoch() AND json_type(m.card,'$.poster')='text'
+         ORDER BY m.detailed DESC,m.gone DESC,m.id LIMIT 1200",
+        )
+        .bind(crate::discovery::semantic::model())
+        .bind(crate::discovery::style::model())
+        .bind(pattern)
+        .fetch_all(db)
+        .await
+        .map_err(|_| BAD)?;
+        items.extend(
+            rows.into_iter()
+                .filter_map(|s| serde_json::from_str::<Value>(&s).ok()),
+        );
+    }
+    Ok(Json(
+        json!({"items":items,"style":crate::discovery::style::status(),"semantic":crate::discovery::semantic::status()}),
+    ))
 }
 pub async fn save_films(cards: Vec<Value>) -> Result<(), StatusCode> {
     let gone = crate::known::now() + 180 * 86400;

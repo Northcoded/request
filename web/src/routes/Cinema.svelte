@@ -32,6 +32,7 @@ import { cachedArt } from './shelfWindow';
   import {recommend} from './foryou';
   import {forYou,keyOf} from './foryou.svelte';
   import Viewer from './Viewer.svelte';
+  import StoryLinks from './StoryLinks.svelte';
   import ProfileHub from './ProfileHub.svelte';
   import LogFilm from './LogFilm.svelte';
   import {genres as genreNumbers} from './filters';
@@ -229,6 +230,8 @@ import { cachedArt } from './shelfWindow';
   let inspiration=$state.raw<Item|undefined>();
   let adviceKind=$state(''), adviceGroup=$state(''), moreLists=$state(false);
   const advising=$derived(tab==='For you');
+  const linking=$derived(advising&&adviceKind==='connections');
+  let starts=$state<Record<number,string>>({});
   const profilePage=$derived(advising&&adviceKind==='profile');
 
   const rated=$derived(advising&&adviceKind==='rated');
@@ -387,7 +390,7 @@ import { cachedArt } from './shelfWindow';
   const spoken=()=>oneOfEach([['Keep listening',listening],['Waiting on your shelf',turnBy(audio.filter(i=>!i.book?.progress&&!i.book?.finished),dayNo())],
     ['Trending',fresh],['New this year',newBooks],['A classic',turnBy(classics,dayNo())]],bookPool);
   const deck=$derived.by(()=>{
-    if(profilePage||rated||deep||focused||store||exploring||archiving||looking||parked||guiding||choosing||tab==='Settings')return [];
+    if(linking||profilePage||rated||deep||focused||store||exploring||archiving||looking||parked||guiding||choosing||tab==='Settings')return [];
     const picks=pinned[slot]??(tab==='Home'?varied():advising?advice.filter(pictured).slice(0,5):reading?spoken():five(fit||tab==='My list'?pool:rotate('banner/'+slot,pool,who)));
     // It stays when a newer list no longer has it.
     return picks.filter(i=>hidden.visible(i)&&!(advising&&(forYou.taste[identity(i)]==='seen'||forYou.scores.has(identity(i))||forYou.rejected.has(identity(i))||likes.has(identity(i))))).map(pick=>({...enrich(pick),why:pick.why,key:who(pick)}));
@@ -514,7 +517,7 @@ import { cachedArt } from './shelfWindow';
           :detailing?[]:[{name:common.length?'In the same vein':'More to explore',items:common.length?common:similar,look:focused.kind==='book'?undefined:'wide' as const}])];
     } else if(exploring)rows=exploreRows;
     else if(rated)rows=[{name:forYou.name+' ratings',look:'grid',items:forYou.ratings.map(i=>({...enrich(i),tag:(i.halves/2)+' ★'+(i.year?' · '+i.year:'')}))}];
-    else if(deep||profilePage)rows=[];
+    else if(deep||linking||profilePage)rows=[];
     else if(advising){
       const front=new Set(adviceKind||adviceGroup?[]:deck.map(identity));
       rows=[...(adviceGroup?[]:[{name:adviceKind==='book'?'Audiobooks for you':adviceKind==='tv'?'Shows for you':adviceKind?'Movies for you':'More for you',items:advised.filter(i=>!front.has(identity(i))).slice(0,24)}]),
@@ -1528,6 +1531,9 @@ import { cachedArt } from './shelfWindow';
             {@render acting(i)}
             {#if i.tmdb}{#key forYou.viewer+':'+identity(i)}
               <MovieStars item={i} genres={info?.genres}/>
+              {#if (forYou.scores.get(identity(i))??0)>=8}
+                <button class="fnoutline" onclick={()=>{starts[forYou.viewer]=identity(i);adviceKind='connections';adviceGroup='';switchTo('For you')}}>Explore connections</button>
+              {/if}
               {#if i.kind==='movie'}<LogFilm item={i} genres={(info?.genres??[]).map(g=>genreNumbers[g]).filter(Boolean)}/>{/if}
             {/key}{/if}
           </div>
@@ -1536,7 +1542,7 @@ import { cachedArt } from './shelfWindow';
       </div>
       {#if subject}{@render goBack()}{/if}
     </div>
-  {:else if deep||rated||profilePage}
+  {:else if deep||rated||linking||profilePage}
     <h1 class="fnunseen">For you</h1>
   {:else if exploring}
     <Explore bind:applied {mixStatus} {lists} {listStatus} {fetchStatus} retry={()=>attempt++} {categories} rows={moods} bind:formats bind:topic visible={exploreRows.length}/>
@@ -1582,12 +1588,15 @@ import { cachedArt } from './shelfWindow';
       </div>
     </div>
   {/if}
-  {#if advising&&!focused&&!query.trim()&&!arriving}<div class="sift" class:belowBar={deep||rated||profilePage}>
+  {#if advising&&!focused&&!query.trim()&&!arriving}<div class="sift" class:belowBar={deep||rated||linking||profilePage}>
     <Viewer/>
-    <Chips label="Kind" bind:value={()=>adviceKind,v=>{adviceKind=v;if(v==='deep'||v==='rated'||v==='profile'){adviceGroup='';top()}moreLists=false}} options={[{value:'',name:'Everything'},{value:'movie',name:'Movies'},{value:'deep',name:'Deep Cuts'},{value:'profile',name:'My profile'},{value:'rated',name:'Ratings'},{value:'tv',name:'TV shows'},{value:'book',name:'Audiobooks'}]}/>
-    {#if !deep&&!rated&&!profilePage&&adviceGroups.length&&adviceKind!=='book'}<Chips label="Lists" bind:value={()=>adviceGroup,v=>{adviceGroup=v;moreLists=false}} options={[{value:'',name:'All lists'},...adviceGroups.map(value=>({value,name:value}))]}/>{/if}
-    {#if !deep&&!rated&&!profilePage&&forYou.known&&!forYou.cards.size}<div class="fninfo" role="status">{forYou.error||(hasTmdb?'Request is reading the lists for the first time. That takes a few minutes.':'Connect TMDB in Settings to read the lists.')} <button onclick={()=>forYou.load()}>Look again</button></div>{/if}
+    <Chips label="Kind" bind:value={()=>adviceKind,v=>{adviceKind=v;if(v==='connections'||v==='deep'||v==='rated'||v==='profile'){adviceGroup='';top()}moreLists=false}} options={[{value:'',name:'Everything'},{value:'movie',name:'Movies'},{value:'deep',name:'Deep Cuts'},{value:'connections',name:'Connections'},{value:'profile',name:'My profile'},{value:'rated',name:'Ratings'},{value:'tv',name:'TV shows'},{value:'book',name:'Audiobooks'}]}/>
+    {#if !deep&&!rated&&!linking&&!profilePage&&adviceGroups.length&&adviceKind!=='book'}<Chips label="Lists" bind:value={()=>adviceGroup,v=>{adviceGroup=v;moreLists=false}} options={[{value:'',name:'All lists'},...adviceGroups.map(value=>({value,name:value}))]}/>{/if}
+    {#if !deep&&!rated&&!linking&&!profilePage&&forYou.known&&!forYou.cards.size}<div class="fninfo" role="status">{forYou.error||(hasTmdb?'Request is reading the lists for the first time. That takes a few minutes.':'Connect TMDB in Settings to read the lists.')} <button onclick={()=>forYou.load()}>Look again</button></div>{/if}
   </div>{/if}
+  {#if linking&&!focused&&!query.trim()&&!arriving}
+    {#key forYou.viewer}<StoryLinks inventory={combined} open={detail} bind:selected={()=>starts[forYou.viewer]??'',v=>starts[forYou.viewer]=v}/>{/key}
+  {/if}
   {#if profilePage&&!focused&&!query.trim()&&!arriving}
     {#key forYou.viewer}<ProfileHub inventory={combined} open={detail} ready={new Set(readyNow.filter(i=>i.kind==='movie'&&i.tmdb).map(i=>i.tmdb!))}/>{/key}
   {/if}
@@ -1635,7 +1644,7 @@ import { cachedArt } from './shelfWindow';
   {#if reading&&!focused&&!query.trim()&&!arriving}<Moods go={g=>{keep();hear.genre(g)}}/>{/if}
   {#if tab==='Home'&&!focused&&!query.trim()}<Surprise items={readyNow} open={detail}/>{/if}
   {@render stacked(shelves.filter(r=>!r.own))}
-  {#if !deep&&!rated&&!profilePage&&loading&&!shelves.length&&!aisles.length&&!focused&&!query.trim()&&!['Settings','My list','Archive','Walk in','My store'].includes(tab)}
+  {#if !deep&&!rated&&!linking&&!profilePage&&loading&&!shelves.length&&!aisles.length&&!focused&&!query.trim()&&!['Settings','My list','Archive','Walk in','My store'].includes(tab)}
     {#each [0,1] as n (n)}<div class="fnrow fnblank" aria-hidden="true">
       <div class="fnheading"><i></i></div>
       <div class="fnrail">{#each {length:9} as _,k (k)}<span class="fntile"><span class="fnart" style="animation-delay:{k*90}ms"></span></span>{/each}</div>

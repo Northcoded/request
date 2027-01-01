@@ -93,3 +93,7 @@ source. It uses two successful checks and one failure as a prior. Results
 break ties after language, completeness and quality in automatic selection.
 
 Migration 0041 adds viewers, opinions and screenings. Viewer 1 is the existing Household. Its film scores and verdicts remain in movie_ratings and taste to preserve existing API clients. Other scores, profile verdicts and recommendation feedback are stored by viewer, canonical media key and action. Movie and TV keys include their TMDB identity and kind. Books use the same normalized title and author key as discovery. Screenings have individual IDs so repeat viewings can share a date. The profile selector is a preference. Access control remains at the household level.
+
+### Story connections
+
+The rebuildable catalogue in known.db stores optional story_style rows keyed by media ID, with model tag and validated JSON labels. Overview and keyword changes invalidate both labels and plot vectors. Deleting a media row removes both caches. GET /api/v1/cinema/connections joins current model results to at most 1,200 live cards with posters per format, with separate quotas for movies, TV and Open Library works. Full descriptions stay on the server. Ranking joins these cards to the active profile in the browser. No household migration is required.

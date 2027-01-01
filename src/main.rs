@@ -126,6 +126,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/cinema/deep/director/{id}", get(deep::director))
         .route("/api/v1/cinema/deep/festival", get(deep::festival))
         .route("/api/v1/cinema/deep/like/{id}", get(deep::like))
+        .route("/api/v1/cinema/connections", get(local::connections))
         .route("/api/v1/cinema/search", get(local::search))
         .route("/api/v1/cinema/curated", get(mdblist::directory))
         .route(

@@ -26,6 +26,7 @@ enum Job {
     Catalogue,
     Lists,
     Semantic,
+    Style,
 }
 impl Job {
     fn name(self) -> &'static str {
@@ -37,6 +38,7 @@ impl Job {
             Self::Catalogue => "catalogue",
             Self::Lists => "recommendations",
             Self::Semantic => "plot embeddings",
+            Self::Style => "story characteristics",
         }
     }
     fn delay(self) -> u64 {
@@ -91,7 +93,7 @@ impl Beat {
     }
 }
 #[derive(Clone)]
-pub struct Monitor(Arc<Mutex<[Beat; 7]>>);
+pub struct Monitor(Arc<Mutex<[Beat; 8]>>);
 impl Monitor {
     fn summary(&self) -> (bool, Vec<Value>) {
         let jobs = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -115,6 +117,7 @@ pub fn start(db: &SqlitePool, stop: Stop) -> (Monitor, JoinSet<()>) {
         Job::Catalogue,
         Job::Lists,
         Job::Semantic,
+        Job::Style,
     ];
     let monitor = Monitor(Arc::new(Mutex::new(jobs.map(Beat::new))));
     let mut tasks = JoinSet::new();
@@ -139,6 +142,7 @@ pub fn start(db: &SqlitePool, stop: Stop) -> (Monitor, JoinSet<()>) {
                         Job::Subscriptions => subscriptions::pass(&pool, &mut next_search).await,
                         Job::Repair => lost::pass(&pool).await,
                         Job::Catalogue => crate::insights::pass(&pool).await,
+                        Job::Style => crate::discovery::style::pass().await,
                         Job::Semantic => crate::discovery::semantic::pass().await,
                         Job::Lists => crate::foryou::pass(&pool).await,
                         Job::Alerts => alarm::pass(&pool).await,
@@ -226,7 +230,7 @@ mod tests {
         let (send, stop) = tokio::sync::watch::channel(false);
         let db = SqlitePool::connect_lazy("sqlite::memory:").unwrap();
         let (m, mut tasks) = start(&db, stop);
-        assert_eq!(m.summary().1.len(), 7);
+        assert_eq!(m.summary().1.len(), 8);
         send.send(true).unwrap();
         tokio::time::timeout(Duration::from_secs(1), async {
             while let Some(r) = tasks.join_next().await {
