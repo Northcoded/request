@@ -1,9 +1,10 @@
 <script lang="ts">
   // An evening at the drive-in: what runs before the film and after it, here in the browser or as a playlist in Jellyfin.
   import { onMount } from 'svelte';
-  import { Check, Play, Shuffle, SkipForward, Trash2, Tv, X } from 'lucide-svelte';
+  import { Check, Play, Shuffle, Trash2, Tv, X } from 'lucide-svelte';
   import Banner from './Banner.svelte';
   import Shelf from './Shelf.svelte';
+  import Stage from './Stage.svelte';
   import { deviceHeader } from './push';
   import { appFetch } from './session';
   import { loadInfo, once, type Card } from './titles';
@@ -102,15 +103,10 @@
   }
 
   // The show, in this browser. One player for all of it, because a phone only lets the one someone tapped go on by itself.
-  let playing=$state(-1), video=$state<HTMLVideoElement>(), stage=$state<HTMLElement>();
+  let playing=$state(-1);
   const show=$derived([...before.map(c=>({name:LABEL[c.kind]+' · '+c.title,url:c.url})),...(here?[{name:card?.title??'',url:here.url}]:[]),...(here?after.map(c=>({name:LABEL[c.kind],url:c.url})):[])]);
-  const now=$derived(show[playing]);
-  function begin(){playing=0;setTimeout(()=>{void stage?.requestFullscreen?.().catch(()=>{});video?.focus()},50)}
-  function end(){playing=-1;if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{})}
-  const next=()=>playing+1<show.length?playing++:end();
-  $effect(()=>{if(now&&video){video.src=now.url;void video.play().catch(()=>{})}});
+  const begin=()=>playing=0;
 </script>
-<svelte:window onkeydown={e=>{if(e.key==='Escape'&&playing>=0)end()}}/>
 {#if !film}
   <Banner name="Drive-in night" art={shelves.flatMap(s=>s.items.map(i=>i.poster)).filter((p):p is string=>!!p)} facts={['Newsreel','Cartoon','Trailers','Snack bar']} back={{label:'Internet Archive',go:back}}>{''}</Banner>
   {#if evenings.length}<section class="made" aria-label="In Jellyfin"><h2>In Jellyfin</h2><ul>{#each evenings as e (e.id)}<li><button onclick={()=>film=String(e.tmdb)}>{e.title}</button><button aria-label={'Clear '+e.title} disabled={!!busy} onclick={()=>clear(e)}><Trash2 size={16}/></button></li>{/each}</ul></section>{/if}
@@ -155,11 +151,7 @@
  </div>
 {/if}
 {#snippet feature()}<li class="film">{#if card?.poster}<img src={card.poster} alt="" referrerpolicy="no-referrer"/>{:else if copy}<img src={'https://archive.org/services/img/'+nameOf(copy.id)} alt="" referrerpolicy="no-referrer"/>{:else}<i></i>{/if}<div><small>The film</small><strong>{card?.title}</strong><span>{[card?.year,reel?.seconds?clock(reel.seconds):''].filter(Boolean).join(' · ')}</span></div></li>{/snippet}
-{#if playing>=0}<div class="stage" bind:this={stage} role="dialog" aria-modal="true" aria-label="The show">
-  <!-- svelte-ignore a11y_media_has_caption -->
-  <video bind:this={video} controls autoplay playsinline onended={next} onerror={next}></video>
-  <div class="bar"><strong>{now?.name}</strong><button class="fnoutline" onclick={next}><SkipForward size={16}/> {playing+1<show.length?'Skip':'Finish'}</button><button class="fnoutline" aria-label="Stop the show" onclick={end}><X size={18}/></button></div>
-</div>{/if}
+{#if playing>=0}<Stage {show} bind:playing/>{/if}
 <style>
   .top{padding:clamp(86px,10vw,130px) var(--pad) 8px;display:grid;gap:22px;justify-items:start}
   .top p{margin:0}
@@ -198,10 +190,6 @@
   .made button+button{border-left:2px solid #ffffff4d}
   .made button:hover{color:var(--hot)}
   .made button:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
-  .stage{position:fixed;inset:0;z-index:90;display:grid;grid-template-rows:1fr auto;background:#000;color:#fff}
-  .stage video{width:100%;height:100%;min-height:0;object-fit:contain}
-  .bar{display:flex;align-items:center;gap:10px;padding:10px max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
-  .bar strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   @media(min-width:1000px){
     .night{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
     .night .top{position:sticky;top:0;padding-right:0}

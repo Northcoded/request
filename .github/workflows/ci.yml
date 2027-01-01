@@ -132,7 +132,7 @@ jobs:
             printf '%s\n' tests/{resilience,torbox_audio,pipeline,soul,bay,prowlarr}_smoke.py > /tmp/order
             ls tests/*_smoke.py | grep -vxFf /tmp/order >> /tmp/order
           else
-            printf '%s\n' tests/{cinema,home,address,ui,push,shows,keep,household,collection,auth,store,shop,archive,coming,drivein}_smoke.py > /tmp/order
+            printf '%s\n' tests/{cinema,home,address,ui,push,shows,keep,household,collection,auth,store,shop,archive,coming,drivein,saturday}_smoke.py > /tmp/order
           fi
           xargs -P 6 -I{} bash -c 'run {}' < /tmp/order
           for f in /tmp/smoke/*.failed; do

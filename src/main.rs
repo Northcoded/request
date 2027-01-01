@@ -94,6 +94,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (monitor, mut jobs) = workers::start(&db, stopping.clone());
     jobs.spawn(stream::archived::work(db.clone(), stopping.clone()));
     jobs.spawn(archive::follows::work(db.clone(), stopping.clone()));
+    jobs.spawn(archive::serials::work(db.clone(), stopping.clone()));
     jobs.spawn(stream::drivein::work(db.clone(), stopping.clone()));
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
@@ -202,6 +203,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             axum::routing::delete(archive::follows::remove),
         )
         .route("/api/v1/archive/item/{id}", get(archive::item))
+        .route("/api/v1/archive/hosts", get(archive::hosts::shelves))
+        .route(
+            "/api/v1/archive/hosts/judge",
+            get(archive::hosts::docket).post(archive::hosts::judge),
+        )
+        .route("/api/v1/archive/hosts/{id}", get(archive::hosts::nights))
+        .route("/api/v1/archive/serials", get(archive::serials::list))
+        .route(
+            "/api/v1/archive/serials/{id}",
+            get(archive::serials::one)
+                .post(archive::serials::change)
+                .delete(archive::serials::stop),
+        )
         .route(
             "/api/v1/archive/saved",
             get(stream::archived::list).post(stream::archived::save),

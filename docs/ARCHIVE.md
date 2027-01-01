@@ -29,11 +29,23 @@ It is on whenever [cinema](FRIDAY-NIGHT.md) is. `REQUEST_ENABLE_ARCHIVE=false` t
 
 Each item shows the rights its uploader listed, or "No rights listed". Request doesn't judge them and saves nothing by itself.
 
+## Horror hosts
+
+**Horror hosts** has films as Svengoolie, Elvira, MST3K, Joe Bob Briggs and others showed them, with everything in between. `tools/hosts.py` finds everything that names a host, and looks up which film it is. A recording whose film nobody can name keeps its own title. The film's page shows its nights among the extras.
+
+Nothing is left out. Recordings that look like a clip, an interview or an opening, and those the Archive only lends, wait under **To judge**. Allow them or leave them out there, and change your mind later.
+
+## Serials
+
+**Serials** has cliffhangers that are at the Archive chapter by chapter, from `tools/serials.py`. Start one, and its first chapter opens. The next one opens every Saturday at 13:00 UTC, with a notification on the phone that started it. When the server was off for weeks, still only one opens. **Open every chapter** ends the waiting.
+
+**Put it in Jellyfin** makes the serial a show in the TV library. Each chapter joins it when it opens, as a link to archive.org. **Stop** forgets the serial and leaves those files, which are under **Saved** like everything else from the Archive. Serials with chapters missing say which ones.
+
 ## What it asks
 
 Two requests at a time to `archive.org`. After a 429 or 503 it asks nothing for a minute. Shelves and items are kept for a day, and the tapes of a film for a week.
 
-Films need the settings of [cached movies](FRIDAY-NIGHT.md): `REQUEST_ENABLE_STREAM_POC`, `REQUEST_STREAM_MOVIES_DIR`, `REQUEST_JELLYFIN_MOVIES_PATH` and Jellyfin's address and key. Episodes need the two for [TV](TV-SEASONS.md). To stream, Jellyfin must be able to reach archive.org. Migration 0039 adds `archive_saves`, 0042 what copies and episodes need, 0044 `archive_follows` and `archive_finds`, and 0045 `archive_judged`.
+Films need the settings of [cached movies](FRIDAY-NIGHT.md): `REQUEST_ENABLE_STREAM_POC`, `REQUEST_STREAM_MOVIES_DIR`, `REQUEST_JELLYFIN_MOVIES_PATH` and Jellyfin's address and key. Episodes need the two for [TV](TV-SEASONS.md). To stream, Jellyfin must be able to reach archive.org. Migration 0039 adds `archive_saves`, 0042 what copies and episodes need, 0044 `archive_follows` and `archive_finds`, 0045 `archive_judged`, and 0047 `serials` and `archive_items_judged`.
 
 ## Checked with
 
