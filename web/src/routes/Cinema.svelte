@@ -577,7 +577,8 @@ import { cachedArt } from './shelfWindow';
     if(!store||focused||query.trim())return [];
     const films=moods.map(m=>({...m,items:m.items.filter(i=>i.kind==='movie')}));
     const left=new Map([...films.flatMap(m=>m.items),...tapes].filter(i=>i.kind==='movie').map(i=>[who(i),i] as const)), take=(name:string,from:Item[],least=4)=>{
-      const items=from.filter(i=>left.has(who(i))).slice(0,24);
+      // One film can suit two moods, and stands here once.
+      const items=[...new Map(from.filter(i=>left.has(who(i))).map(i=>[who(i),i])).values()].slice(0,24);
       if(items.length<least)return [];
       for(const i of items)left.delete(who(i));
       return [{name,items}];

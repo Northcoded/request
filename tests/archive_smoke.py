@@ -54,7 +54,7 @@ class Archive(BaseHTTPRequestHandler):
                 assert " TO 2099-12-31]" in q and ("title:(rocky AND iii)" in q or "dinner and a movie" in q), q
                 docs = fresh if "rocky" in q else []
                 return self.reply(dict(response=dict(numFound=len(docs), docs=docs)))
-            if "dinner a movie" in q and "twitchstreams" in q:
+            if "claud mann" in q:
                 docs = [row("rocky", "Dinner & A Movie: Rocky III w/ Randy Savage (WOC)", rights="<b>Ask</b> first"), row("bits", "Dinner and a Movie bumpers")]
             elif "oldtimeradio AND mediatype:audio" in q:
                 docs = [row("suspense", "Suspense - Single Episodes", mediatype="audio", licenseurl="http://creativecommons.org/licenses/by-nc-nd/3.0/")]
@@ -176,9 +176,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
         new.get_by_role("button", name="Rocky III on TNT").first.wait_for()
         # A whole shelf can be followed too, and let go of.
         shelf = page.locator(".fnrow", has=page.get_by_role("heading", name="Dinner and a Movie"))
-        shelf.get_by_role("button", name="Follow", exact=True).click()
-        shelf.get_by_role("button", name="Following", exact=True).wait_for()
+        shelf.get_by_role("button", name="All ").click()
+        page.wait_for_url("**/archive?lists=dinner-and-a-movie")
+        # Here is everything, what the shelf leaves out as well.
+        expect(page.locator(".fntile")).to_have_count(2)
+        page.get_by_role("button", name="Follow", exact=True).click()
+        page.get_by_role("button", name="Following", exact=True).wait_for()
         assert page.evaluate(snug)
+        page.get_by_role("button", name="All shelves").click()
         page.get_by_role("button", name="Stop following Dinner and a Movie").click()
         page.get_by_role("button", name="Stop following Rocky III").click()
         page.get_by_role("region", name="Following").wait_for(state="detached")
