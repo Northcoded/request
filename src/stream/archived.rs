@@ -320,6 +320,35 @@ pub(crate) async fn save(
     ))
 }
 
+/// Episodes can be put in the TV library.
+pub(crate) fn shows() -> bool {
+    Library::Shows.ready()
+}
+/// One chapter of a serial, as an episode of its only season.
+pub(crate) async fn chapter(
+    db: &SqlitePool,
+    title: &str,
+    year: i64,
+    item: &str,
+    file: &str,
+    number: u32,
+) -> Result<(), StatusCode> {
+    let file = crate::archive::nearest(item, file).await?;
+    let pick = Pick {
+        item: item.into(),
+        file: String::new(),
+        title: title.into(),
+        year: Some(year),
+        tmdb: None,
+        copy: false,
+        episodes: vec![Episode {
+            file,
+            season: 1,
+            number,
+        }],
+    };
+    save(State(db.clone()), Json(pick)).await.map(|_| ())
+}
 pub(super) fn stamp(meta: &fs::Metadata) -> String {
     format!("{}:{}.{}", meta.len(), meta.mtime(), meta.mtime_nsec())
 }

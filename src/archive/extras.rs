@@ -303,6 +303,10 @@ pub(crate) async fn extras(
                 Some((rank, c))
             })
             .collect();
+        // These are surely this film, so they come before what a search thinks.
+        let sure = hosts::of(&film.title, released);
+        rows.retain(|(_, c)| !sure.iter().any(|s| s["id"] == c["id"]));
+        rows.splice(0..0, sure.into_iter().map(|c| (2, c)));
         rows.extend(reviewed(&film.title, released).into_iter().map(|c| (0, c)));
         rows.sort_by_key(|r| r.0);
         // Two of a kind will do. Most films have a dozen uploads of one trailer.

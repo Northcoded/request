@@ -78,7 +78,10 @@ def add(kind, doc, low, high, year=None, **more):
         return
     had.add(doc["identifier"])
     c = clip(doc["identifier"])
-    if c and low <= c["seconds"] <= high and c["bytes"] < 400_000_000:
+    if c:
+        # Much shorter or longer than it should be: only for those who pick it.
+        if not low <= c["seconds"] <= high or c["bytes"] > 400_000_000:
+            more["grim"] = True
         rows.append(dict(kind=kind, title=plain(tidy(doc["title"]), kind), **({"year": year} if year else {}), **c, **more))
 
 

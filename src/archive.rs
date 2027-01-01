@@ -4,6 +4,8 @@ pub(crate) mod drivein;
 pub(crate) mod extras;
 pub(crate) mod films;
 pub(crate) mod follows;
+pub(crate) mod hosts;
+pub(crate) mod serials;
 use crate::{
     known::{Answer, DAY, HOUR, Newest, Span, tell},
     titles::json_within,
@@ -1726,6 +1728,32 @@ pub(crate) async fn picked(id: &str, file: &str, newest: bool) -> Result<Picked,
         })
         .ok_or(StatusCode::NOT_FOUND)
 }
+/// A video's name without what tells its versions apart.
+fn stem(file: &str) -> String {
+    let mut name = file.to_lowercase();
+    while let Some(at) = name.rfind('.').filter(|at| {
+        let end = &name[at + 1..];
+        end.len() < 5 && end.starts_with(|c: char| c.is_ascii_lowercase())
+    }) {
+        name.truncate(at);
+    }
+    name.trim_end_matches("_512kb").to_owned()
+}
+/// The version of a video that `picked` knows, for a file somebody found another way.
+pub(crate) async fn nearest(id: &str, file: &str) -> Result<String, StatusCode> {
+    let card = look(id, false).await?.value;
+    let files = || card["files"].as_array().into_iter().flatten();
+    let named = |f: &&Value| f["file"] == file || f["better"]["file"] == file;
+    if files().any(|f| named(&f)) {
+        return Ok(file.to_owned());
+    }
+    let wanted = stem(file);
+    files()
+        .filter_map(|f| f["file"].as_str())
+        .find(|f| stem(f) == wanted)
+        .map(str::to_owned)
+        .ok_or(StatusCode::NOT_FOUND)
+}
 /// Opens a file from where it was left. Only archive.org and its own storage servers are followed.
 pub(crate) async fn stream(
     url: &str,
@@ -1744,6 +1772,18 @@ pub(crate) async fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn versions_of_one_video() {
+        for other in [
+            "a/Ch. 1.ia.mp4",
+            "a/Ch. 1_512kb.mp4",
+            "a/Ch. 1.mpeg",
+            "A/ch. 1.MP4",
+        ] {
+            assert_eq!(stem(other), stem("a/Ch. 1.mp4"), "{other}");
+        }
+        assert_ne!(stem("Ch01.mp4"), stem("Ch02.mp4"));
+    }
     #[test]
     fn the_whole_film_and_no_other() {
         let row = |title: &str, year: Option<i64>| json!({"title":title,"year":year.map(|y| y.to_string())});

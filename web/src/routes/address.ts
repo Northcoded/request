@@ -63,8 +63,8 @@ export function readAddress(href: string): Place {
   if (shelf) return { away: 'Shelf', author: words(name).slice(0, 120) };
   const [, item] = /^\/archive\/([\w.-]{1,120})$/.exec(path) ?? [];
   if (item) return { tab: 'Archive', item };
-  if (path === tabs.Archive) return { tab: 'Archive', query, type: /^(taped|video|radio|audio|tv|kids|films|sound|19[4-9]\d|200\d)$/.exec(searchParams.get('type') ?? '')?.[0],
-    lists: /^[a-z]{2,16}(\.\d{4}|\.)?(\.[a-z]{2,8})?$/.exec(searchParams.get('lists') ?? '')?.[0] };
+  if (path === tabs.Archive) return { tab: 'Archive', query, type: /^(taped|video|radio|audio|tv|kids|films|hosts|serials|sound|19[4-9]\d|200\d)$/.exec(searchParams.get('type') ?? '')?.[0],
+    lists: /^[a-z]{2,16}(\.\d{4}|\.)?(\.[a-z]{2,8})?$|^[\p{L}\d]+(-[\p{L}\d]+)*$/u.exec(searchParams.get('lists') ?? '')?.[0] };
   if (path === tabs['My store']) return { tab: 'My store', type: ['stock', 'buy', 'floor', 'team', 'league'].find((t) => t === searchParams.get('type')),
     lists: searchParams.get('lists')?.slice(0, 80) || undefined };
   if (path === tabs['Coming soon']) return { tab: 'Coming soon', type: ['movie', 'tv', 'book'].find((t) => t === searchParams.get('type')) };
