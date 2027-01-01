@@ -17,7 +17,7 @@ It is on whenever [cinema](FRIDAY-NIGHT.md) is. `REQUEST_ENABLE_ARCHIVE=false` t
 * **Following.** **Follow this search**, or **Follow** on a shelf. Twice a day Request asks for uploads since then, shows them under **New since you followed** and notifies the device that followed. A search finds only what carries the words in its title. Nothing is saved by itself.
 * **Scenes.** The Archive's stills jump to their moment. Request keeps where someone stopped in that browser, for the last 30 items.
 * **Playing.** The browser plays the file straight from archive.org, so the Archive sees the address of whoever is watching.
-* **Full films.** Only from the Archive's `feature_films` and `silent_films` collections, by exact name and within a year of the release. Copies people uploaded elsewhere turn up in a search.
+* **Full films.** Every copy with the film's exact name and a year within one of the release, whoever uploaded it. The ones from the Archive's own film collections come first.
 * **Saving.** **Save to Jellyfin** puts a video in the movies library, or one or more in the TV library as episodes. Season and episode numbers come from the file names, or else from their order.
 
 ## Download or stream
@@ -27,7 +27,7 @@ It is on whenever [cinema](FRIDAY-NIGHT.md) is. `REQUEST_ENABLE_ARCHIVE=false` t
 * Some uploads are sharper than the copy the Archive made for browsers. Then you can pick either one.
 * **Remove** deletes only what Request put there. A file that changed since is left alone.
 
-Each item shows the rights its uploader listed, or "No rights listed". Request doesn't judge them and saves nothing by itself.
+Each item shows the rights its uploader listed, or "No rights listed". Request doesn't judge them, leaves nothing out because of them, and saves nothing by itself. Films that could be a question wait under **To judge**, where the household decides.
 
 ## Horror hosts
 

@@ -4,7 +4,7 @@ Any film can have an evening around it: a welcome, a newsreel, a cartoon, coming
 
 ## What is shown
 
-`src/archive/drivein.json` lists 840 short films on the Internet Archive, made by `tools/drivein.py` with each file's length, size and SHA-1. They are chosen by the film's year: close to it, and not from after it, except trailers, which may be a year ahead. The mix changes every day. Newsreels about wars and disasters never come up by themselves, but they are in the list when you press **Another one**. Every piece can be swapped or left out.
+`src/archive/drivein.json` lists 933 short films on the Internet Archive, made by `tools/drivein.py` with each file's length, size and SHA-1. They are chosen by the film's year: close to it, and not from after it, except trailers, which may be a year ahead. The mix changes every day. Newsreels about wars and disasters, and films much longer or shorter than they should be, never come up by themselves, but they are all in the list when you press **Another one**. Every piece can be swapped or left out.
 
 ## Watching it
 

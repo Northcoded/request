@@ -761,7 +761,7 @@ fn whole_film(film: &str, released: i64, row: &Value) -> bool {
     }
     said.or_else(|| year(row)).is_some_and(near)
 }
-/// Copies of this very film in the Archive's own film collections.
+/// Copies of this very film, whoever uploaded them. The household decides which one it wants.
 pub(crate) async fn whole_films(
     State(db): State<sqlx::SqlitePool>,
     Query(film): Query<Film>,
@@ -777,14 +777,14 @@ pub(crate) async fn whole_films(
     let (Some(released), false) = (film.year, name.is_empty() || film.title.len() > 160) else {
         return Err(StatusCode::BAD_REQUEST);
     };
-    let key = format!("archive/film/{}/{released}", name.join("-"));
+    let key = format!("archive/copies/{}/{released}", name.join("-"));
     let found = tell(&key, newest, move || async move {
         let found = find(
             &format!(
-                "mediatype:movies AND item_size:[{WHOLE} TO 90000000000] AND (collection:(feature_films OR silent_films) AND NOT collection:feature_films_unsorted) AND title:(\"{}\")",
+                "mediatype:movies AND item_size:[{WHOLE} TO 90000000000] AND title:(\"{}\")",
                 name.join(" ")
             ),
-            60,
+            200,
             1,
             true,
         )
@@ -793,9 +793,17 @@ pub(crate) async fn whole_films(
             .iter()
             .filter(|d| whole_film(&film.title, released, d))
             .collect();
-        // Made for a small screen.
-        rows.sort_by_key(|d| first(&d["title"]).is_some_and(|t| words_all(&t).iter().any(|w| w == "ipod")));
-        let items: Vec<_> = rows.into_iter().filter_map(card).take(8).collect();
+        // The Archive's own film shelves first, and what was made for a small screen last.
+        rows.sort_by_key(|d| {
+            let small =
+                first(&d["title"]).is_some_and(|t| words_all(&t).iter().any(|w| w == "ipod"));
+            let places = d["collection"].to_string();
+            (
+                small,
+                !places.contains("\"feature_films\"") && !places.contains("\"silent_films\""),
+            )
+        });
+        let items: Vec<_> = rows.into_iter().filter_map(card).take(40).collect();
         Ok((json!(items), Span::of(7 * DAY)))
     })
     .await;
@@ -966,11 +974,7 @@ const SHELVES: &[Shelf] = &[
         100,
     ),
     plain_shelf("kids", "Classic cartoons", "collection:classic_cartoons"),
-    plain_shelf(
-        "films",
-        "Classic films",
-        "collection:feature_films AND licenseurl:*publicdomain*",
-    ),
+    plain_shelf("films", "Classic films", "collection:feature_films"),
     plain_shelf("films", "Silent films", "collection:silent_films"),
     plain_shelf("films", "Film noir", "collection:film_noir"),
     plain_shelf("films", "Educational films", "collection:prelinger"),

@@ -52,14 +52,33 @@ async fn ask(
         Some(ids) => http.post(url).json(&json!({"ids":ids})),
         None => http.get(url).timeout(PATIENCE),
     };
-    let mut response = request
-        .query(&[("apikey", token.trim())])
-        .query(more)
-        .send()
-        .await
-        .map_err(|_| BAD)?;
+    let request = request.query(&[("apikey", token.trim())]).query(more);
+    let again = request.try_clone();
+    let fine = |r: &reqwest::Result<reqwest::Response>| match r {
+        Ok(r) => !r.status().is_server_error(),
+        // It took long enough already.
+        Err(e) => e.is_timeout(),
+    };
+    let mut answer = request.send().await;
+    // A connection that went stale or a server that stumbled is fine a moment later.
+    if !fine(&answer)
+        && let Some(again) = again
+    {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        answer = again.send().await;
+    }
+    let mut response = answer.map_err(|e| {
+        if e.is_timeout() {
+            StatusCode::GATEWAY_TIMEOUT
+        } else {
+            BAD
+        }
+    })?;
     match response.status() {
-        StatusCode::OK => json_within(&mut response, 8_000_000).await.map(Some),
+        StatusCode::OK => json_within(&mut response, 8_000_000)
+            .await
+            .map(Some)
+            .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY),
         StatusCode::NOT_FOUND => Ok(None),
         StatusCode::BAD_REQUEST => Err(StatusCode::BAD_REQUEST),
         StatusCode::TOO_MANY_REQUESTS => {
@@ -70,6 +89,8 @@ async fn ask(
             keep(REST.into(), &Value::Null, HOUR / 4);
             Err(StatusCode::UNAUTHORIZED)
         }
+        // It was reached, and has trouble of its own.
+        s if s.is_server_error() => Err(StatusCode::FAILED_DEPENDENCY),
         _ => Err(BAD),
     }
 }
@@ -464,7 +485,18 @@ pub(crate) async fn test() -> (bool, &'static str) {
     forget(REST);
     // A real question, or an answer from last week would hide a key that no longer works.
     known::drop("mdblist/tt0903747").await;
-    match about("tt0903747", true).await {
+    let mut said = about("tt0903747", true).await;
+    for _ in 0..2 {
+        if !matches!(
+            said,
+            Err(StatusCode::GATEWAY_TIMEOUT | StatusCode::FAILED_DEPENDENCY | BAD)
+        ) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        said = about("tt0903747", true).await;
+    }
+    match said {
         Ok(v) if v.value["scores"]["critics"].is_number() => (
             true,
             if v.value["age"]["from"] == "csm" {
@@ -482,7 +514,22 @@ pub(crate) async fn test() -> (bool, &'static str) {
             false,
             "MDBList's daily allowance is used up. Scores come back tomorrow.",
         ),
-        Err(_) => (false, "MDBList can't be reached from the container."),
+        Err(StatusCode::GATEWAY_TIMEOUT) => (
+            false,
+            "MDBList is very slow right now. Scores come back by themselves.",
+        ),
+        Err(StatusCode::UNPROCESSABLE_ENTITY) => (
+            false,
+            "MDBList answered, but not with anything Request can read. Try again later.",
+        ),
+        Err(StatusCode::FAILED_DEPENDENCY) => (
+            false,
+            "MDBList has trouble on its side. Scores come back by themselves.",
+        ),
+        Err(_) => (
+            false,
+            "api.mdblist.com can't be reached from the container. Check its DNS and any ad blocker.",
+        ),
     }
 }
 
