@@ -59,7 +59,8 @@ with sync_playwright() as pw, house.household(REQUEST_ARCHIVE_URL="PLACE", REQUE
     judge.get_by_role("radio", name="Allowed").click()
     expect(judge.get_by_role("listitem")).to_have_count(1)
     expect(judge.locator("li strong")).to_have_text(title)
-    assert home.api("archive/hosts/svengoolie")["total"] == host + 1
+    # The page shows the decision at once, and saves it meanwhile.
+    home.until(lambda: home.api("archive/hosts/svengoolie")["total"] == host + 1)
     assert home.api("archive/hosts")["waiting"] == len(doubtful) - 1
     home.api("archive/hosts/judge", dict(items=["nobody-knows-this"], allowed=True), 400)
     assert page.evaluate(snug)
