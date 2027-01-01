@@ -3,7 +3,7 @@ import { appFetch } from './session';
 import type { At, Card } from './titles';
 
 /** Something at the Internet Archive. `of` is the film it is, when it was found on that film's page. */
-export type Find = Card & {kind:'archive';sound?:boolean;rights?:string|null;tag?:string;/** Only its address is known, so the title is a guess. */guess?:boolean;of?:{title:string;year?:number;tmdb?:string;show?:boolean}};
+export type Find = Card & {kind:'archive';sound?:boolean;rights?:string|null;tag?:string;/** Linked to this film by hand. */sure?:boolean;/** What it adds to a film. */what?:string;/** One video of a set. */file?:string|null;/** Only its address is known, so the title is a guess. */guess?:boolean;of?:{title:string;year?:number;tmdb?:string;show?:boolean}};
 export type Part = {file:string;title:string;url:string;bytes:number|null;seconds:number|null;height:number|null;/** A browser can play it. */browser:boolean;/** A second, and what was on screen then. */scenes?:[number,string][];/** The upload itself, when it is sharper. */better?:{file:string;bytes:number|null;height:number}|null;/** Season and episode, as far as the names tell. */episode?:[number|null,number]};
 export type Whole = Find & {about:string;by:string|null;date:string|null;page:string;first:number;files:Part[]};
 export type Shelf = {name:string;/** Whole tapes, as they were on TV. */taped:boolean;items:Find[]};
@@ -18,7 +18,8 @@ export const dayAt=(d:Date):At<Shelf[]>=>'archive/today?day='+String(d.getMonth(
 export const likeAt=(id:string):At<Find[]>=>'archive/like/'+encodeURIComponent(id);
 export const wholeAt=(id:string):At<Whole>=>'archive/item/'+encodeURIComponent(id);
 export const tapedAt=(title:string,year?:number,show=false):At<Find[]>=>'archive/taped?'+new URLSearchParams({title,...(show?{show:'true'}:{}),...(year?{year:String(year)}:{})});
-export const filmAt=(title:string,year:number):At<Find[]>=>'archive/film?'+new URLSearchParams({title,year:String(year)});
+export const filmAt=(title:string,year:number,tmdb?:string):At<Find[]>=>'archive/film?'+new URLSearchParams({title,year:String(year),...(tmdb?{tmdb}:{})});
+export const extrasAt=(title:string,year:number):At<Find[]>=>'archive/extras?'+new URLSearchParams({title,year:String(year)});
 export const searchAt=(q:string,kind:string,page:number):At<Results>=>'archive/search?'+new URLSearchParams({q,kind,page:String(page)});
 /** Its name at archive.org. */
 export const nameOf=(id:string)=>id.replace(/^archive:/,'');

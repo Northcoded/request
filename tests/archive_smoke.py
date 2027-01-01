@@ -65,6 +65,9 @@ class Archive(BaseHTTPRequestHandler):
             elif "NOT identifier:jaws-abc" in q:
                 assert "collection:vhsmovies" in q and '"shark"' in q and '"vhs"' not in q, q
                 docs = [row("alike", "Orca on ABC", year=1987)]
+            elif "deleted scenes" in q:
+                docs = [row("jaws-trailer", "JAWS Theatrical Trailer (1975)", size=14_000_000), row("jaws-two", "Jaws 2 trailer", size=14_000_000),
+                        row("jaws-sven", "Jaws Svengoolie", year=2011)] if 'title:("jaws")' in q else []
             elif "feature_films_unsorted" in q:
                 docs = [row("jaws-film", "Jaws (1975) restored"), row("jaws-old", "Jaws", year=1950)] if 'title:("jaws")' in q else []
             elif 'title:("jaws")' in q:
@@ -105,6 +108,8 @@ class Archive(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+house.movie(10331, "Night of the Living Dead")
+house.MOVIES[10331]["release_date"] = "1968-10-01"
 house.movie(578, "Jaws")
 house.MOVIES[578]["release_date"] = "1975-06-20"
 with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() as pw:
@@ -192,6 +197,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
         page.get_by_text("No rights listed").first.wait_for()
         assert page.evaluate(snug)
 
+        # What goes with the film has a shelf of its own. The sequel's doesn't belong there.
+        assert [(e["what"], e["title"]) for e in home.api("archive/extras?title=Jaws&year=1975")] == [("Svengoolie", "Jaws Svengoolie"), ("Trailer", "JAWS Theatrical Trailer (1975)")]
+        alien = home.api("archive/extras?title=Alien&year=1979")
+        assert alien[0]["what"] == "Siskel & Ebert" and alien[0]["file"].endswith("Alien.mp4"), alien
+
         # It plays from archive.org, in the copy a browser understands.
         page.get_by_role("button", name="Watch").click()
         expect(page.locator("video")).to_have_attribute("src", "https://archive.org/download/jaws-abc/Jaws%20tape.mp4")
@@ -249,6 +259,41 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Archive) as there, sync_playwright() 
         # Back leads to the film again.
         page.get_by_role("button", name="Back", exact=True).click()
         page.wait_for_url("**/movie/578/**")
+
+        # The film library: a shelf for every kind, one kind by decade, and films that wait for a decision.
+        page.goto("/archive?type=films", wait_until="domcontentloaded")
+        noir = page.locator(".fnrow", has=page.get_by_role("heading", name="Film noir"))
+        noir.locator(".fnall").click()
+        page.wait_for_url("**/archive?type=films&lists=noir")
+        page.get_by_label("Decade").select_option("1950")
+        page.wait_for_url("**/archive?type=films&lists=noir.1950")
+        page.reload(wait_until="domcontentloaded")
+        page.get_by_role("heading", name="Film noir · ").wait_for()
+        some = home.api("archive/library/browse?genre=noir&decade=1950")
+        assert some["total"] > 20 and all(1950 <= f["year"] < 1960 for f in some["items"]), some["total"]
+        assert page.evaluate(snug)
+        page.get_by_role("button", name="All kinds").click()
+        page.get_by_role("button", name="to judge").click()
+        page.wait_for_url("**/archive?type=films&lists=judge")
+        docket = home.api("archive/library/judge")
+        first, second = [f for f in docket if f["allowed"] is None][:2]
+        before = home.api("archive/library/browse")["total"]
+        item = page.get_by_role("listitem").filter(has=page.get_by_role("button", name=first["title"], exact=True)).first
+        item.get_by_role("button", name="Allow").click()
+        item.wait_for(state="detached")
+        page.get_by_role("listitem").filter(has=page.get_by_role("button", name=second["title"], exact=True)).first.get_by_role("button", name="Leave out").click()
+        page.get_by_role("group", name="Decision").get_by_text("Left out").click()
+        page.get_by_role("listitem").filter(has_text=second["title"]).wait_for()
+        assert page.evaluate(snug)
+        said = {f["id"]: f["allowed"] for f in home.api("archive/library/judge")}
+        assert said[first["id"]] is True and said[second["id"]] is False and len(said) == len(docket)
+        assert home.api("archive/library/browse")["total"] == before + (0 if first.get("minutes", 99) is not None and (first.get("minutes") or 99) < 40 else 1)
+        home.api("archive/library/judge", dict(tmdb=[1], allowed=True), 400)
+
+        # A film linked by hand can be watched from its own page.
+        page.goto("/movie/10331/night-of-the-living-dead", wait_until="domcontentloaded")
+        page.get_by_role("button", name="Watch at the Archive").click()
+        page.wait_for_url("**/archive/*iving*ead*")
 
         # A set becomes a season. The copies are checked, and one that broke off goes on where it was.
         wrong.add("UFO.02.mp4")

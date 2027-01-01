@@ -288,7 +288,9 @@ import { cachedArt } from './shelfWindow';
     return rows.filter(r=>!!category||!topic||r.name===topic).map(r=>({...r,items:r.items.filter(i=>hidden.visible(i)&&(!formats.length||formats.includes(i.kind)))})).filter(r=>r.items.length);
   });
   /** What someone is looking for at the Internet Archive. */
-  let archiveQuery=$state(''), archiveKind=$state('');
+  let archiveQuery=$state(''), archiveKind=$state(''), archiveView=$state('');
+  /** A whole copy of the film on screen. */
+  let heldCopy=$state.raw<Find>();
   // The household's own store: which part of the office, and which list is being bought from.
   let officePart=$state(''), officeList=$state('');
   const managing=$derived(tab==='My store');
@@ -700,7 +702,7 @@ import { cachedArt } from './shelfWindow';
     age=place.age??0;adviceKind=place.type??'';adviceGroup=place.lists??'';
     // The Archive has a search of its own.
     const there=place.tab==='Archive';
-    archiveQuery=there?place.query??'':'';archiveKind=there?place.type??'':'';
+    archiveQuery=there?place.query??'':'';archiveKind=there?place.type??'':'';archiveView=there?place.lists??'':'';
     const mine=place.tab==='My store';
     officePart=mine?place.type??'':'';officeList=mine?place.lists??'':'';
     if(there||mine)adviceKind=adviceGroup='';
@@ -1111,7 +1113,7 @@ import { cachedArt } from './shelfWindow';
     });
   });
   // The address says what is on screen, so a refresh, a bookmark or a shared link comes back to it.
-  const address=$derived(focused?.kind==='archive'?archiveAddress(nameOf(focused.id)):archiving&&!focused&&!query.trim()?tabAddress(tab,archiveQuery.trim(),0,{type:archiveKind}):managing&&!focused&&!query.trim()?tabAddress(tab,'',0,{type:officePart,lists:officeList}):focused&&canDetail(focused)
+  const address=$derived(focused?.kind==='archive'?archiveAddress(nameOf(focused.id)):archiving&&!focused&&!query.trim()?tabAddress(tab,archiveQuery.trim(),0,{type:archiveKind,lists:archiveView}):managing&&!focused&&!query.trim()?tabAddress(tab,'',0,{type:officePart,lists:officeList}):focused&&canDetail(focused)
     ?titleAddress(focused.kind,focused.tmdb!,focused.title,focused.kind==='tv'&&(info?.season_list?.length??0)>1?season:undefined)
     :tabAddress(tab,query.trim(),aged,advising||looking?{type:adviceKind,lists:adviceGroup}:undefined));
   $effect(()=>{heading=focused?.title??(query.trim()?'Search':tab)});
@@ -1375,6 +1377,7 @@ import { cachedArt } from './shelfWindow';
     {:else if streaming&&i.kind==='movie'}
       <button class="fnaction" onclick={()=>leave('Settings',i.title,i.year)}>Set up cached movie</button>
     {/if}
+    {#if subject&&i.kind==='movie'&&heldCopy?.of?.tmdb===i.tmdb}<button class="fnoutline" onclick={()=>heldCopy&&detail(heldCopy)}><Play size={16} fill="currentColor"/> Watch at the Archive</button>{/if}
     {#if !sub&&show&&(info?.season_list?.length??0)>1}
       <button class="fnoutline" disabled={clearing} onclick={()=>waitFor(i,false,true)}>Get all seasons</button>
     {/if}
@@ -1472,7 +1475,7 @@ import { cachedArt } from './shelfWindow';
   {:else if focused?.kind==='archive'}
     {#key focused.id}<ArchiveItem item={focused as Find} {back} open={detail}/>{/key}
   {:else if archiving&&!focused}
-    <Archive bind:q={archiveQuery} bind:kind={archiveKind} open={detail} back={()=>switchTo('Video Store')}/>
+    <Archive bind:q={archiveQuery} bind:kind={archiveKind} bind:view={archiveView} open={detail} back={()=>switchTo('Video Store')}/>
   {:else if looking&&!focused}
     <Coming items={soon} bind:kind={adviceKind} problem={soonTrouble} loading={soonLeft>0} films={movieRequests} open={detail} has={soonHas} want={soonWant} stop={soonStop} said={i=>requests[requestKey(i)]?.message} back={()=>switchTo('Home')}/>
   {:else if focused&&spotlight}
@@ -1599,7 +1602,7 @@ import { cachedArt } from './shelfWindow';
       {/if}
     </div>
   {/if}
-  {#if subject&&focused&&info&&!query.trim()}{#key subject}<Taped show={focused.kind==='tv'} film={{title:info.card?.title??focused.title,year:info.card?.year??focused.year,tmdb:focused.tmdb}} open={detail}/>{/key}{/if}
+  {#if subject&&focused&&info&&!query.trim()}{#key subject}<Taped show={focused.kind==='tv'} film={{title:info.card?.title??focused.title,year:info.card?.year??focused.year,tmdb:focused.tmdb}} open={detail} held={f=>heldCopy=f}/>{/key}{/if}
   {#if subject&&focused&&info&&!query.trim()}{#key subject}<Connections {info} item={focused} open={detail} {couch}/>{/key}{/if}
   {#snippet stacked(rows:Line[])}{#each rows as row (tab+row.name)}<Shelf {row} track={rotates(row)||(!focused&&!query.trim()&&(advising||tab==='Home'&&row.name==='For you'))} {couch} turning={turning&&!focused&&!query.trim()} open={detail} near={prepare} away={()=>clearTimeout(ahead)}/>{/each}{/snippet}
   {#if movieRequests&&!focused&&!query.trim()&&!aged&&(tab==='Home'||tab==='TV Shows')}
