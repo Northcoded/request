@@ -38,7 +38,7 @@
     try{const next=await sheet(page+1);if(view===was&&q===words){page++;whole={...next,items:[...whole.items,...next.items]}}}catch{failed=true}finally{busy=false}
   }
   const go=(to:string)=>{view=to;scrollTo({top:0,behavior:'instant'})};
-  const WHY={clip:'Shorter than the whole thing',mention:'The film is only mentioned, so it may be a trailer or an ad',name:'It may only share its name with the film'};
+  const WHY={clip:'Shorter than the whole thing',mention:'The film is only mentioned, so it may be a trailer or an ad',name:'It may only share its name with the film',home:'This may be the studio’s own page'};
   async function judge(list:Case[],allowed:boolean){
     busy=true;failed=false;
     const before=cases, ids=new Set(list.map(c=>c.id));
@@ -80,5 +80,6 @@
   .kinds button:hover img{transform:scale(1.05)}
   .kinds strong{position:relative;font:900 clamp(21px,2.3vw,36px)/1 var(--face);font-stretch:82%;overflow-wrap:anywhere}
   .kinds small{position:relative;margin-top:5px;font-size:15px;color:inherit!important;font-variant-numeric:tabular-nums}
+  @media(max-width:700px){h2{order:3;flex:1 0 100%}}
   @media(prefers-reduced-motion:reduce){.kinds img{transition:none}}
 </style>

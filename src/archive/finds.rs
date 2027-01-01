@@ -24,8 +24,11 @@ const LISTS: &[(&str, &str)] = &[
     ("cut", include_str!("finds/cut.jsonl")),
 ];
 
+/// What a line may say. The database reads the lines by itself, and a test holds them to this.
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(dead_code)]
 struct Line {
     /// Its name at archive.org, or an address at web.archive.org.
     item: String,
@@ -80,59 +83,76 @@ pub(crate) async fn fill(db: &SqlitePool) -> Result<usize, sqlx::Error> {
     if had.as_ref() == Some(&sum) {
         return Ok(0);
     }
-    let mut tx = db.begin().await?;
+    // Until the last step there is no version, so a fill that was cut short starts over.
     for old in [
+        "DELETE FROM finds_version",
         "DELETE FROM finds",
         "DELETE FROM finds_films",
         "DELETE FROM finds_words",
-        "DELETE FROM finds_version",
     ] {
-        sqlx::query(old).execute(&mut *tx).await?;
+        sqlx::query(old).execute(db).await?;
     }
     let mut id = 0i64;
     for (kind, list) in LISTS {
-        for line in list.lines().filter(|l| !l.is_empty()) {
-            let Ok(l) = serde_json::from_str::<Line>(line) else {
-                continue;
-            };
-            id += 1;
-            let about = format!("{} {}", l.shelf, l.what);
-            sqlx::query("INSERT INTO finds_words(rowid,title,what) VALUES(?,?,?)")
-                .bind(id)
-                .bind(l.title.clone())
-                .bind(about)
-                .execute(&mut *tx)
-                .await?;
-            let known = !l.films.is_empty();
-            for film in l.films {
-                sqlx::query("INSERT OR IGNORE INTO finds_films(film,find) VALUES(?,?)")
-                    .bind(film)
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-            sqlx::query("INSERT INTO finds(id,kind,item,file,title,year,what,shelf,seen,art,ask,known) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
-                .bind(id).bind(*kind).bind(l.item).bind(l.file).bind(l.title).bind(l.year).bind(l.what).bind(l.shelf)
-                .bind(l.seen).bind(l.art).bind(l.ask).bind(known)
-                .execute(&mut *tx).await?;
+        let lines: Vec<&str> = list.lines().filter(|l| !l.is_empty()).collect();
+        for some in lines.chunks(400) {
+            // Each step is short. The same database answers for everything else people look at.
+            let rows = format!("[{}]", some.join(","));
+            let mut tx = db.begin().await?;
+            sqlx::query("INSERT INTO finds(id,kind,item,file,title,year,what,shelf,seen,art,ask,known)
+                SELECT ?1+key,?2,value->>'item',coalesce(value->>'file',''),value->>'title',value->>'year',coalesce(value->>'what',''),
+                value->>'shelf',coalesce(value->>'seen',0),coalesce(value->>'art',''),value->>'ask',value->'films' IS NOT NULL FROM json_each(?3)")
+                .bind(id).bind(*kind).bind(rows.clone()).execute(&mut *tx).await?;
+            sqlx::query("INSERT OR IGNORE INTO finds_films(film,find) SELECT f.value,?1+r.key FROM json_each(?2) r, json_each(r.value,'$.films') f")
+                .bind(id).bind(rows).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO finds_words(rowid,title,what) SELECT id,title,shelf||' '||what FROM finds WHERE id>=?1 AND id<?1+?2")
+                .bind(id).bind(some.len() as i64).execute(&mut *tx).await?;
+            tx.commit().await?;
+            id += some.len() as i64;
+            tokio::time::sleep(Duration::from_millis(15)).await;
         }
     }
     sqlx::query("INSERT INTO finds_version(one,sum) VALUES(1,?)")
         .bind(sum)
-        .execute(&mut *tx)
+        .execute(db)
         .await?;
-    tx.commit().await?;
     Ok(id as usize)
 }
-pub(crate) async fn start(db: SqlitePool) {
-    if let Err(e) = sqlx::raw_sql(SCHEMA).execute(&db).await {
-        eprintln!("The finds from the Internet Archive have no place: {e}");
+/// They have a file of their own, so filling it never keeps anything else waiting.
+static STORE: std::sync::OnceLock<SqlitePool> = std::sync::OnceLock::new();
+async fn open_store(file: &std::path::Path) -> Result<SqlitePool, sqlx::Error> {
+    use sqlx::sqlite::{
+        SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+    };
+    let db = SqlitePoolOptions::new()
+        .max_connections(3)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(file)
+                .create_if_missing(true)
+                .journal_mode(SqliteJournalMode::Wal)
+                .synchronous(SqliteSynchronous::Normal),
+        )
+        .await?;
+    sqlx::raw_sql(SCHEMA).execute(&db).await?;
+    Ok(db)
+}
+pub(crate) async fn start(folder: &std::path::Path) {
+    if !enabled() {
         return;
     }
+    let db = match open_store(&folder.join("finds.db")).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("The finds from the Internet Archive have no place: {e}");
+            return;
+        }
+    };
+    let _ = STORE.set(db.clone());
     tokio::spawn(async move {
         match fill(&db).await {
             Ok(0) => {}
-            Ok(n) => println!("{n} finds from the Internet Archive are in the catalogue"),
+            Ok(n) => println!("{n} finds from the Internet Archive are ready"),
             Err(e) => eprintln!("The finds from the Internet Archive aren't there: {e}"),
         }
     });
@@ -150,8 +170,8 @@ struct Row {
     shelf: String,
     art: String,
     ask: Option<String>,
-    /// The film's poster, where the Archive has no picture worth a look.
-    face: Option<String>,
+    /// The first film it goes with.
+    film: Option<i64>,
 }
 impl Row {
     /// The name a decision is kept under.
@@ -162,13 +182,18 @@ impl Row {
             format!("{}/{}", self.item, self.file)
         }
     }
-    fn card(&self) -> Option<Value> {
+    /// Radio and websites have no picture worth a look, so the film's poster stands in once it is known.
+    fn wants(&self) -> Option<i64> {
+        self.film
+            .filter(|_| matches!(self.kind.as_str(), "radio" | "site"))
+    }
+    fn card(&self, faces: &Faces) -> Option<Value> {
         let site = self.kind == "site";
         if !site && !valid(&self.item) {
             return None;
         }
-        let picture = if matches!(self.kind.as_str(), "radio" | "site") && self.face.is_some() {
-            self.face.clone()
+        let picture = if let Some(face) = self.wants().and_then(|f| faces.get(&f)) {
+            Some(face.clone())
         } else if self.kind == "radio" {
             None
         } else if self.art.is_empty() {
@@ -185,8 +210,27 @@ impl Row {
         }))
     }
 }
-const COLUMNS: &str = "f.id,f.kind,f.item,f.file,f.title,f.year,f.what,f.shelf,f.art,f.ask,(SELECT json_extract(m.card,'$.poster') FROM finds_films y JOIN media m ON m.id='tmdb:movie:'||y.film WHERE y.find=f.id LIMIT 1) AS face";
+const COLUMNS: &str = "f.id,f.kind,f.item,f.file,f.title,f.year,f.what,f.shelf,f.art,f.ask,(SELECT min(y.film) FROM finds_films y WHERE y.find=f.id) AS film";
 
+type Faces = HashMap<i64, String>;
+/// Posters from the catalogue of films people came across here.
+async fn faces(rows: &[Row]) -> Faces {
+    let films: std::collections::BTreeSet<i64> = rows.iter().filter_map(Row::wants).collect();
+    let (false, Some(known)) = (films.is_empty(), crate::local::DB.get()) else {
+        return Faces::new();
+    };
+    sqlx::query_as::<_, (i64, String)>("SELECT f.value,json_extract(m.card,'$.poster') FROM json_each(?) f JOIN media m ON m.id='tmdb:movie:'||f.value WHERE json_type(m.card,'$.poster')='text'")
+        .bind(json!(films).to_string())
+        .fetch_all(known)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+async fn cards(rows: &[Row]) -> Vec<Value> {
+    let faces = faces(rows).await;
+    rows.iter().filter_map(|r| r.card(&faces)).collect()
+}
 /// What this house said yes and no to, as two lists the searches can use.
 async fn said(db: &SqlitePool) -> Result<(String, String), StatusCode> {
     let rows: Vec<(String, bool)> = sqlx::query_as("SELECT item,allowed FROM archive_items_judged")
@@ -212,9 +256,7 @@ fn open() -> String {
     )
 }
 fn lists() -> Result<&'static SqlitePool, StatusCode> {
-    crate::local::DB
-        .get()
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
+    STORE.get().ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 #[derive(Deserialize)]
@@ -237,9 +279,10 @@ pub(crate) async fn film(
     .fetch_all(lists()?)
     .await
     .map_err(|_| DB)?;
+    let faces = faces(&rows).await;
     let mut out = serde_json::Map::new();
     for r in &rows {
-        let Some(card) = r.card() else { continue };
+        let Some(card) = r.card(&faces) else { continue };
         if let Some(list) = out
             .entry(r.kind.clone())
             .or_insert_with(|| json!([]))
@@ -289,9 +332,9 @@ pub(crate) async fn kinds(State(db): State<SqlitePool>) -> Result<Json<Value>, S
         .fetch_all(store)
         .await
         .map_err(|_| DB)?;
-        let mut art: Vec<_> = best
+        let mut art: Vec<_> = cards(&best)
+            .await
             .iter()
-            .filter_map(Row::card)
             .filter_map(|c| c["poster"].as_str().map(str::to_owned))
             .collect();
         art.dedup();
@@ -311,7 +354,7 @@ pub(crate) async fn shelves(
     let store = lists()?;
     let open = open();
     let names: Vec<(String, i64)> = sqlx::query_as(&format!(
-        "SELECT f.shelf,count(*) FROM finds f WHERE f.kind=?3 AND {open} GROUP BY f.shelf ORDER BY count(*) DESC,f.shelf"
+        "SELECT f.shelf,count(*) FROM finds f WHERE f.kind=?3 AND {open} GROUP BY f.shelf ORDER BY f.shelf IN ('Other channels','Other tapes','More studios'),count(*) DESC,f.shelf"
     ))
     .bind(&yes).bind(&no).bind(kind).fetch_all(store).await.map_err(|_| DB)?;
     let day = crate::known::now() / 86_400;
@@ -328,13 +371,14 @@ pub(crate) async fn shelves(
         ))
         .bind(&yes).bind(&no).bind(kind).bind(name).bind(best).fetch_all(store).await.map_err(|_| DB)?;
         let mut had = std::collections::HashSet::new();
+        let faces = faces(&all).await;
         let items: Vec<_> = all
             .iter()
             .cycle()
             .skip(turn as usize)
             .take(all.len())
             .filter(|r| had.insert(words(&r.title)))
-            .filter_map(Row::card)
+            .filter_map(|r| r.card(&faces))
             .take(SHOWN)
             .collect();
         rows.push(json!({"id":words(name).join("-"),"name":name,"total":total,"items":items}));
@@ -401,7 +445,7 @@ pub(crate) async fn shelf(
     .await
     .map_err(|_| DB)?;
     Ok(Json(
-        json!({"id":id,"name":name,"total":total,"more":total > (page + 1) * MANY,"items":rows.iter().filter_map(Row::card).collect::<Vec<_>>()}),
+        json!({"id":id,"name":name,"total":total,"more":total > (page + 1) * MANY,"items":cards(&rows).await}),
     ))
 }
 /// Words somebody typed, as a search for all of them.
@@ -415,7 +459,7 @@ fn matching(q: &str) -> String {
 }
 /// Tapes and plays that fit a search of the whole Archive, which only knows the names of whole items.
 pub(super) async fn hidden(q: &str, sound: bool) -> Vec<Value> {
-    let (Some(store), asked) = (crate::local::DB.get(), matching(q)) else {
+    let (Some(store), asked) = (STORE.get(), matching(q)) else {
         return vec![];
     };
     if asked.is_empty() {
@@ -429,14 +473,14 @@ pub(super) async fn hidden(q: &str, sound: bool) -> Vec<Value> {
     .fetch_all(store)
     .await
     .unwrap_or_default();
-    rows.iter().filter_map(Row::card).collect()
+    cards(&rows).await
 }
 /// What an opening of a rental tape is called, and when the tape came out.
 pub(super) async fn opening(item: &str) -> Option<(String, Option<i64>)> {
     let (title, what): (String, String) =
         sqlx::query_as("SELECT title,what FROM finds WHERE kind='opening' AND item=?")
             .bind(item)
-            .fetch_optional(crate::local::DB.get()?)
+            .fetch_optional(STORE.get()?)
             .await
             .ok()??;
     let year = what
@@ -446,7 +490,7 @@ pub(super) async fn opening(item: &str) -> Option<(String, Option<i64>)> {
 }
 /// The openings for one film. Tapes come before discs.
 pub(super) async fn openings(tmdb: i64) -> Vec<String> {
-    let Some(store) = crate::local::DB.get() else {
+    let Some(store) = STORE.get() else {
         return vec![];
     };
     sqlx::query_scalar("SELECT f.item FROM finds_films x JOIN finds f ON f.id=x.find WHERE x.film=? AND f.kind='opening' ORDER BY f.shelf<>'VHS',f.seen DESC,f.id LIMIT 6")
@@ -493,10 +537,11 @@ pub(crate) async fn docket(
     .fetch_all(lists()?)
     .await
     .map_err(|_| DB)?;
+    let faces = faces(&rows).await;
     Ok(Json(
         rows.iter()
             .filter_map(|r| {
-                let mut card = r.card()?;
+                let mut card = r.card(&faces)?;
                 let name = r.name();
                 card["ask"] = json!(r.ask);
                 card["allowed"] = if yes.contains(&name) {

@@ -185,6 +185,9 @@ def tape():
             continue
         y, when = day(d.get("date") or d.get("year"))
         gb = (d.get("item_size") or 0) / 1e9
+        if y and y > 2012:
+            # The day of the upload.
+            y, when = None, ""
         hits = {}
         for hit, _ in films_in(title, y or 2012):
             hits[hit[0]] = (hit, None)
@@ -429,11 +432,20 @@ def game():
         name = re.sub(r"[:\-–]?\s*(the )?(video|computer|official|movie|arcade)? ?game$", "", name, flags=re.I).strip()
         k = filmnames.key(name)
         hit, why = None, None
-        if k in by:
+        y = d.get("year") if isinstance(d.get("year"), int) else None
+        ym = re.search(r"(?<!\d)(19[78]\d|199\d|20[01]\d)(?!\d)", title + " " + d["identifier"])
+        y = y or (int(ym[1]) if ym else None)
+        # Two films can share a name. The one from around the game's own year is meant.
+        same = [(t, v) for t, v in ALL.get(k, {}).items() if y and v[1] >= 10 and -4 <= y - v[0] <= 8]
+        if k in by and same:
+            t, v = max(same, key=lambda x: x[1][1])
+            hit = (t, v[0])
+        elif k in by and y and y - years[by[k][1]][0] < -5:
+            hit, why = (by[k][1], years[by[k][1]][0]), "name"
+        elif k in by:
             t = by[k][1]
             hit = (t, years[t][0])
         else:
-            y = d.get("year") if isinstance(d.get("year"), int) else None
             right = [(t, v) for t, v in ALL.get(k, {}).items() if v[1] >= 25 and len(k) > 5 and (not y or -1 <= y - v[0] <= 8)]
             if right and y and re.search(r"\b(film|movie|motion picture)\b", said(d.get("description")), re.I):
                 t, v = max(right, key=lambda x: x[1][1])
@@ -656,8 +668,15 @@ def cut():
 def site():
     """Websites films had when they came out, as the Wayback Machine kept them. tools/sites.py asks it."""
     rows = []
+    NAMES = {}
+    for k, found_ in ALL.items():
+        for t in found_:
+            NAMES.setdefault(t, []).append(k)
     for t, y, url, stamp in json.loads((KEPT / "sites-found.json").read_text()):
-        rows.append(dict(item="https://web.archive.org/web/%s/%s" % (stamp, url), title="", films=[(t, y)], what=[day(stamp[:4] + "-" + stamp[4:6])[1]], shelf=stamp[:4]))
+        host, _, path = re.sub(r"^https?://(www\.)?", "", url).partition("/")
+        names = filmnames.key(" ".join(NAMES.get(t, [""])))
+        own = path.strip("/") or any(filmnames.key(part) in names or part[:6] in names for part in host.split(":")[0].split(".")[:-1] if len(part) > 3)
+        rows.append(dict(item="https://web.archive.org/web/%s/%s" % (stamp, url), **({} if own else {"ask": "home"}), title="", films=[(t, y)], what=[day(stamp[:4] + "-" + stamp[4:6])[1]], shelf=stamp[:4]))
     finish("site", rows)
 
 

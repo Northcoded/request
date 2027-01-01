@@ -51,7 +51,6 @@ pub async fn start(db: &SqlitePool) {
         return;
     }
     let _ = DB.set(db.clone());
-    crate::archive::finds::start(db.clone()).await;
     let db = db.clone();
     tokio::spawn(async move {
         if let Err(e) = seed(&db).await {

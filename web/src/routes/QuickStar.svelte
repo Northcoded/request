@@ -6,7 +6,7 @@
   let {item}:{item:{id:string;kind:string;title:string;tmdb?:string}}=$props();
   const can=$derived(rateable(item)), halves=$derived(can?forYou.scores.get(keyOf(item as unknown as Rateable))??0:0);
 </script>
-{#if can}<i class="qr" class:rated={halves>0} aria-hidden="true" title="Rate it"><span><Star size={17} strokeWidth={2.4} fill={halves?'currentColor':'none'}/>{#if halves}{halves/2}{/if}</span></i>{/if}
+{#if can}<i class="qr" class:rated={halves>0} aria-hidden="true" title="Rate or hide"><span><Star size={17} strokeWidth={2.4} fill={halves?'currentColor':'none'}/>{#if halves}{halves/2}{/if}</span></i>{/if}
 <style>
   /* The corner is big enough for a thumb, and the star in it isn't. */
   .qr{position:absolute;top:0;right:0;z-index:3;display:flex;justify-content:flex-end;align-items:flex-start;width:52px;height:52px;cursor:pointer;font-style:normal;transition:opacity .15s}

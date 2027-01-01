@@ -162,6 +162,16 @@ with sync_playwright() as pw, house.household(REQUEST_ARCHIVE_URL="PLACE", REQUE
     page.keyboard.press("Escape")
     panel.wait_for(state="detached")
     assert tile.evaluate("e=>e===document.activeElement")
+    # Hide is in the same place, and can be taken back right there.
+    other = page.locator('.fnrail[data-row="Just added"], .fnrail').locator('.fntile[data-id="tmdb:movie:3"]').first
+    other.locator(".qr").click()
+    panel.get_by_role("button", name="Hide").click()
+    gone = page.locator(".gone")
+    expect(gone).to_contain_text("Saved film 3")
+    assert [h["key"] for h in home.api("hidden")] == ["movie:tmdb:3"]
+    gone.get_by_role("button", name="Undo").click()
+    gone.wait_for(state="detached")
+    assert home.api("hidden") == []
     assert page.evaluate(snug)
     assert not errors, errors
     browser.close()
