@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {currentChapter,visibleFacts} from '../web/src/routes/playbackTimeline.ts';
+assert.equal(currentChapter([0,1000,8000],7999),2);
+assert.equal(currentChapter([0,1000,8000],8000),3);
+assert.equal(currentChapter([500],499),null);
+assert.equal(currentChapter([],500),null);
+assert.equal(currentChapter([0],NaN),null);
+const cue={startMs:1000,endMs:5000,label:'Camera',source:'Verified fixture',spoilerSafe:true};
+assert.deepEqual(visibleFacts([cue],999),[]);
+assert.deepEqual(visibleFacts([cue],1000),[cue]);
+assert.deepEqual(visibleFacts([cue],5000),[]);
+assert.deepEqual(visibleFacts([{...cue,spoilerSafe:false},{...cue,source:''}],2000),[]);
+console.log('Playback timeline checks passed');
