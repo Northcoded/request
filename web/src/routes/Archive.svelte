@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Internet Archive: shelves to walk past, a dial to pick a year, and a search through all of it.
   import { onMount } from 'svelte';
-  import { Bell, BellRing, Minus, Plus, Popcorn, Search, X } from 'lucide-svelte';
+  import { ArrowLeft, Bell, BellRing, Minus, Plus, Popcorn, Search, X } from 'lucide-svelte';
   import Banner from './Banner.svelte';
   import Chips from './Chips.svelte';
   import Featured from './Featured.svelte';
@@ -10,7 +10,7 @@
   import Serials from './Serials.svelte';
   import Shelf from './Shelf.svelte';
   import { follow, once, type Card } from './titles';
-  import { dayAt, follows, places, progress, saves, searchAt, shelvesAt, yearAt, type Find, type Results, type Shelf as Row } from './archive.svelte';
+  import { allAt, dayAt, follows, places, progress, saves, searchAt, shelvesAt, yearAt, type Find, type Results, type Shelf as Row } from './archive.svelte';
   let {q=$bindable(''),kind=$bindable(''),view=$bindable(''),open,park,back}:{q?:string;kind?:string;/** Which part of the film library. */view?:string;open:(i:Find|Card)=>void;/** To the drive-in. */park:()=>void;back:()=>void}=$props();
   let rows=$state.raw<Row[]>([]), day=$state.raw<Row[]>([]), problem=$state(false), tries=$state(0), typed=$state(q);
   let found=$state.raw<Results>(), page=$state(1), busy=$state(false), failed=$state(false);
@@ -60,7 +60,23 @@
   }
   const picture=(item:string)=>'https://archive.org/services/img/'+item;
   let lent=$state.raw<string[]>([]);
-  const inside=$derived(own&&!!view&&!looking);
+  /** All of one shelf. */
+  const SHELVED=['movies','tv','kids','sound','films'];
+  const slug=(s:string)=>s.toLowerCase().replace(/[^\p{L}\d]+/gu,'-').replace(/^-|-$/g,'');
+  const chosen=$derived(!year&&!looking&&SHELVED.includes(group)&&view?rows.find(r=>slug(r.name)===view):undefined);
+  let whole=$state.raw<Results>(), sheet=1;
+  $effect(()=>{
+    const name=chosen?.name;
+    whole=undefined;sheet=1;
+    if(!name)return;
+    return follow(allAt(name,1),v=>{if(sheet===1)whole=v},()=>failed=true);
+  });
+  async function rest(){
+    if(!chosen||!whole)return;
+    const name=chosen.name;busy=true;
+    try{const next=await once(allAt(name,sheet+1));if(name!==chosen?.name||!whole)return;const had=new Set(whole.items.map(i=>i.id));whole={...next,items:[...whole.items,...next.items.filter(i=>!had.has(i.id))]};sheet++}catch{failed=true}finally{busy=false}
+  }
+  const inside=$derived((own||!!chosen)&&!!view&&!looking);
   const art=$derived(own?lent:rows.flatMap(r=>r.items.slice(0,8).map(i=>i.poster!)).slice(0,24));
   const line=(i:Find)=>({...i,tag:[i.sound?'Audio':'Video',i.sound?'':i.year,i.rights].filter(Boolean).join(' · ')});
   const stopped=$derived(places.all.map((p):Find=>({id:'archive:'+p.item,kind:'archive',title:p.title,poster:picture(p.item),tag:Math.max(1,Math.round((p.of-p.at)/60))+' min left'})));
@@ -95,9 +111,13 @@
     <button aria-label="A year later" disabled={dialled>=2009} onclick={()=>dial(dialled+1)}><Plus/></button>
     <input type="range" min="1950" max="2009" value={dialled} aria-label="Year" oninput={e=>dial(e.currentTarget.valueAsNumber)}/>
   </div>{/if}
-  {#if problem&&!rows.length}<div class="fninfo" role="status">The Archive didn’t answer. <button onclick={()=>tries++}>Try again</button></div>
+  {#if chosen}
+    <div class="head"><button class="fnoutline" onclick={()=>view=''}><ArrowLeft size={16}/> All shelves</button><button class="fnoutline" aria-pressed={!!follows.of(chosen.name,'shelf')} disabled={follows.busy} onclick={()=>follows.toggle(chosen.name,'shelf')}>{#if follows.of(chosen.name,'shelf')}<BellRing size={17}/> Following{:else}<Bell size={17}/> Follow{/if}</button></div>
+    <Shelf row={{name:chosen.name+' · '+(whole?.total??chosen.total??chosen.items.length).toLocaleString(),items:(whole?.items??chosen.items).map(line),look:'grid'}} {open}/>
+    {#if whole?.more}<div class="fninfo"><button class="fnoutline" disabled={busy} onclick={rest}>{busy?'Loading…':'Show more'}</button></div>{/if}
+  {:else if problem&&!rows.length}<div class="fninfo" role="status">The Archive didn’t answer. <button onclick={()=>tries++}>Try again</button></div>
   {:else if !rows.length&&!own}<div class="fninfo" role="status">{year?'Looking through '+year+'…':'Opening the Archive…'}</div>{/if}
-  {#if !year&&group==='movies'}
+  {#if !year&&group==='movies'&&!chosen}
     <Featured {open}/>
     {#if follows.finds.length}<Shelf row={{name:'New since you followed',items:follows.finds.map(line),look:'wide'}} {open}/>{/if}
     {#if follows.all.length}<section class="followed" aria-label="Following"><h2>Following</h2><ul>{#each follows.all as f (f.id)}<li>
@@ -107,14 +127,15 @@
     {#each day as row (row.name)}<Shelf row={{name:'Taped on '+new Date().toLocaleDateString([],{month:'long',day:'numeric'}),items:row.items.map(line),look:'wide'}} {open}/>{/each}
   {/if}
   {#if !year&&group==='films'&&!view}<button class="fnoutline follow" onclick={park}><Popcorn size={17}/> Drive-in night</button>{/if}
-  {#if !year&&group==='films'}<Library bind:view {open}/>{/if}
+  {#if !year&&group==='films'&&!chosen}<Library bind:view {open}/>{/if}
   {#if !year&&group==='hosts'}<Hosts bind:view bind:art={lent} {open}/>{/if}
   {#if !year&&group==='serials'}<Serials bind:view bind:art={lent}/>{/if}
-  {#each year||group!=='films'||!view?rows:[] as row (group+year+row.name)}
-    <Shelf row={{name:row.name,items:row.items.map(line),look:row.items[0].sound?'square':'wide',...(year?{}:{more:{label:follows.of(row.name,'shelf')?'Following':'Follow',on:!!follows.of(row.name,'shelf'),go:()=>follows.toggle(row.name,'shelf')}})}} {open}/>
+  {#each !chosen&&(year||group!=='films'||!view)?rows:[] as row (group+year+row.name)}
+    <Shelf row={{name:row.name,items:row.items.map(line),look:row.items[0].sound?'square':'wide',...(year||!row.total?{}:{more:{label:'All '+row.total.toLocaleString(),go:()=>{view=slug(row.name);scrollTo({top:0,behavior:'instant'})}}})}} {open}/>
   {/each}
 {/if}
 <style>
+  .head{display:flex;flex-wrap:wrap;gap:10px;margin:18px var(--pad) 22px}
   .roof{height:clamp(66px,7vw,92px)}
   form{display:flex!important;flex-flow:row!important;gap:8px;width:100%!important;max-width:560px!important;margin:0!important;padding:0!important;border:0!important;background:none!important}
   form input{flex:1!important;width:auto!important;margin:0!important;min-width:0;min-height:50px;box-sizing:border-box;padding:0 15px;border:2px solid #ffffff4d;border-radius:0;background:#0d0a08b3;color:inherit;font:600 17px/1 var(--face);appearance:none}

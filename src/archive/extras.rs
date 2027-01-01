@@ -207,7 +207,8 @@ fn kind(film: &str, released: i64, title: &str) -> Option<(&'static str, u8)> {
     {
         ("How it was made", 1)
     } else if has("commentary") {
-        ("Commentary", 4)
+        // Those have a shelf of their own.
+        return None;
     } else if has("supplemental")
         || has("supplement")
         || has("supplements")
@@ -275,12 +276,12 @@ pub(crate) async fn extras(
     let (Some(released), false) = (film.year, name.is_empty() || film.title.len() > 160) else {
         return Err(StatusCode::BAD_REQUEST);
     };
-    let key = format!("archive/extras/{}/{released}", name.join("-"));
+    let key = format!("archive/with/{}/{released}", name.join("-"));
     tell(&key, newest, move || async move {
         let hosts = HOSTS.iter().flat_map(|h| h.1).map(|h| format!("\"{h}\"")).collect::<Vec<_>>().join(" OR ");
         let found = find(
             &format!(
-                "mediatype:(movies OR audio) AND title:(\"{}\") AND title:(trailer OR teaser OR \"tv spot\" OR \"making of\" OR \"behind the scenes\" OR featurette OR commentary OR \"deleted scenes\" OR outtakes OR bloopers OR supplemental OR supplements OR \"bonus features\" OR {hosts}) AND NOT collection:(twitchstreams OR community_media OR g4video-web OR gamefootage OR mirrortube)",
+                "mediatype:(movies OR audio) AND title:(\"{}\") AND title:(trailer OR teaser OR \"tv spot\" OR \"making of\" OR \"behind the scenes\" OR featurette OR \"deleted scenes\" OR outtakes OR bloopers OR supplemental OR supplements OR \"bonus features\" OR {hosts}) AND NOT collection:(twitchstreams OR community_media OR g4video-web OR gamefootage OR mirrortube)",
                 name.join(" ")
             ),
             150,
@@ -353,12 +354,6 @@ mod tests {
                 1966,
                 "MST3K Manos The Hands Of Fate CC WOC 1994 06",
                 "Mystery Science Theater 3000",
-            ),
-            (
-                "Goldfinger",
-                1964,
-                "Goldfinger Criterion Laserdisc Commentary Track",
-                "Commentary",
             ),
             (
                 "Blade Runner",

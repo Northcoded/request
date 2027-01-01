@@ -65,6 +65,53 @@ fn names(value: &Value) -> String {
         .join(", ")
 }
 
+/// "Narrated by: Santino Fontana" is Santino Fontana. People fill these in by hand.
+fn credit(text: &str) -> &str {
+    let low = text.to_ascii_lowercase();
+    for lead in ["narrated by", "read by", "narrator", "performed by"] {
+        if low.starts_with(lead) {
+            return text[lead.len()..].trim_start_matches([' ', ':', '-']);
+        }
+    }
+    text
+}
+/// A book's author, and who reads it when somebody wrote both in one line.
+fn apart(author: &str) -> (&str, Option<&str>) {
+    let low = author.to_ascii_lowercase();
+    for lead in [
+        " narrated by ",
+        " (narrated by ",
+        ", narrated by ",
+        ", read by ",
+    ] {
+        if let Some(at) = low.find(lead) {
+            return (
+                author[..at].trim_end_matches([',', ' ', '-']),
+                Some(author[at + lead.len()..].trim_matches([' ', ')', ':'])),
+            );
+        }
+    }
+    (author, None)
+}
+/// The title without what every audiobook is.
+fn named(title: &str) -> &str {
+    let low = title.to_ascii_lowercase();
+    for tail in [
+        "(unabridged)",
+        "[unabridged]",
+        "- unabridged",
+        ": unabridged",
+    ] {
+        if low.trim_end().ends_with(tail) {
+            let rest = title.trim_end();
+            let rest = rest[..rest.len() - tail.len()].trim_end();
+            if !rest.is_empty() {
+                return rest;
+            }
+        }
+    }
+    title
+}
 fn parse(item: &Value, base: &reqwest::Url) -> Option<Item> {
     if item["mediaType"] != "book" || item["isMissing"] == true || item["isInvalid"] == true {
         return None;
@@ -99,6 +146,25 @@ fn parse(item: &Value, base: &reqwest::Url) -> Option<Item> {
         .text()
         .collect::<Vec<_>>()
         .join(" ");
+    let (author, written) = (
+        field("authorName", "authors"),
+        field("narratorName", "narrators"),
+    );
+    let (author, other) = apart(&author);
+    let reader = match (credit(written.trim()), other) {
+        ("", Some(other)) => other,
+        (reader, _) => reader,
+    };
+    // "Narrated by: Santino Fontana Deep in the woods of Maine" begins with Maine.
+    let description = description.trim();
+    let description = match credit(description) {
+        rest if rest.len() < description.len() && !reader.is_empty() => {
+            rest.strip_prefix(reader).map_or(description, |r| {
+                r.trim_start_matches([' ', '.', '-', ':', '\n'])
+            })
+        }
+        _ => description,
+    };
     let mut series = field("seriesName", "series");
     if meta["seriesName"].as_str().is_none()
         && let Some(n) = meta["series"][0]["sequence"].as_str()
@@ -107,14 +173,16 @@ fn parse(item: &Value, base: &reqwest::Url) -> Option<Item> {
     }
     Some(Item {
         id: id.to_owned(),
-        title: meta["title"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Untitled")
-            .into(),
-        author: field("authorName", "authors"),
+        title: named(
+            meta["title"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Untitled"),
+        )
+        .into(),
+        author: author.to_owned(),
         genres: names(&meta["genres"]),
-        reader: field("narratorName", "narrators"),
+        reader: reader.to_owned(),
         series,
         description: description.chars().take(6000).collect(),
         seconds,
@@ -328,4 +396,28 @@ pub async fn cover(
         return Err(StatusCode::NOT_FOUND);
     }
     artwork(&id).await
+}
+
+#[cfg(test)]
+mod names_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn names_people_filled_in_by_hand() {
+        assert_eq!(credit("Narrated by: Santino Fontana"), "Santino Fontana");
+        assert_eq!(credit("Ray Porter"), "Ray Porter");
+        assert_eq!(
+            apart("Andy Weir narrated by Ray Porter"),
+            ("Andy Weir", Some("Ray Porter"))
+        );
+        assert_eq!(apart("Percival Everett"), ("Percival Everett", None));
+        assert_eq!(named("James (Unabridged)"), "James");
+        assert_eq!(named("(Unabridged)"), "(Unabridged)");
+        let base = reqwest::Url::parse("http://abs.test/").unwrap();
+        let book = json!({"id":"b1","mediaType":"book","media":{"duration":9.0,"metadata":{"title":"The Institute","authorName":"Stephen King",
+            "narratorName":"Narrated by: Santino Fontana","description":"<p>Narrated by: Santino Fontana</p> Deep in the woods of Maine"}}});
+        let item = parse(&book, &base).unwrap();
+        assert_eq!(item.reader, "Santino Fontana");
+        assert_eq!(item.description, "Deep in the woods of Maine");
+    }
 }

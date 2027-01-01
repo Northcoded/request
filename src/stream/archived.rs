@@ -436,8 +436,9 @@ enum Halt {
     /// Trying again won't help until something changes.
     Never(&'static str),
 }
-const QUIET: &str = "archive.org isn’t answering.";
-const DISK: Halt = Halt::Never("The disk can’t be written to.");
+pub(super) const QUIET: &str = "archive.org isn’t answering.";
+pub(super) const DISK: &str = "The disk can’t be written to.";
+const FULL: Halt = Halt::Never(DISK);
 
 pub(super) fn free(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
@@ -450,6 +451,51 @@ pub(super) fn free(path: &Path) -> Option<u64> {
             f.f_bavail * f.f_frsize
         })
     }
+}
+/// Copies one file from the Archive to where nobody looks yet, and checks it. Nothing stays of one
+/// that isn't right.
+pub(super) async fn bring(
+    url: &str,
+    bytes: u64,
+    sum: &str,
+    held: &Path,
+) -> Result<(), &'static str> {
+    let stage = held.parent().ok_or(DISK)?;
+    seasons::folder(stage).map_err(|_| DISK)?;
+    if free(stage).is_some_and(|f| f < bytes + SPARE) {
+        return Err("There isn’t enough free space.");
+    }
+    let copied = async {
+        let mut answer = crate::archive::stream(url, 0, bytes)
+            .await
+            .map_err(|_| QUIET)?;
+        let mut out = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(held)
+            .await
+            .map_err(|_| DISK)?;
+        let mut have = 0u64;
+        while let Some(chunk) = answer.chunk().await.map_err(|_| QUIET)? {
+            have += chunk.len() as u64;
+            if have > bytes {
+                return Err(QUIET);
+            }
+            out.write_all(&chunk).await.map_err(|_| DISK)?;
+        }
+        out.sync_all().await.map_err(|_| DISK)?;
+        let check = held.to_owned();
+        let real = tokio::task::spawn_blocking(move || sha1(&check)).await;
+        if have != bytes || !real.is_ok_and(|s| s.is_ok_and(|s| s.eq_ignore_ascii_case(sum))) {
+            return Err("A copy didn’t match the Archive’s checksum.");
+        }
+        Ok(())
+    }
+    .await;
+    if copied.is_err() {
+        let _ = fs::remove_file(held);
+    }
+    copied
 }
 pub(super) fn sha1(path: &Path) -> std::io::Result<String> {
     use std::io::Read;
@@ -487,15 +533,15 @@ async fn copy(db: &SqlitePool, row: &Row, stop: &crate::pipeline::Stop) -> Resul
         return settle(db, row, &path).await;
     }
     let stage = top.join(STAGE);
-    seasons::folder(&stage).map_err(|_| DISK)?;
+    seasons::folder(&stage).map_err(|_| FULL)?;
     let held = part(&top, row.id);
     let mut have = match held.symlink_metadata() {
         Ok(m) if m.is_file() => m.len(),
-        Ok(_) => return Err(DISK),
+        Ok(_) => return Err(FULL),
         Err(_) => 0,
     };
     if have > bytes {
-        fs::remove_file(&held).map_err(|_| DISK)?;
+        fs::remove_file(&held).map_err(|_| FULL)?;
         have = 0;
     }
     if free(&stage).is_some_and(|f| f < bytes - have + SPARE) {
@@ -521,7 +567,7 @@ async fn copy(db: &SqlitePool, row: &Row, stop: &crate::pipeline::Stop) -> Resul
             .append(true)
             .open(&held)
             .await
-            .map_err(|_| DISK)?;
+            .map_err(|_| FULL)?;
         let mut told = Instant::now();
         let mut end = Ok(());
         loop {
@@ -532,7 +578,7 @@ async fn copy(db: &SqlitePool, row: &Row, stop: &crate::pipeline::Stop) -> Resul
             match answer.chunk().await {
                 Ok(Some(chunk)) if have + chunk.len() as u64 <= bytes => {
                     if out.write_all(&chunk).await.is_err() {
-                        end = Err(DISK);
+                        end = Err(FULL);
                         break;
                     }
                     have += chunk.len() as u64;
@@ -556,7 +602,7 @@ async fn copy(db: &SqlitePool, row: &Row, stop: &crate::pipeline::Stop) -> Resul
             }
         }
         if out.flush().await.is_err() || out.sync_all().await.is_err() {
-            end = Err(DISK);
+            end = Err(FULL);
         }
         if !mark(have, have - start > 5_000_000).await {
             // Removed meanwhile, so what was copied goes too.
@@ -574,16 +620,16 @@ async fn copy(db: &SqlitePool, row: &Row, stop: &crate::pipeline::Stop) -> Resul
     }
     let path = {
         let _hands = HANDS.lock().await;
-        let (names, stem) = row.place().map_err(|_| DISK)?;
+        let (names, stem) = row.place().map_err(|_| FULL)?;
         let end = row
             .file
             .rsplit_once('.')
             .map_or("mp4", |(_, e)| e)
             .to_ascii_lowercase();
-        let folder = folders(&top, row, &names).map_err(|_| DISK)?;
+        let folder = folders(&top, row, &names).map_err(|_| FULL)?;
         let path = folder.join(format!("{stem}.{end}"));
         // An episode can be there already in another format, and Jellyfin would show both.
-        let taken = fs::read_dir(&folder).map_err(|_| DISK)?.flatten().any(|f| {
+        let taken = fs::read_dir(&folder).map_err(|_| FULL)?.flatten().any(|f| {
             Path::new(&f.file_name())
                 .file_stem()
                 .is_some_and(|s| s.to_string_lossy() == stem)
@@ -598,27 +644,27 @@ async fn copy(db: &SqlitePool, row: &Row, stop: &crate::pipeline::Stop) -> Resul
             .bind(row.id)
             .execute(db)
             .await
-            .map_err(|_| DISK)?;
+            .map_err(|_| FULL)?;
         if mine.rows_affected() == 0 {
             tidy(&top, &folder);
             let _ = fs::remove_file(&held);
             return Err(Halt::Gone);
         }
-        fs::rename(&held, &path).map_err(|_| DISK)?;
+        fs::rename(&held, &path).map_err(|_| FULL)?;
         let _ = File::open(&folder).and_then(|f| f.sync_all());
         path
     };
     settle(db, row, &path).await
 }
 async fn settle(db: &SqlitePool, row: &Row, path: &Path) -> Result<(), Halt> {
-    let meta = path.symlink_metadata().map_err(|_| DISK)?;
+    let meta = path.symlink_metadata().map_err(|_| FULL)?;
     sqlx::query("UPDATE archive_saves SET state='ready',why=NULL,stamp=?,done=? WHERE id=?")
         .bind(stamp(&meta))
         .bind(meta.len() as i64)
         .bind(row.id)
         .execute(db)
         .await
-        .map_err(|_| DISK)?;
+        .map_err(|_| FULL)?;
     if let Ok(jellyfin) = row.library().jellyfin() {
         let _ = jellyfin.refresh().await;
     }

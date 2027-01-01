@@ -30,13 +30,15 @@ import { cachedArt } from './shelfWindow';
   import {mixes} from './explore';
   import DeepCuts from './DeepCuts.svelte';
   import {recommend} from './foryou';
-  import {forYou} from './foryou.svelte';
+  import {forYou,keyOf} from './foryou.svelte';
   import Viewer from './Viewer.svelte';
   import ProfileHub from './ProfileHub.svelte';
   import LogFilm from './LogFilm.svelte';
   import {genres as genreNumbers} from './filters';
   import {model} from './taste';
   import MovieStars from './MovieStars.svelte';
+  import QuickRate from './QuickRate.svelte';
+  import {quick,rateable} from './quick.svelte';
   import Verdict from './Verdict.svelte';
   import Chips from './Chips.svelte';
   import {credits,inCategory,type Category} from './categories';
@@ -79,7 +81,7 @@ import { cachedArt } from './shelfWindow';
   import { prefersReducedMotion } from 'svelte/motion';
   import { awardsAt, canDetail, discoverAt, fittingAt, follow, infoAt, libraryAt, loadInfo, loadLogo, reviewAt, scoresAt, shelfAt, type Filled, type Review, type Honour, type Info, type Scores } from './titles';
   import { onMount, tick, untrack } from 'svelte';
-  import { ArrowLeft, Clapperboard, DoorOpen, Store as StoreIcon, Landmark, Search, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin } from 'lucide-svelte';
+  import { ArrowLeft, Clapperboard, DoorOpen, Store as StoreIcon, Landmark, Search, Shuffle, X, Plus, Check, Play, Trash2, Hourglass, Pin, Star } from 'lucide-svelte';
   import { appFetch } from './session';
   import { along, arrive, picture, scene, sharpen } from './motion';
   import { colourOf, plain, type Colour } from './colour';
@@ -575,13 +577,14 @@ import { cachedArt } from './shelfWindow';
     if(!store||focused||query.trim())return [];
     const films=moods.map(m=>({...m,items:m.items.filter(i=>i.kind==='movie')}));
     const left=new Map([...films.flatMap(m=>m.items),...tapes].filter(i=>i.kind==='movie').map(i=>[who(i),i] as const)), take=(name:string,from:Item[],least=4)=>{
-      const items=from.filter(i=>left.has(who(i))).slice(0,24);
+      // One film can suit two moods, and stands here once.
+      const items=[...new Map(from.filter(i=>left.has(who(i))).map(i=>[who(i),i])).values()].slice(0,24);
       if(items.length<least)return [];
       for(const i of items)left.delete(who(i));
       return [{name,items}];
     };
     const [first,...rest]=taped.map(t=>({name:t.name,items:t.items as Item[]}));
-    return [...take('Staff picks',films.flatMap(m=>m.items.filter(i=>i.pick).slice(0,1)),1),...(first?[first]:[]),
+    return [...take('Staff picks',films.flatMap(m=>m.items.filter(i=>i.pick).slice(0,3)),1),...(first?[first]:[]),
       ...films.filter((_,n)=>[0,1,2,4,8].includes(n)).flatMap(m=>take(m.name,m.items,6)),...rest,...take('From the vault',vintage),
       ...signs.flatMap(([name,ids,names])=>take(name,[...left.values()].filter(i=>i.genreIds?.some(g=>ids.includes(g))||i.genres?.some(g=>names.includes(g))))),
       ...(left.size?[{name:'The back wall',items:[...left.values()].slice(0,60)}]:[])];
@@ -1456,6 +1459,7 @@ import { cachedArt } from './shelfWindow';
     {#if i.kind!=='book'}
       {@const kept=keys(i).some(k=>saved[k])}
       <button class="fnoutline fnplus" aria-pressed={kept} aria-label={kept?'Saved':'My list'} title={kept?'On your list':'Add to My list'} onclick={()=>toggle(i)}>{#if kept}<Check/>{:else}<Plus/>{/if}</button>
+      {#if rateable(i)}<button class="fnoutline fnplus" class:rated={!!forYou.scores.get(keyOf(i))} aria-label={'Rate '+i.title} title="Rate it" onclick={e=>quick.show(i,e.currentTarget)}><Star fill={forYou.scores.get(keyOf(i))?'currentColor':'none'}/></button>{/if}
     {/if}
   </div>
   {#if advising}<Verdict item={i}/>{/if}
@@ -1577,7 +1581,7 @@ import { cachedArt } from './shelfWindow';
     {#key forYou.viewer}<ProfileHub inventory={combined} open={detail} ready={new Set(readyNow.filter(i=>i.kind==='movie'&&i.tmdb).map(i=>i.tmdb!))}/>{/key}
   {/if}
   {#if rated&&!focused&&!query.trim()&&!arriving&&!forYou.ratings.some(hidden.visible)}
-    <div class="fninfo" role="status">{forYou.error||(!forYou.known?'Loading ratings…':'Open a movie and choose a star rating to see it here.')}</div>
+    <div class="fninfo" role="status">{forYou.error||(!forYou.known?'Loading ratings…':'Tap the star on any cover to rate it. It shows up here.')}</div>
   {/if}
   {#if deep&&!focused&&!query.trim()&&!arriving}
     {#key forYou.viewer}<DeepCuts takeSeed={()=>{const current=inspiration;inspiration=undefined;return current}} inventory={combined} {advice} saved={watchlist} {couch} open={detail} {enrich}
@@ -1629,4 +1633,5 @@ import { cachedArt } from './shelfWindow';
   {#if advising&&adviceGroup&&!moreLists&&listRows.length>6&&!focused&&!query.trim()}<div class="fninfo"><button class="fnoutline" onclick={()=>moreLists=true}>Show {listRows.length-6} more</button></div>{/if}
   {#if more&&(tab==='Movies'||tab==='TV Shows')&&!focused&&!query.trim()}<div class="fninfo"><button disabled={paging} onclick={nextPage}>Load more from Jellyfin</button></div>{/if}
   {#if hasTmdb}<div class="fncredit"><img width="86" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" referrerpolicy="no-referrer"/> <span>This product uses the TMDB API but is not endorsed or certified by TMDB.{lent}</span></div>{/if}
+  <QuickRate/>
 </div>

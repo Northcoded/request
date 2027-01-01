@@ -32,6 +32,8 @@
 <script lang="ts" generics="T extends Tape">
   // One aisle of the Video Store. The tapes stand by their spines. A tap slides one out, another takes it home.
   // A mouse only has to point.
+  import QuickStar from './QuickStar.svelte';
+  import {keyed,tapped} from './quick.svelte';
   import { ages } from './ages.svelte';
   import { ahead as preload, arrive } from './motion';
   import { artwork } from './artwork';
@@ -59,14 +61,14 @@
       {@const name=lettering(i.title,dice%5)}
       <button class="fntile tape" class:out={now===i.id} class:lean={n===items.length-1&&n>2} style="--short:{dice%4*.012}" data-id={i.id}
         aria-label={now===i.id?'Take home '+i.title:i.title+(i.year?', '+i.year:'')+'. Slide it out'} aria-expanded={now===i.id}
-        onclick={()=>press(i)} onpointerenter={e=>{if(e.pointerType==='mouse')pointing=setTimeout(()=>pull(i),70)}} onpointerleave={()=>{clearTimeout(pointing);away()}}>
+        onclick={e=>tapped(e,i,()=>press(i))} onkeydown={e=>keyed(e,i)} onpointerenter={e=>{if(e.pointerType==='mouse')pointing=setTimeout(()=>pull(i),70)}} onpointerleave={()=>{clearTimeout(pointing);away()}}>
         <span class="case">
           <span class="edge look{dice%5}">
             {#if i.poster}<img src={strip(i.poster)} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{:else}<img hidden use:artwork={i} alt="" referrerpolicy="no-referrer"/>{/if}
             <b><span style="--size:{name.size}">{#each name.lines as line,k (k)}{#if k}<br/>{/if}{line}{/each}</span></b>
             {#if age}<i>{age}+</i>{:else if i.year}<em>{String(i.year).slice(2)}</em>{/if}
           </span>
-          {#if now===i.id||was===i.id}<span class="fnart sleeve">{i.title}{#if i.poster}<img use:arrive src={front(i.poster)} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{:else}<img hidden use:artwork={i} alt="" referrerpolicy="no-referrer"/>{/if}<u>Take it home</u></span>{/if}
+          {#if now===i.id||was===i.id}<span class="fnart sleeve">{i.title}{#if i.poster}<img use:arrive src={front(i.poster)} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{:else}<img hidden use:artwork={i} alt="" referrerpolicy="no-referrer"/>{/if}<QuickStar item={i}/><u>Take it home</u></span>{/if}
         </span>
       </button>
     {/each}

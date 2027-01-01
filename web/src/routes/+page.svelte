@@ -94,6 +94,7 @@
   import Blurb from "./Blurb.svelte";
   import TitleBill from "./TitleBill.svelte";
   import MovieStars from "./MovieStars.svelte";
+  import QuickRate from "./QuickRate.svelte";
   import TitleReview from "./TitleReview.svelte";
   import Discovery from "./Discovery.svelte";
   import Moods, { drawn } from "./Moods.svelte";
@@ -991,7 +992,7 @@
   /** A book on a shelf, the way every other title looks. */
   const asCard=(b:Book):Shown=>{
     const i=localEdition(b), where=i ? (i.progress && !i.finished ? Math.round(i.progress*100)+"%" : i.finished ? "Finished" : versions(i).length>1 ? versions(i).length+" recordings" : "") : "";
-    return {id:b.key,kind:"book",title:b.title,year:b.first_publish_year??undefined,poster:bookCover(b),
+    return {id:b.key,kind:"book",title:b.title,year:b.first_publish_year??undefined,poster:bookCover(b),author:b.author_name[0],
       tag:[b.author_name.join(", "),where].filter(Boolean).join(" · "),...(i ? {book:{author:i.author,progress:i.progress,finished:i.finished}} : {})};
   };
   /** Found with more options on: it also says where. */
@@ -2087,7 +2088,7 @@
   <Cinema bind:heading start={startTab} searching={startSearch} {openBook} books={library} {hear} {picks} {modern} {leave} {streaming} {movieRequests} {showRequests} {couch} {returning} problem={queue?.problem||""}/>
 {/if}
 {#if !cinema}
-  <div class="fn roombar" style={pageMood}><TopBar current={selected === "Downloads" ? "Downloads" : selected === "Settings" ? "Settings" : "Audiobooks"} go={visit} search={()=>visit(selected === "Downloads" ? "Home" : "Audiobooks",true)} leave={turnTo}/></div>
+  <div class="fn roombar" style={pageMood}><TopBar current={selected === "Downloads" ? "Downloads" : selected === "Settings" ? "Settings" : "Audiobooks"} go={visit} search={()=>visit(selected === "Downloads" ? "Home" : "Audiobooks",true)} leave={turnTo}/><QuickRate/></div>
 {/if}
 {#snippet loadingStatus(label:string)}
   <div class="waiting" role="status"><RefreshCw size={18}/>{label}</div>
