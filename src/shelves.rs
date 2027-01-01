@@ -18,12 +18,15 @@ const ABREAST: usize = 8;
 /// What MDBList said is gone after a week, also when it only decided the order.
 const WEEK: std::time::Duration = std::time::Duration::from_secs(7 * 86_400);
 
-fn number(card: &Value) -> Option<u64> {
+pub(crate) fn number(card: &Value) -> Option<u64> {
     card["tmdb"].as_str()?.parse().ok()
 }
 /// The first pages of several TMDB lists, as cards with a poster, in order. A page that doesn't
 /// arrive is left out, unless none do.
-async fn read(lists: &[(String, u32)], kind: &'static str) -> Result<Vec<Vec<Value>>, StatusCode> {
+pub(crate) async fn read(
+    lists: &[(String, u32)],
+    kind: &'static str,
+) -> Result<Vec<Vec<Value>>, StatusCode> {
     let mut wanted: Vec<(usize, u32, String)> = lists
         .iter()
         .enumerate()

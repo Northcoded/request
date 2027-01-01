@@ -225,8 +225,15 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         assert len(small) > 3 and all(b == small[0] and b[2] for b in small), small
         page.wait_for_url("**/movie/*/garden-film")
         ui.get_by_role("button", name="Settings", exact=True).click()
+        # Turning it off wins from the renewal that every launch does.
+        page.add_init_script("""const real=fetch;window.fetch=async(a,b)=>{const r=await real(a,b);
+            if(String(a).endsWith('/api/v1/push')&&b?.method==='POST'){window.renewing=1;await new Promise(d=>setTimeout(d,2500))}return r}""")
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("window.renewing")
         bell.get_by_role("button", name="Turn off").click()
         bell.get_by_role("button", name="Turn on notifications").wait_for()
+        page.wait_for_timeout(3500)
+        assert bell.get_by_role("button", name="Turn on notifications").is_visible()
         assert not errors, errors
 
         # Safari has no install button, so iPhones and iPads are told how. A modern iPad says it is a Mac.

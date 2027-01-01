@@ -11,7 +11,7 @@ export type Place = { tab?: string; query?: string; kind?: 'movie' | 'tv'; tmdb?
 
 const tabs: Record<string, string> = {
   Home: '/', Movies: '/movies', 'TV Shows': '/tv-shows', Audiobooks: '/audiobooks',
-  Explore:'/explore', 'For you': '/for-you', 'Video Store': '/video-store', 'Walk in': '/video-store/inside', 'My store': '/video-store/manage', Archive: '/archive', 'My list': '/my-list', Settings: '/settings',
+  Explore:'/explore', 'For you': '/for-you', 'Video Store': '/video-store', 'Walk in': '/video-store/inside', 'My store': '/video-store/manage', Archive: '/archive', 'Coming soon': '/coming-soon', 'My list': '/my-list', Settings: '/settings',
 };
 // The pages outside the main screen.
 const away: Record<string, string> = {
@@ -32,6 +32,7 @@ export function titleAddress(kind: string, tmdb: string, title: string, season?:
   const name = slug(title);
   return `/${kind}/${tmdb}${name ? '/' + name : ''}${season ? '?season=' + season : ''}`;
 }
+export const driveAddress = (film: string) => '/drive-in' + (film ? '/' + film : '');
 /** Something at the Internet Archive has its own name there. */
 export const archiveAddress = (id: string) => '/archive/' + encodeURIComponent(id);
 export function tabAddress(tab: string, query = '', age = 0, only: { type?: string; lists?: string } = {}) {
@@ -62,9 +63,13 @@ export function readAddress(href: string): Place {
   if (shelf) return { away: 'Shelf', author: words(name).slice(0, 120) };
   const [, item] = /^\/archive\/([\w.-]{1,120})$/.exec(path) ?? [];
   if (item) return { tab: 'Archive', item };
-  if (path === tabs.Archive) return { tab: 'Archive', query, type: /^(taped|video|radio|audio|tv|kids|films|sound|19[4-9]\d|200\d)$/.exec(searchParams.get('type') ?? '')?.[0] };
+  if (path === tabs.Archive) return { tab: 'Archive', query, type: /^(taped|video|radio|audio|tv|kids|films|hosts|serials|sound|19[4-9]\d|200\d)$/.exec(searchParams.get('type') ?? '')?.[0],
+    lists: /^[a-z]{2,16}(\.\d{4}|\.)?(\.[a-z]{2,8})?$|^[\p{L}\d]+(-[\p{L}\d]+)*$/u.exec(searchParams.get('lists') ?? '')?.[0] };
   if (path === tabs['My store']) return { tab: 'My store', type: ['stock', 'buy', 'floor', 'team', 'league'].find((t) => t === searchParams.get('type')),
     lists: searchParams.get('lists')?.slice(0, 80) || undefined };
+  if (path === tabs['Coming soon']) return { tab: 'Coming soon', type: ['movie', 'tv', 'book'].find((t) => t === searchParams.get('type')) };
+  const [, drive] = /^\/drive-in(?:\/(\d{1,9}))?$/.exec(path) ?? [];
+  if (path.startsWith('/drive-in')) return { tab: 'Drive-in', type: drive };
   const age = Number(searchParams.get('age'));
   if (path === tabs['For you'] && !query) return { tab: 'For you', type: ['movie', 'tv', 'book', 'deep', 'rated', 'profile'].find((t) => t === searchParams.get('type')),
     lists: searchParams.get('lists')?.slice(0, 40) || undefined };

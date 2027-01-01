@@ -4,13 +4,15 @@
   /** `wide` shows pictures instead of posters, `ten` puts numbers behind them, `grand` is one of wide cards, `square` is for audiobooks.
    *  `grid` and `covers` show all of it at once. */
   export type Look = 'wide'|'ten'|'grand'|'square'|'grid'|'covers';
-  export type Row<T extends Shown = Shown> = {name:string;items:T[];note?:string;look?:Look;/** Where the rest is. */more?:{label:string;go:()=>void}};
+  export type Row<T extends Shown = Shown> = {name:string;items:T[];note?:string;look?:Look;/** Where the rest is. */more?:{label:string;go:()=>void;/** Does something here, rather than leading somewhere. */on?:boolean}};
 </script>
 <script lang="ts" generics="T extends Shown">
   // One shelf. Not all of them look alike, and one or two titles share the full width, so there is never a hole.
   import { ChevronLeft, ChevronRight } from 'lucide-svelte';
   import {impressions} from './daily';
   import Playback from './Playback.svelte';
+  import QuickStar from './QuickStar.svelte';
+  import {keyed,tapped} from './quick.svelte';
   import {SvelteSet} from 'svelte/reactivity';
   import {shelfWindow,cardSources} from './shelfWindow';
   import {artwork} from './artwork';
@@ -43,7 +45,7 @@
 <div class="fnrow" class:turning>
   {#if !bare}<div class="fnheading">
     <h2>{row.name}</h2>{#if row.note}<span>{row.note}</span>{/if}
-    {#if row.more}<button class="fnall" onclick={row.more.go}>{row.more.label}<ChevronRight size={17} strokeWidth={2.6}/></button>{/if}
+    {#if row.more}<button class="fnall" aria-pressed={row.more.on} onclick={row.more.go}>{row.more.label}{#if row.more.on==null}<ChevronRight size={17} strokeWidth={2.6}/>{/if}</button>{/if}
     {#if !all}
       <button class="fnslide" aria-label={'Previous '+row.name} onclick={()=>move(-1)}><ChevronLeft/></button>
       <button class="fnslide" aria-label={'Next '+row.name} onclick={()=>move(1)}><ChevronRight/></button>
@@ -51,10 +53,10 @@
   </div>{/if}
   <div use:observe={virtual} bind:this={rail} class="fnrail" data-row={row.name} class:land={wide&&!grand} class:ten={row.look==='ten'&&!few} class:square={(row.look==='square'||row.look==='covers')&&!few} class:grands={grand} class:few class:gridresults={all}>
     {#each row.items as card,n}
-      {#if grand}<Grand item={card} line={said(card)} age={couch?ages.of(card):undefined} onclick={()=>open(card)} near={()=>near(card)} {away}/>
+      {#if grand}<Grand item={card} line={said(card)} age={couch?ages.of(card):undefined} open={()=>open(card)} near={()=>near(card)} {away}/>
       {:else}
         {@const src=wide?card.backdrop||card.poster:card.poster}
-        <button class="fntile" data-id={card.id} onclick={()=>open(card)} onpointerenter={()=>near(card)} onpointerleave={away} onfocus={()=>near(card)}>
+        <button class="fntile" data-id={card.id} onclick={e=>tapped(e,card,()=>open(card))} onkeydown={e=>keyed(e,card)} onpointerenter={()=>near(card)} onpointerleave={away} onfocus={()=>near(card)}>
           {#if virtual&&!active.has(n)}
             <span class="placeholder">{card.title}</span>
           {:else}
@@ -63,6 +65,7 @@
             {#if src}{#key src}<img use:arrive srcset={cardSources(src)} sizes={wide?'clamp(235px, 22vw, 440px)':row.look==='grid'?'180px':'clamp(142px, 13vw, 266px)'} src={src} alt="" decoding="async" loading={virtual?'eager':'lazy'} referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{:else if card.pick&&card.tmdb}{#key card.id}<img hidden use:artwork={card} alt="" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/key}{/if}
             {#if couch&&ages.of(card)}<b class="fnage" title="Common Sense Media: age {ages.of(card)} and up">{ages.of(card)}+</b>{/if}
             <Playback done={card.book?.finished||card.watched} progress={card.book?.progress??card.progress} book={card.kind==='book'}/>
+            <QuickStar item={card}/>
           </span>
           <strong>{card.title}</strong>
           <span>{said(card)}</span>

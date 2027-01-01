@@ -26,5 +26,5 @@
 <style>
   summary{display:flex;align-items:center;min-height:44px;font-weight:700;cursor:pointer}
   summary::after{content:' +';margin-left:.6rem}details[open] summary::after{content:' −'}
-  .fields{display:flex;flex-wrap:wrap;gap:8px}input,select{background:var(--bg);color:inherit;border:1px solid #fff6;min-height:44px;padding:0 .6rem;color-scheme:dark}
+  .fields{display:flex;flex-wrap:wrap;gap:8px}input,select{background:var(--bg);color:inherit;border:1px solid #fff6;min-height:44px;padding:0 .6rem;font:600 15px var(--face);color-scheme:dark}
 </style>

@@ -10,6 +10,7 @@ mod books;
 mod catalog;
 mod checks;
 mod cinema;
+mod coming;
 mod covers;
 mod debrid;
 mod deep;
@@ -91,10 +92,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let discovery = discovery::start(db.clone(), pipeline.clone())?;
     debrid::movies::follow::recover(&db).await?;
     let (monitor, mut jobs) = workers::start(&db, stopping.clone());
+    jobs.spawn(stream::archived::work(db.clone(), stopping.clone()));
+    jobs.spawn(archive::follows::work(db.clone(), stopping.clone()));
+    jobs.spawn(archive::serials::work(db.clone(), stopping.clone()));
+    jobs.spawn(stream::drivein::work(db.clone(), stopping.clone()));
+    jobs.spawn(stream::commentary::work(db.clone(), stopping.clone()));
     let bind = std::env::var("REQUEST_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let auth = auth::Auth::start(db.clone(), &bind);
     let collection = pipeline::collection::Cache::default();
     collection.warm();
+    jobs.spawn(pipeline::waits::work(
+        db.clone(),
+        discovery.clone(),
+        collection.clone(),
+        stopping.clone(),
+    ));
     let app = Router::new()
         .route(
             "/api/v1/cinema/profiles",
@@ -156,20 +168,72 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/cinema/local",
             tower_http::services::ServeFile::new("/catalog/titles.json"),
         )
+        .route("/api/v1/archive/shelf", get(archive::shelf))
         .route("/api/v1/archive/shelves/{group}", get(archive::shelves))
         .route("/api/v1/archive/year/{year}", get(archive::year_of))
         .route("/api/v1/archive/today", get(archive::today))
         .route("/api/v1/archive/like/{id}", get(archive::like))
         .route("/api/v1/archive/search", get(archive::search))
         .route("/api/v1/archive/taped", get(archive::on_tape))
+        .route("/api/v1/archive/film", get(archive::whole_films))
+        .route("/api/v1/archive/extras", get(archive::extras::extras))
+        .route("/api/v1/archive/commentary", get(archive::commentary::list))
+        .route(
+            "/api/v1/commentary/{tmdb}",
+            get(stream::commentary::list).post(stream::commentary::set),
+        )
+        .route(
+            "/api/v1/commentary/{tmdb}/{item}",
+            axum::routing::delete(stream::commentary::remove),
+        )
+        .route("/api/v1/drive-in/program", get(archive::drivein::program))
+        .route("/api/v1/drive-in/screens", get(stream::drivein::screens))
+        .route(
+            "/api/v1/drive-in",
+            get(stream::drivein::list).post(stream::drivein::make),
+        )
+        .route(
+            "/api/v1/drive-in/{id}",
+            axum::routing::delete(stream::drivein::clear).post(stream::drivein::play),
+        )
+        .route("/api/v1/archive/library", get(archive::films::shelves))
+        .route(
+            "/api/v1/archive/library/browse",
+            get(archive::films::browse),
+        )
+        .route(
+            "/api/v1/archive/library/judge",
+            get(archive::films::docket).post(archive::films::judge),
+        )
+        .route(
+            "/api/v1/archive/follows",
+            get(archive::follows::list).post(archive::follows::add),
+        )
+        .route(
+            "/api/v1/archive/follows/{id}",
+            axum::routing::delete(archive::follows::remove),
+        )
         .route("/api/v1/archive/item/{id}", get(archive::item))
+        .route("/api/v1/archive/hosts", get(archive::hosts::shelves))
+        .route(
+            "/api/v1/archive/hosts/judge",
+            get(archive::hosts::docket).post(archive::hosts::judge),
+        )
+        .route("/api/v1/archive/hosts/{id}", get(archive::hosts::nights))
+        .route("/api/v1/archive/serials", get(archive::serials::list))
+        .route(
+            "/api/v1/archive/serials/{id}",
+            get(archive::serials::one)
+                .post(archive::serials::change)
+                .delete(archive::serials::stop),
+        )
         .route(
             "/api/v1/archive/saved",
             get(stream::archived::list).post(stream::archived::save),
         )
         .route(
             "/api/v1/archive/saved/{id}",
-            axum::routing::delete(stream::archived::remove),
+            axum::routing::delete(stream::archived::remove).post(stream::archived::again),
         )
         .route("/api/v1/me", get(auth::me))
         .route(
@@ -373,6 +437,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/v1/bookmarks",
             get(bookmarks::list).post(bookmarks::change),
         )
+        .route("/api/v1/coming/{kind}", get(coming::coming))
         .route("/api/v1/library/books", get(pipeline::collection::books))
         .route(
             "/api/v1/library/books/{id}/cover",
@@ -389,6 +454,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/books/download",
             axum::routing::post(pipeline::soul::download),
+        )
+        .route(
+            "/api/v1/books/wait",
+            get(pipeline::waits::list).post(pipeline::waits::add),
+        )
+        .route(
+            "/api/v1/books/wait/{id}",
+            axum::routing::delete(pipeline::waits::cancel),
         )
         .route("/api/v1/books/author", get(catalog::author))
         .route("/api/v1/books/browse", get(catalog::browse))
@@ -424,7 +497,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "/explore",
                 "/for-you",
                 "/archive",
+                "/coming-soon",
                 "/archive/{item}",
+                "/drive-in",
+                "/drive-in/{film}",
                 "/my-list",
                 "/settings",
                 "/library",

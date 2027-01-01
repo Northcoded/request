@@ -10,7 +10,7 @@
 .fn .fnall{gap:3px;padding:9px 0 9px 12px;font-size:15px;font-weight:700;white-space:nowrap}
 /* A thumb slides the shelf itself. With nothing more to see, there is nowhere to go. */
 @media(hover:none){.fnheading .fnslide{display:none!important}}
-.fnrow.still .fnslide{display:none}
+.fnrow.still .fnslide{visibility:hidden}
 .fntools svg{width:19px}
 .fntabs button{white-space:nowrap;font-weight:600;border-bottom:2px solid transparent}
 .fntabs svg{display:none}

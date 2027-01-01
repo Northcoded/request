@@ -27,6 +27,8 @@ account, cache, swarms, releases = {}, {}, {}, []
 views, names, sessions = {}, {}, []
 airlock, room = {"answer": None}, {"full": False}
 MOVIES, SHOWS = {}, {}
+# What TMDB's lists hold, by a piece of the question.
+LISTS = {}
 # What MDBList knows about days at home, by IMDb number.
 RELEASES = {}
 # "torbox" or "jellyfin": the service answers nothing useful until it is taken out again.
@@ -121,7 +123,7 @@ class Fake(BaseHTTPRequestHandler):
             show = SHOWS.get(int(found[1]))
             return self.reply(show) if show else self.reply({}, 404)
         if path.startswith("/3/"):
-            return self.reply(dict(results=[]))
+            return self.reply(dict(results=next((v for k, v in LISTS.items() if k in unquote_plus(self.path)), []) if q.get("page", "1") == "1" else []))
         if found := re.fullmatch(r"/imdb/any/(tt\d+)/", path):
             assert q["apikey"] == "mdblist-key"
             return self.reply(dict(title="x", ratings=[], releases=RELEASES[found[1]])) if found[1] in RELEASES else self.reply({}, 404)
@@ -279,10 +281,10 @@ class Home:
         self.base, self.data, self.app, self.log = base, data, app, log
         self.answers, self.device = [], {}
 
-    def api(self, path, body=None, code=200, post=False):
+    def api(self, path, body=None, code=200, post=False, method=None):
         payload = json.dumps(body).encode() if body is not None else b"" if post else None
         req = Request(self.base + "/api/v1/" + path, data=payload,
-                      headers={"Content-Type": "application/json", "Origin": self.base, **self.device})
+                      headers={"Content-Type": "application/json", "Origin": self.base, **self.device}, method=method)
         try:
             with urlopen(req, timeout=60) as res:
                 status, raw = res.status, res.read().decode()

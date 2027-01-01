@@ -281,6 +281,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         # Wait for the outgoing book preview before checking the next title.
         page.get_by_label("Project Hail Mary").get_by_role("button",name="Unhide").wait_for(state="hidden")
         expect(page.locator(".fnrail .fntile")).to_have_count(4)
+        # The one that closed fades out first.
+        expect(page.get_by_role("button",name="Unhide")).to_have_count(0)
         page.locator('.fntile[data-id="tmdb:tv:63639"]').first.click()
         page.get_by_role("button",name="Hide",exact=True).click()
         page.get_by_role("button",name="Unhide").wait_for()
@@ -289,6 +291,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator(".fnrail .fntile")).to_have_count(3)
         page.get_by_role("button",name="Video Store",exact=True).click()
         page.locator(".aisle").first.wait_for()
+        # A tape that turns around shows its cover, with nothing but a shine over it.
+        tape = page.locator(".aisle .tape").first
+        tape.scroll_into_view_if_needed()
+        tape.click()
+        tape.locator(".sleeve img").first.wait_for(state="attached")
+        over = tape.locator(".sleeve").evaluate("e=>{const s=getComputedStyle(e,'::after');return [s.backgroundColor,s.content]}")
+        assert over == ["rgba(0, 0, 0, 0)", '""'], over
         # The sign has a switch.
         page.get_by_role("heading",name="Video Store").wait_for()
         with page.expect_request("**/neon.mp3"):
@@ -317,8 +326,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         expect(page.locator('.fntile[data-id="tmdb:movie:799"]')).to_have_count(1)
         # The household has watched comedy. A new browser inherits impressions
         # but the ranking, ready-only surprise and explicit searches stay independent.
-        from datetime import date, timedelta
-        last = (date.today().replace(day=1)-timedelta(days=1)).isoformat()
+        from datetime import datetime, timedelta, timezone
+        last = (datetime.now(timezone.utc).date().replace(day=1)-timedelta(days=1)).isoformat()
         page = screen(390,844)
         home(page, library=[card(7,watched=True),card(8,link="http://jellyfin.test/8",minutes=75)])
         tracked = []

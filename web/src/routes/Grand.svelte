@@ -1,13 +1,15 @@
 <script lang="ts">
   // A title as a wide card: its picture, its own lettering and one line. While it is on its way, its disc spins in front.
   import Playback from './Playback.svelte';
+  import QuickStar from './QuickStar.svelte';
+  import {keyed,tapped} from './quick.svelte';
   import Disc from './Disc.svelte';
   import TitleName from './TitleName.svelte';
   import {cardSources} from './shelfWindow';
   import { arrive } from './motion';
   import { canDetail, follow, infoAt } from './titles';
   import type { Shown } from './Shelf.svelte';
-  let {item:i,line,age,onclick,near,away}:{item:Shown;line:string;age?:number;onclick:()=>void;near:()=>void;away:()=>void}=$props();
+  let {item:i,line,age,open,near,away}:{item:Shown;line:string;age?:number;open:()=>void;near:()=>void;away:()=>void}=$props();
   let ask=$state(false), wide=$state<string>();
   const paper=$derived(i.kind==='book'), src=$derived(i.backdrop||wide||i.poster), part=$derived(i.share??(i.book?.finished?0:i.book?.progress)??0);
   // What is on its way often comes with a poster only.
@@ -18,14 +20,14 @@
     return at?follow(at,v=>wide=v.card?.backdrop??undefined):undefined;
   });
 </script>
-<button class="fntile grand" class:paper data-id={i.id} {onclick} onpointerenter={near} onpointerleave={away} onfocus={near}>
+<button class="fntile grand" class:paper data-id={i.id} onclick={e=>tapped(e,i,open)} onkeydown={e=>keyed(e,i)} onpointerenter={near} onpointerleave={away} onfocus={near}>
   <span class="fnart">
     {#if src}{#key src}<img use:arrive class:haze={paper||src===i.poster} srcset={cardSources(src)} sizes="(max-width: 700px) 100vw, 52vw" {src} decoding="async" alt="" loading="lazy" referrerpolicy="no-referrer" onload={()=>ask=true} onerror={e=>{ask=true;e.currentTarget.setAttribute('hidden','')}}/>{/key}{/if}
     {#if i.poster&&(paper||src===i.poster)}<img class="cover" src={i.poster} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={e=>e.currentTarget.setAttribute('hidden','')}/>{/if}
     {#if i.going}<span class="tray"><Disc kind={i.kind} tmdb={i.tmdb} poster={i.poster} share={i.share}/></span>{/if}
     <span class="said"><TitleName small title={i.title} kind={i.kind} tmdb={i.tmdb} ask={ask||!src}/><span class="sub">{line}</span></span>
     {#if age&&!i.going}<b class="fnage" title="Common Sense Media: age {age} and up">{age}+</b>{/if}
-    {#if i.going}<span class="fnprogress" class:busy={i.going&&!part} style:width={part?part*100+'%':null}></span>{:else}<Playback done={i.book?.finished||i.watched} progress={i.book?.progress??i.progress} book={paper}/>{/if}
+    {#if i.going}<span class="fnprogress" class:busy={i.going&&!part} style:width={part?part*100+'%':null}></span>{:else}<Playback done={i.book?.finished||i.watched} progress={i.book?.progress??i.progress} book={paper}/><QuickStar item={i}/>{/if}
   </span>
 </button>
 <style>

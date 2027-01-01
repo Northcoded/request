@@ -92,6 +92,9 @@
 .fnside>.marks:not(:has(+.honours)){flex:1}
 .fnside:has(.marks[aria-busy=false]):not(:has(.office)){align-self:start}
 .fnside:not(:has(li,.tally,.office,.opens)){display:none}
+/* On a title's own page the left side can be very long, and a stretched panel is a hole. */
+.fnhero.full .fnside{align-self:start}
+.fn .fnhero.full .fnside>:is(.honours,.marks){flex:none}
 @media(max-width:619px){.fnact .review{display:none}}
 
 /* Without a picture, the background is nearly neutral. */
@@ -235,8 +238,8 @@
 .fn .movie.full .fnact .fnactions{margin-top:6px}
 .fn.reading .fnrank{font-size:calc(var(--post)*1.6);margin-right:calc(var(--post)*-.06)}
 .fn.reading .fnrail.ten{gap:clamp(12px,1.2vw,22px)}
-.fn.store .fntile:not(.grand) .fnart{border:2px solid #403c40;border-left:12px solid #211e24;border-radius:4px 7px 7px 4px;box-shadow:-4px 3px #0b090b,0 8px 12px #0007}
-.fn.store .fntile:not(.grand) .fnart:after{content:"VHS";position:absolute;bottom:8px;right:8px;letter-spacing:.08em;color:#16121a;background:#f5e7c9;font:900 12px/1 var(--face);padding:4px 6px;border:1px solid #231b1b;box-shadow:0 0 0 1px #fff9}
+.fn.store .fntile:not(.grand) .fnart:not(.sleeve){border:2px solid #403c40;border-left:12px solid #211e24;border-radius:4px 7px 7px 4px;box-shadow:-4px 3px #0b090b,0 8px 12px #0007}
+.fn.store .fntile:not(.grand) .fnart:not(.sleeve):after{content:"VHS";position:absolute;bottom:8px;right:8px;letter-spacing:.08em;color:#16121a;background:#f5e7c9;font:900 12px/1 var(--face);padding:4px 6px;border:1px solid #231b1b;box-shadow:0 0 0 1px #fff9}
 .fn .fntools button{min-height:44px;min-width:44px}
 .fn .fntools svg,.fn .fnheading button svg{width:24px;height:24px;stroke-width:2}
 .fn .fntools .explore-link{font-weight:750}

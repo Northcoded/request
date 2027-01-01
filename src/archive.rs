@@ -1,13 +1,21 @@
 //! The Internet Archive: looking around, what was taped off TV, and what one item holds. Nothing is
 //! downloaded here. Each item shows the rights it lists, and a person picks what to play or save.
+pub(crate) mod commentary;
+pub(crate) mod drivein;
+pub(crate) mod extras;
+pub(crate) mod films;
+pub(crate) mod follows;
+pub(crate) mod hosts;
+pub(crate) mod serials;
 use crate::{
     known::{Answer, DAY, HOUR, Newest, Span, tell},
     titles::json_within,
 };
 use axum::{
-    extract::{Path, Query},
+    extract::{Path, Query, State},
     http::StatusCode,
 };
+use regex::Regex;
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,7 +36,7 @@ fn enabled() -> bool {
     std::env::var("REQUEST_ENABLE_ARCHIVE").as_deref() != Ok("false")
         && std::env::var("REQUEST_ENABLE_CINEMA").as_deref() == Ok("true")
 }
-fn guard() -> Result<(), StatusCode> {
+pub(crate) fn guard() -> Result<(), StatusCode> {
     enabled()
         .then_some(())
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)
@@ -88,7 +96,7 @@ fn number(v: &Value) -> Option<f64> {
         .or_else(|| v.as_str()?.parse().ok())
         .filter(|n| n.is_finite() && *n >= 0.0)
 }
-fn valid(id: &str) -> bool {
+pub(crate) fn valid(id: &str) -> bool {
     (1..=120).contains(&id.len())
         && !id.starts_with('.')
         && id
@@ -142,6 +150,11 @@ fn plain(raw: &str) -> String {
         .flat_map(|t| t.split_whitespace())
         .collect::<Vec<_>>()
         .join(" ")
+        // People type these into a form in a hurry.
+        .replace("( ", "(")
+        .replace(" )", ")")
+        .trim_end_matches([',', ' ', ';'])
+        .to_owned()
 }
 fn card(row: &Value) -> Option<Value> {
     let id = row["identifier"].as_str().filter(|i| valid(i))?;
@@ -152,7 +165,7 @@ fn card(row: &Value) -> Option<Value> {
     Some(
         json!({"id":format!("archive:{id}"),"kind":"archive","title":title,"year":year(row),
         "poster":format!("https://archive.org/services/img/{id}"),
-        "sound":row["mediatype"] != "movies","rights":rights(row)}),
+        "sound":row["mediatype"] != "movies","rights":rights(row),"bytes":row["item_size"]}),
     )
 }
 async fn find(
@@ -178,6 +191,7 @@ async fn find(
             "item_size",
             "licenseurl",
             "rights",
+            "creator",
         ] {
             q.append_pair("fl[]", field);
         }
@@ -501,6 +515,28 @@ fn roman(w: &str) -> bool {
     w.bytes()
         .all(|b| matches!(b.to_ascii_lowercase(), b'i' | b'v' | b'x'))
 }
+/// Films with the name of a day. Most tapes that say it were only made then.
+const HOLIDAYS: &[&str] = &[
+    "groundhog day",
+    "halloween",
+    "valentines day",
+    "independence day",
+    "new years eve",
+    "new years day",
+    "mothers day",
+    "fathers day",
+    "thanksgiving",
+    "memorial day",
+    "labor day",
+    "christmas eve",
+    "christmas",
+    "april fools day",
+    "black friday",
+    "earth day",
+    "boxing day",
+    "easter",
+    "super bowl",
+];
 /// This very film as it was on TV, and not a sequel, a scene or something else by that name.
 fn taped(film: &str, released: Option<i64>, title: &str) -> bool {
     let wanted = words_all(&film.replace('&', " and "));
@@ -535,6 +571,20 @@ fn taped(film: &str, released: Option<i64>, title: &str) -> bool {
                 || low.len() <= 4 && low.starts_with(|c: char| c.is_ascii_digit())
         })
     };
+    // "Nickelodeon (February 2, 2009/Groundhog Day)" was on that day, and isn't about it.
+    let holiday = HOLIDAYS.contains(&wanted.join(" ").as_str());
+    if holiday {
+        let low = words_all(title);
+        let near = released.is_some_and(|y| low.iter().any(|w| *w == y.to_string()));
+        let film = [
+            "movie", "film", "woc", "hbo", "tnt", "tbs", "amc", "premiere",
+        ]
+        .iter()
+        .any(|w| low.iter().any(|l| l == w));
+        if !near && !film || !low.starts_with(&wanted) && !near {
+            return false;
+        }
+    }
     'from: for start in 0..all.len() {
         // The film's own words, whatever stands between them.
         let mut at = start;
@@ -647,6 +697,8 @@ pub(crate) struct Film {
     /// A series, so any of its episodes will do.
     #[serde(default)]
     show: bool,
+    #[serde(default)]
+    tmdb: Option<i64>,
 }
 pub(crate) async fn on_tape(
     Query(film): Query<Film>,
@@ -658,7 +710,7 @@ pub(crate) async fn on_tape(
         return Err(StatusCode::BAD_REQUEST);
     }
     let key = format!(
-        "archive/taped/{}{}/{}",
+        "archive/aired/{}{}/{}",
         if film.show { "show-" } else { "" },
         name.join("-"),
         film.year.unwrap_or(0)
@@ -693,6 +745,125 @@ pub(crate) async fn on_tape(
         Ok((json!(items), Span::of(7 * DAY)))
     })
     .await
+}
+
+/// What people add to a film's name when it is still the whole film.
+const COPY: &[&str] = &[
+    "hd",
+    "fhd",
+    "dvd",
+    "quality",
+    "restored",
+    "restoration",
+    "remastered",
+    "1080p",
+    "720p",
+    "480p",
+    "4k",
+    "full",
+    "movie",
+    "film",
+    "feature",
+    "colorized",
+    "colourized",
+    "complete",
+    "version",
+    "uncut",
+    "widescreen",
+    "bluray",
+    "public",
+    "domain",
+    "classic",
+    "high",
+    "definition",
+    "ipod",
+];
+/// The film itself, by its exact name and year.
+fn whole_film(film: &str, released: i64, row: &Value) -> bool {
+    let Some(title) = first(&row["title"]) else {
+        return false;
+    };
+    let mut rest = words_all(&title.replace('&', " and "));
+    let mut wanted = words_all(&film.replace('&', " and "));
+    for side in [&mut rest, &mut wanted] {
+        if side.len() > 1 && matches!(side[0].as_str(), "the" | "a" | "an") {
+            side.remove(0);
+        }
+    }
+    if wanted.is_empty() || !rest.starts_with(&wanted) || scraps(&title) {
+        return false;
+    }
+    let near = |y: i64| (released - 1..=released + 1).contains(&y);
+    let mut said = None;
+    for w in &rest[wanted.len()..] {
+        match w.parse::<i64>() {
+            Ok(y) if (1890..2100).contains(&y) => said = Some(y),
+            _ if COPY.contains(&w.as_str()) => {}
+            _ => return false,
+        }
+    }
+    said.or_else(|| year(row)).is_some_and(near)
+}
+/// Copies of this very film, whoever uploaded them. The household decides which one it wants.
+pub(crate) async fn whole_films(
+    State(db): State<sqlx::SqlitePool>,
+    Query(film): Query<Film>,
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
+    guard()?;
+    // People linked these by hand, so they come before anything a search finds.
+    let sure = match film.tmdb.and_then(films::held) {
+        Some(f) if f.allowed(&films::said(&db).await?) => films::copies(f),
+        _ => vec![],
+    };
+    let name = words(&film.title);
+    let (Some(released), false) = (film.year, name.is_empty() || film.title.len() > 160) else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    let key = format!("archive/copy/{}/{released}", name.join("-"));
+    let found = tell(&key, newest, move || async move {
+        let found = find(
+            &format!(
+                "mediatype:movies AND item_size:[{WHOLE} TO 90000000000] AND title:(\"{}\")",
+                name.join(" ")
+            ),
+            200,
+            1,
+            true,
+        )
+        .await?;
+        let mut rows: Vec<_> = docs(&found)
+            .iter()
+            .filter(|d| whole_film(&film.title, released, d))
+            .collect();
+        // The Archive's own film shelves first, and what was made for a small screen last.
+        rows.sort_by_key(|d| {
+            let small =
+                first(&d["title"]).is_some_and(|t| words_all(&t).iter().any(|w| w == "ipod"));
+            let places = d["collection"].to_string();
+            (
+                small,
+                !places.contains("\"feature_films\"") && !places.contains("\"silent_films\""),
+            )
+        });
+        let items: Vec<_> = rows.into_iter().filter_map(card).take(40).collect();
+        Ok((json!(items), Span::of(7 * DAY)))
+    })
+    .await;
+    if sure.is_empty() {
+        return found;
+    }
+    let (more, old) = match found {
+        Ok(Answer {
+            value: Value::Array(more),
+            old,
+        }) => (more, old),
+        _ => (vec![], false),
+    };
+    Ok(Answer {
+        value: json!(films::before(sure, more)),
+        old,
+    })
 }
 
 // ---- Shelves ----
@@ -736,7 +907,13 @@ const SHELVES: &[Shelf] = &[
     tape(
         "movies",
         "Dinner and a Movie",
-        "title:(\"dinner and a movie\" OR \"dinner a movie\") AND (tbs OR collection:vhsvault) AND NOT collection:(twitchstreams OR community_media)",
+        "(title:(\"dinner and a movie\" OR \"dinner a movie\") AND (tbs OR collection:vhsvault OR title:(\"trashes dinner\"))) OR (mediatype:movies AND (subject:(\"dinner and a movie\" OR \"dinner a movie\") OR description:(\"dinner and a movie\" OR \"dinner a movie\")) AND (tbs OR \"claud mann\" OR \"paul gilmartin\" OR \"annabelle gurwitch\"))",
+        10,
+    ),
+    tape(
+        "movies",
+        "Movies on TBS",
+        "title:(tbs OR wtbs OR superstation) AND collection:vhsmovies AND NOT title:(commercials AND NOT (with OR woc))",
         250,
     ),
     tape(
@@ -754,7 +931,13 @@ const SHELVES: &[Shelf] = &[
     tape(
         "movies",
         "The Sunday night movie",
-        "title:(\"sunday night movie\" OR \"monday night movie\" OR \"saturday night movie\" OR \"friday night movie\" OR \"thursday night movie\" OR \"night at the movies\" OR \"movie with commercials\" OR \"movie with original commercials\") AND NOT title:(news OR football)",
+        "title:(\"sunday night movie\" OR \"monday night movie\" OR \"saturday night movie\" OR \"friday night movie\" OR \"thursday night movie\" OR \"night at the movies\" OR \"movie of the week\") AND NOT title:(news OR football OR \"rinse repeat\")",
+        250,
+    ),
+    tape(
+        "movies",
+        "With the commercials left in",
+        "title:(\"movie with commercials\" OR \"movie with original commercials\" OR \"with original commercials\" OR woc) AND collection:vhsmovies",
         250,
     ),
     tape(
@@ -846,11 +1029,7 @@ const SHELVES: &[Shelf] = &[
         100,
     ),
     plain_shelf("kids", "Classic cartoons", "collection:classic_cartoons"),
-    plain_shelf(
-        "films",
-        "Classic films",
-        "collection:feature_films AND licenseurl:*publicdomain*",
-    ),
+    plain_shelf("films", "Classic films", "collection:feature_films"),
     plain_shelf("films", "Silent films", "collection:silent_films"),
     plain_shelf("films", "Film noir", "collection:film_noir"),
     plain_shelf("films", "Educational films", "collection:prelinger"),
@@ -948,13 +1127,8 @@ fn label(shelf: &str, title: &str) -> String {
         title.to_owned()
     }
 }
-/// One shelf, filled. Nothing when the search finds nothing fit for it.
-async fn filled(
-    name: &str,
-    question: &str,
-    least: u64,
-    taped: bool,
-) -> Result<Option<Value>, StatusCode> {
+/// The search behind a shelf, in full.
+fn asking(question: &str, least: u64) -> String {
     let size = if least > 0 {
         format!(
             " AND mediatype:movies AND item_size:[{} TO 90000000000]",
@@ -963,10 +1137,32 @@ async fn filled(
     } else {
         String::new()
     };
-    let question = question.replace("AIRED", AIRED);
-    let found = find(&format!("({question}){size}"), 60, 1, true).await?;
+    format!("({}){size}", question.replace("AIRED", AIRED))
+}
+/// The ones that carry the shelf's own name come before those that only mention it.
+fn named(shelf: &str, rows: &mut [Value]) {
+    let wanted: Vec<_> = words_all(shelf)
+        .into_iter()
+        .filter(|w| w != "and")
+        .collect();
+    rows.sort_by_key(|d| {
+        let t = words_all(&first(&d["title"]).unwrap_or_default());
+        let t: Vec<_> = t.into_iter().filter(|w| w != "and").collect();
+        !t.windows(wanted.len()).any(|w| w == wanted)
+    });
+}
+/// One shelf, filled. Nothing when the search finds nothing fit for it.
+async fn filled(
+    name: &str,
+    question: &str,
+    least: u64,
+    taped: bool,
+) -> Result<Option<Value>, StatusCode> {
+    let found = find(&asking(question, least), 60, 1, true).await?;
     let mut had = std::collections::HashSet::new();
-    let items: Vec<_> = docs(&found)
+    let mut rows = docs(&found).to_vec();
+    named(name, &mut rows);
+    let items: Vec<_> = rows
         .iter()
         .filter_map(card)
         .filter(|c| {
@@ -981,7 +1177,8 @@ async fn filled(
         .filter(|c| had.insert(words_all(c["title"].as_str().unwrap_or("")).join(" ")))
         .take(SHOWN)
         .collect();
-    Ok((!items.is_empty()).then(|| json!({"name":name,"taped":taped,"items":items})))
+    Ok((!items.is_empty())
+        .then(|| json!({"name":name,"taped":taped,"items":items,"total":found["numFound"]})))
 }
 /// Several shelves at once, in the order they were asked for. One that fails is missing for an hour.
 async fn stocked(wanted: Vec<(String, String, u64, bool)>) -> Result<(Value, Span), StatusCode> {
@@ -1023,6 +1220,46 @@ pub(crate) async fn shelves(
     }
     tell(&format!("archive/shelves/{group}"), newest, move || {
         stocked(wanted)
+    })
+    .await
+}
+#[derive(Deserialize)]
+pub(crate) struct Whole {
+    name: String,
+    page: usize,
+}
+/// Everything a shelf's search finds, and nothing taken out.
+pub(crate) async fn shelf(
+    Query(Whole { name, page }): Query<Whole>,
+    Newest(newest): Newest,
+) -> Result<Answer, StatusCode> {
+    guard()?;
+    let s = SHELVES
+        .iter()
+        .find(|s| words(s.name) == words(&name))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if !(1..=100).contains(&page) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let key = format!("archive/shelf/{}/{page}", words(s.name).join("-"));
+    tell(&key, newest, move || async move {
+        const MANY: usize = 60;
+        let found = find(&asking(s.question, s.least), MANY, page, true).await?;
+        let mut rows = docs(&found).to_vec();
+        named(s.name, &mut rows);
+        let items: Vec<_> = rows
+            .iter()
+            .filter_map(card)
+            .map(|mut c| {
+                c["title"] = json!(label(s.name, c["title"].as_str().unwrap_or("")));
+                c
+            })
+            .collect();
+        let total = found["numFound"].as_u64().unwrap_or(0);
+        Ok((
+            json!({"name":s.name,"items":items,"total":total,"more":total > (page * MANY) as u64}),
+            Span::of(DAY),
+        ))
     })
     .await
 }
@@ -1106,16 +1343,22 @@ pub(crate) async fn today(
         return Err(StatusCode::BAD_REQUEST);
     }
     let dates: Vec<_> = (1978..=2005).map(|y| format!("{y}-{day}")).collect();
+    // The Archive writes January 1 when somebody only knew the year, so the title has to say it then.
+    let new_year = if day == "01-01" {
+        "title:(\"january 1\" OR \"january 1st\" OR \"jan 1\" OR \"new years\" OR \"new year's\" OR \"1 1\" OR \"01 01\") AND "
+    } else {
+        ""
+    };
     let wanted = vec![(
         "On this day".to_owned(),
         format!(
-            "date:({}) AND (AIRED OR collection:vhsvault OR collection:musictelevision)",
+            "{new_year}date:({}) AND (title:AIRED OR collection:vhsvault OR collection:musictelevision) AND NOT collection:(speed_runs OR speedruns OR gamevideos)",
             dates.join(" OR ")
         ),
         60,
         true,
     )];
-    tell(&format!("archive/today/{day}"), newest, move || {
+    tell(&format!("archive/day/{day}"), newest, move || {
         stocked(wanted)
     })
     .await
@@ -1193,6 +1436,31 @@ pub(crate) struct Wanted {
     kind: String,
     page: Option<usize>,
 }
+/// A search by words, in one corner of the Archive or all of it.
+fn question(q: &str, kind: &str) -> Option<String> {
+    let name = words(q);
+    if name.is_empty() {
+        return None;
+    }
+    let only = match kind {
+        "" => "mediatype:(movies OR audio OR etree)",
+        "video" => "mediatype:movies",
+        "taped" => {
+            "mediatype:movies AND (title:(broadcast OR recorded OR recording OR commercials OR aired OR airing OR woc OR tbs OR tnt OR nbc OR abc OR cbs OR hbo OR \"night movie\" OR monstervision OR \"up all night\") OR collection:(vhsmovies OR vhstvshows))"
+        }
+        "radio" => "mediatype:audio AND collection:(oldtimeradio OR radioprograms)",
+        "audio" => "mediatype:(audio OR etree)",
+        _ => return None,
+    };
+    let size = if kind == "taped" {
+        format!(" AND item_size:[{WHOLE} TO 90000000000]")
+    } else {
+        String::new()
+    };
+    let all = name.join(" AND ");
+    // What is called that comes before what only mentions it.
+    Some(format!("(title:({all})^20 OR ({all})) AND {only}{size}"))
+}
 pub(crate) async fn search(
     Query(wanted): Query<Wanted>,
     Newest(newest): Newest,
@@ -1203,24 +1471,7 @@ pub(crate) async fn search(
     if name.is_empty() || wanted.q.len() > 200 || !(1..=20).contains(&page) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let only = match wanted.kind.as_str() {
-        "" => "mediatype:(movies OR audio OR etree)",
-        "video" => "mediatype:movies",
-        "taped" => {
-            "mediatype:movies AND (title:(broadcast OR recorded OR recording OR commercials OR aired OR airing OR woc OR tbs OR tnt OR nbc OR abc OR cbs OR hbo OR \"night movie\" OR monstervision OR \"up all night\") OR collection:(vhsmovies OR vhstvshows))"
-        }
-        "radio" => "mediatype:audio AND collection:(oldtimeradio OR radioprograms)",
-        "audio" => "mediatype:(audio OR etree)",
-        _ => return Err(StatusCode::BAD_REQUEST),
-    };
-    let size = if wanted.kind == "taped" {
-        format!(" AND item_size:[{WHOLE} TO 90000000000]")
-    } else {
-        String::new()
-    };
-    let all = name.join(" AND ");
-    // What is called that comes before what only mentions it.
-    let question = format!("(title:({all})^20 OR ({all})) AND {only}{size}");
+    let question = question(&wanted.q, &wanted.kind).ok_or(StatusCode::BAD_REQUEST)?;
     let key = format!("archive/search/{}/{page}/{}", wanted.kind, name.join("-"));
     let tapes = wanted.kind == "taped";
     tell(&key, newest, move || async move {
@@ -1279,6 +1530,8 @@ fn worth(f: &Value, sound: bool) -> Option<u8> {
     }
     match ending(name).as_str() {
         "mp4" | "m4v" if format.contains("h.264") => Some(9),
+        // The Archive's own small copies, 320 pixels wide.
+        "mp4" if format.contains("512kb") => Some(6),
         "mp4" | "m4v" => Some(8),
         "webm" => Some(7),
         "mkv" => Some(5),
@@ -1362,6 +1615,13 @@ fn playable(id: &str, files: &[Value]) -> Vec<Value> {
             *known = (n, f);
         }
     }
+    let tall = |f: &Value| number(&f["height"]).unwrap_or(0.0);
+    // The upload itself, when it is clearly sharper than the copy a browser plays.
+    let better = |source: &str, chosen: &Value| {
+        let f = open.iter().find(|f| f["name"] == source)?;
+        (!sound && tall(chosen) > 0.0 && tall(f) > tall(chosen) * 1.15 && worth(f, false).is_some())
+            .then(|| json!({"file":source,"bytes":number(&f["size"]).map(|n| n as u64),"height":tall(f) as u64,"sha1":hash(f),"url":address(id, source)}))
+    };
     let mut rows: Vec<_> = best
         .into_iter()
         .filter_map(|(source, (n, f))| {
@@ -1384,12 +1644,107 @@ fn playable(id: &str, files: &[Value]) -> Vec<Value> {
                 natural(source),
                 json!({"file":name,"title":title.chars().take(160).collect::<String>(),"url":address(id, name)?,
                 "bytes":number(&f["size"]).map(|n| n as u64),"seconds":seconds(&f["length"]),
-                "height":number(&f["height"]).filter(|h| *h > 0.0).map(|h| h as u64),"browser":n > 5,"scenes":scenes(id, name, files)}),
+                "height":number(&f["height"]).filter(|h| *h > 0.0).map(|h| h as u64),"browser":n > 5,"scenes":scenes(id, name, files),
+                "sha1":hash(f),"better":better(source, f),"source":source}),
             ))
         })
         .collect();
     rows.sort_by(|a, b| a.0.cmp(&b.0));
-    rows.into_iter().map(|(_, r)| r).take(600).collect()
+    let mut rows: Vec<_> = rows.into_iter().map(|(_, r)| r).take(600).collect();
+    if !sound {
+        let names: Vec<_> = rows
+            .iter()
+            .map(|r| r["source"].as_str().unwrap_or("").to_owned())
+            .collect();
+        for (row, (season, n)) in rows.iter_mut().zip(numbers(&names)) {
+            row["episode"] = json!([season, n]);
+        }
+    }
+    for row in &mut rows {
+        row.as_object_mut().map(|r| r.remove("source"));
+    }
+    rows
+}
+fn hash(f: &Value) -> Option<&str> {
+    f["sha1"]
+        .as_str()
+        .filter(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+static CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,3})(?:\D|$)|(?:^|\D)(\d{1,2})x(\d{2,3})(?:\D|$)")
+        .expect("pattern")
+});
+static SEASON: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:season|series)[ ._-]*(\d{1,2})(?:\D|$)").expect("pattern")
+});
+static EPISODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z])(?:episode|ep)[ ._-]*(\d{1,3})(?:\D|$)").expect("pattern")
+});
+/// A number that stands alone, as in "Green Acres - 001 - Oliver" or "UFO.01.Identified".
+static ALONE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|[ ._-])(\d{1,3})(?:[ ._-]|$)").expect("pattern"));
+/// The season and episode a name spells out.
+fn numbered(name: &str) -> (Option<u32>, Option<u32>) {
+    let n = |c: &regex::Captures, at: usize| c.get(at).and_then(|m| m.as_str().parse().ok());
+    if let Some(c) = CODE.captures(name) {
+        return (n(&c, 1).or(n(&c, 3)), n(&c, 2).or(n(&c, 4)));
+    }
+    (
+        SEASON.captures(name).and_then(|c| n(&c, 1)),
+        EPISODE.captures(name).and_then(|c| n(&c, 1)),
+    )
+}
+/// A season and an episode for each file of a set. They come from the names when those agree, and
+/// otherwise from the order the files are in.
+fn numbers(names: &[String]) -> Vec<(Option<u32>, u32)> {
+    let mut found: Vec<_> = names.iter().map(|n| numbered(n)).collect();
+    if found.iter().any(|(_, e)| e.is_none()) {
+        for (row, name) in found.iter_mut().zip(names) {
+            let file = name.rsplit('/').next().unwrap_or(name);
+            let stem = file.rsplit_once('.').map_or(file, |(a, _)| a);
+            row.1 = row.1.or_else(|| {
+                ALONE
+                    .captures(stem)
+                    .and_then(|c| c[1].parse().ok())
+                    .filter(|_| names.len() > 1)
+            });
+        }
+    }
+    // Some sets count on from season to season, but every season begins at one.
+    let mut last: std::collections::BTreeMap<u32, (u32, u32)> = Default::default();
+    for (season, n) in &found {
+        if let (Some(s), Some(n)) = (season, n) {
+            let e = last.entry(*s).or_insert((*n, *n));
+            *e = (e.0.min(*n), e.1.max(*n));
+        }
+    }
+    let mut had = std::collections::HashSet::new();
+    let fine = found
+        .iter()
+        .all(|(s, n)| n.is_some_and(|n| n > 0) && had.insert((*s, *n)));
+    if !fine {
+        let mut next: HashMap<Option<u32>, u32> = HashMap::new();
+        return found
+            .iter()
+            .map(|(s, _)| {
+                let n = next.entry(*s).or_insert(0);
+                *n += 1;
+                (*s, *n)
+            })
+            .collect();
+    }
+    found
+        .iter()
+        .map(|(s, n)| {
+            let n = n.unwrap_or(1);
+            let before = s
+                .and_then(|s| Some((last.get(&s)?.0, last.get(&s.checked_sub(1)?)?.1)))
+                .filter(|(from, end)| *from == end + 1)
+                .map_or(0, |(_, end)| end);
+            (*s, n - before)
+        })
+        .collect()
 }
 fn about(id: &str, data: &Value) -> Result<Value, StatusCode> {
     let meta = &data["metadata"];
@@ -1451,7 +1806,7 @@ pub(crate) async fn look(id: &str, newest: bool) -> Result<Answer, StatusCode> {
         return Err(StatusCode::BAD_REQUEST);
     }
     let id = id.to_owned();
-    tell(&format!("archive/item/{id}"), newest, move || async move {
+    tell(&format!("archive/whole/{id}"), newest, move || async move {
         let url = base()?.join(&format!("metadata/{id}")).map_err(|_| BAD)?;
         Ok((about(&id, &ask(url).await?)?, Span::within(DAY, 30 * DAY)))
     })
@@ -1464,8 +1819,17 @@ pub(crate) async fn item(
     look(&id, newest).await
 }
 /// The file someone picked, as the Archive lists it.
-pub(crate) async fn picked(id: &str, file: &str) -> Result<String, StatusCode> {
-    let card = look(id, false).await?.value;
+pub(crate) struct Picked {
+    pub(crate) url: String,
+    pub(crate) bytes: Option<i64>,
+    pub(crate) sha1: Option<String>,
+}
+pub(crate) async fn picked(id: &str, file: &str, newest: bool) -> Result<Picked, StatusCode> {
+    let answer = look(id, newest).await?;
+    if newest && answer.old {
+        return Err(BAD);
+    }
+    let card = answer.value;
     if card["sound"] == true {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
@@ -1473,14 +1837,133 @@ pub(crate) async fn picked(id: &str, file: &str) -> Result<String, StatusCode> {
         .as_array()
         .into_iter()
         .flatten()
+        .flat_map(|f| [f, &f["better"]])
         .find(|f| f["file"] == file)
-        .and_then(|f| f["url"].as_str().map(str::to_owned))
+        .and_then(|f| {
+            Some(Picked {
+                url: f["url"].as_str()?.to_owned(),
+                bytes: f["bytes"].as_i64().filter(|b| *b > 0),
+                sha1: f["sha1"].as_str().map(str::to_owned),
+            })
+        })
         .ok_or(StatusCode::NOT_FOUND)
+}
+/// A video's name without what tells its versions apart.
+fn stem(file: &str) -> String {
+    let mut name = file.to_lowercase();
+    while let Some(at) = name.rfind('.').filter(|at| {
+        let end = &name[at + 1..];
+        end.len() < 5 && end.starts_with(|c: char| c.is_ascii_lowercase())
+    }) {
+        name.truncate(at);
+    }
+    name.trim_end_matches("_512kb").to_owned()
+}
+/// The version of a video that `picked` knows, for a file somebody found another way.
+pub(crate) async fn nearest(id: &str, file: &str) -> Result<String, StatusCode> {
+    let card = look(id, false).await?.value;
+    let files = || card["files"].as_array().into_iter().flatten();
+    let named = |f: &&Value| f["file"] == file || f["better"]["file"] == file;
+    if files().any(|f| named(&f)) {
+        return Ok(file.to_owned());
+    }
+    let wanted = stem(file);
+    files()
+        .filter_map(|f| f["file"].as_str())
+        .find(|f| stem(f) == wanted)
+        .map(str::to_owned)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+/// Opens a file from where it was left. Only archive.org and its own storage servers are followed.
+pub(crate) async fn stream(
+    url: &str,
+    from: u64,
+    size: u64,
+) -> Result<reqwest::Response, StatusCode> {
+    let wanted = Url::parse(url).map_err(|_| BAD)?;
+    if wanted.host_str() != Some("archive.org") || !wanted.path().starts_with("/download/") {
+        return Err(BAD);
+    }
+    let mut from_there = base()?;
+    from_there.set_path(wanted.path());
+    crate::debrid::audio::part(from_there, from, size, crate::debrid::audio::Reach::Archive).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn versions_of_one_video() {
+        for other in [
+            "a/Ch. 1.ia.mp4",
+            "a/Ch. 1_512kb.mp4",
+            "a/Ch. 1.mpeg",
+            "A/ch. 1.MP4",
+        ] {
+            assert_eq!(stem(other), stem("a/Ch. 1.mp4"), "{other}");
+        }
+        assert_ne!(stem("Ch01.mp4"), stem("Ch02.mp4"));
+    }
+    #[test]
+    fn the_whole_film_and_no_other() {
+        let row = |title: &str, year: Option<i64>| json!({"title":title,"year":year.map(|y| y.to_string())});
+        for (title, year) in [
+            ("Night of the Living Dead", Some(1968)),
+            ("Night of the Living Dead (1968) - restored", None),
+            ("The Night Of The Living Dead 1080p HD", Some(1968)),
+        ] {
+            assert!(
+                whole_film("Night of the Living Dead", 1968, &row(title, year)),
+                "{title}"
+            );
+        }
+        for (title, year) in [
+            // Nobody knows which one this is.
+            ("Night of the Living Dead", None),
+            ("Night of the Living Dead", Some(1990)),
+            ("Night of the Living Dead trailer", Some(1968)),
+            ("Night of the Living Dead 3D commentary", Some(1968)),
+            ("Return to Night of the Living Dead", Some(1968)),
+        ] {
+            assert!(
+                !whole_film("Night of the Living Dead", 1968, &row(title, year)),
+                "{title}"
+            );
+        }
+    }
+    #[test]
+    fn episodes_by_name_or_by_order() {
+        let of = |names: &[&str]| numbers(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            of(&["Show S02E03.mp4", "Show s02 e04.mkv"]),
+            [(Some(2), 3), (Some(2), 4)]
+        );
+        assert_eq!(of(&["show 1x05.avi"]), [(Some(1), 5)]);
+        assert_eq!(
+            of(&["Mr. Dressup (episode 1 from season 15, 1981).mp4"]),
+            [(Some(15), 1)]
+        );
+        assert_eq!(
+            of(&["UFO.01.Identified.avi", "UFO.02.Exposed.avi"]),
+            [(None, 1), (None, 2)]
+        );
+        // Counting on from season to season.
+        assert_eq!(
+            of(&[
+                "Season 1/Acres - 001 - A.mpg",
+                "Season 1/Acres - 002 - B.avi",
+                "Season 2/Acres - 003 - C.avi"
+            ]),
+            [(Some(1), 1), (Some(1), 2), (Some(2), 1)]
+        );
+        // Names that say nothing, or the same thing twice.
+        assert_eq!(
+            of(&["20170403-131750.MPG", "20170403-133548.MPG"]),
+            [(None, 1), (None, 2)]
+        );
+        assert_eq!(of(&["a 1.mp4", "b 1.mp4"]), [(None, 1), (None, 2)]);
+        assert_eq!(of(&["Jaws tape 1986.mpg"]), [(None, 1)]);
+    }
     /// Titles as they are at archive.org.
     #[test]
     fn a_film_as_it_was_on_tv() {
@@ -1537,6 +2020,8 @@ mod tests {
                 1980,
                 "Friday The 13th TNT Monstervision WOC",
             ),
+            ("Groundhog Day", 1993, "Groundhog Day TBS 1998 WOC"),
+            ("Groundhog Day", 1993, "Groundhog Day (1993) NBC broadcast"),
         ] {
             assert!(taped(film, Some(year), title), "{film} in {title}");
         }
@@ -1581,6 +2066,16 @@ mod tests {
                 "Ghostbusters (1984) (January 1988 Recording, ABC Sunday Night Movie, With Commercials)",
             ),
             ("Superman", 1978, "Superman 2 ABC broadcast 1985"),
+            (
+                "Groundhog Day",
+                1993,
+                "Noggin Ni Hao Kai Lan Premiere (February 2, 2009/Groundhog Day)",
+            ),
+            (
+                "Groundhog Day",
+                1993,
+                "The First Day of Nickelodeon Playdate/Nickelodeon (February 2, 2009/Groundhog Day) recording",
+            ),
         ] {
             assert!(!taped(film, Some(year), title), "{film} is not {title}");
         }

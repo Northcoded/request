@@ -23,10 +23,16 @@ function blocked():PushState|undefined{
   if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))return 'unsupported';
   if(Notification.permission==='denied')return 'blocked';
 }
-async function register(sub:PushSubscription){
+/** Goes up with every Turn off, so a renewal that was under way can't turn it on again. */
+let offs=0;
+async function register(reg:ServiceWorkerRegistration){
+  const before=offs, sub=await subscribe(reg);
+  if(offs!==before){await sub.unsubscribe().catch(()=>{});return}
   const r=await post('',{...sub.toJSON(),everything:get(everything)});
   if(!r.ok)throw new Error();
-  write(DEVICE,(await r.json()).device);
+  const {device}=await r.json();
+  if(offs!==before){await post('/off',{device},true).catch(()=>{});await sub.unsubscribe().catch(()=>{});return}
+  write(DEVICE,device);
   push.set('on');
 }
 async function subscribe(reg:ServiceWorkerRegistration){
@@ -53,7 +59,7 @@ export async function refreshPush(){
   push.set('on');
   void post('/seen',{device}).catch(()=>{});
   void (navigator as {clearAppBadge?:()=>Promise<void>}).clearAppBadge?.().catch(()=>{});
-  try{await register(await subscribe(await navigator.serviceWorker.ready))}catch{/* Keep the last known state while offline. */}
+  try{await register(await navigator.serviceWorker.ready)}catch{/* Keep the last known state while offline. */}
 }
 /** Must run from a tap. Resolves to a problem to show, or nothing. */
 export async function turnOn(all=get(everything)):Promise<string|undefined>{
@@ -61,11 +67,12 @@ export async function turnOn(all=get(everything)):Promise<string|undefined>{
   try{
     const answer=await Notification.requestPermission();
     if(answer!=='granted'){push.set(answer==='denied'?'blocked':'off');return}
-    await register(await subscribe(await navigator.serviceWorker.ready));
+    await register(await navigator.serviceWorker.ready);
   }catch{push.set('off');return 'Notifications couldn’t be turned on. Check your connection and try again.'}
 }
 export async function turnOff(leaving=false){
   const device=read(DEVICE);
+  offs++;
   write(DEVICE,null);
   if(!leaving)push.set('off');
   if(device)await post('/off',{device},true).catch(()=>{});
