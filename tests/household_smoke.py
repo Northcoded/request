@@ -110,7 +110,8 @@ with household(REQUEST_WATCHED_SECONDS=1, REQUEST_ALARM_SECONDS=1, REQUEST_LOST_
     # ---- Something broke ----
     health=api("health")
     assert health["database"] and {w["name"] for w in health["workers"]} == {
-        "requests","subscriptions","alerts","repairs","catalogue", "recommendations", "plot embeddings"}
+        "requests","subscriptions","alerts","repairs","catalogue", "recommendations", "plot embeddings",
+        "story characteristics"}, health
     assert all(w["restarts"] == 0 for w in health["workers"]), health
     assert [c["message"] for c in api("checks") if c["name"] == "Prowlarr"] == ["Connected. All 1 of your indexers are ready."]
     def alarms(p):
