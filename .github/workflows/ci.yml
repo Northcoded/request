@@ -106,8 +106,8 @@ jobs:
       - run: cd web && npm ci --no-audit --no-fund && npm run build
       - run: python3 -m pip install playwright cryptography && python3 -m playwright install chromium
       # The package mirror sometimes hangs. Give up after a while and try again.
+      # Commentary smoke also runs on the reduced browser-test path.
       - name: Install ffmpeg
-        if: needs.scope.outputs.code == 'true'
         run: |
           for try in 1 2 3 4; do
             sudo timeout -k 5 75 apt-get update -o Acquire::http::Timeout=15 -o Acquire::Retries=2 &&
